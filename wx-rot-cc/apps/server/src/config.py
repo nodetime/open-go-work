@@ -1,0 +1,44 @@
+"""配置:环境变量前缀 WXROT_,支持 .env 文件。"""
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="WXROT_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    # iLink 登录凭据(扫码成功后自动写入,重启免扫码)
+    creds_file: Path = Path("data/creds.json")
+
+    # 消息审计日志(SQLite)
+    db_path: Path = Path("data/wxrot.db")
+
+    # claude CLI 的执行目录(工作目录),建议指向你的主项目仓库
+    claude_cwd: Path = Path("..")
+
+    # claude -p 单次任务超时(秒);4h:长任务放宽,期间由心跳推送安抚
+    claude_timeout: int = 14400
+
+    # 长任务心跳间隔(秒):到点未完成就给微信推"还在干活";0 = 禁用
+    heartbeat_interval_sec: int = 1800
+
+    # 可选:指定模型(--model),留空用 claude 默认
+    claude_model: str = ""
+
+    # 回复超过该长度时,走 oss-share 生成链接
+    max_reply_chars: int = 1800
+
+    # 收到消息立即回执的文案(留空可禁用)
+    thinking_ack: str = "🤔 思考中…"
+
+    # 管理端点鉴权(X-Admin-Key);留空 = 不鉴权,仅建议本机/内网使用
+    admin_key: str = ""
+
+    # 管理台登录账号/密码(POST /api/auth/login 校验后发放 key)
+    admin_user: str = "admin"
+    admin_password: str = "admin123"
+
+    # 前端构建产物目录(存在则由本服务托管;留空探测 ../web/dist)
+    web_dist: Path | None = None

@@ -1,0 +1,95 @@
+"""组装根:构造所有实现、注入用例、拉起桥接与 worker。
+
+本文件是唯一允许同时看见 infrastructure 与 application 的地方(依赖倒置的接线点)。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+
+from api.routes import router
+from application.process_message import ProcessMessage
+from application.subscribe_flow import SubscriptionFlow
+from config import Settings
+from domain.reply_policy import ReplyPolicy
+from infrastructure.claude_runner import ClaudeCliRunner
+from infrastructure.db import make_engine
+from infrastructure.ilink_bridge import Bridge, IlinkReplier
+from infrastructure.oss_share import OssShareSharer
+from infrastructure.repositories import (
+    SqliteContactStore,
+    SqliteConversationStore,
+    SqliteMessageLedger,
+    SqliteSettingStore,
+    SqliteSubscriptionStore,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = Settings()
+    engine = make_engine(f"sqlite:///{settings.db_path}")
+    ledger = SqliteMessageLedger(engine)
+    conversations = SqliteConversationStore(engine)
+    contacts = SqliteContactStore(engine)
+    subscriptions = SqliteSubscriptionStore(engine)
+    setting_store = SqliteSettingStore(engine)
+    bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
+    replier = IlinkReplier(bridge)
+    process_message = ProcessMessage(
+        policy=ReplyPolicy(
+            max_chars=settings.max_reply_chars,
+            thinking_ack=settings.thinking_ack,
+            heartbeat_interval_sec=settings.heartbeat_interval_sec,
+        ),
+        claude=ClaudeCliRunner(settings),
+        replier=replier,
+        sharer=OssShareSharer(),
+        ledger=ledger,
+        conversations=conversations,
+    )
+    subscription_flow = SubscriptionFlow(store=subscriptions, replier=replier, ledger=ledger)
+    app.state.settings = settings
+    app.state.bridge = bridge
+    app.state.ledger = ledger
+    app.state.conversations = conversations
+    app.state.contacts = contacts
+    app.state.subscriptions = subscriptions
+    app.state.settings_store = setting_store
+    app.state.process_message = process_message
+
+    async def worker() -> None:
+        while True:
+            msg = await bridge.queue.get()
+            if await subscription_flow.execute(msg):  # 口令消息到此为止,不进 Claude
+                bridge.stats["replied"] += 1
+                continue
+            outcome = await process_message.execute(msg)
+            if outcome != "skipped":
+                bridge.stats[outcome] += 1
+
+    task = asyncio.create_task(worker())
+    bridge.boot()
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="wx-rot-cc", version="0.1.0", lifespan=lifespan)
+app.include_router(router)
+
+# 前端托管(可选):apps/web 构建产物存在则由本服务静态托管,
+# API 路由已注册在前,mount("/") 只兜底未命中的路径。独立部署时用 deploy/nginx.conf。
+_settings = Settings()
+_web_dist = _settings.web_dist or Path(__file__).resolve().parents[2] / "web" / "dist"
+if _web_dist.is_dir():
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=str(_web_dist), html=True), name="web")

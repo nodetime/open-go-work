@@ -1,0 +1,18 @@
+"""领域值对象:入站微信消息。纯 Python,不认识任何框架与 SDK。"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True, slots=True)
+class InboundMessage:
+    """一条进入系统的用户消息(已由基础设施层从 SDK 适配为领域语言)。"""
+
+    sender: str
+    text: str
+    context_token: str
+    sender_name: str = ""  # 备注名(通讯录),无备注时为空
+    received_at: float = field(default_factory=time.time)
+    is_group: bool = False
+    group_id: str | None = None
