@@ -10,17 +10,10 @@ import io
 import qrcode
 import qrcode.image.svg
 from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
-from api.schemas import ContactItem, MessageRecordItem, StatusResponse, SubscriptionItem
-from api.subscribe_page import render_subscribe_page
-from application.ports import (
-    ContactStore,
-    ConversationStore,
-    MessageLedger,
-    SettingStore,
-    SubscriptionStore,
-)
+from api.schemas import ContactItem, MessageRecordItem, StatusResponse
+from application.ports import ContactStore, ConversationStore, MessageLedger
 
 router = APIRouter()
 
@@ -131,69 +124,3 @@ async def send(request: Request, to: str, text: str) -> object:
         return {"ok": True}
     except Exception as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
-
-
-# ---------------------------------------------------------------- 订阅推送
-BOT_QRCODE_KEY = "bot_qrcode"
-
-
-@router.post("/api/subscribe/create", response_model=None)
-async def subscribe_create(request: Request) -> object:
-    """生成订阅邀请:返回口令与可直接分发的订阅页链接。"""
-    _admin(request)
-    subs: SubscriptionStore = request.app.state.subscriptions
-    sub = subs.create()
-    base = str(request.base_url).rstrip("/")
-    return {"ok": True, "code": sub.code, "url": f"{base}/s/{sub.code}"}
-
-
-@router.get("/api/subscribe/status/{code}", response_model=None)
-async def subscribe_status(request: Request, code: str) -> object:
-    """公开:订阅页轮询用,只暴露 state,不泄漏 sender。"""
-    sub = request.app.state.subscriptions.get(code.strip().upper())
-    if sub is None:
-        raise HTTPException(404, "邀请不存在")
-    return {"code": sub.code, "state": sub.state}
-
-
-@router.get("/api/subscriptions", response_model=list[SubscriptionItem])
-async def subscriptions_list(request: Request) -> list[SubscriptionItem]:
-    _admin(request)
-    subs: SubscriptionStore = request.app.state.subscriptions
-    return [
-        SubscriptionItem(
-            code=s.code,
-            sender=s.sender,
-            display_name=s.display_name,
-            state=s.state,
-            created_at=s.created_at,
-            bound_at=s.bound_at,
-        )
-        for s in subs.list_all()
-    ]
-
-
-@router.get("/api/settings/bot_qrcode", response_model=None)
-async def bot_qrcode_get(request: Request) -> object:
-    _admin(request)
-    settings: SettingStore = request.app.state.settings_store
-    return {"ok": True, "value": settings.get(BOT_QRCODE_KEY)}
-
-
-@router.put("/api/settings/bot_qrcode", response_model=None)
-async def bot_qrcode_set(request: Request, value: str) -> object:
-    _admin(request)
-    settings: SettingStore = request.app.state.settings_store
-    settings.set(BOT_QRCODE_KEY, value.strip())
-    return {"ok": True, "value": value.strip()}
-
-
-@router.get("/s/{code}", response_class=HTMLResponse)
-async def subscribe_page(request: Request, code: str) -> HTMLResponse:
-    """公开订阅页:口令大写展示,二维码未配置时给搜索引导。"""
-    code = code.strip().upper()
-    sub = request.app.state.subscriptions.get(code)
-    if sub is None:
-        raise HTTPException(404, "邀请不存在或已失效")
-    qrcode_url = request.app.state.settings_store.get(BOT_QRCODE_KEY)
-    return HTMLResponse(render_subscribe_page(code, qrcode_url))

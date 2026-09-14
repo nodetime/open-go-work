@@ -24,15 +24,6 @@ class ContactItem(BaseModel):
     display_name: str
 
 
-class SubscriptionItem(BaseModel):
-    code: str
-    sender: str | None
-    display_name: str
-    state: str  # "pending" | "active"
-    created_at: str
-    bound_at: str
-
-
 class StatusResponse(BaseModel):
     state: str
     logged_in: bool

@@ -5,14 +5,12 @@ message_record 表 = 全量双向流水:入站(in)与出站(out)各一行,
 """
 from __future__ import annotations
 
-import secrets
-import string
 from datetime import UTC, datetime
 
 from sqlalchemy import Engine, Index, String, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from application.ports import Contact, Subscription
+from application.ports import Contact
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
 
@@ -205,99 +203,3 @@ class SqliteMessageLedger:
         )
 
 
-class SubscriptionRow(Base):
-    """订阅邀请:口令 pending -> 绑定 sender 后 active。"""
-
-    __tablename__ = "subscription"
-
-    code: Mapped[str] = mapped_column(String(8), primary_key=True)
-    sender: Mapped[str | None] = mapped_column(String(64), default=None)
-    display_name: Mapped[str] = mapped_column(String(64), default="")
-    state: Mapped[str] = mapped_column(String(8), default="pending")
-    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
-    bound_at: Mapped[datetime | None] = mapped_column(default=None)
-
-
-class SqliteSubscriptionStore:
-    def __init__(self, engine: Engine) -> None:
-        Base.metadata.create_all(engine)
-        self._engine = engine
-
-    def create(self) -> Subscription:
-        with Session(self._engine) as session:
-            for _ in range(64):  # 26^4 空间,碰撞重抽即可
-                code = "".join(secrets.choice(string.ascii_uppercase) for _ in range(4))
-                if session.get(SubscriptionRow, code) is None:
-                    row = SubscriptionRow(code=code)
-                    session.add(row)
-                    session.commit()
-                    return self._to_sub(row)
-        raise RuntimeError("无法生成不重复的订阅口令")
-
-    def get(self, code: str) -> Subscription | None:
-        with Session(self._engine) as session:
-            row = session.get(SubscriptionRow, code)
-            return self._to_sub(row) if row else None
-
-    def bind(self, code: str, *, sender: str, display_name: str) -> bool:
-        with Session(self._engine) as session:
-            row = session.get(SubscriptionRow, code)
-            if row is None or row.state != "pending":
-                return False
-            row.sender = sender
-            row.display_name = display_name[:64]
-            row.state = "active"
-            row.bound_at = datetime.now(UTC)
-            session.commit()
-            return True
-
-    def find_pending(self, code: str) -> Subscription | None:
-        sub = self.get(code)
-        return sub if sub and sub.state == "pending" else None
-
-    def list_all(self) -> list[Subscription]:
-        with Session(self._engine) as session:
-            rows = session.scalars(
-                select(SubscriptionRow).order_by(SubscriptionRow.created_at.desc())
-            ).all()
-        return [self._to_sub(r) for r in rows]
-
-    @staticmethod
-    def _to_sub(r: SubscriptionRow) -> Subscription:
-        return Subscription(
-            code=r.code,
-            sender=r.sender,
-            display_name=r.display_name,
-            state=r.state,
-            created_at=r.created_at.isoformat(),
-            bound_at=r.bound_at.isoformat() if r.bound_at else "",
-        )
-
-
-class SettingRow(Base):
-    """运营配置键值对(机器人二维码 URL 等)。"""
-
-    __tablename__ = "app_setting"
-
-    key: Mapped[str] = mapped_column(String(64), primary_key=True)
-    value: Mapped[str] = mapped_column(default="")
-
-
-class SqliteSettingStore:
-    def __init__(self, engine: Engine) -> None:
-        Base.metadata.create_all(engine)
-        self._engine = engine
-
-    def get(self, key: str) -> str:
-        with Session(self._engine) as session:
-            row = session.get(SettingRow, key)
-            return row.value if row else ""
-
-    def set(self, key: str, value: str) -> None:
-        with Session(self._engine) as session:
-            row = session.get(SettingRow, key)
-            if row:
-                row.value = value
-            else:
-                session.add(SettingRow(key=key, value=value))
-            session.commit()

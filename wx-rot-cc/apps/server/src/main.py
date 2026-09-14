@@ -13,7 +13,6 @@ from fastapi import FastAPI
 
 from api.routes import router
 from application.process_message import ProcessMessage
-from application.subscribe_flow import SubscriptionFlow
 from config import Settings
 from domain.reply_policy import ReplyPolicy
 from infrastructure.claude_runner import ClaudeCliRunner
@@ -24,8 +23,6 @@ from infrastructure.repositories import (
     SqliteContactStore,
     SqliteConversationStore,
     SqliteMessageLedger,
-    SqliteSettingStore,
-    SqliteSubscriptionStore,
 )
 
 
@@ -36,8 +33,6 @@ async def lifespan(app: FastAPI):
     ledger = SqliteMessageLedger(engine)
     conversations = SqliteConversationStore(engine)
     contacts = SqliteContactStore(engine)
-    subscriptions = SqliteSubscriptionStore(engine)
-    setting_store = SqliteSettingStore(engine)
     bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
     replier = IlinkReplier(bridge)
     process_message = ProcessMessage(
@@ -52,22 +47,16 @@ async def lifespan(app: FastAPI):
         ledger=ledger,
         conversations=conversations,
     )
-    subscription_flow = SubscriptionFlow(store=subscriptions, replier=replier, ledger=ledger)
     app.state.settings = settings
     app.state.bridge = bridge
     app.state.ledger = ledger
     app.state.conversations = conversations
     app.state.contacts = contacts
-    app.state.subscriptions = subscriptions
-    app.state.settings_store = setting_store
     app.state.process_message = process_message
 
     async def worker() -> None:
         while True:
             msg = await bridge.queue.get()
-            if await subscription_flow.execute(msg):  # 口令消息到此为止,不进 Claude
-                bridge.stats["replied"] += 1
-                continue
             outcome = await process_message.execute(msg)
             if outcome != "skipped":
                 bridge.stats[outcome] += 1

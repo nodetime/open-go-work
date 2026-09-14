@@ -71,35 +71,6 @@ class ContactStore(Protocol):
     def list_all(self) -> list[Contact]: ...
 
 
-@dataclass(frozen=True, slots=True)
-class Subscription:
-    """订阅邀请:口令 pending -> 用户发口令绑定 sender 后 active。"""
-
-    code: str
-    sender: str | None
-    display_name: str
-    state: str  # pending | active
-    created_at: str = ""
-    bound_at: str = ""
-
-
-class SubscriptionStore(Protocol):
-    """订阅推送:口令绑定(二维码是机器人同一个,靠口令精确配对扫码者)。"""
-
-    def create(self) -> Subscription: ...
-    def get(self, code: str) -> Subscription | None: ...
-    def bind(self, code: str, *, sender: str, display_name: str) -> bool: ...
-    def find_pending(self, code: str) -> Subscription | None: ...
-    def list_all(self) -> list[Subscription]: ...
-
-
-class SettingStore(Protocol):
-    """运营配置(机器人二维码 URL 等),管理台可改。"""
-
-    def get(self, key: str) -> str: ...
-    def set(self, key: str, value: str) -> None: ...
-
-
 class MessageLedger(Protocol):
     """消息流水:入站发号、出站关联、供管理界面读取。"""
 
