@@ -19,17 +19,22 @@ class ClaudeCliRunner:
         self._s = settings
 
     async def run(
-        self, prompt: str, session_id: str | None = None, *, packs: Sequence[str] = ()
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        *,
+        packs: Sequence[str] = (),
+        cwd: str | None = None,
     ) -> ClaudeResult:
         try:
-            return await self._exec(prompt, session_id, packs)
+            return await self._exec(prompt, session_id, packs, cwd)
         except ClaudeTimeoutError:
             raise  # 超时重跑只会双倍耗时,不重试
         except ClaudeExecutionError:
             if not session_id:
                 raise  # 首次执行就失败:与会话无关,不重试
             # 会话可能已过期/被清理:降级为新会话重跑一次
-            return await self._exec(prompt, None, packs)
+            return await self._exec(prompt, None, packs, cwd)
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
         """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。"""
@@ -43,7 +48,11 @@ class ClaudeCliRunner:
         return dirs
 
     async def _exec(
-        self, prompt: str, session_id: str | None, packs: Sequence[str] = ()
+        self,
+        prompt: str,
+        session_id: str | None,
+        packs: Sequence[str] = (),
+        cwd: str | None = None,
     ) -> ClaudeResult:
         args = ["claude", "-p", prompt, "--output-format", "json"]
         if session_id:
@@ -55,7 +64,7 @@ class ClaudeCliRunner:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args,
-                cwd=str(self._s.claude_cwd),
+                cwd=cwd or str(self._s.claude_cwd),  # 项目工作区锚点
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )

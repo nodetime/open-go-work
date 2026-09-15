@@ -32,6 +32,17 @@ class SkillPackItem(BaseModel):
     always_on: bool
 
 
+class ProjectItem(BaseModel):
+    id: int
+    sender: str
+    name: str
+    cwd: str
+    executor: str
+    current: bool
+    pack_count: int
+    has_session: bool
+
+
 class StatusResponse(BaseModel):
     state: str
     logged_in: bool

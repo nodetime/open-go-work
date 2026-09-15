@@ -1,0 +1,67 @@
+"""domain 单测:MessageRouter 词法解析(纯函数,零 IO)。
+
+只做词法:斜杠命令、井号串、正文剥离。语义(井号是项目还是技能包)
+由 application 层查库决定。
+"""
+from domain.message_router import MessageRouter
+
+R = MessageRouter()
+
+
+def test_普通消息原样():
+    p = R.parse("帮我调研 X")
+    assert p.slash is None and p.tags == ()
+    assert p.prompt == "帮我调研 X"
+
+
+def test_单个井号词与正文剥离():
+    p = R.parse("#文案 帮我写标题")
+    assert p.tags == ("文案",)
+    assert p.prompt == "帮我写标题"
+
+
+def test_多个井号词连续():
+    p = R.parse("#店铺 #电商 写上架文案")
+    assert p.tags == ("店铺", "电商")
+    assert p.prompt == "写上架文案"
+
+
+def test_井号后无正文():
+    p = R.parse("#文案")
+    assert p.tags == ("文案",)
+    assert p.prompt == ""
+
+
+def test_正文中间的井号不算指令():
+    p = R.parse("标题里带 #话题 的正文")
+    assert p.tags == ()
+    assert p.prompt == "标题里带 #话题 的正文"
+
+
+def test_切换命令():
+    p = R.parse("/切换 小红书")
+    assert p.slash == "switch" and p.slash_arg == "小红书"
+    assert p.tags == () and p.prompt == ""
+
+
+def test_列出项目命令():
+    p = R.parse("/项目")
+    assert p.slash == "list" and p.slash_arg == ""
+
+
+def test_未知斜杠命令():
+    p = R.parse("/foo bar")
+    assert p.slash is None
+    assert p.prompt == "/foo bar"  # 不识别则原样,交给 claude
+
+
+def test_空白消息():
+    p = R.parse("   ")
+    assert p.slash is None and p.tags == ()
+    assert p.prompt == ""
+
+
+def test_井号词与切换混合_斜杠优先():
+    p = R.parse("/切换 店铺")
+    assert p.slash == "switch"
+    assert p.tags == ()

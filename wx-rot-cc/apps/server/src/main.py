@@ -21,8 +21,8 @@ from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.oss_share import OssShareSharer
 from infrastructure.repositories import (
     SqliteContactStore,
-    SqliteConversationStore,
     SqliteMessageLedger,
+    SqliteProjectStore,
     SqliteSkillPackStore,
 )
 
@@ -32,8 +32,12 @@ async def lifespan(app: FastAPI):
     settings = Settings()
     engine = make_engine(f"sqlite:///{settings.db_path}")
     ledger = SqliteMessageLedger(engine)
-    conversations = SqliteConversationStore(engine)
     contacts = SqliteContactStore(engine)
+    projects = SqliteProjectStore(
+        engine,
+        default_cwd=str(settings.claude_cwd),
+        work_root=Path(settings.db_path).parent / "work",
+    )
     skill_packs = SqliteSkillPackStore(engine)
     bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
     replier = IlinkReplier(bridge)
@@ -47,13 +51,13 @@ async def lifespan(app: FastAPI):
         replier=replier,
         sharer=OssShareSharer(),
         ledger=ledger,
-        conversations=conversations,
+        projects=projects,
         packs=skill_packs,
     )
     app.state.settings = settings
     app.state.bridge = bridge
     app.state.ledger = ledger
-    app.state.conversations = conversations
+    app.state.projects = projects
     app.state.contacts = contacts
     app.state.skill_packs = skill_packs
     app.state.process_message = process_message

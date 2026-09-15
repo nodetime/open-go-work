@@ -1,7 +1,9 @@
-"""核心用例:处理一条入站微信消息。
+"""核心用例:处理一条入站微信消息(项目制)。
 
-编排 = 过滤 -> 入站落账 -> typing -> 调 Claude -> 形态决策 -> (必要时)分享
--> 回复 -> 出站落账。业务规则(过滤/阈值/摘要)全部来自 domain.ReplyPolicy。
+编排 = 过滤 -> 入站落账 -> 回执 -> 项目解析(井号/当前指针/斜杠命令)
+-> 技能包路由(按项目) -> 调 Claude(cwd=项目工作区, packs=选中包)
+-> 形态决策 -> (必要时)分享 -> 回复 -> 出站落账。
+业务规则全部来自 domain(MessageRouter/SkillRouter/ReplyPolicy)。
 """
 from __future__ import annotations
 
@@ -13,13 +15,15 @@ from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
     ClaudeRunner,
-    ConversationStore,
     MessageLedger,
+    ProjectStore,
     Replier,
     Sharer,
     SkillPackStore,
 )
 from domain.message import InboundMessage
+from domain.message_router import MessageRouter, Parsed
+from domain.project import Project
 from domain.reply_policy import ReplyPolicy
 from domain.skill_router import SkillRouter
 
@@ -35,7 +39,7 @@ class ProcessMessage:
         replier: Replier,
         sharer: Sharer,
         ledger: MessageLedger,
-        conversations: ConversationStore,
+        projects: ProjectStore,
         packs: SkillPackStore | None = None,
         router: SkillRouter | None = None,
     ) -> None:
@@ -44,9 +48,10 @@ class ProcessMessage:
         self._replier = replier
         self._sharer = sharer
         self._ledger = ledger
-        self._conversations = conversations
+        self._projects = projects
         self._packs = packs
-        self._router = router or SkillRouter()
+        self._skill_router = router or SkillRouter()
+        self._message_router = MessageRouter()
 
     async def execute(self, msg: InboundMessage) -> str:
         """处理一条消息,返回终态:"replied" | "failed" | "skipped"。"""
@@ -57,15 +62,20 @@ class ProcessMessage:
         try:
             # 立即回执:消息一到就告知用户已受理,再进入耗时执行
             await self._acknowledge_quietly(msg)
-            # 技能包路由:井号点名/关键词/常驻 → 本次执行要挂载的包
-            owned = self._packs.packs_of(msg.sender) if self._packs else []
-            selection = self._router.select(msg.text, owned)
-            session_id = self._conversations.get_session(msg.sender)
+            parsed = self._message_router.parse(msg.text)
+            if parsed.slash:  # 控制命令不走 Claude
+                await self._handle_command(msg, in_id, parsed)
+                return "replied"
+
+            project, rest_tags = self._resolve_project(msg.sender, parsed.tags)
+            owned = self._packs.packs_of(project.id) if self._packs else []
+            selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
+            session_id = self._projects.session_of(project.id)
             result = await self._run_with_heartbeat(
-                msg, session_id, selection.prompt, selection.packs
+                msg, session_id, selection.prompt, selection.packs, project.cwd
             )
             if result.session_id:
-                self._conversations.save_session(msg.sender, result.session_id)
+                self._projects.save_session(project.id, result.session_id)
             answer = result.text
             decision = self._policy.decide(answer)
             if decision.kind == "direct":
@@ -92,22 +102,69 @@ class ProcessMessage:
             self._record_failure(in_id, msg, start, str(e))
             return "failed"
 
+    # -- 项目与命令 --------------------------------------------------------
+    def _resolve_project(
+        self, sender: str, tags: tuple[str, ...]
+    ) -> tuple[Project, tuple[str, ...]]:
+        """井号词先消费项目名(命中即目标项目),剩余交给技能包路由。"""
+        rest: list[str] = []
+        target: Project | None = None
+        for t in tags:
+            if target is None:
+                hit = self._projects.find_by_name(sender, t)
+                if hit is not None:
+                    target = hit
+                    continue
+            rest.append(t)
+        if target is None:
+            target = self._projects.ensure_default(sender)
+        return target, tuple(rest)
+
+    async def _handle_command(self, msg: InboundMessage, in_id: int, parsed: Parsed) -> None:
+        projects = self._projects.projects_of(msg.sender)
+        if parsed.slash == "list":
+            current = self._projects.ensure_default(msg.sender)
+            names = "、".join(
+                f"「{p.name}」" + ("(当前)" if p.id == current.id else "") for p in projects
+            )
+            text = f"📁 你的项目:{names}\n发 /切换 项目名 切换;发 #项目名 任务 直达。"
+        elif parsed.slash == "switch":
+            hit = self._projects.find_by_name(msg.sender, parsed.slash_arg)
+            if hit is None:
+                names = "、".join(p.name for p in projects) or "(还没有项目)"
+                text = f"没有找到项目「{parsed.slash_arg}」。现有:{names}"
+            else:
+                self._projects.set_current(msg.sender, hit.id)
+                text = f"✅ 已切到「{hit.name}」,接着上回聊。"
+        else:  # pragma: no cover - 词法层已挡未知斜杠
+            text = "未知命令"
+        await self._replier.reply(msg, text)
+        self._ledger.record_outbound(
+            in_reply_to=in_id,
+            sender=msg.sender,
+            text=text,
+            status="replied",
+            sender_name=msg.sender_name,
+        )
+
     # -- 私有编排细节 -----------------------------------------------------
     async def _run_with_heartbeat(
         self,
         msg: InboundMessage,
         session_id: str | None,
         prompt: str,
-        packs: tuple[str, ...] = (),
+        packs: tuple[str, ...],
+        cwd: str | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
         超时兜底在 ClaudeRunner(wait_for 4h);此处只负责体验,不负责终止。
-        prompt/ packs 来自技能路由:井号指令已剥离,选中的包随本次执行挂载。
+        prompt/packs/cwd 来自项目与技能路由:井号指令已剥离,选中的包
+        随本次执行挂载,工作区锚定项目。
         """
         interval = self._policy.heartbeat_interval_sec
         task = asyncio.create_task(
-            self._claude.run(prompt, session_id=session_id, packs=packs)
+            self._claude.run(prompt, session_id=session_id, packs=packs, cwd=cwd)
         )
         if interval <= 0:
             return await task

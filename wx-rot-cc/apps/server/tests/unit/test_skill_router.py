@@ -1,4 +1,4 @@
-"""domain 单测:SkillRouter 技能选择规则(纯函数,零 IO)。"""
+"""domain 单测:SkillRouter 技能选择(纯函数,词法已由 MessageRouter 完成)。"""
 from domain.skill_router import SkillPack, SkillRouter
 
 
@@ -8,25 +8,24 @@ def pack(name: str, *, alias="", keywords=(), always_on=False) -> SkillPack:
     )
 
 
-def test_井号按唤醒词点名包():
+def test_tags点名按唤醒词():
     r = SkillRouter()
-    sel = r.select("#文案 帮我写保温杯标题", [pack("copywriting", alias="文案")])
+    sel = r.select("帮我写保温杯标题", [pack("copywriting", alias="文案")], tags=("文案",))
     assert sel.packs == ("copywriting",)
-    assert sel.prompt == "帮我写保温杯标题"  # 井号指令剥离,不进 prompt
+    assert sel.prompt == "帮我写保温杯标题"  # 词法层已剥离井号
 
 
-def test_井号按包名点名同样生效():
+def test_tags点名按包名():
     r = SkillRouter()
-    sel = r.select("#copywriting 写标题", [pack("copywriting", alias="文案")])
+    sel = r.select("写标题", [pack("copywriting", alias="文案")], tags=("copywriting",))
     assert sel.packs == ("copywriting",)
-    assert sel.prompt == "写标题"
 
 
-def test_井号点名未开通的包_忽略且不影响正文():
+def test_未命中的tags丢弃():
     r = SkillRouter()
-    sel = r.select("#文案 帮我写标题", [])  # 什么包都没买
+    sel = r.select("写标题", [pack("copywriting")], tags=("别的包",))
     assert sel.packs == ()
-    assert sel.prompt == "#文案 帮我写标题"  # 未命中指令按普通文本原样(井号保留)
+    assert sel.prompt == "写标题"
 
 
 def test_关键词命中():
@@ -50,7 +49,7 @@ def test_常驻包无条件带上并去重():
         pack("worker", keywords=("周报",), always_on=True),
     ]
     sel = r.select("帮我写个小红书标题", owned)
-    assert sel.packs == ("copywriting", "worker")  # 常驻+命中,排序去重
+    assert sel.packs == ("copywriting", "worker")
 
 
 def test_结果按包名排序稳定():

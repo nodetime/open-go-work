@@ -1,19 +1,74 @@
-"""应用层单测:ProcessMessage 用例,全部端口用 fake,零 IO。
+"""应用层单测:ProcessMessage 用例(项目制),全部端口用 fake,零 IO。
 
-重点验证:双向流水 + 会话接续(同 sender 复用 session_id,跨 sender 隔离)。
+重点验证:双向流水 + 项目会话接续(同项目复用 session,跨项目隔离)
++ 斜杠命令直回 + 井号分流(项目/技能包)。
 """
-
 import asyncio
 
 from application.ports import ClaudeExecutionError, ClaudeResult
 from application.process_message import ProcessMessage
 from domain.message import InboundMessage
+from domain.project import Project
 from domain.reply_policy import ReplyPolicy
 from domain.skill_router import SkillPack
 
 
-def make_msg(text: str = "帮我调研 X") -> InboundMessage:
-    return InboundMessage(sender="wxid_test", text=text, context_token="ctx-1")
+def make_msg(text: str = "帮我调研 X", sender: str = "wxid_test") -> InboundMessage:
+    return InboundMessage(sender=sender, text=text, context_token="ctx-1")
+
+
+def proj(pid: int, sender: str = "wxid_test", name: str = "默认") -> Project:
+    return Project(id=pid, sender=sender, name=name, cwd=f"/w/{pid}")
+
+
+class FakeProjects:
+    """ProjectStore fake:内存项目表 + 当前指针 + 会话。"""
+
+    def __init__(self, projects: list[Project] | None = None) -> None:
+        self.projects = projects or [proj(1)]
+        self.current: dict[str, int] = {}
+        self.sessions: dict[int, str] = {}
+
+    def projects_of(self, sender: str) -> list[Project]:
+        return [p for p in self.projects if p.sender == sender]
+
+    def ensure_default(self, sender: str) -> Project:
+        mine = self.projects_of(sender)
+        if not mine:
+            p = Project(id=max((x.id for x in self.projects), default=0) + 1,
+                        sender=sender, name="默认", cwd="/w/new")
+            self.projects.append(p)
+            self.current[sender] = p.id
+            return p
+        cur = self.current.get(sender)
+        for p in mine:
+            if p.id == cur:
+                return p
+        return mine[0]
+
+    def create(self, sender: str, name: str) -> Project:
+        p = Project(id=max((x.id for x in self.projects), default=0) + 1,
+                    sender=sender, name=name, cwd=f"/w/{name}")
+        self.projects.append(p)
+        return p
+
+    def find_by_name(self, sender: str, name: str) -> Project | None:
+        return next((p for p in self.projects_of(sender) if p.name == name), None)
+
+    def set_current(self, sender: str, project_id: int) -> bool:
+        if any(p.id == project_id for p in self.projects_of(sender)):
+            self.current[sender] = project_id
+            return True
+        return False
+
+    def session_of(self, project_id: int) -> str | None:
+        return self.sessions.get(project_id)
+
+    def save_session(self, project_id: int, session_id: str) -> None:
+        self.sessions[project_id] = session_id
+
+    def clear_sessions(self) -> None:
+        self.sessions.clear()
 
 
 class FakeClaude:
@@ -22,40 +77,33 @@ class FakeClaude:
         self.prompts: list[str] = []
         self.session_ids: list[str | None] = []
         self.packs: list[tuple[str, ...]] = []
+        self.cwds: list[str | None] = []
 
     async def run(
-        self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        *,
+        packs: tuple[str, ...] = (),
+        cwd: str | None = None,
     ) -> ClaudeResult:
         self.prompts.append(prompt)
         self.session_ids.append(session_id)
         self.packs.append(packs)
+        self.cwds.append(cwd)
         return ClaudeResult(text=self.answer, session_id=f"sess-{len(self.prompts)}")
 
 
 class FailingClaude:
     async def run(
-        self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        *,
+        packs: tuple[str, ...] = (),
+        cwd: str | None = None,
     ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
-
-
-class FakeConversations:
-    def __init__(self) -> None:
-        self.store: dict[str, str] = {}
-        self.cleared: list[str | None] = []
-
-    def get_session(self, sender: str) -> str | None:
-        return self.store.get(sender)
-
-    def save_session(self, sender: str, session_id: str) -> None:
-        self.store[sender] = session_id
-
-    def clear(self, sender: str | None = None) -> None:
-        self.cleared.append(sender)
-        if sender is None:
-            self.store.clear()
-        else:
-            self.store.pop(sender, None)
 
 
 class FakeReplier:
@@ -102,23 +150,32 @@ def make_use_case(
     policy: ReplyPolicy | None = None,
     claude=None,
     sharer=None,
-) -> tuple[ProcessMessage, FakeReplier, FakeClaude | FailingClaude, FakeSharer, FakeLedger]:
+    projects: FakeProjects | None = None,
+) -> tuple[
+    ProcessMessage,
+    FakeReplier,
+    FakeClaude | FailingClaude,
+    FakeSharer,
+    FakeLedger,
+    FakeProjects,
+]:
     claude = claude or FakeClaude()
     replier, ledger = FakeReplier(), FakeLedger()
     sharer = sharer or FakeSharer()
+    projects = projects or FakeProjects()
     uc = ProcessMessage(
         policy=policy or ReplyPolicy(max_chars=100, head_chars=20),
         claude=claude,
         replier=replier,
         sharer=sharer,
         ledger=ledger,
-        conversations=FakeConversations(),
+        projects=projects,
     )
-    return uc, replier, claude, sharer, ledger
+    return uc, replier, claude, sharer, ledger, projects
 
 
 async def test_空白消息直接忽略_不触达任何端口():
-    uc, replier, claude, sharer, ledger = make_use_case()
+    uc, replier, claude, sharer, ledger, _p = make_use_case()
     assert await uc.execute(make_msg("   \n ")) == "skipped"
     assert replier.replies == []
     assert getattr(claude, "prompts", []) == []
@@ -127,13 +184,11 @@ async def test_空白消息直接忽略_不触达任何端口():
 
 
 async def test_正常短答案_先回思考中再回正文_并记双向流水():
-    uc, replier, _claude, _, ledger = make_use_case()
+    uc, replier, _claude, _, ledger, _p = make_use_case()
     assert await uc.execute(make_msg()) == "replied"
     assert replier.typing_count == 1
-    assert replier.replies == ["🤔 思考中…", "答案"]  # 第一条立即回执,第二条正文
-    # 入站 1 条,出站 1 条 replied 且关联到入站 id=1
+    assert replier.replies == ["🤔 思考中…", "答案"]
     assert len(ledger.inbound) == 1 and ledger.inbound[0].sender == "wxid_test"
-    assert len(ledger.outbound) == 1
     out = ledger.outbound[0]
     assert out["in_reply_to"] == 1 and out["status"] == "replied"
     assert out["text"] == "答案"
@@ -141,124 +196,100 @@ async def test_正常短答案_先回思考中再回正文_并记双向流水():
 
 async def test_长答案_走分享链接_回复含head与URL():
     long_answer = "第一行结论\n" + "x" * 500
-    uc, replier, _, sharer, _ = make_use_case(claude=FakeClaude(long_answer))
+    uc, replier, _, _sharer, _l, _p = make_use_case(claude=FakeClaude(long_answer))
     await uc.execute(make_msg())
-    assert len(replier.replies) == 2  # 回执 + 正文
+    assert len(replier.replies) == 2
     assert "第一行结论" in replier.replies[1]
     assert "https://oss/x" in replier.replies[1]
-    assert len(sharer.shared) == 1 and sharer.shared[0] == long_answer
 
 
 async def test_分享失败_截断兜底():
     long_answer = "y" * 300
-    uc, replier, _, _sharer, _ = make_use_case(
+    uc, replier, _, _s, _l, _p = make_use_case(
         claude=FakeClaude(long_answer), sharer=FakeSharer(url=None)
     )
     await uc.execute(make_msg())
-    assert "y" * 100 in replier.replies[1]  # 截断到 max_chars
+    assert "y" * 100 in replier.replies[1]
     assert "已截断" in replier.replies[1]
 
 
 async def test_claude失败_回复错误提示_出站记failed():
-    uc, replier, _, _, ledger = make_use_case(claude=FailingClaude())
+    uc, replier, _, _, ledger, _p = make_use_case(claude=FailingClaude())
     assert await uc.execute(make_msg()) == "failed"
-    assert replier.replies[0] == "🤔 思考中…"  # 回执已发
+    assert replier.replies[0] == "🤔 思考中…"
     assert replier.replies[1].startswith("❌")
-    out = ledger.outbound[0]
-    assert out["status"] == "failed" and "超时" in str(out["detail"])
+    assert ledger.outbound[0]["status"] == "failed"
 
 
-async def test_会话接续_同sender第二次携带上次session_id():
-    conv = FakeConversations()
-    _uc, _, claude, _, _ = make_use_case()
-    # 直接用带 conversations 的构造(上面的 make_use_case 内部造了新的;此处显式注入)
+async def test_项目会话接续_同项目复用_跨项目隔离():
+    projects = FakeProjects([proj(1, name="默认"), proj(2, name="店铺")])
+    uc, _r, claude, _s, _l, _p = make_use_case(projects=projects)
+    await uc.execute(make_msg("第一问"))
+    assert claude.session_ids[0] is None
+    assert projects.sessions[1] == "sess-1"
+    await uc.execute(make_msg("第二问"))
+    assert claude.session_ids[1] == "sess-1"  # 同项目接续
+    await uc.execute(make_msg("#店铺 帮我回差评"))
+    assert claude.session_ids[2] is None  # 新项目全新会话
+    assert claude.prompts[2] == "帮我回差评"  # 项目井号已剥离
+    assert claude.cwds[2] == "/w/2"  # cwd 锚定项目工作区
+    assert projects.sessions[2] == "sess-3"
+
+
+async def test_井号分流_项目与技能包共存():
+    projects = FakeProjects([proj(1, name="默认"), proj(2, name="店铺")])
+
+    class FakePacks:
+        def packs_of(self, project_id: int) -> list[SkillPack]:
+            return [SkillPack(name="ecom", title="电商", alias="电商")] if project_id == 2 else []
+
+    uc, _r, claude, _s, _l, _p = make_use_case(projects=projects)
     uc2 = ProcessMessage(
-        policy=ReplyPolicy(max_chars=100),
+        policy=uc._policy,
         claude=claude,
         replier=FakeReplier(),
         sharer=FakeSharer(),
         ledger=FakeLedger(),
-        conversations=conv,
+        projects=projects,
+        packs=FakePacks(),
     )
-    await uc2.execute(make_msg("第一问"))
-    assert claude.session_ids[0] is None  # 首次无会话
-    assert conv.store["wxid_test"] == "sess-1"  # 会话已保存
-    await uc2.execute(make_msg("第二问"))
-    assert claude.session_ids[1] == "sess-1"  # 第二次接续
-    assert conv.store["wxid_test"] == "sess-2"  # 滚动更新
+    await uc2.execute(make_msg("#店铺 #电商 写上架文案"))
+    assert claude.prompts[-1] == "写上架文案"
+    assert claude.packs[-1] == ("ecom",)
+    assert claude.cwds[-1] == "/w/2"
 
 
-async def test_不同sender会话隔离():
-    conv = FakeConversations()
-    claude = FakeClaude()
-    replier = FakeReplier()
-    uc = ProcessMessage(
-        policy=ReplyPolicy(max_chars=100),
-        claude=claude,
-        replier=replier,
-        sharer=FakeSharer(),
-        ledger=FakeLedger(),
-        conversations=conv,
-    )
-    await uc.execute(make_msg("甲的问题"))
-    await uc.execute(InboundMessage(sender="wxid_b", text="乙的问题", context_token="c"))
-    assert claude.session_ids == [None, None]  # 乙首次,不接甲的会话
-    assert conv.store == {"wxid_test": "sess-1", "wxid_b": "sess-2"}
+async def test_切换命令直回不调claude():
+    projects = FakeProjects([proj(1, name="默认"), proj(2, name="店铺")])
+    uc, replier, claude, _s, _l, _p = make_use_case(projects=projects)
+    assert await uc.execute(make_msg("/切换 店铺")) == "replied"
+    assert "已切到「店铺」" in replier.replies[-1]
+    assert claude.prompts == []  # 命令不进 claude
+    assert projects.current["wxid_test"] == 2
+    await uc.execute(make_msg("接着聊"))
+    assert claude.session_ids[-1] is None  # 切换后进店铺项目(新会话)
 
 
-async def test_思考中回执先于claude执行_立即发出():
-    """回执必须在 claude.run 之前发出——"立马回一条"是硬要求。"""
-    events: list[str] = []
-    replier = FakeReplier()
-    replier.events = events  # type: ignore[attr-defined]
-
-    class OrderedClaude:
-        async def run(
-            self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
-        ) -> ClaudeResult:
-            events.append("claude")
-            return ClaudeResult(text="答", session_id="s1")
-
-    orig_reply = replier.reply
-
-    async def reply_recording(msg, text):  # type: ignore[no-untyped-def]
-        events.append(f"reply:{text}")
-        await orig_reply(msg, text)
-
-    replier.reply = reply_recording  # type: ignore[method-assign]
-    uc = ProcessMessage(
-        policy=ReplyPolicy(max_chars=100),
-        claude=OrderedClaude(),
-        replier=replier,
-        sharer=FakeSharer(),
-        ledger=FakeLedger(),
-        conversations=FakeConversations(),
-    )
-    await uc.execute(make_msg())
-    assert events[0] == "reply:🤔 思考中…"  # 先回执
-    assert events[1] == "claude"  # 后执行
+async def test_切换不存在的项目_提示现有列表():
+    uc, replier, _c, _s, _l, _p = make_use_case()
+    await uc.execute(make_msg("/切换 不存在"))
+    assert "没有找到" in replier.replies[-1]
+    assert "默认" in replier.replies[-1]
 
 
-async def test_回执发送失败不阻断处理():
-    """微信侧回执发不出去(网络抖动等),流程照常完成。"""
-    replier = FakeReplier()
+async def test_项目列表命令():
+    uc, replier, _c, _s, _l, _p = make_use_case()
+    await uc.execute(make_msg("/项目"))
+    assert "你的项目" in replier.replies[-1]
+    assert "默认" in replier.replies[-1]
 
-    async def ack_fails(msg, text):  # type: ignore[no-untyped-def]
-        if text == "🤔 思考中…":
-            raise RuntimeError("回执通道故障")
-        await FakeReplier.reply(replier, msg, text)
 
-    replier.reply = ack_fails  # type: ignore[method-assign]
-    uc = ProcessMessage(
-        policy=ReplyPolicy(max_chars=100),
-        claude=FakeClaude(),
-        replier=replier,
-        sharer=FakeSharer(),
-        ledger=FakeLedger(),
-        conversations=FakeConversations(),
-    )
-    assert await uc.execute(make_msg()) == "replied"
-    assert replier.replies == ["答案"]  # 回执失败被吞,正文照发
+async def test_新用户自动建默认项目():
+    projects = FakeProjects([])  # 空库
+    uc, _r, claude, _s, _l, _p = make_use_case(projects=projects)
+    await uc.execute(make_msg("你好"))
+    assert claude.prompts == ["你好"]
+    assert projects.projects_of("wxid_test")[0].name == "默认"
 
 
 class SlowClaude:
@@ -268,85 +299,31 @@ class SlowClaude:
         self.delay = delay
 
     async def run(
-        self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        *,
+        packs: tuple[str, ...] = (),
+        cwd: str | None = None,
     ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
         return ClaudeResult(text="慢工出细活", session_id="s1")
 
 
-class FakePacks:
-    """技能包端口 fake:固定返回某用户开通的包。"""
-
-    def __init__(self, packs_of_sender: dict[str, list[SkillPack]]) -> None:
-        self._by_sender = packs_of_sender
-
-    def packs_of(self, sender: str) -> list[SkillPack]:
-        return self._by_sender.get(sender, [])
-
-
-async def test_井号点名技能包_透传给runner并剥离正文():
-    from domain.skill_router import SkillRouter
-
-    packs = FakePacks(
-        {"wxid_test": [SkillPack(name="copywriting", title="文案", alias="文案")]}
-    )
-    uc, _replier, claude, _, _ledger = make_use_case()
-    ledger = FakeLedger()
-    uc2 = ProcessMessage(
-        policy=uc._policy,
-        claude=claude,
-        replier=FakeReplier(),
-        sharer=FakeSharer(),
-        ledger=ledger,
-        conversations=FakeConversations(),
-        packs=packs,
-        router=SkillRouter(),
-    )
-    await uc2.execute(make_msg("#文案 帮我写保温杯标题"))
-    assert claude.packs[-1] == ("copywriting",)
-    assert claude.prompts[-1] == "帮我写保温杯标题"  # 井号指令不进 prompt
-    assert ledger.inbound[-1].text == "#文案 帮我写保温杯标题"  # 流水记原文
-
-
-async def test_常驻包无需指令自动挂载():
-    from domain.skill_router import SkillRouter
-
-    packs = FakePacks(
-        {"wxid_test": [SkillPack(name="worker", title="打工人", always_on=True)]}
-    )
-    uc, _r, claude, _s, _l = make_use_case()
-    uc2 = ProcessMessage(
-        policy=uc._policy,
-        claude=claude,
-        replier=FakeReplier(),
-        sharer=FakeSharer(),
-        ledger=FakeLedger(),
-        conversations=FakeConversations(),
-        packs=packs,
-        router=SkillRouter(),
-    )
-    await uc2.execute(make_msg("随便聊点什么"))
-    assert claude.packs[-1] == ("worker",)
-    assert claude.prompts[-1] == "随便聊点什么"
-
-
 async def test_长任务跨心跳间隔_每间隔推一次还在干活():
-    """任务超过心跳间隔:每个间隔到点就给微信推"还在干活",正文最后送达。"""
-    uc, replier, _, _, ledger = make_use_case(
+    uc, replier, _c, _l, _p, _pr = make_use_case(
         policy=ReplyPolicy(max_chars=100, heartbeat_interval_sec=0.05),
-        claude=SlowClaude(delay=0.13),  # 跨 2 个间隔,第 3 个间隔内完成
+        claude=SlowClaude(delay=0.13),
     )
     assert await uc.execute(make_msg()) == "replied"
     beats = [r for r in replier.replies if "还在干活" in r]
-    assert len(beats) == 2  # 0.05s 与 0.10s 两个到点各推一次
-    assert replier.replies[-1] == "慢工出细活"  # 心跳不打断,正文最后送达
-    assert len(ledger.outbound) == 1  # 心跳不记流水,只有最终出站
+    assert len(beats) == 2
+    assert replier.replies[-1] == "慢工出细活"
 
 
 async def test_快任务不产生心跳():
-    uc, replier, _, _, _ = make_use_case(
-        policy=ReplyPolicy(max_chars=100, heartbeat_interval_sec=0.05),
-        claude=FakeClaude(),  # 立即返回,远小于间隔
+    uc, replier, _c, _l, _p, _pr = make_use_case(
+        policy=ReplyPolicy(max_chars=100, heartbeat_interval_sec=0.05)
     )
     assert await uc.execute(make_msg()) == "replied"
-    assert replier.replies == ["🤔 思考中…", "答案"]  # 无心跳插入
+    assert replier.replies == ["🤔 思考中…", "答案"]

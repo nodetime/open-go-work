@@ -1,20 +1,17 @@
 """领域规则:技能包选择(纯函数,零 IO)。
 
-一条消息 + 用户已开通的包 → 选中哪些包、实际送进模型的正文。
-选择三档优先级:井号点名 > 关键词命中 > 常驻包(always_on)。
-点名未开通的包不报错、不剥离——整条消息按普通文本处理,体验平滑。
+词法(井号串/斜杠命令)由 MessageRouter 负责解析,这里只做语义选择:
+tags 点名 > 关键词命中 > 常驻包(always_on)。
+未命中的 tags 视为指令噪音直接丢弃(点名失败不污染正文)。
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
-
-_DIRECTIVE = re.compile(r"^#(\S+)\s*")
 
 
 @dataclass(frozen=True, slots=True)
 class SkillPack:
-    """一个技能包(值对象):目录名 + 中文唤醒词 + 触发词 + 该用户是否常驻。"""
+    """一个技能包(值对象):目录名 + 中文唤醒词 + 触发词 + 该项目是否常驻。"""
 
     name: str
     title: str
@@ -25,26 +22,23 @@ class SkillPack:
 
 @dataclass(frozen=True, slots=True)
 class SkillSelection:
-    """选择结果:要挂载的包 + 剥离指令后的正文。"""
+    """选择结果:要挂载的包 + 送进模型的正文。"""
 
     packs: tuple[str, ...] = ()
     prompt: str = ""
 
 
 class SkillRouter:
-    def select(self, text: str, owned: list[SkillPack]) -> SkillSelection:
-        stripped = text.strip()
-        m = _DIRECTIVE.match(stripped)
-        if m:
-            word = m.group(1)
-            hit = next((p for p in owned if word in (p.name, p.alias)), None)
-            if hit is not None:
-                rest = stripped[m.end() :].strip()
-                packs = self._always_on(owned) | {hit.name}
-                return SkillSelection(packs=tuple(sorted(packs)), prompt=rest)
-            return SkillSelection(prompt=text)  # 未开通:原样,井号保留
+    def select(
+        self, text: str, owned: list[SkillPack], tags: tuple[str, ...] = ()
+    ) -> SkillSelection:
+        always = self._always_on(owned)
+        if tags:
+            hit = {p.name for t in tags for p in owned if t in (p.name, p.alias)}
+            return SkillSelection(packs=tuple(sorted(always | hit)), prompt=text)
 
-        packs = self._always_on(owned)
+        packs = set(always)
+        stripped = text.strip()
         for p in owned:
             if p.keywords and any(k in stripped for k in p.keywords):
                 packs.add(p.name)

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { KeyGate } from "@/components/KeyGate"
 import { MessageList } from "@/components/MessageList"
 import { PackCard } from "@/components/PackCard"
+import { ProjectListCard } from "@/components/ProjectListCard"
 import { StatusCard } from "@/components/StatusCard"
 import {
   fetchMessages,
@@ -14,13 +15,19 @@ import {
   type MessageRecord,
   type StatusResponse,
 } from "@/lib/api"
+import { fetchProjects, type Project } from "@/lib/projectsApi"
 
-/** 管理台:状态卡 + 双向消息流水,5s 自动刷新。 */
+/** 管理台:项目(控制平面)为入口,状态卡 + 技能包 + 双向流水。 */
 export function AdminPage() {
   const [status, setStatus] = useState<StatusResponse | null>(null)
   const [records, setRecords] = useState<MessageRecord[]>([])
   const [needKey, setNeedKey] = useState(false)
   const [direction, setDirection] = useState("")
+  const [selectedProject, setSelectedProject] = useState<{
+    id: number
+    name: string
+  } | null>(null)
+  const [projects, setProjects] = useState<Project[]>([])
 
   const load = useCallback(() => {
     Promise.all([
@@ -42,6 +49,22 @@ export function AdminPage() {
     const timer = setInterval(load, 5000)
     return () => clearInterval(timer)
   }, [load])
+
+  // 项目列表跟随刷新(选中项重取名等场景)
+  useEffect(() => {
+    fetchProjects()
+      .then((ps) => {
+        setProjects(ps)
+        if (selectedProject) {
+          const hit = ps.find((p) => p.id === selectedProject.id)
+          if (hit && hit.name !== selectedProject.name) {
+            setSelectedProject({ id: hit.id, name: hit.name })
+          }
+        }
+      })
+      .catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [records])
 
   if (needKey && !getKey()) {
     return (
@@ -77,7 +100,14 @@ export function AdminPage() {
       {status && status.state !== "running" && (
         <BindCard state={status.state} onChange={load} />
       )}
-      <PackCard />
+      <ProjectListCard
+        selected={selectedProject?.id ?? null}
+        onSelect={(id) => {
+          const hit = projects.find((p) => p.id === id)
+          setSelectedProject(hit ? { id, name: hit.name } : null)
+        }}
+      />
+      <PackCard projectId={selectedProject?.id ?? null} projectName={selectedProject?.name ?? ""} />
       <MessageList
         records={records}
         direction={direction}

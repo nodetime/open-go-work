@@ -12,8 +12,14 @@ import qrcode.image.svg
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from api.schemas import ContactItem, MessageRecordItem, SkillPackItem, StatusResponse
-from application.ports import ContactStore, ConversationStore, MessageLedger
+from api.schemas import (
+    ContactItem,
+    MessageRecordItem,
+    ProjectItem,
+    SkillPackItem,
+    StatusResponse,
+)
+from application.ports import ContactStore, MessageLedger, ProjectStore
 from domain.skill_router import SkillPack
 
 router = APIRouter()
@@ -101,8 +107,8 @@ async def logout(request: Request) -> dict:
     _admin(request)
     result: dict = request.app.state.bridge.logout()
     if result.get("ok"):
-        conversations: ConversationStore = request.app.state.conversations
-        conversations.clear()  # 换号后旧会话作废
+        projects: ProjectStore = request.app.state.projects
+        projects.clear_sessions()  # 换号后旧会话作废
     return result
 
 
@@ -127,6 +133,78 @@ async def send(request: Request, to: str, text: str) -> object:
         return {"ok": True}
     except Exception as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
+
+
+# ---------------------------------------------------------------- 项目(控制平面)
+@router.get("/api/projects", response_model=list[ProjectItem])
+async def projects_list(request: Request, sender: str | None = None) -> list[ProjectItem]:
+    """项目列表;sender 过滤看某人的。含当前标记与包数。"""
+    _admin(request)
+    store: ProjectStore = request.app.state.projects
+    packs_store = request.app.state.skill_packs
+    all_projects = [p for p in store.list_all() if sender in (None, p.sender)]
+    items: list[ProjectItem] = []
+    for s in dict.fromkeys(p.sender for p in all_projects):
+        current = store.ensure_default(s)
+        for p in (x for x in all_projects if x.sender == s):
+            items.append(
+                ProjectItem(
+                    id=p.id, sender=p.sender, name=p.name, cwd=p.cwd,
+                    executor=p.executor, current=p.id == current.id,
+                    pack_count=len(packs_store.packs_of(p.id)),
+                    has_session=store.session_of(p.id) is not None,
+                )
+            )
+    return items
+
+
+@router.post("/api/projects", response_model=None)
+async def projects_create(request: Request, sender: str, name: str) -> object:
+    _admin(request)
+    store: ProjectStore = request.app.state.projects
+    if store.find_by_name(sender, name.strip()[:32]):
+        raise HTTPException(409, "同名项目已存在")
+    p = store.create(sender, name.strip()[:32])
+    return {"ok": True, "project": {"id": p.id, "name": p.name, "cwd": p.cwd}}
+
+
+@router.delete("/api/projects", response_model=None)
+async def projects_delete(request: Request, id: int) -> object:
+    _admin(request)
+    raise HTTPException(501, "项目删除暂未开放(保数据)")
+
+
+@router.post("/api/projects/{project_id}/select", response_model=None)
+async def projects_select(request: Request, project_id: int, sender: str) -> object:
+    """把某项目设为该 sender 的当前项目(等价于微信里 /切换)。"""
+    _admin(request)
+    store: ProjectStore = request.app.state.projects
+    if not store.set_current(sender, project_id):
+        raise HTTPException(404, "项目不存在或不属于该 sender")
+    return {"ok": True}
+
+
+@router.get("/api/projects/{project_id}/packs", response_model=list[SkillPackItem])
+async def project_packs(request: Request, project_id: int) -> list[SkillPackItem]:
+    _admin(request)
+    return _pack_items(request.app.state.skill_packs.packs_of(project_id))
+
+
+@router.post("/api/projects/{project_id}/packs", response_model=None)
+async def project_packs_grant(request: Request, project_id: int, pack: str,
+                              always_on: bool = False) -> object:
+    _admin(request)
+    if not request.app.state.skill_packs.grant(project_id, pack, always_on=always_on):
+        raise HTTPException(404, "包不存在或已开通")
+    return {"ok": True}
+
+
+@router.delete("/api/projects/{project_id}/packs", response_model=None)
+async def project_packs_revoke(request: Request, project_id: int, pack: str) -> object:
+    _admin(request)
+    if not request.app.state.skill_packs.revoke(project_id, pack):
+        raise HTTPException(404, "未开通该包")
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- 技能包
@@ -163,28 +241,4 @@ async def packs_delete(request: Request, name: str) -> object:
     _admin(request)
     if not request.app.state.skill_packs.delete_pack(name):
         raise HTTPException(404, "包不存在")
-    return {"ok": True}
-
-
-@router.get("/api/contacts/{sender}/packs", response_model=list[SkillPackItem])
-async def user_packs(request: Request, sender: str) -> list[SkillPackItem]:
-    _admin(request)
-    return _pack_items(request.app.state.skill_packs.packs_of(sender))
-
-
-@router.post("/api/contacts/{sender}/packs", response_model=None)
-async def user_packs_grant(request: Request, sender: str, pack: str,
-                           always_on: bool = False) -> object:
-    """给用户开通包;always_on=True 时每次执行都挂载(无需井号点名)。"""
-    _admin(request)
-    if not request.app.state.skill_packs.grant(sender, pack, always_on=always_on):
-        raise HTTPException(404, "包不存在或已开通")
-    return {"ok": True}
-
-
-@router.delete("/api/contacts/{sender}/packs", response_model=None)
-async def user_packs_revoke(request: Request, sender: str, pack: str) -> object:
-    _admin(request)
-    if not request.app.state.skill_packs.revoke(sender, pack):
-        raise HTTPException(404, "未开通该包")
     return {"ok": True}

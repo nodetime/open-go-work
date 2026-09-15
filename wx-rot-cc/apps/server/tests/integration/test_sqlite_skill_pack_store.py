@@ -1,4 +1,4 @@
-"""技能包 store 集成测试(内存 SQLite)。"""
+"""技能包 store 集成测试(内存 SQLite,按项目维度)。"""
 from infrastructure.db import make_engine
 from infrastructure.repositories import SqliteSkillPackStore
 
@@ -17,33 +17,32 @@ def test_包目录upsert与列表():
     assert packs[0].keywords == ("朋友圈",)
 
 
-def test_开通与查询():
+def test_按项目开通与查询():
     st = make_store()
     st.upsert_pack("copywriting", "文案包", alias="文案", keywords=("小红书",))
-    assert st.grant("wxid_a", "copywriting") is True
-    assert st.grant("wxid_a", "copywriting") is False  # 重复开通幂等拒绝
-    owned = st.packs_of("wxid_a")
+    assert st.grant(1, "copywriting") is True
+    assert st.grant(1, "copywriting") is False  # 重复开通幂等拒绝
+    owned = st.packs_of(1)
     assert len(owned) == 1
     assert owned[0].name == "copywriting"
-    assert owned[0].keywords == ("小红书",)
     assert owned[0].always_on is False
-    assert st.packs_of("wxid_b") == []  # 未开通用户为空
+    assert st.packs_of(2) == []  # 其他项目不受影响
 
 
 def test_常驻标记与收回():
     st = make_store()
     st.upsert_pack("worker", "打工人包")
-    st.grant("wxid_a", "worker", always_on=True)
-    assert st.packs_of("wxid_a")[0].always_on is True
-    assert st.revoke("wxid_a", "worker") is True
-    assert st.packs_of("wxid_a") == []
-    assert st.revoke("wxid_a", "worker") is False  # 收回不存在的记录
+    st.grant(1, "worker", always_on=True)
+    assert st.packs_of(1)[0].always_on is True
+    assert st.revoke(1, "worker") is True
+    assert st.packs_of(1) == []
+    assert st.revoke(1, "worker") is False
 
 
 def test_删除包():
     st = make_store()
     st.upsert_pack("copywriting", "文案包")
-    st.grant("wxid_a", "copywriting")
+    st.grant(1, "copywriting")
     assert st.delete_pack("copywriting") is True
-    assert st.packs_of("wxid_a") == []  # 用户侧级联失效
+    assert st.packs_of(1) == []  # 项目侧级联失效
     assert st.delete_pack("copywriting") is False

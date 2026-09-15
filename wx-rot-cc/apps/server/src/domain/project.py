@@ -1,0 +1,17 @@
+"""领域值对象:项目(控制平面锚点)。纯 Python,零框架。
+
+一切运行资源(会话/工作区/技能包/流水/未来的容器卷)挂在项目上;
+CC 只是项目雇来的执行者,在哪执行由 executor 字段决定。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Project:
+    id: int
+    sender: str
+    name: str
+    cwd: str
+    executor: str = "local"  # local | docker | remote(执行平面预留)

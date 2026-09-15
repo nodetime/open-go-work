@@ -7,13 +7,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
-from sqlalchemy import Engine, Index, String, select
+from sqlalchemy import Engine, ForeignKey, Index, String, UniqueConstraint, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from application.ports import Contact
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.project import Project
 from domain.skill_router import SkillPack
 
 
@@ -74,43 +76,139 @@ class SqliteContactStore:
         return [Contact(sender=r.sender, display_name=r.display_name) for r in rows]
 
 
-class ConversationRow(Base):
-    """会话接续:每个 sender 的 claude session_id(--resume 用)。"""
+class ProjectRow(Base):
+    """项目 = 控制平面锚点:会话/工作区/技能包/流水全挂它上面。"""
 
-    __tablename__ = "conversation"
+    __tablename__ = "project"
+    __table_args__ = (UniqueConstraint("sender", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    sender: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(32))
+    cwd: Mapped[str] = mapped_column(String(256))
+    executor: Mapped[str] = mapped_column(String(16), default="local")
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+class SenderStateRow(Base):
+    """每人的当前项目指针。"""
+
+    __tablename__ = "sender_state"
 
     sender: Mapped[str] = mapped_column(String(64), primary_key=True)
+    current_project_id: Mapped[int] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+class ProjectSessionRow(Base):
+    """每个项目独立的 claude session_id(--resume 锚点)。"""
+
+    __tablename__ = "project_session"
+
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("project.id"), primary_key=True
+    )
     session_id: Mapped[str] = mapped_column(String(128))
     updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
-class SqliteConversationStore:
-    def __init__(self, engine: Engine) -> None:
+class SqliteProjectStore:
+    def __init__(self, engine: Engine, *, default_cwd: str, work_root: Path) -> None:
         Base.metadata.create_all(engine)
         self._engine = engine
+        self._default_cwd = default_cwd  # 默认项目沿用全局工作区(老体验兼容)
+        self._work_root = work_root  # 新项目工作区根:data/work/
 
-    def get_session(self, sender: str) -> str | None:
+    def projects_of(self, sender: str) -> list[Project]:
         with Session(self._engine) as session:
-            row = session.get(ConversationRow, sender)
+            rows = session.scalars(
+                select(ProjectRow).where(ProjectRow.sender == sender).order_by(ProjectRow.id)
+            ).all()
+        return [self._to_domain(r) for r in rows]
+
+    def list_all(self) -> list[Project]:
+        with Session(self._engine) as session:
+            rows = session.scalars(select(ProjectRow).order_by(ProjectRow.id)).all()
+        return [self._to_domain(r) for r in rows]
+
+    def ensure_default(self, sender: str) -> Project:
+        mine = self.projects_of(sender)
+        if not mine:
+            with Session(self._engine) as session:
+                row = ProjectRow(sender=sender, name="默认", cwd=self._default_cwd)
+                session.add(row)
+                session.commit()
+                self._set_current(session, sender, row.id)
+                return self._to_domain(row)
+        cur = self._current_id(sender)
+        for p in mine:
+            if p.id == cur:
+                return p
+        return mine[0]
+
+    def create(self, sender: str, name: str) -> Project:
+        with Session(self._engine) as session:
+            row = ProjectRow(sender=sender, name=name, cwd="pending")
+            session.add(row)
+            session.flush()  # 先拿 id
+            pid = row.id
+            cwd = str(self._work_root / f"p{pid}")
+            row.cwd = cwd
+            session.commit()
+        (self._work_root / f"p{pid}").mkdir(parents=True, exist_ok=True)
+        return Project(id=pid, sender=sender, name=name, cwd=cwd)
+
+    def find_by_name(self, sender: str, name: str) -> Project | None:
+        with Session(self._engine) as session:
+            row = session.scalars(
+                select(ProjectRow).where(ProjectRow.sender == sender, ProjectRow.name == name)
+            ).first()
+        return self._to_domain(row) if row else None
+
+    def set_current(self, sender: str, project_id: int) -> bool:
+        if not any(p.id == project_id for p in self.projects_of(sender)):
+            return False
+        with Session(self._engine) as session:
+            self._set_current(session, sender, project_id)
+        return True
+
+    def session_of(self, project_id: int) -> str | None:
+        with Session(self._engine) as session:
+            row = session.get(ProjectSessionRow, project_id)
             return row.session_id if row else None
 
-    def save_session(self, sender: str, session_id: str) -> None:
+    def save_session(self, project_id: int, session_id: str) -> None:
         with Session(self._engine) as session:
-            row = session.get(ConversationRow, sender)
+            row = session.get(ProjectSessionRow, project_id)
             if row:
                 row.session_id = session_id
                 row.updated_at = datetime.now(UTC)
             else:
-                session.add(ConversationRow(sender=sender, session_id=session_id))
+                session.add(ProjectSessionRow(project_id=project_id, session_id=session_id))
             session.commit()
 
-    def clear(self, sender: str | None = None) -> None:
+    def clear_sessions(self) -> None:
         with Session(self._engine) as session:
-            if sender is None:
-                session.query(ConversationRow).delete()
-            else:
-                session.query(ConversationRow).filter(ConversationRow.sender == sender).delete()
+            session.query(ProjectSessionRow).delete()
             session.commit()
+
+    def _current_id(self, sender: str) -> int | None:
+        with Session(self._engine) as session:
+            row = session.get(SenderStateRow, sender)
+            return row.current_project_id if row else None
+
+    def _set_current(self, session: Session, sender: str, project_id: int) -> None:
+        row = session.get(SenderStateRow, sender)
+        if row:
+            row.current_project_id = project_id
+            row.updated_at = datetime.now(UTC)
+        else:
+            session.add(SenderStateRow(sender=sender, current_project_id=project_id))
+        session.commit()
+
+    @staticmethod
+    def _to_domain(r: ProjectRow) -> Project:
+        return Project(id=r.id, sender=r.sender, name=r.name, cwd=r.cwd, executor=r.executor)
 
 
 class MessageRecordRow(Base):
@@ -217,12 +315,14 @@ class SkillPackRow(Base):
     updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
-class UserPackRow(Base):
-    """用户开通关系:sender x pack,可标记常驻(always_on 每次执行都挂载)。"""
+class ProjectPackRow(Base):
+    """项目开通关系:project x pack,可标记常驻(always_on 每次执行都挂载)。"""
 
-    __tablename__ = "user_pack"
+    __tablename__ = "project_pack"
 
-    sender: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("project.id"), primary_key=True
+    )
     name: Mapped[str] = mapped_column(
         String(32), primary_key=True, foreign_keys="skill_pack.name"
     )
@@ -235,11 +335,11 @@ class SqliteSkillPackStore:
         Base.metadata.create_all(engine)
         self._engine = engine
 
-    def packs_of(self, sender: str) -> list[SkillPack]:
+    def packs_of(self, project_id: int) -> list[SkillPack]:
         stmt = (
-            select(SkillPackRow, UserPackRow)
-            .join(UserPackRow, UserPackRow.name == SkillPackRow.name)
-            .where(UserPackRow.sender == sender)
+            select(SkillPackRow, ProjectPackRow)
+            .join(ProjectPackRow, ProjectPackRow.name == SkillPackRow.name)
+            .where(ProjectPackRow.project_id == project_id)
         )
         with Session(self._engine) as session:
             rows = session.execute(stmt).all()
@@ -248,20 +348,20 @@ class SqliteSkillPackStore:
             for p, u in sorted(rows, key=lambda r: r[0].name)
         ]
 
-    def grant(self, sender: str, pack: str, *, always_on: bool = False) -> bool:
+    def grant(self, project_id: int, pack: str, *, always_on: bool = False) -> bool:
         with Session(self._engine) as session:
             if session.get(SkillPackRow, pack) is None:
                 return False
-            key = (sender, pack)
-            if session.get(UserPackRow, key) is not None:
+            key = (project_id, pack)
+            if session.get(ProjectPackRow, key) is not None:
                 return False
-            session.add(UserPackRow(sender=sender, name=pack, always_on=always_on))
+            session.add(ProjectPackRow(project_id=project_id, name=pack, always_on=always_on))
             session.commit()
             return True
 
-    def revoke(self, sender: str, pack: str) -> bool:
+    def revoke(self, project_id: int, pack: str) -> bool:
         with Session(self._engine) as session:
-            row = session.get(UserPackRow, (sender, pack))
+            row = session.get(ProjectPackRow, (project_id, pack))
             if row is None:
                 return False
             session.delete(row)
@@ -290,7 +390,7 @@ class SqliteSkillPackStore:
         with Session(self._engine) as session:
             if session.get(SkillPackRow, name) is None:
                 return False
-            session.query(UserPackRow).where(UserPackRow.name == name).delete()
+            session.query(ProjectPackRow).where(ProjectPackRow.name == name).delete()
             session.delete(session.get(SkillPackRow, name))
             session.commit()
             return True
