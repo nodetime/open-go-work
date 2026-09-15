@@ -9,7 +9,7 @@ import io
 
 import qrcode
 import qrcode.image.svg
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from api.schemas import ContactItem, MessageRecordItem, StatusResponse
@@ -76,8 +76,10 @@ async def contacts_set(request: Request, sender: str, name: str) -> dict:
 
 
 @router.post("/api/auth/login")
-async def auth_login(request: Request, username: str, password: str) -> dict:
-    """管理台登录:校验账号密码,发放 X-Admin-Key。"""
+async def auth_login(
+    request: Request, username: str = Form(...), password: str = Form(...)
+) -> dict:
+    """管理台登录:校验账号密码,发放 X-Admin-Key(表单提交,与前端一致)。"""
     settings = request.app.state.settings
     if username != settings.admin_user or password != settings.admin_password:
         raise HTTPException(401, "账号或密码错误")

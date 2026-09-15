@@ -55,7 +55,10 @@ export async function login(username: string, password: string): Promise<void> {
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { "X-Admin-Key": getKey() } })
-  if (res.status === 401) throw new NeedKeyError()
+  if (res.status === 401) {
+    setKey("") // 坏/过期 key 自动清掉,让 KeyGate 重新登录,避免死循环
+    throw new NeedKeyError()
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return (await res.json()) as T
 }

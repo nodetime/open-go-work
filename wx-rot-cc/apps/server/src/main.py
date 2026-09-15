@@ -71,7 +71,13 @@ async def lifespan(app: FastAPI):
             await task
 
 
-app = FastAPI(title="wx-rot-cc", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="wx-rot-cc",
+    version="0.1.0",
+    lifespan=lifespan,
+    docs_url=None,  # 公网部署:关闭交互式 API 文档,减少攻击面
+    redoc_url=None,
+)
 app.include_router(router)
 
 # 前端托管(可选):apps/web 构建产物存在则由本服务静态托管,
