@@ -12,8 +12,9 @@ import qrcode.image.svg
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from api.schemas import ContactItem, MessageRecordItem, StatusResponse
+from api.schemas import ContactItem, MessageRecordItem, SkillPackItem, StatusResponse
 from application.ports import ContactStore, ConversationStore, MessageLedger
+from domain.skill_router import SkillPack
 
 router = APIRouter()
 
@@ -126,3 +127,64 @@ async def send(request: Request, to: str, text: str) -> object:
         return {"ok": True}
     except Exception as e:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
+
+
+# ---------------------------------------------------------------- 技能包
+def _pack_items(packs: list[SkillPack]) -> list[SkillPackItem]:
+    return [
+        SkillPackItem(
+            name=p.name, title=p.title, alias=p.alias,
+            keywords=list(p.keywords), always_on=p.always_on,
+        )
+        for p in packs
+    ]
+
+
+@router.get("/api/packs", response_model=list[SkillPackItem])
+async def packs_list(request: Request) -> list[SkillPackItem]:
+    _admin(request)
+    return _pack_items(request.app.state.skill_packs.list_packs())
+
+
+@router.post("/api/packs", response_model=None)
+async def packs_upsert(request: Request, name: str, title: str = "",
+                       alias: str = "", keywords: str = "") -> object:
+    """目录 upsert:keywords 逗号分隔。目录须与 pack_root 下实际目录同名。"""
+    _admin(request)
+    kws = tuple(k.strip() for k in keywords.split(",") if k.strip())
+    request.app.state.skill_packs.upsert_pack(
+        name.strip()[:32], title.strip()[:64], alias=alias.strip()[:32], keywords=kws
+    )
+    return {"ok": True}
+
+
+@router.delete("/api/packs", response_model=None)
+async def packs_delete(request: Request, name: str) -> object:
+    _admin(request)
+    if not request.app.state.skill_packs.delete_pack(name):
+        raise HTTPException(404, "包不存在")
+    return {"ok": True}
+
+
+@router.get("/api/contacts/{sender}/packs", response_model=list[SkillPackItem])
+async def user_packs(request: Request, sender: str) -> list[SkillPackItem]:
+    _admin(request)
+    return _pack_items(request.app.state.skill_packs.packs_of(sender))
+
+
+@router.post("/api/contacts/{sender}/packs", response_model=None)
+async def user_packs_grant(request: Request, sender: str, pack: str,
+                           always_on: bool = False) -> object:
+    """给用户开通包;always_on=True 时每次执行都挂载(无需井号点名)。"""
+    _admin(request)
+    if not request.app.state.skill_packs.grant(sender, pack, always_on=always_on):
+        raise HTTPException(404, "包不存在或已开通")
+    return {"ok": True}
+
+
+@router.delete("/api/contacts/{sender}/packs", response_model=None)
+async def user_packs_revoke(request: Request, sender: str, pack: str) -> object:
+    _admin(request)
+    if not request.app.state.skill_packs.revoke(sender, pack):
+        raise HTTPException(404, "未开通该包")
+    return {"ok": True}

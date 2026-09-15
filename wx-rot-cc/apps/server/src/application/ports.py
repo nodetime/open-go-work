@@ -5,11 +5,13 @@ weixin-ilink SDK、oss-share、SQLAlchemy —— 那些都是 infrastructure 的
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.skill_router import SkillPack
 
 
 class ClaudeExecutionError(RuntimeError):
@@ -29,7 +31,9 @@ class ClaudeResult:
 
 
 class ClaudeRunner(Protocol):
-    async def run(self, prompt: str, session_id: str | None = None) -> ClaudeResult: ...
+    async def run(
+        self, prompt: str, session_id: str | None = None, *, packs: Sequence[str] = ()
+    ) -> ClaudeResult: ...
 
 
 class Replier(Protocol):
@@ -69,6 +73,19 @@ class ContactStore(Protocol):
     def get_token(self, sender: str) -> str: ...
     def save_token(self, sender: str, token: str) -> None: ...
     def list_all(self) -> list[Contact]: ...
+
+
+class SkillPackStore(Protocol):
+    """技能包归属:某用户开通了哪些包(含常驻标记与触发词)。"""
+
+    def packs_of(self, sender: str) -> list[SkillPack]: ...
+    def grant(self, sender: str, pack: str, *, always_on: bool = False) -> bool: ...
+    def revoke(self, sender: str, pack: str) -> bool: ...
+    def upsert_pack(
+        self, name: str, title: str, *, alias: str = "", keywords: Sequence[str] = ()
+    ) -> None: ...
+    def delete_pack(self, name: str) -> bool: ...
+    def list_packs(self) -> list[SkillPack]: ...
 
 
 class MessageLedger(Protocol):

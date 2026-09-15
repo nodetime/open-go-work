@@ -3,6 +3,7 @@ import { BindCard } from "@/components/BindCard"
 import { Button } from "@/components/ui/button"
 import { KeyGate } from "@/components/KeyGate"
 import { MessageList } from "@/components/MessageList"
+import { PackCard } from "@/components/PackCard"
 import { StatusCard } from "@/components/StatusCard"
 import {
   fetchMessages,
@@ -76,6 +77,7 @@ export function AdminPage() {
       {status && status.state !== "running" && (
         <BindCard state={status.state} onChange={load} />
       )}
+      <PackCard />
       <MessageList
         records={records}
         direction={direction}

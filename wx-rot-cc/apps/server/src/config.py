@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # claude CLI 的执行目录(工作目录),建议指向你的主项目仓库
     claude_cwd: Path = Path("..")
 
+    # 技能包根目录(--plugin-dir 白名单的锚点);包是产品资产,进 git
+    pack_root: Path = Path("packs")
+
     # claude -p 单次任务超时(秒);4h:长任务放宽,期间由心跳推送安抚
     claude_timeout: int = 14400
 

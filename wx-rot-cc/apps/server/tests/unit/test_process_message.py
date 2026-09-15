@@ -9,6 +9,7 @@ from application.ports import ClaudeExecutionError, ClaudeResult
 from application.process_message import ProcessMessage
 from domain.message import InboundMessage
 from domain.reply_policy import ReplyPolicy
+from domain.skill_router import SkillPack
 
 
 def make_msg(text: str = "帮我调研 X") -> InboundMessage:
@@ -20,15 +21,21 @@ class FakeClaude:
         self.answer = answer
         self.prompts: list[str] = []
         self.session_ids: list[str | None] = []
+        self.packs: list[tuple[str, ...]] = []
 
-    async def run(self, prompt: str, session_id: str | None = None) -> ClaudeResult:
+    async def run(
+        self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
+    ) -> ClaudeResult:
         self.prompts.append(prompt)
         self.session_ids.append(session_id)
+        self.packs.append(packs)
         return ClaudeResult(text=self.answer, session_id=f"sess-{len(self.prompts)}")
 
 
 class FailingClaude:
-    async def run(self, prompt: str, session_id: str | None = None) -> ClaudeResult:
+    async def run(
+        self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
+    ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
 
 
@@ -206,7 +213,9 @@ async def test_思考中回执先于claude执行_立即发出():
     replier.events = events  # type: ignore[attr-defined]
 
     class OrderedClaude:
-        async def run(self, prompt: str, session_id: str | None = None) -> ClaudeResult:
+        async def run(
+            self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
+        ) -> ClaudeResult:
             events.append("claude")
             return ClaudeResult(text="答", session_id="s1")
 
@@ -258,9 +267,67 @@ class SlowClaude:
     def __init__(self, delay: float) -> None:
         self.delay = delay
 
-    async def run(self, prompt: str, session_id: str | None = None) -> ClaudeResult:
+    async def run(
+        self, prompt: str, session_id: str | None = None, *, packs: tuple[str, ...] = ()
+    ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
         return ClaudeResult(text="慢工出细活", session_id="s1")
+
+
+class FakePacks:
+    """技能包端口 fake:固定返回某用户开通的包。"""
+
+    def __init__(self, packs_of_sender: dict[str, list[SkillPack]]) -> None:
+        self._by_sender = packs_of_sender
+
+    def packs_of(self, sender: str) -> list[SkillPack]:
+        return self._by_sender.get(sender, [])
+
+
+async def test_井号点名技能包_透传给runner并剥离正文():
+    from domain.skill_router import SkillRouter
+
+    packs = FakePacks(
+        {"wxid_test": [SkillPack(name="copywriting", title="文案", alias="文案")]}
+    )
+    uc, _replier, claude, _, _ledger = make_use_case()
+    ledger = FakeLedger()
+    uc2 = ProcessMessage(
+        policy=uc._policy,
+        claude=claude,
+        replier=FakeReplier(),
+        sharer=FakeSharer(),
+        ledger=ledger,
+        conversations=FakeConversations(),
+        packs=packs,
+        router=SkillRouter(),
+    )
+    await uc2.execute(make_msg("#文案 帮我写保温杯标题"))
+    assert claude.packs[-1] == ("copywriting",)
+    assert claude.prompts[-1] == "帮我写保温杯标题"  # 井号指令不进 prompt
+    assert ledger.inbound[-1].text == "#文案 帮我写保温杯标题"  # 流水记原文
+
+
+async def test_常驻包无需指令自动挂载():
+    from domain.skill_router import SkillRouter
+
+    packs = FakePacks(
+        {"wxid_test": [SkillPack(name="worker", title="打工人", always_on=True)]}
+    )
+    uc, _r, claude, _s, _l = make_use_case()
+    uc2 = ProcessMessage(
+        policy=uc._policy,
+        claude=claude,
+        replier=FakeReplier(),
+        sharer=FakeSharer(),
+        ledger=FakeLedger(),
+        conversations=FakeConversations(),
+        packs=packs,
+        router=SkillRouter(),
+    )
+    await uc2.execute(make_msg("随便聊点什么"))
+    assert claude.packs[-1] == ("worker",)
+    assert claude.prompts[-1] == "随便聊点什么"
 
 
 async def test_长任务跨心跳间隔_每间隔推一次还在干活():

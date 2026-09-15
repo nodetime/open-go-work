@@ -5,6 +5,7 @@ message_record 表 = 全量双向流水:入站(in)与出站(out)各一行,
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import Engine, Index, String, select
@@ -13,6 +14,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from application.ports import Contact
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.skill_router import SkillPack
 
 
 class Base(DeclarativeBase):
@@ -200,6 +202,111 @@ class SqliteMessageLedger:
             in_reply_to=r.in_reply_to,
             record_id=r.id,
             created_at=r.created_at,
+        )
+
+
+class SkillPackRow(Base):
+    """技能包目录:name 即 pack_root 下的目录名(--plugin-dir 白名单键)。"""
+
+    __tablename__ = "skill_pack"
+
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(64), default="")
+    alias: Mapped[str] = mapped_column(String(32), default="")
+    keywords: Mapped[str] = mapped_column(String(256), default="")  # 逗号分隔
+    updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+class UserPackRow(Base):
+    """用户开通关系:sender x pack,可标记常驻(always_on 每次执行都挂载)。"""
+
+    __tablename__ = "user_pack"
+
+    sender: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(
+        String(32), primary_key=True, foreign_keys="skill_pack.name"
+    )
+    always_on: Mapped[bool] = mapped_column(default=False)
+    granted_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+class SqliteSkillPackStore:
+    def __init__(self, engine: Engine) -> None:
+        Base.metadata.create_all(engine)
+        self._engine = engine
+
+    def packs_of(self, sender: str) -> list[SkillPack]:
+        stmt = (
+            select(SkillPackRow, UserPackRow)
+            .join(UserPackRow, UserPackRow.name == SkillPackRow.name)
+            .where(UserPackRow.sender == sender)
+        )
+        with Session(self._engine) as session:
+            rows = session.execute(stmt).all()
+        return [
+            self._to_pack(p, u.always_on)
+            for p, u in sorted(rows, key=lambda r: r[0].name)
+        ]
+
+    def grant(self, sender: str, pack: str, *, always_on: bool = False) -> bool:
+        with Session(self._engine) as session:
+            if session.get(SkillPackRow, pack) is None:
+                return False
+            key = (sender, pack)
+            if session.get(UserPackRow, key) is not None:
+                return False
+            session.add(UserPackRow(sender=sender, name=pack, always_on=always_on))
+            session.commit()
+            return True
+
+    def revoke(self, sender: str, pack: str) -> bool:
+        with Session(self._engine) as session:
+            row = session.get(UserPackRow, (sender, pack))
+            if row is None:
+                return False
+            session.delete(row)
+            session.commit()
+            return True
+
+    def upsert_pack(
+        self, name: str, title: str, *, alias: str = "", keywords: Sequence[str] = ()
+    ) -> None:
+        with Session(self._engine) as session:
+            row = session.get(SkillPackRow, name)
+            if row:
+                row.title = title
+                row.alias = alias
+                row.keywords = ",".join(keywords)
+                row.updated_at = datetime.now(UTC)
+            else:
+                session.add(
+                    SkillPackRow(
+                        name=name, title=title, alias=alias, keywords=",".join(keywords)
+                    )
+                )
+            session.commit()
+
+    def delete_pack(self, name: str) -> bool:
+        with Session(self._engine) as session:
+            if session.get(SkillPackRow, name) is None:
+                return False
+            session.query(UserPackRow).where(UserPackRow.name == name).delete()
+            session.delete(session.get(SkillPackRow, name))
+            session.commit()
+            return True
+
+    def list_packs(self) -> list[SkillPack]:
+        with Session(self._engine) as session:
+            rows = session.scalars(
+                select(SkillPackRow).order_by(SkillPackRow.name)
+            ).all()
+        return [self._to_pack(r, False) for r in rows]
+
+    @staticmethod
+    def _to_pack(r: SkillPackRow, always_on: bool) -> SkillPack:
+        kws = tuple(k for k in r.keywords.split(",") if k)
+        return SkillPack(
+            name=r.name, title=r.title, alias=r.alias, keywords=kws, always_on=always_on
         )
 
 

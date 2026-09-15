@@ -17,9 +17,11 @@ from application.ports import (
     MessageLedger,
     Replier,
     Sharer,
+    SkillPackStore,
 )
 from domain.message import InboundMessage
 from domain.reply_policy import ReplyPolicy
+from domain.skill_router import SkillRouter
 
 __all__ = ["ProcessMessage"]
 
@@ -34,6 +36,8 @@ class ProcessMessage:
         sharer: Sharer,
         ledger: MessageLedger,
         conversations: ConversationStore,
+        packs: SkillPackStore | None = None,
+        router: SkillRouter | None = None,
     ) -> None:
         self._policy = policy
         self._claude = claude
@@ -41,6 +45,8 @@ class ProcessMessage:
         self._sharer = sharer
         self._ledger = ledger
         self._conversations = conversations
+        self._packs = packs
+        self._router = router or SkillRouter()
 
     async def execute(self, msg: InboundMessage) -> str:
         """处理一条消息,返回终态:"replied" | "failed" | "skipped"。"""
@@ -51,8 +57,13 @@ class ProcessMessage:
         try:
             # 立即回执:消息一到就告知用户已受理,再进入耗时执行
             await self._acknowledge_quietly(msg)
+            # 技能包路由:井号点名/关键词/常驻 → 本次执行要挂载的包
+            owned = self._packs.packs_of(msg.sender) if self._packs else []
+            selection = self._router.select(msg.text, owned)
             session_id = self._conversations.get_session(msg.sender)
-            result = await self._run_with_heartbeat(msg, session_id)
+            result = await self._run_with_heartbeat(
+                msg, session_id, selection.prompt, selection.packs
+            )
             if result.session_id:
                 self._conversations.save_session(msg.sender, result.session_id)
             answer = result.text
@@ -83,14 +94,21 @@ class ProcessMessage:
 
     # -- 私有编排细节 -----------------------------------------------------
     async def _run_with_heartbeat(
-        self, msg: InboundMessage, session_id: str | None
+        self,
+        msg: InboundMessage,
+        session_id: str | None,
+        prompt: str,
+        packs: tuple[str, ...] = (),
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
         超时兜底在 ClaudeRunner(wait_for 4h);此处只负责体验,不负责终止。
+        prompt/ packs 来自技能路由:井号指令已剥离,选中的包随本次执行挂载。
         """
         interval = self._policy.heartbeat_interval_sec
-        task = asyncio.create_task(self._claude.run(msg.text, session_id=session_id))
+        task = asyncio.create_task(
+            self._claude.run(prompt, session_id=session_id, packs=packs)
+        )
         if interval <= 0:
             return await task
         waited = 0

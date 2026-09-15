@@ -24,6 +24,14 @@ class ContactItem(BaseModel):
     display_name: str
 
 
+class SkillPackItem(BaseModel):
+    name: str
+    title: str
+    alias: str
+    keywords: list[str]
+    always_on: bool
+
+
 class StatusResponse(BaseModel):
     state: str
     logged_in: bool

@@ -98,3 +98,41 @@ async def test_降级重跑也失败_最终抛错(monkeypatch):
     with pytest.raises(ClaudeExecutionError):
         await r.run("问题", session_id="s-expired")
     assert len(calls) == 2
+
+
+def make_pack(tmp_path: Path, name: str) -> Path:
+    d = tmp_path / "packs" / name / ".claude-plugin"
+    d.mkdir(parents=True)
+    (d / "plugin.json").write_text("{}", encoding="utf-8")
+    return tmp_path / "packs"
+
+
+async def test_技能包追加plugin_dir参数(monkeypatch, tmp_path):
+    root = make_pack(tmp_path, "copywriting")
+    calls = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=root))
+    await r.run("写标题", packs=("copywriting",))
+    argv = calls[0]
+    i = argv.index("--plugin-dir")
+    assert argv[i + 1].endswith("copywriting")
+
+
+async def test_不存在的包拒止且不起进程(monkeypatch, tmp_path):
+    calls = make_runner(monkeypatch, [])
+    r = ClaudeCliRunner(
+        Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=tmp_path / "packs")
+    )
+    with pytest.raises(ClaudeExecutionError, match="技能包"):
+        await r.run("写标题", packs=("nosuch",))
+    assert calls == []
+
+
+async def test_路径穿越拒止(monkeypatch, tmp_path):
+    make_pack(tmp_path, "copywriting")
+    calls = make_runner(monkeypatch, [])
+    r = ClaudeCliRunner(
+        Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=tmp_path / "packs")
+    )
+    with pytest.raises(ClaudeExecutionError, match="技能包"):
+        await r.run("写标题", packs=("../etc",))
+    assert calls == []
