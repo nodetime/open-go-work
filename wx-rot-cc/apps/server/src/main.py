@@ -35,7 +35,6 @@ async def lifespan(app: FastAPI):
     contacts = SqliteContactStore(engine)
     projects = SqliteProjectStore(
         engine,
-        default_cwd=str(settings.claude_cwd),
         work_root=Path(settings.db_path).parent / "work",
     )
     skill_packs = SqliteSkillPackStore(engine)

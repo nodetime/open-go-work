@@ -113,11 +113,10 @@ class ProjectSessionRow(Base):
 
 
 class SqliteProjectStore:
-    def __init__(self, engine: Engine, *, default_cwd: str, work_root: Path) -> None:
+    def __init__(self, engine: Engine, *, work_root: Path) -> None:
         Base.metadata.create_all(engine)
         self._engine = engine
-        self._default_cwd = default_cwd  # 默认项目沿用全局工作区(老体验兼容)
-        self._work_root = work_root  # 新项目工作区根:data/work/
+        self._work_root = work_root  # 所有新建项目的工作区根:data/work/
 
     def projects_of(self, sender: str) -> list[Project]:
         with Session(self._engine) as session:
@@ -135,11 +134,17 @@ class SqliteProjectStore:
         mine = self.projects_of(sender)
         if not mine:
             with Session(self._engine) as session:
-                row = ProjectRow(sender=sender, name="默认", cwd=self._default_cwd)
+                row = ProjectRow(sender=sender, name="默认", cwd="pending")
                 session.add(row)
+                session.flush()
+                pid = row.id
+                row.cwd = str(self._work_root / f"p{pid}")
                 session.commit()
-                self._set_current(session, sender, row.id)
-                return self._to_domain(row)
+                self._set_current(session, sender, pid)
+            (self._work_root / f"p{pid}").mkdir(parents=True, exist_ok=True)
+            return Project(
+                id=pid, sender=sender, name="默认", cwd=str(self._work_root / f"p{pid}")
+            )
         cur = self._current_id(sender)
         for p in mine:
             if p.id == cur:

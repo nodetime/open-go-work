@@ -5,15 +5,16 @@ from infrastructure.repositories import SqliteProjectStore
 
 def make_store(tmp_path) -> SqliteProjectStore:
     return SqliteProjectStore(
-        make_engine("sqlite:///:memory:"), default_cwd="/legacy", work_root=tmp_path / "work"
+        make_engine("sqlite:///:memory:"), work_root=tmp_path / "work"
     )
 
 
-def test_新用户自动建默认项目_沿用全局工作区(tmp_path):
+def test_新用户默认项目落在work_root下(tmp_path):
     st = make_store(tmp_path)
     p = st.ensure_default("wxid_a")
-    assert p.name == "默认" and p.cwd == "/legacy"
-    assert st.projects_of("wxid_a")[0].id == p.id
+    assert p.name == "默认"
+    assert p.cwd == str(tmp_path / "work" / f"p{p.id}")  # 隔离工作区,不再落全局目录
+    assert (tmp_path / "work" / f"p{p.id}").is_dir()
 
 
 def test_默认项目幂等_重复调用不重建(tmp_path):
