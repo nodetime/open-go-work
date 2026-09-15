@@ -15,6 +15,7 @@ dependencies = [
     "uvicorn[standard]>=0.52.4",
     "sqlalchemy>=2.0.52",
     "alembic>=1.20.0",
+    "python-multipart>=0.0.32",
 ]
 
 # 平铺布局:src/ 下直接是 api/application/domain/... 顶级模块,不打包安装自身,

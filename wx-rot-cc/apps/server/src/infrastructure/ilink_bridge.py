@@ -144,8 +144,9 @@ class Bridge:
     # 适配层:SDK 消息 -> 领域值对象
     # ------------------------------------------------------------------
     def _on_message(self, sdk_msg: Any) -> None:
-        if not getattr(sdk_msg, "is_text", False) or not sdk_msg.text:
-            return
+        text = sdk_msg.text
+        if not text:
+            return  # 纯图片/文件/无转写语音等:无文本可处理
         # 探测:协议原文里若有昵称类字段,后续可作备注默认值
         with contextlib.suppress(Exception):
             LOG.info(
@@ -158,6 +159,7 @@ class Bridge:
             # token 随每条消息刷新落库:SDK 内存缓存重启即丢,库是自愈来源
             self._contacts.save_token(sender, sdk_msg.context_token)
         msg = InboundMessage(
+            is_voice=bool(getattr(sdk_msg, "is_voice", False)),
             sender=sender,
             text=sdk_msg.text.strip(),
             context_token=sdk_msg.context_token or "",

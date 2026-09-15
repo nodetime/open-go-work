@@ -16,3 +16,4 @@ class InboundMessage:
     received_at: float = field(default_factory=time.time)
     is_group: bool = False
     group_id: str | None = None
+    is_voice: bool = False  # 语音消息:text 为微信自带转写文本
