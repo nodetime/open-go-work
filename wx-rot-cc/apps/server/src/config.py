@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     aggregate_window_sec: float = 10.0
     aggregate_max_sec: float = 30.0  # 滑动续窗的硬上限,保证必收口
 
+    # 聚合开窗回执文案;{window} 替换为窗口秒数(如 10)
+    aggregate_ack_text: str = (
+        "🤔 收到附件,等你补充信息…\n({window} 秒内没新消息,我将自动开始处理)"
+    )
+    # 静默超时自动执行的告知文案;空 = 不发
+    aggregate_auto_text: str = "⏳ 没等到补充,自动开始处理 →"
+
     # 可选:指定模型(--model),留空用 claude 默认
     claude_model: str = ""
 

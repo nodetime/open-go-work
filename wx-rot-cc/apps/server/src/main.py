@@ -74,7 +74,8 @@ async def lifespan(app: FastAPI):
             ack=replier.reply,
             window_sec=settings.aggregate_window_sec,
             max_window_sec=settings.aggregate_max_sec,
-            ack_text=settings.thinking_ack,
+            ack_text=settings.aggregate_ack_text,
+            auto_text=settings.aggregate_auto_text,
         )
         while True:
             msg = await bridge.queue.get()
