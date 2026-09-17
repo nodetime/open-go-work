@@ -75,6 +75,7 @@ async def lifespan(app: FastAPI):
             window_sec=settings.aggregate_window_sec,
             max_window_sec=settings.aggregate_max_sec,
             ack_text=settings.aggregate_ack_text,
+            more_text=settings.aggregate_more_text,
             auto_text=settings.aggregate_auto_text,
         )
         while True:

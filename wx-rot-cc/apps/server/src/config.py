@@ -34,9 +34,13 @@ class Settings(BaseSettings):
     aggregate_window_sec: float = 15.0
     aggregate_max_sec: float = 45.0  # 滑动续窗的硬上限,保证必收口
 
-    # 聚合开窗回执文案;{window} 替换为窗口秒数(如 15)
+    # 聚合开窗回执文案;{window} 替换为窗口秒数,{kind} 替换为 图片/语音/文件
     aggregate_ack_text: str = (
-        "🤔 收到,等你补充信息…\n({window} 秒内没新消息,我将自动开始处理)"
+        "🤔 收到{kind},等你补充信息…\n({window} 秒内没新消息,我将自动开始处理)"
+    )
+    # 窗内每条补充的逐条点收回执;{summary} 替换为累计描述(如 1 张图 + 1 条语音)
+    aggregate_more_text: str = (
+        "✓ 收到{summary}\n还有要补充的吗?没有的话我马上开始处理 ⏱{window} 秒"
     )
     # 静默超时自动执行的告知文案;空 = 不发
     aggregate_auto_text: str = "⏳ 没等到补充,自动开始处理 →"
