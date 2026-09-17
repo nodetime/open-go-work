@@ -1,14 +1,15 @@
-"""用例:消息聚合(附件开窗 / 文本收口 / 静默超时)。
+"""用例:消息聚合(附件/语音开窗 / 文本收口 / 静默超时)。
 
-用户习惯「先甩图再补字」:每条消息立即执行会把意图打成两半。
+用户习惯「先甩图再补字、连发语音再配图」:每条消息立即执行会把意图打成两半。
 规则:
-  - 纯文本且无聚合窗 → 零延迟直通(聊天体验不降级)
-  - 带附件 → 开聚合窗并回执 ack_text(明确"在等你补充+超时会自动处理");
-    窗内新消息并入并滑动续窗,硬上限保证必收口
-  - 窗口开着时来文本 → 立即收口合并下发(文字通常就是最后一句,不再回执)
+  - 纯打字文本且无聚合窗 → 零延迟直通(聊天体验不降级)
+  - 语音/附件 → 开聚合窗并回执 ack_text(明确"在等你补充+超时会自动处理");
+    窗内同类消息并入并滑动续窗,硬上限保证必收口。
+    语音不触发收口:微信习惯连发多条,每条都要留等待余地
+  - 窗口开着时来打字文本 → 立即收口合并下发(文字通常就是最后一句,不再回执)
   - 静默超时/硬上限 → 先回 auto_text("自动开始处理")再下发,让起点可感知
 占位文案(纯附件消息的默认引导语)在合并时剔除,附件统一交给
-ProcessMessage 的 _compose_prompt 组装。
+ProcessMessage 的 _compose_prompt 组装;语音的 SDK 转写文本作为用户意图保留。
 """
 from __future__ import annotations
 
@@ -45,9 +46,9 @@ class MessageAggregator:
         *,
         emit: Emit,
         ack: Ack,
-        window_sec: float = 10.0,
-        max_window_sec: float = 30.0,
-        ack_text: str = "🤔 收到附件,等你补充信息…\n({window} 秒内没新消息,我将自动开始处理)",
+        window_sec: float = 15.0,
+        max_window_sec: float = 45.0,
+        ack_text: str = "🤔 收到,等你补充信息…\n({window} 秒内没新消息,我将自动开始处理)",
         auto_text: str = "⏳ 没等到补充,自动开始处理 →",
     ) -> None:
         self._emit = emit
@@ -64,7 +65,8 @@ class MessageAggregator:
             return
 
         pending = self._pending.get(msg.sender)
-        if msg.attachments:
+        # 语音与附件同权:开窗/续窗等待补充;语音连发是常态,不触发收口
+        if msg.attachments or msg.is_voice:
             if pending is None:
                 pending = _Pending(first_at=time.monotonic())
                 self._pending[msg.sender] = pending

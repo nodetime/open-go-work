@@ -7,8 +7,12 @@ from domain.message import InboundMessage
 PLACEHOLDER = "[图片] 请用 Read 工具查看我发来的附件后处理"
 
 
-def msg(text: str, sender: str = "u1", atts: tuple[str, ...] = ()) -> InboundMessage:
-    return InboundMessage(sender=sender, text=text, context_token="t", attachments=atts)
+def msg(
+    text: str, sender: str = "u1", atts: tuple[str, ...] = (), voice: bool = False
+) -> InboundMessage:
+    return InboundMessage(
+        sender=sender, text=text, context_token="t", attachments=atts, is_voice=voice
+    )
 
 
 class Sink:
@@ -34,7 +38,7 @@ def make(window=0.06, hard=0.2):
         ack=ack,
         window_sec=window,
         max_window_sec=hard,
-        ack_text="收到附件,等你补充({window}s)",
+        ack_text="收到,等你补充({window}s)",
         auto_text="自动处理→",
     )
     return agg, sink, ack
@@ -53,7 +57,7 @@ async def test_附件开窗回执含等待补充与窗口预告():
     await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
     await asyncio.sleep(0.01)
     assert sink.out == []  # 窗口期内不下发
-    assert ack.sent == ["收到附件,等你补充(0.06s)"]  # {window} 已替换秒数
+    assert ack.sent == ["收到,等你补充(0.06s)"]  # {window} 已替换秒数
 
 
 async def test_窗内文本到达立即收口合并():
@@ -66,7 +70,7 @@ async def test_窗内文本到达立即收口合并():
     assert m.attachments == ("/a.png",)
     assert "这个报错怎么回事" in m.text
     assert "Read" not in m.text or PLACEHOLDER not in m.text  # 占位文案被剔除
-    assert ack.sent == ["收到附件,等你补充(0.06s)"]  # 收口不发"自动处理"告知
+    assert ack.sent == ["收到,等你补充(0.06s)"]  # 收口不发"自动处理"告知
 
 
 async def test_静默超时先告知自动处理再下发():
@@ -76,7 +80,7 @@ async def test_静默超时先告知自动处理再下发():
     assert len(sink.out) == 1
     assert sink.out[0].attachments == ("/a.png",)
     assert sink.out[0].acked is True
-    assert ack.sent == ["收到附件,等你补充(0.06s)", "自动处理→"]  # 先告知再执行
+    assert ack.sent == ["收到,等你补充(0.06s)", "自动处理→"]  # 先告知再执行
 
 
 async def test_多附件与多语音合并():
@@ -110,3 +114,46 @@ async def test_不同发送者互不干扰():
     assert sink.out[0].sender == "u2"
     await asyncio.sleep(0.12)
     assert sink.out[1].sender == "u1"
+
+
+async def test_语音单独发也开窗等补充():
+    agg, sink, ack = make()
+    await agg.feed(msg("帮我看看等下发的图", voice=True))
+    await asyncio.sleep(0.01)
+    assert sink.out == []  # 不直通:语音开窗,等图/后续补充
+    assert len(ack.sent) == 1  # 回执等补充
+
+
+async def test_语音先到图后到合并执行():
+    agg, sink, _ack = make()
+    await agg.feed(msg("图片里面是什么内容", voice=True))
+    await asyncio.sleep(0.02)
+    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
+    await asyncio.sleep(0.2)  # 超硬上限收口
+    assert len(sink.out) == 1
+    assert sink.out[0].attachments == ("/a.png",)
+    assert "图片里面是什么内容" in sink.out[0].text
+
+
+async def test_窗内语音不触发收口():
+    agg, sink, _ack = make()
+    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
+    await asyncio.sleep(0.02)
+    await agg.feed(msg("第一条语音转写", voice=True))
+    await asyncio.sleep(0.02)
+    assert sink.out == []  # 语音并入续窗,不下发(连发语音是常态)
+    await agg.feed(msg("打字收口"))  # 打字文本才触发收口
+    await asyncio.sleep(0.01)
+    assert len(sink.out) == 1
+    assert "第一条语音转写" in sink.out[0].text
+
+
+async def test_连续语音静默超时自动执行():
+    agg, sink, ack = make()
+    await agg.feed(msg("语音A", voice=True))
+    await asyncio.sleep(0.02)
+    await agg.feed(msg("语音B", voice=True))
+    await asyncio.sleep(0.2)
+    assert len(sink.out) == 1
+    assert "语音A" in sink.out[0].text and "语音B" in sink.out[0].text
+    assert ack.sent[-1] == "自动处理→"
