@@ -192,7 +192,7 @@ class Bridge:
                 "image.png" if is_image else "file.bin"
             )
             name = re.sub(r"[^\w.\-一-鿿]", "_", name)[:60]
-            dest = self.s.upload_root / sender_dir / f"{int(time.time() * 1000)}_{name}"
+            dest = (self.s.upload_root / sender_dir / f"{int(time.time() * 1000)}_{name}").resolve()
             dest.parent.mkdir(parents=True, exist_ok=True)
             saved = Path(sdk_msg.save(dest))
             if saved.stat().st_size > self._MAX_ATTACHMENT:
@@ -211,7 +211,7 @@ class Bridge:
                     renamed = saved.with_suffix(want)
                     saved.rename(renamed)
                     saved = renamed
-            return str(saved)
+            return str(saved.resolve())  # 绝对路径:CC 的 cwd 与服务进程不同,相对路径会错位
         except Exception as e:  # CDN 超时/解密失败等:丢附件不丢消息流
             LOG.warning("附件下载失败: %s", e)
             return None
