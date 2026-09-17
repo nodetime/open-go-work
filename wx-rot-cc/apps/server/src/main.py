@@ -52,6 +52,7 @@ async def lifespan(app: FastAPI):
         ledger=ledger,
         projects=projects,
         packs=skill_packs,
+        vision_model=settings.vision_model,
     )
     app.state.settings = settings
     app.state.bridge = bridge

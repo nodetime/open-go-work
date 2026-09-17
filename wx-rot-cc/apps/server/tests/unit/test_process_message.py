@@ -78,6 +78,7 @@ class FakeClaude:
         self.session_ids: list[str | None] = []
         self.packs: list[tuple[str, ...]] = []
         self.cwds: list[str | None] = []
+        self.models: list[str | None] = []
 
     async def run(
         self,
@@ -86,11 +87,13 @@ class FakeClaude:
         *,
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
+        model: str | None = None,
     ) -> ClaudeResult:
         self.prompts.append(prompt)
         self.session_ids.append(session_id)
         self.packs.append(packs)
         self.cwds.append(cwd)
+        self.models.append(model)
         return ClaudeResult(text=self.answer, session_id=f"sess-{len(self.prompts)}")
 
 
@@ -102,6 +105,7 @@ class FailingClaude:
         *,
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
+        model: str | None = None,
     ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
 
@@ -305,6 +309,7 @@ class SlowClaude:
         *,
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
+        model: str | None = None,
     ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
         return ClaudeResult(text="慢工出细活", session_id="s1")
@@ -353,3 +358,45 @@ async def test_图文混发时用户文字保留():
     await uc.execute(msg)
     assert "这个报错怎么回事" in claude.prompts[0]
     assert "err.jpg" in claude.prompts[0]
+
+
+async def test_带附件走视觉模型_纯文本走默认模型():
+    """模型路由:消息带图片/文件 → vision_model;纯文本 → None(默认旗舰)。"""
+    uc, _r, claude, _s, _l, _p = make_use_case()
+    uc2 = ProcessMessage(
+        policy=uc._policy,
+        claude=claude,
+        replier=FakeReplier(),
+        sharer=FakeSharer(),
+        ledger=FakeLedger(),
+        projects=FakeProjects(),
+        vision_model="glm-5.3-flash",
+    )
+    await uc2.execute(make_msg("纯文本问题"))
+    assert claude.models[-1] is None  # 默认模型
+    await uc2.execute(
+        InboundMessage(
+            sender="wxid_test", text="看看这张图", context_token="c",
+            attachments=("/up/a.png",),
+        )
+    )
+    assert claude.models[-1] == "glm-5.3-flash"  # 带附件 → 视觉模型
+
+
+async def test_未配置视觉模型时不路由():
+    uc, _r, claude, _s, _l, _p = make_use_case()  # 默认 vision_model=""
+    uc_v = ProcessMessage(
+        policy=uc._policy,
+        claude=claude,
+        replier=FakeReplier(),
+        sharer=FakeSharer(),
+        ledger=FakeLedger(),
+        projects=FakeProjects(),
+    )
+    await uc_v.execute(
+        InboundMessage(
+            sender="wxid_test", text="看图", context_token="c",
+            attachments=("/up/a.png",),
+        )
+    )
+    assert claude.models[-1] is None  # 未配置,不路由

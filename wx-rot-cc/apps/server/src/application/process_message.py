@@ -42,6 +42,7 @@ class ProcessMessage:
         projects: ProjectStore,
         packs: SkillPackStore | None = None,
         router: SkillRouter | None = None,
+        vision_model: str = "",
     ) -> None:
         self._policy = policy
         self._claude = claude
@@ -52,6 +53,7 @@ class ProcessMessage:
         self._packs = packs
         self._skill_router = router or SkillRouter()
         self._message_router = MessageRouter()
+        self._vision_model = vision_model  # 带附件时切原生多模态模型(如 glm-5.3-flash)
 
     async def execute(self, msg: InboundMessage) -> str:
         """处理一条消息,返回终态:"replied" | "failed" | "skipped"。"""
@@ -72,8 +74,9 @@ class ProcessMessage:
             selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
             prompt = self._compose_prompt(selection.prompt, msg.attachments)
             session_id = self._projects.session_of(project.id)
+            model = self._vision_model if (msg.attachments and self._vision_model) else None
             result = await self._run_with_heartbeat(
-                msg, session_id, prompt, selection.packs, project.cwd
+                msg, session_id, prompt, selection.packs, project.cwd, model
             )
             if result.session_id:
                 self._projects.save_session(project.id, result.session_id)
@@ -164,16 +167,17 @@ class ProcessMessage:
         prompt: str,
         packs: tuple[str, ...],
         cwd: str | None = None,
+        model: str | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
         超时兜底在 ClaudeRunner(wait_for 4h);此处只负责体验,不负责终止。
-        prompt/packs/cwd 来自项目与技能路由:井号指令已剥离,选中的包
-        随本次执行挂载,工作区锚定项目。
+        prompt/packs/cwd/model 来自项目与技能路由:井号指令已剥离,选中的包
+        随本次执行挂载,工作区锚定项目,带附件时切多模态模型。
         """
         interval = self._policy.heartbeat_interval_sec
         task = asyncio.create_task(
-            self._claude.run(prompt, session_id=session_id, packs=packs, cwd=cwd)
+            self._claude.run(prompt, session_id=session_id, packs=packs, cwd=cwd, model=model)
         )
         if interval <= 0:
             return await task

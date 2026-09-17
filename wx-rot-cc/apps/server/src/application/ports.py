@@ -39,6 +39,7 @@ class ClaudeRunner(Protocol):
         *,
         packs: Sequence[str] = (),
         cwd: str | None = None,
+        model: str | None = None,
     ) -> ClaudeResult: ...
 
 

@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # 可选:指定模型(--model),留空用 claude 默认
     claude_model: str = ""
 
+    # 可选:消息带图片/文件时切换的多模态模型(如 glm-5.3-flash);空=不路由
+    vision_model: str = ""
+
     # 回复超过该长度时,走 oss-share 生成链接
     max_reply_chars: int = 1800
 
