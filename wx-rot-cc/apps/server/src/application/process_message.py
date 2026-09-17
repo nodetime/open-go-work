@@ -190,7 +190,12 @@ class ProcessMessage:
             await self._reply_quietly(msg, self._policy.heartbeat_text(waited // 60))
 
     async def _acknowledge_quietly(self, msg: InboundMessage) -> None:
-        """立即回执"思考中":发送失败不阻断(回执是体验,处理是本职)。"""
+        """立即回执"思考中":发送失败不阻断(回执是体验,处理是本职)。
+
+        聚合消息(附件开窗时)已回执过,不重复——用户只会看到一条思考中。
+        """
+        if msg.acked:
+            return
         with contextlib.suppress(Exception):
             await self._replier.reply(msg, self._policy.thinking_ack)
         with contextlib.suppress(Exception):  # typing 指示为辅,失败同样不阻断

@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # 长任务心跳间隔(秒):到点未完成就给微信推"还在干活";0 = 禁用
     heartbeat_interval_sec: int = 1800
 
+    # 消息聚合窗(秒):带附件的消息开窗等待补充,静默超时下发;0 = 禁用直通
+    aggregate_window_sec: float = 10.0
+    aggregate_max_sec: float = 30.0  # 滑动续窗的硬上限,保证必收口
+
     # 可选:指定模型(--model),留空用 claude 默认
     claude_model: str = ""
 

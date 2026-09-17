@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from api.routes import router
+from application.aggregator import MessageAggregator
 from application.process_message import ProcessMessage
 from config import Settings
 from domain.reply_policy import ReplyPolicy
@@ -63,11 +64,21 @@ async def lifespan(app: FastAPI):
     app.state.process_message = process_message
 
     async def worker() -> None:
-        while True:
-            msg = await bridge.queue.get()
-            outcome = await process_message.execute(msg)
+        async def run(m) -> None:
+            outcome = await process_message.execute(m)
             if outcome != "skipped":
                 bridge.stats[outcome] += 1
+
+        aggregator = MessageAggregator(
+            emit=run,
+            ack=replier.reply,
+            window_sec=settings.aggregate_window_sec,
+            max_window_sec=settings.aggregate_max_sec,
+            ack_text=settings.thinking_ack,
+        )
+        while True:
+            msg = await bridge.queue.get()
+            await aggregator.feed(msg)
 
     task = asyncio.create_task(worker())
     bridge.boot()

@@ -1,0 +1,103 @@
+"""application 单测:MessageAggregator(附件开窗/文本收口/静默超时聚合)。"""
+import asyncio
+
+from application.aggregator import MessageAggregator
+from domain.message import InboundMessage
+
+PLACEHOLDER = "[图片] 请用 Read 工具查看我发来的附件后处理"
+
+
+def msg(text: str, sender: str = "u1", atts: tuple[str, ...] = ()) -> InboundMessage:
+    return InboundMessage(sender=sender, text=text, context_token="t", attachments=atts)
+
+
+class Sink:
+    def __init__(self) -> None:
+        self.out: list[InboundMessage] = []
+
+    async def __call__(self, m: InboundMessage) -> None:
+        self.out.append(m)
+
+
+class Ack:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def __call__(self, m: InboundMessage, text: str) -> None:
+        self.sent.append(text)
+
+
+def make(window=0.06, hard=0.2):
+    sink, ack = Sink(), Ack()
+    agg = MessageAggregator(emit=sink, ack=ack, window_sec=window, max_window_sec=hard)
+    return agg, sink, ack
+
+
+async def test_纯文本零延迟直通():
+    agg, sink, ack = make()
+    await agg.feed(msg("你好"))
+    assert len(sink.out) == 1  # 立即下发,不等待
+    assert sink.out[0].acked is False
+    assert ack.sent == []
+
+
+async def test_附件开窗并回思考中():
+    agg, sink, ack = make()
+    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
+    await asyncio.sleep(0.01)
+    assert sink.out == []  # 窗口期内不下发
+    assert ack.sent == ["🤔 思考中…"]  # 立即回执,不暴露窗口机制
+
+
+async def test_窗内文本到达立即收口合并():
+    agg, sink, _ack = make()
+    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
+    await agg.feed(msg("这个报错怎么回事"))
+    await asyncio.sleep(0.01)
+    assert len(sink.out) == 1  # 文本收口:立即执行,不等窗口
+    m = sink.out[0]
+    assert m.attachments == ("/a.png",)
+    assert "这个报错怎么回事" in m.text
+    assert "Read" not in m.text or PLACEHOLDER not in m.text  # 占位文案被剔除
+
+
+async def test_静默超时后按默认意图下发():
+    agg, sink, _ack = make()
+    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
+    await asyncio.sleep(0.12)  # 超过 window
+    assert len(sink.out) == 1
+    assert sink.out[0].attachments == ("/a.png",)
+    assert sink.out[0].acked is True
+
+
+async def test_多附件与多语音合并():
+    agg, sink, _ack = make()
+    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
+    await asyncio.sleep(0.02)
+    await agg.feed(msg(PLACEHOLDER, atts=("/b.jpg",)))
+    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.2)  # 超硬上限兜底(滑动窗口也应被硬上限截断)
+    assert len(sink.out) == 1
+    assert sink.out[0].attachments == ("/a.png", "/b.jpg")
+
+
+async def test_硬上限强制收口():
+    agg, sink, _ack = make(window=0.06, hard=0.1)
+    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
+    for _ in range(4):  # 持续滑动续窗,逼近硬上限
+        await asyncio.sleep(0.04)
+        await agg.feed(msg(PLACEHOLDER, atts=(f"/x{_}.png",)))
+    await asyncio.sleep(0.12)
+    # 硬上限保证必下发;超限后新消息可开新窗,但附件一个不丢
+    assert 1 <= len(sink.out) <= 2
+    assert sum(len(m.attachments) for m in sink.out) == 5  # 首条+4 续窗全量到达
+
+
+async def test_不同发送者互不干扰():
+    agg, sink, _ack = make()
+    await agg.feed(msg(PLACEHOLDER, sender="u1", atts=("/a.png",)))
+    await agg.feed(msg("纯文本", sender="u2"))  # u2 的文本立即走
+    assert len(sink.out) == 1
+    assert sink.out[0].sender == "u2"
+    await asyncio.sleep(0.12)
+    assert sink.out[1].sender == "u1"
