@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # 消息审计日志(SQLite)
     db_path: Path = Path("data/wxrot.db")
 
+    # 微信发来的图片/文件落盘根目录(按 sender 哈希分子目录)
+    upload_root: Path = Path("data/work/uploads")
+
     # claude CLI 的执行目录(工作目录),建议指向你的主项目仓库
     claude_cwd: Path = Path("..")
 

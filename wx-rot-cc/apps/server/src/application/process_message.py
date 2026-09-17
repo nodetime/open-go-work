@@ -70,9 +70,10 @@ class ProcessMessage:
             project, rest_tags = self._resolve_project(msg.sender, parsed.tags)
             owned = self._packs.packs_of(project.id) if self._packs else []
             selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
+            prompt = self._compose_prompt(selection.prompt, msg.attachments)
             session_id = self._projects.session_of(project.id)
             result = await self._run_with_heartbeat(
-                msg, session_id, selection.prompt, selection.packs, project.cwd
+                msg, session_id, prompt, selection.packs, project.cwd
             )
             if result.session_id:
                 self._projects.save_session(project.id, result.session_id)
@@ -148,6 +149,14 @@ class ProcessMessage:
         )
 
     # -- 私有编排细节 -----------------------------------------------------
+    @staticmethod
+    def _compose_prompt(text: str, attachments: tuple[str, ...]) -> str:
+        """附件路径附加进 prompt:CC 用 Read 查看后作答;图文混发时文字保留。"""
+        if not attachments:
+            return text
+        listed = "、".join(attachments)
+        return f"{text}\n(用户发来附件,请先用 Read 工具查看:{listed})"
+
     async def _run_with_heartbeat(
         self,
         msg: InboundMessage,

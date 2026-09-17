@@ -17,3 +17,4 @@ class InboundMessage:
     is_group: bool = False
     group_id: str | None = None
     is_voice: bool = False  # 语音消息:text 为微信自带转写文本
+    attachments: tuple[str, ...] = ()  # 图片/文件落盘路径(绝对路径,CC 可 Read)

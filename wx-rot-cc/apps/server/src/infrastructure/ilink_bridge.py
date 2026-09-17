@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
+import re
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from weixin_ilink import WeixinBot
@@ -145,8 +148,12 @@ class Bridge:
     # ------------------------------------------------------------------
     def _on_message(self, sdk_msg: Any) -> None:
         text = sdk_msg.text
+        attachment = self._save_attachment(sdk_msg)
+        if attachment and not text:
+            kind = "图片" if getattr(sdk_msg, "is_image", False) else "文件"
+            text = f"[{kind}] 请用 Read 工具查看我发来的附件后处理"
         if not text:
-            return  # 纯图片/文件/无转写语音等:无文本可处理
+            return  # 无转写语音/视频等:无文本可处理
         # 探测:协议原文里若有昵称类字段,后续可作备注默认值
         with contextlib.suppress(Exception):
             LOG.info(
@@ -160,8 +167,9 @@ class Bridge:
             self._contacts.save_token(sender, sdk_msg.context_token)
         msg = InboundMessage(
             is_voice=bool(getattr(sdk_msg, "is_voice", False)),
+            attachments=(attachment,) if attachment else (),
             sender=sender,
-            text=sdk_msg.text.strip(),
+            text=text.strip(),
             context_token=sdk_msg.context_token or "",
             sender_name=self._contacts.get_name(sender) if self._contacts else "",
         )
@@ -169,6 +177,44 @@ class Bridge:
         self.last_message_at = time.time()
         with contextlib.suppress(Exception):  # 队列满等异常直接丢弃,保活优先
             self.loop.call_soon_threadsafe(self.queue.put_nowait, msg)
+
+    _MAX_ATTACHMENT = 20 * 1024 * 1024
+
+    def _save_attachment(self, sdk_msg: Any) -> str | None:
+        """图片/文件经 SDK 下载解密落盘;失败或超限返回 None(消息继续走纯文本)。"""
+        is_image = bool(getattr(sdk_msg, "is_image", False))
+        is_file = bool(getattr(sdk_msg, "is_file", False))
+        if not (is_image or is_file):
+            return None
+        try:
+            sender_dir = hashlib.md5(sdk_msg.from_user.encode()).hexdigest()[:12]
+            name = Path(getattr(sdk_msg, "file_name", "") or "").name or (
+                "image.png" if is_image else "file.bin"
+            )
+            name = re.sub(r"[^\w.\-一-鿿]", "_", name)[:60]
+            dest = self.s.upload_root / sender_dir / f"{int(time.time() * 1000)}_{name}"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            saved = Path(sdk_msg.save(dest))
+            if saved.stat().st_size > self._MAX_ATTACHMENT:
+                saved.unlink(missing_ok=True)
+                LOG.warning("附件超限丢弃: %s", saved)
+                return None
+            if is_image:  # 按魔数修正扩展名,微信图片常见 jpg 误命名
+                head = saved.read_bytes()[:4]
+                if head[:3] == b"\xff\xd8\xff":
+                    want = ".jpg"
+                elif head[:4] == b"\x89PNG":
+                    want = ".png"
+                else:
+                    want = saved.suffix or ".png"
+                if saved.suffix.lower() != want:
+                    renamed = saved.with_suffix(want)
+                    saved.rename(renamed)
+                    saved = renamed
+            return str(saved)
+        except Exception as e:  # CDN 超时/解密失败等:丢附件不丢消息流
+            LOG.warning("附件下载失败: %s", e)
+            return None
 
     # ------------------------------------------------------------------
     # 管理面

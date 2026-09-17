@@ -327,3 +327,29 @@ async def test_快任务不产生心跳():
     )
     assert await uc.execute(make_msg()) == "replied"
     assert replier.replies == ["🤔 思考中…", "答案"]
+
+
+async def test_附件路径附加进prompt():
+    uc, _r, claude, _s, _l, _p = make_use_case()
+    msg = InboundMessage(
+        sender="wxid_test",
+        text="[图片] 请用 Read 工具查看我发来的附件后处理",
+        context_token="c",
+        attachments=("/data/uploads/a1/x.png",),
+    )
+    await uc.execute(msg)
+    assert "/data/uploads/a1/x.png" in claude.prompts[0]
+    assert "Read" in claude.prompts[0]
+
+
+async def test_图文混发时用户文字保留():
+    uc, _r, claude, _s, _l, _p = make_use_case()
+    msg = InboundMessage(
+        sender="wxid_test",
+        text="这个报错怎么回事",
+        context_token="c",
+        attachments=("/data/uploads/a1/err.jpg",),
+    )
+    await uc.execute(msg)
+    assert "这个报错怎么回事" in claude.prompts[0]
+    assert "err.jpg" in claude.prompts[0]
