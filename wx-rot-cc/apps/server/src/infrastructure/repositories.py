@@ -6,15 +6,16 @@ message_record 表 = 全量双向流水:入站(in)与出站(out)各一行,
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import Engine, ForeignKey, Index, String, UniqueConstraint, select
+from sqlalchemy import Engine, ForeignKey, Index, String, Text, UniqueConstraint, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from application.ports import Contact
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.plan import PlanRequest
 from domain.project import Project
 from domain.skill_router import SkillPack
 
@@ -412,6 +413,80 @@ class SqliteSkillPackStore:
         kws = tuple(k for k in r.keywords.split(",") if k)
         return SkillPack(
             name=r.name, title=r.title, alias=r.alias, keywords=kws, always_on=always_on
+        )
+
+
+class PlanRequestRow(Base):
+    """待审批方案(Plan 模式)。"""
+
+    __tablename__ = "plan_request"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    sender: Mapped[str] = mapped_column(String(64), index=True)
+    plan_text: Mapped[str] = mapped_column(Text)
+    session_id: Mapped[str | None] = mapped_column(String(128))
+    cwd: Mapped[str | None] = mapped_column(String(256))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+PLAN_TTL_HOURS = 24
+
+
+class SqlitePlanStore:
+    def __init__(self, engine: Engine) -> None:
+        Base.metadata.create_all(engine)
+        self._engine = engine
+
+    def create_pending(
+        self, sender: str, plan_text: str, session_id: str | None, cwd: str | None
+    ) -> int:
+        with Session(self._engine) as session:
+            # 一人同时只留一个待审:新方案把旧的顶掉
+            session.query(PlanRequestRow).where(
+                PlanRequestRow.sender == sender, PlanRequestRow.status == "pending"
+            ).update({"status": "superseded"})
+            row = PlanRequestRow(
+                sender=sender, plan_text=plan_text, session_id=session_id, cwd=cwd
+            )
+            session.add(row)
+            session.commit()
+            return row.id
+
+    def active_of(self, sender: str) -> PlanRequest | None:
+        # SQLite 读回 naive datetime:统一转无时区再比较
+        cutoff = (datetime.now(UTC) - timedelta(hours=PLAN_TTL_HOURS)).replace(tzinfo=None)
+        with Session(self._engine) as session:
+            row = session.scalars(
+                select(PlanRequestRow)
+                .where(PlanRequestRow.sender == sender, PlanRequestRow.status == "pending")
+                .order_by(PlanRequestRow.id.desc())
+            ).first()
+            if row is None:
+                return None
+            if row.created_at < cutoff:  # 惰性过期:读到才置,免定时任务
+                row.status = "expired"
+                session.commit()
+                return None
+            return SqlitePlanStore._to_domain(row)
+
+    def complete(self, plan_id: int, status: str) -> None:
+        with Session(self._engine) as session:
+            row = session.get(PlanRequestRow, plan_id)
+            if row:
+                row.status = status
+                session.commit()
+
+    @staticmethod
+    def _to_domain(r: PlanRequestRow) -> PlanRequest:
+        return PlanRequest(
+            id=r.id,
+            sender=r.sender,
+            plan_text=r.plan_text,
+            session_id=r.session_id,
+            cwd=r.cwd,
+            status=r.status,
+            created_at=str(r.created_at),
         )
 
 

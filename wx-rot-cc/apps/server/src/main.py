@@ -23,6 +23,7 @@ from infrastructure.oss_share import OssShareSharer
 from infrastructure.repositories import (
     SqliteContactStore,
     SqliteMessageLedger,
+    SqlitePlanStore,
     SqliteProjectStore,
     SqliteSkillPackStore,
 )
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
         work_root=Path(settings.db_path).parent / "work",
     )
     skill_packs = SqliteSkillPackStore(engine)
+    plans = SqlitePlanStore(engine)
     bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
     replier = IlinkReplier(bridge)
     process_message = ProcessMessage(
@@ -53,6 +55,7 @@ async def lifespan(app: FastAPI):
         ledger=ledger,
         projects=projects,
         packs=skill_packs,
+        plans=plans,
         vision_model=settings.vision_model,
     )
     app.state.settings = settings

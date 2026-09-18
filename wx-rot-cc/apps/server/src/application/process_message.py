@@ -16,6 +16,7 @@ from application.ports import (
     ClaudeResult,
     ClaudeRunner,
     MessageLedger,
+    PlanStore,
     ProjectStore,
     Replier,
     Sharer,
@@ -23,11 +24,16 @@ from application.ports import (
 )
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed
+from domain.plan import PlanRequest
 from domain.project import Project
 from domain.reply_policy import ReplyPolicy
 from domain.skill_router import SkillRouter
 
 __all__ = ["ProcessMessage"]
+
+# Plan 模式审批词:存在待审方案时,这几个词被劫持为审批动作
+APPROVE_WORDS = {"批准", "执行", "approve"}
+CANCEL_WORDS = {"取消", "丢弃", "cancel"}
 
 
 class ProcessMessage:
@@ -41,6 +47,7 @@ class ProcessMessage:
         ledger: MessageLedger,
         projects: ProjectStore,
         packs: SkillPackStore | None = None,
+        plans: PlanStore | None = None,
         router: SkillRouter | None = None,
         vision_model: str = "",
     ) -> None:
@@ -51,6 +58,7 @@ class ProcessMessage:
         self._ledger = ledger
         self._projects = projects
         self._packs = packs
+        self._plans = plans
         self._skill_router = router or SkillRouter()
         self._message_router = MessageRouter()
         self._vision_model = vision_model  # 带附件时切原生多模态模型(如 glm-5.3-flash)
@@ -64,6 +72,15 @@ class ProcessMessage:
         try:
             # 立即回执:消息一到就告知用户已受理,再进入耗时执行
             await self._acknowledge_quietly(msg)
+            # Plan 审批拦截:存在待审方案时,批准/取消词被劫持为审批动作
+            if self._plans is not None:
+                word = msg.text.strip().lower()
+                plan = self._plans.active_of(msg.sender)
+                if plan is not None:
+                    if word in APPROVE_WORDS:
+                        return await self._execute_plan(msg, in_id, plan, start)
+                    if word in CANCEL_WORDS:
+                        return await self._cancel_plan(msg, in_id, plan)
             parsed = self._message_router.parse(msg.text)
             if parsed.slash:  # 控制命令不走 Claude
                 await self._handle_command(msg, in_id, parsed)
@@ -140,6 +157,9 @@ class ProcessMessage:
             else:
                 self._projects.set_current(msg.sender, hit.id)
                 text = f"✅ 已切到「{hit.name}」,接着上回聊。"
+        elif parsed.slash == "plan":
+            await self._make_plan(msg, in_id, parsed.slash_arg)
+            return
         else:  # pragma: no cover - 词法层已挡未知斜杠
             text = "未知命令"
         await self._replier.reply(msg, text)
@@ -149,6 +169,91 @@ class ProcessMessage:
             text=text,
             status="replied",
             sender_name=msg.sender_name,
+        )
+
+    # -- Plan 模式:先请示后动手 -------------------------------------------
+    async def _make_plan(self, msg: InboundMessage, in_id: int, task: str) -> None:
+        """/plan 任务:以只读 plan 模式调研出方案,存待审并推送。"""
+        if not task.strip():
+            text = "用法:/plan 任务描述\n先出方案给你审批,回「批准」我才动手。"
+            await self._replier.reply(msg, text)
+            self._ledger.record_outbound(
+                in_reply_to=in_id, sender=msg.sender, text=text,
+                status="replied", sender_name=msg.sender_name,
+            )
+            return
+        if self._plans is None:  # pragma: no cover - 组装根必接线,防御
+            await self._reply_quietly(msg, "❌ Plan 模式未启用")
+            return
+        inner = self._message_router.parse(task)  # 任务文本里允许 #项目 直达
+        project, rest_tags = self._resolve_project(msg.sender, inner.tags)
+        owned = self._packs.packs_of(project.id) if self._packs else []
+        selection = self._skill_router.select(inner.prompt, owned, rest_tags)
+        prompt = self._compose_prompt(selection.prompt, msg.attachments)
+        result = await self._run_with_heartbeat(
+            msg, None, prompt, selection.packs, project.cwd,
+            model=None, permission_mode="plan",
+        )
+        self._plans.create_pending(msg.sender, result.text, result.session_id, project.cwd)
+        await self._reply_plan_text(
+            msg,
+            in_id,
+            result.text,
+            start_time=time.monotonic(),
+            tail="\n\n---\n回复「批准」开工,「取消」丢弃(24 小时内有效)",
+        )
+
+    async def _execute_plan(
+        self, msg: InboundMessage, in_id: int, plan: PlanRequest, start: float
+    ) -> str:
+        """「批准」:resume plan 会话,切回可写权限执行。"""
+        assert self._plans is not None
+        self._plans.complete(plan.id, "approved")
+        await self._reply_quietly(msg, "🚀 按批准的方案开工…")
+        result = await self._run_with_heartbeat(
+            msg,
+            plan.session_id,
+            "计划已获用户批准,请按刚才的计划立即开始执行,完成后汇报改动与验证结果。",
+            packs=(),
+            cwd=plan.cwd,
+            model=None,
+            permission_mode="acceptEdits",
+        )
+        await self._reply_plan_text(msg, in_id, result.text, start_time=start)
+        return "replied"
+
+    async def _cancel_plan(
+        self, msg: InboundMessage, in_id: int, plan: PlanRequest
+    ) -> str:
+        """「取消」:丢弃待审方案。"""
+        assert self._plans is not None
+        self._plans.complete(plan.id, "cancelled")
+        text = "🗑 已取消该方案。需要时重新 /plan。"
+        await self._replier.reply(msg, text)
+        self._ledger.record_outbound(
+            in_reply_to=in_id, sender=msg.sender, text=text,
+            status="replied", sender_name=msg.sender_name,
+        )
+        return "replied"
+
+    async def _reply_plan_text(
+        self, msg: InboundMessage, in_id: int, answer: str, *, start_time: float, tail: str = ""
+    ) -> None:
+        """方案/执行结果的推送:短的直发,长的走分享链接(与主流程同策略)。"""
+        decision = self._policy.decide(answer)
+        if decision.kind == "direct":
+            text = decision.content + tail
+        else:
+            url = await self._sharer.share(answer)
+            text = self._compose_share_text(answer, decision.head, url) + tail
+        await self._replier.reply(msg, text)
+        self._ledger.record_outbound(
+            in_reply_to=in_id,
+            sender=msg.sender,
+            text=text,
+            status="replied",
+            sender_name=msg.sender_name,
+            duration_sec=round(time.monotonic() - start_time, 2),
         )
 
     # -- 私有编排细节 -----------------------------------------------------
@@ -168,16 +273,25 @@ class ProcessMessage:
         packs: tuple[str, ...],
         cwd: str | None = None,
         model: str | None = None,
+        permission_mode: str | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
         超时兜底在 ClaudeRunner(wait_for 4h);此处只负责体验,不负责终止。
         prompt/packs/cwd/model 来自项目与技能路由:井号指令已剥离,选中的包
-        随本次执行挂载,工作区锚定项目,带附件时切多模态模型。
+        随本次执行挂载,工作区锚定项目,带附件时切多模态模型;
+        permission_mode 为 plan(只读调研)/acceptEdits(批准后执行)。
         """
         interval = self._policy.heartbeat_interval_sec
         task = asyncio.create_task(
-            self._claude.run(prompt, session_id=session_id, packs=packs, cwd=cwd, model=model)
+            self._claude.run(
+                prompt,
+                session_id=session_id,
+                packs=packs,
+                cwd=cwd,
+                model=model,
+                permission_mode=permission_mode,
+            )
         )
         if interval <= 0:
             return await task

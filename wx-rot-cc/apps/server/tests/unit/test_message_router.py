@@ -65,3 +65,10 @@ def test_井号词与切换混合_斜杠优先():
     p = R.parse("/切换 店铺")
     assert p.slash == "switch"
     assert p.tags == ()
+
+
+def test_plan斜杠中英文都认():
+    r = MessageRouter().parse("/plan 给登录加验证码")
+    assert r.slash == "plan" and r.slash_arg == "给登录加验证码"
+    r2 = MessageRouter().parse("/方案 修个bug")
+    assert r2.slash == "plan" and r2.slash_arg == "修个bug"

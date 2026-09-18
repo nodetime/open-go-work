@@ -11,6 +11,7 @@ from typing import Protocol
 
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.plan import PlanRequest
 from domain.project import Project
 from domain.skill_router import SkillPack
 
@@ -40,6 +41,7 @@ class ClaudeRunner(Protocol):
         packs: Sequence[str] = (),
         cwd: str | None = None,
         model: str | None = None,
+        permission_mode: str | None = None,
     ) -> ClaudeResult: ...
 
 
@@ -96,6 +98,18 @@ class ProjectStore(Protocol):
     def session_of(self, project_id: int) -> str | None: ...
     def save_session(self, project_id: int, session_id: str) -> None: ...
     def clear_sessions(self) -> None: ...  # 换绑微信号时作废全部会话
+
+
+class PlanStore(Protocol):
+    """待审批方案(Plan 模式):一人同时只有一个 pending。"""
+
+    def create_pending(
+        self, sender: str, plan_text: str, session_id: str | None, cwd: str | None
+    ) -> int: ...
+    def active_of(self, sender: str) -> PlanRequest | None:
+        """取 pending 且未过期的方案;过期方案顺手置 expired(惰性清理,免定时任务)。"""
+        ...
+    def complete(self, plan_id: int, status: str) -> None: ...
 
 
 class SkillPackStore(Protocol):

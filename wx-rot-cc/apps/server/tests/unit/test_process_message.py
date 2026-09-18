@@ -4,10 +4,12 @@
 + 斜杠命令直回 + 井号分流(项目/技能包)。
 """
 import asyncio
+from dataclasses import replace
 
 from application.ports import ClaudeExecutionError, ClaudeResult
 from application.process_message import ProcessMessage
 from domain.message import InboundMessage
+from domain.plan import PlanRequest
 from domain.project import Project
 from domain.reply_policy import ReplyPolicy
 from domain.skill_router import SkillPack
@@ -79,6 +81,7 @@ class FakeClaude:
         self.packs: list[tuple[str, ...]] = []
         self.cwds: list[str | None] = []
         self.models: list[str | None] = []
+        self.modes: list[str | None] = []
 
     async def run(
         self,
@@ -88,13 +91,48 @@ class FakeClaude:
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
         model: str | None = None,
+        permission_mode: str | None = None,
     ) -> ClaudeResult:
         self.prompts.append(prompt)
         self.session_ids.append(session_id)
         self.packs.append(packs)
         self.cwds.append(cwd)
         self.models.append(model)
+        self.modes.append(permission_mode)
         return ClaudeResult(text=self.answer, session_id=f"sess-{len(self.prompts)}")
+
+
+class FakePlanStore:
+    """PlanStore fake:内存表 + pending 顶替。"""
+
+    def __init__(self) -> None:
+        self.next_id = 1
+        self.plans: dict[int, PlanRequest] = {}
+
+    def create_pending(
+        self, sender: str, plan_text: str, session_id: str | None, cwd: str | None
+    ) -> int:
+        for p in self.plans.values():
+            if p.sender == sender and p.status == "pending":
+                self.plans[p.id] = replace(p, status="superseded")
+        pid = self.next_id
+        self.next_id += 1
+        self.plans[pid] = PlanRequest(
+            id=pid, sender=sender, plan_text=plan_text,
+            session_id=session_id, cwd=cwd, status="pending",
+        )
+        return pid
+
+    def active_of(self, sender: str) -> PlanRequest | None:
+        for p in sorted(self.plans.values(), key=lambda x: -x.id):
+            if p.sender == sender and p.status == "pending":
+                return p
+        return None
+
+    def complete(self, plan_id: int, status: str) -> None:
+        p = self.plans.get(plan_id)
+        if p:
+            self.plans[plan_id] = replace(p, status=status)
 
 
 class FailingClaude:
@@ -106,6 +144,7 @@ class FailingClaude:
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
         model: str | None = None,
+        permission_mode: str | None = None,
     ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
 
@@ -155,6 +194,7 @@ def make_use_case(
     claude=None,
     sharer=None,
     projects: FakeProjects | None = None,
+    plans: FakePlanStore | None = None,
 ) -> tuple[
     ProcessMessage,
     FakeReplier,
@@ -174,6 +214,7 @@ def make_use_case(
         sharer=sharer,
         ledger=ledger,
         projects=projects,
+        plans=plans,
     )
     return uc, replier, claude, sharer, ledger, projects
 
@@ -310,6 +351,7 @@ class SlowClaude:
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
         model: str | None = None,
+        permission_mode: str | None = None,
     ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
         return ClaudeResult(text="慢工出细活", session_id="s1")
@@ -400,3 +442,69 @@ async def test_未配置视觉模型时不路由():
         )
     )
     assert claude.models[-1] is None  # 未配置,不路由
+
+
+# -- Plan 模式:先请示后动手 -----------------------------------------------
+async def test_plan命令出方案_存待审并提示批准():
+    plans = FakePlanStore()
+    claude = FakeClaude(answer="方案:1.后端接口 2.前端改造 3.补单测")
+    uc, replier, _c, _s, _l, _p = make_use_case(claude=claude, plans=plans)
+    out = await uc.execute(make_msg("/plan 给登录加图形验证码"))
+    assert out == "replied"
+    assert claude.modes == ["plan"]  # 只读调研模式
+    assert claude.session_ids == [None]  # 全新会话,不污染项目会话
+    p = plans.active_of("wxid_test")
+    assert p is not None and p.plan_text.startswith("方案")
+    assert any("批准" in r for r in replier.replies)
+
+
+async def test_待审方案回批准_resume执行并切回可写():
+    plans = FakePlanStore()
+    plans.create_pending("wxid_test", "方案X", "sess-plan-9", "/w/1")
+    claude = FakeClaude(answer="干完了:3 个文件,测试全绿")
+    uc, replier, _c, _s, _l, _p = make_use_case(claude=claude, plans=plans)
+    out = await uc.execute(make_msg("批准"))
+    assert out == "replied"
+    assert claude.session_ids == ["sess-plan-9"]  # 接续 plan 会话
+    assert claude.modes == ["acceptEdits"]  # 批准后切回可写
+    assert plans.active_of("wxid_test") is None  # 已消费
+    assert replier.replies[-1].startswith("干完了")
+
+
+async def test_待审方案回取消_丢弃不调claude():
+    plans = FakePlanStore()
+    pid = plans.create_pending("wxid_test", "方案X", "sess-9", None)
+    claude = FakeClaude()
+    uc, replier, _c, _s, _l, _p = make_use_case(claude=claude, plans=plans)
+    out = await uc.execute(make_msg("取消"))
+    assert out == "replied"
+    assert claude.prompts == []
+    assert plans.plans[pid].status == "cancelled"
+    assert any("已取消" in r for r in replier.replies)
+
+
+async def test_无待审方案时批准词当普通消息():
+    plans = FakePlanStore()
+    claude = FakeClaude()
+    uc, _r, _c, _s, _l, _p = make_use_case(claude=claude, plans=plans)
+    await uc.execute(make_msg("批准"))
+    assert claude.prompts == ["批准"]  # 未被劫持,走正常流程
+
+
+async def test_plan无任务参数提示用法():
+    claude = FakeClaude()
+    uc, replier, _c, _s, _l, _p = make_use_case(claude=claude, plans=FakePlanStore())
+    await uc.execute(make_msg("/plan"))
+    assert claude.prompts == []
+    assert any("用法" in r for r in replier.replies)
+
+
+async def test_新plan顶掉旧plan():
+    plans = FakePlanStore()
+    plans.create_pending("wxid_test", "旧方案", "s-old", None)
+    claude = FakeClaude(answer="新方案")
+    uc, _r, _c, _s, _l, _p = make_use_case(claude=claude, plans=plans)
+    await uc.execute(make_msg("/plan 新任务"))
+    p = plans.active_of("wxid_test")
+    assert p is not None and p.plan_text == "新方案"
+    assert [x for x in plans.plans.values() if x.status == "pending"] == [p]

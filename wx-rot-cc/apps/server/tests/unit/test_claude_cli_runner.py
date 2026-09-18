@@ -136,3 +136,12 @@ async def test_路径穿越拒止(monkeypatch, tmp_path):
     with pytest.raises(ClaudeExecutionError, match="技能包"):
         await r.run("写标题", packs=("../etc",))
     assert calls == []
+
+
+async def test_permission_mode透传(monkeypatch):
+    calls = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings())
+    await r.run("任务", permission_mode="plan")
+    argv = calls[0]
+    i = argv.index("--permission-mode")
+    assert argv[i + 1] == "plan"
