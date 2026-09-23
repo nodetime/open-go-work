@@ -12,11 +12,13 @@ import {
 import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
 import { ArrowUp, Bot, Plus, User } from "lucide-react"
+import { formatFriendlyTime } from "@/lib/time"
 
 interface Turn {
   role: "user" | "assistant"
   text: string
   duration?: number
+  at?: string // 发生时刻(ISO):hover 淡入的友好时间;历史带 created_at,本地发送取本机
 }
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
@@ -96,7 +98,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     fetchSessionHistory(sessionId)
       .then((h) => {
         if (!alive) return
-        setTurns(h.map((m) => ({ role: m.role as "user" | "assistant", text: m.text })))
+        setTurns(
+          h.map((m) => ({
+            role: m.role as "user" | "assistant",
+            text: m.text,
+            at: m.created_at ?? undefined,
+          }))
+        )
       })
       .catch(() => {})
     return () => {
@@ -146,7 +154,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     if (!text || busy || !project) return
     setInput("")
     setError("")
-    setTurns((t) => [...t, { role: "user", text }])
+    setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
     setBusy(true)
     try {
       const res = await fetch("api/chat", {
@@ -163,7 +171,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       const data = (await res.json()) as { reply: string; duration_sec: number }
       setTurns((t) => [
         ...t,
-        { role: "assistant", text: data.reply, duration: data.duration_sec },
+        { role: "assistant", text: data.reply, duration: data.duration_sec, at: new Date().toISOString() },
       ])
       // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
       void loadSessions(project.id)
@@ -361,8 +369,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
 function TurnBubble({ turn }: { turn: Turn }) {
   const user = turn.role === "user"
+  const friendly = turn.at ? formatFriendlyTime(turn.at) : ""
   return (
-    <div className={cn("flex gap-3", user && "flex-row-reverse")}>
+    <div className={cn("group flex gap-3", user && "flex-row-reverse")}>
       <Avatar role={turn.role} />
       <div
         className={cn(
@@ -383,6 +392,18 @@ function TurnBubble({ turn }: { turn: Turn }) {
           </p>
         )}
       </div>
+      {/* hover 时间:气泡外侧淡入(Codex 桌面端体验),小屏隐藏;title 悬停看全量 */}
+      {friendly && (
+        <span
+          className={cn(
+            "hidden w-24 shrink-0 self-center text-[10px] tabular-nums text-muted-foreground opacity-0 transition-opacity duration-200 group-hover:opacity-100 md:block",
+            user ? "text-right" : "text-left"
+          )}
+          title={turn.at ? new Date(turn.at).toLocaleString() : undefined}
+        >
+          {friendly}
+        </span>
+      )}
     </div>
   )
 }

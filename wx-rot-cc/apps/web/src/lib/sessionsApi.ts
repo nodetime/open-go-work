@@ -60,9 +60,9 @@ export async function selectSession(projectId: number, sessionId: number): Promi
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
-/** 会话历史:读该线 CC 转录,无锚点/空历史返回 []。 */
+/** 会话历史:读该线 CC 转录,无锚点/空历史返回 [];created_at 供 hover 时间。 */
 export function fetchSessionHistory(sessionId: number, limit = 60) {
-  return getJson<{ role: string; text: string }[]>(
+  return getJson<{ role: string; text: string; created_at?: string | null }[]>(
     `api/sessions/${sessionId}/history?limit=${limit}`
   )
 }

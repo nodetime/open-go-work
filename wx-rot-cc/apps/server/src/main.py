@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from api.routes import router
 from application.aggregator import MessageAggregator
+from application.lanes import SenderLanes
 from application.process_message import ProcessMessage
 from config import Settings
 from domain.reply_policy import ReplyPolicy
@@ -89,8 +90,16 @@ async def lifespan(app: FastAPI):
             if outcome != "skipped":
                 bridge.stats[outcome] += 1
 
+        # 分道:同 sender FIFO 串行(防 CC resume 同会话分叉),跨 sender 并发;
+        # 忙时新消息立即回执——长任务期间不再石沉大海(2026-09-23 夜 7 in 0 out)
+        lanes = SenderLanes(emit=run, ack=replier.reply,
+                            busy_text=settings.busy_ack_text)
+
+        async def emit(m) -> None:
+            lanes.submit(m)  # 薄包装:aggregator 的 emit 是 async 签名
+
         aggregator = MessageAggregator(
-            emit=run,
+            emit=emit,
             ack=replier.reply,
             window_sec=settings.aggregate_window_sec,
             max_window_sec=settings.aggregate_max_sec,

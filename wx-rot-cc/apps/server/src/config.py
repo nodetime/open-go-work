@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # 静默超时自动执行的告知文案;空 = 不发
     aggregate_auto_text: str = "⏳ 没等到补充,自动开始处理 →"
 
+    # 忙时回执:同 sender 上一条还在执行,新消息立即回此文案({min}=已执行分钟,不足 1 按 1);空 = 不发
+    busy_ack_text: str = "⏳ 还在干上一个活({min} 分钟),这条已记录,完成即依次处理"
+
     # 可选:指定模型(--model),留空用 claude 默认
     claude_model: str = ""
 
