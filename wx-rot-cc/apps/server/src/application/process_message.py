@@ -1,6 +1,7 @@
 """核心用例:处理一条入站微信消息(项目制)。
 
-编排 = 过滤 -> 入站落账 -> 回执 -> 项目解析(井号/当前指针/斜杠命令)
+编排 = 过滤 -> 入站落账 -> 回执 -> Plan 审批词劫持 -> 回数字消费(有待选劫持)
+-> 项目解析(井号/当前指针/斜杠命令)
 -> 会话指针(ensure_current)+ 模型解析(目录三级/回退 env)-> 技能包路由(按项目)
 -> 调 Claude(cwd=项目工作区, packs=选中包) -> 形态决策 -> (必要时)分享
 -> 回复 -> 落账(入站补维度 + 出站带项目/会话)。
@@ -12,6 +13,7 @@ import asyncio
 import contextlib
 import time
 
+from application.pending_choices import PendingChoices
 from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
@@ -70,6 +72,8 @@ class ProcessMessage:
         self._plans = plans
         self._skill_router = router or SkillRouter()
         self._message_router = MessageRouter()
+        # 回数字选择(菜单 -> 纯数字消费):内存态即可,重启丢失无妨,不注入
+        self._choices = PendingChoices()
         # 网关目录为空时的 env 直连回退(存量行为):默认旗舰 + 带附件切多模态
         self._env_default_model = env_default_model
         self._env_vision_model = env_vision_model
@@ -92,6 +96,11 @@ class ProcessMessage:
                         return await self._execute_plan(msg, in_id, plan, start)
                     if word in CANCEL_WORDS:
                         return await self._cancel_plan(msg, in_id, plan)
+            # 回数字消费:有待选菜单且是纯数字则劫持,否则原样放行(透传 Claude)
+            picked = self._choices.take(msg.sender, msg.text.strip())
+            if picked is not None:
+                await self._apply_choice(msg, in_id, picked)
+                return "replied"
             parsed = self._message_router.parse(msg.text)
             if parsed.slash:  # 控制命令不走 Claude
                 await self._handle_command(msg, in_id, parsed)
@@ -167,8 +176,8 @@ class ProcessMessage:
 
     async def _handle_command(self, msg: InboundMessage, in_id: int, parsed: Parsed) -> None:
         projects = self._projects.projects_of(msg.sender)
+        current = self._projects.ensure_default(msg.sender)
         if parsed.slash == "list":
-            current = self._projects.ensure_default(msg.sender)
             names = "、".join(
                 f"「{p.name}」" + ("(当前)" if p.id == current.id else "") for p in projects
             )
@@ -181,6 +190,18 @@ class ProcessMessage:
             else:
                 self._projects.set_current(msg.sender, hit.id)
                 text = f"✅ 已切到「{hit.name}」,接着上回聊。"
+        elif parsed.slash == "new_session":
+            session = self._sessions.create(current.id, parsed.slash_arg[:20] or "新会话")
+            self._sessions.set_current(current.id, session.id)
+            text = f"✅ 已开新会话 #{session.id},直接发消息即可。"
+        elif parsed.slash == "sessions":
+            if parsed.slash_arg.isdigit():
+                text = self._pick_session(msg.sender, current.id, int(parsed.slash_arg))
+            else:
+                text = self._list_sessions(msg.sender, current.id)
+        elif parsed.slash == "model":
+            text = self._model_menu(msg.sender) if not parsed.slash_arg.isdigit() \
+                else self._pick_model(msg.sender, current.id, int(parsed.slash_arg))
         elif parsed.slash == "plan":
             await self._make_plan(msg, in_id, parsed.slash_arg)
             return
@@ -194,6 +215,72 @@ class ProcessMessage:
             status="replied",
             sender_name=msg.sender_name,
         )
+
+    # -- 会话/模型菜单与回数字选择 ----------------------------------------
+    def _list_sessions(self, sender: str, project_id: int) -> str:
+        cur = self._sessions.current_of(project_id)
+        rows = self._sessions.list_of(project_id, limit=10)
+        if not rows:
+            return "还没有会话;发 /新会话 开一条,或直接说事我自动开。"
+        values: list[str | None] = [None]
+        labels = ["取消"]
+        for s in rows:
+            mark = "● " if cur and s.id == cur.id else ""
+            hist = "有历史" if s.cc_session_id else "新"
+            values.append(str(s.id))
+            labels.append(f"{mark}{s.title or '未命名'}({hist})")
+        return self._choices.offer(sender, "session", values, labels)
+
+    def _model_menu(self, sender: str) -> str:
+        entries = [e for e in self._models.list_all() if e.enabled] if self._models else []
+        if not entries:
+            return "管理台还没配模型;到「模型」页添加后即可切换。"
+        values: list[str | None] = [None]
+        labels = ["跟随默认"]
+        for e in entries:
+            tags = ("默认" if e.is_default else "") + ("视觉" if e.is_vision else "")
+            values.append(e.alias)
+            labels.append(f"{e.alias} {tags} {e.remark}".rstrip())
+        return self._choices.offer(sender, "model", values, labels)
+
+    def _pick_session(self, sender: str, project_id: int, n: int) -> str:
+        rows = self._sessions.list_of(project_id, limit=10)
+        if not 1 <= n <= len(rows):
+            return "序号超范围,重发 /会话 看列表。"
+        s = rows[n - 1]
+        self._sessions.set_current(project_id, s.id)
+        tail = ",接着上回聊" if s.cc_session_id else ""
+        return f"✅ 已切到「{s.title or '未命名'}」{tail}。"
+
+    def _pick_model(self, sender: str, project_id: int, n: int) -> str:
+        entries = [e for e in self._models.list_all() if e.enabled] if self._models else []
+        if not 1 <= n <= len(entries):
+            return "序号超范围,重发 /模型 看列表。"
+        alias = entries[n - 1].alias
+        s = self._sessions.ensure_current(project_id)
+        self._sessions.set_model(s.id, alias)
+        return f"✅ 本会话模型已切为 {alias}。"
+
+    async def _apply_choice(
+        self, msg: InboundMessage, in_id: int, picked: tuple[str, str | None]
+    ) -> None:
+        kind, value = picked
+        if kind == "session":
+            current = self._projects.ensure_default(msg.sender)
+            text = self._pick_session(msg.sender, current.id, int(value)) if value \
+                else "已取消。"
+        else:
+            current = self._projects.ensure_default(msg.sender)
+            s = self._sessions.ensure_current(current.id)
+            if value:
+                self._sessions.set_model(s.id, value)
+                text = f"✅ 本会话模型已切为 {value}。"
+            else:
+                self._sessions.set_model(s.id, None)
+                text = "✅ 本会话已跟随默认模型。"
+        await self._replier.reply(msg, text)
+        self._ledger.record_outbound(in_reply_to=in_id, sender=msg.sender, text=text,
+                                     status="replied", sender_name=msg.sender_name)
 
     # -- Plan 模式:先请示后动手 -------------------------------------------
     async def _make_plan(self, msg: InboundMessage, in_id: int, task: str) -> None:

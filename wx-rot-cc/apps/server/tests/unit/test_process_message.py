@@ -654,3 +654,100 @@ async def test_新plan顶掉旧plan():
     p = plans.active_of("wxid_test")
     assert p is not None and p.plan_text == "新方案"
     assert [x for x in plans.plans.values() if x.status == "pending"] == [p]
+
+
+# -- 会话/模型命令 + 回数字选择 --------------------------------------------
+async def test_新会话命令_建线移指针():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))  # 自动开会话 1
+    await uc.execute(make_msg("/新会话"))
+    assert replier.replies[-1].startswith("✅ 已开新会话 #2")
+    assert sessions.current_of(1).id == 2  # 指针已移到新线
+    await uc.execute(make_msg("新线里说话"))
+    assert claude.session_ids[-1] is None  # 新线无 CC 锚点,不接旧线
+
+
+async def test_会话命令_列表含当前标记():
+    sessions = FakeSessions()
+    uc, replier, _c, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))
+    await uc.execute(make_msg("/新会话"))
+    await uc.execute(make_msg("/会话"))
+    text = replier.replies[-1]
+    assert "当前项目的会话" in text
+    assert "1. ●" in text  # 最新线是当前,带 ● 标记
+    assert "回数字切换" in text
+
+
+async def test_会话带数字直切_接续旧线锚点():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))  # 会话 1,锚点 sess-1
+    await uc.execute(make_msg("/新会话"))  # 会话 2 成为当前
+    await uc.execute(make_msg("/会话 2"))  # 直切回列表第 2 行(=会话 1)
+    assert "已切到「第一问」" in replier.replies[-1]
+    assert sessions.current_of(1).id == 1
+    await uc.execute(make_msg("接着聊"))
+    assert claude.session_ids[-1] == "sess-1"  # 接续旧线 CC 锚点
+
+
+async def test_会话菜单回0_取消不动指针():
+    sessions = FakeSessions()
+    uc, replier, _c, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))
+    await uc.execute(make_msg("/会话"))
+    await uc.execute(make_msg("0"))
+    assert replier.replies[-1] == "已取消。"
+    assert sessions.current_of(1).id == 1  # 指针未动
+
+
+async def test_会话空列表_提示发新会话():
+    uc, replier, _c, _s, _l, _p = make_use_case()
+    await uc.execute(make_msg("/会话"))
+    assert "还没有会话" in replier.replies[-1]
+    assert "/新会话" in replier.replies[-1]
+
+
+async def test_模型菜单_回1设模型_回0跟随默认():
+    sessions = FakeSessions()
+    models = FakeModels(
+        ModelEntry(alias="m-fast", litellm_model="openai/m-fast", remark="快"),
+        ModelEntry(alias="m-big", litellm_model="openai/m-big", is_default=True),
+    )
+    uc, replier, claude, _s, ledger, _p = make_use_case(sessions=sessions, models=models)
+    await uc.execute(make_msg("/模型"))
+    menu = replier.replies[-1]
+    assert "可用模型" in menu and "1. m-fast" in menu
+    await uc.execute(make_msg("1"))  # 回数字消费菜单
+    cur = sessions.current_of(1)
+    assert cur.model_alias == "m-fast"  # 已设当前会话模型
+    assert "本会话模型已切为 m-fast" in replier.replies[-1]
+    assert ledger.outbound[-1]["status"] == "replied"  # 命令回复落账
+    await uc.execute(make_msg("/模型"))  # 消费即清,重发菜单再回 0
+    await uc.execute(make_msg("0"))  # 回 0 清除覆盖
+    assert sessions.current_of(1).model_alias is None
+    assert "跟随默认模型" in replier.replies[-1]
+    assert claude.prompts == []  # 全程不进 Claude
+
+
+async def test_模型目录空_提示去管理台配():
+    uc, replier, _c, _s, _l, _p = make_use_case()  # FakeModels() 无条目
+    await uc.execute(make_msg("/模型"))
+    assert "管理台还没配模型" in replier.replies[-1]
+
+
+async def test_纯数字无待选_透传claude不劫持():
+    uc, _r, claude, _s, _l, _p = make_use_case()
+    await uc.execute(make_msg("42"))
+    assert claude.prompts == ["42"]  # 未被数字消费劫持,正常进 Claude
+
+
+async def test_待选越界数字_不消费透传claude():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))
+    await uc.execute(make_msg("/会话"))  # 菜单只有 0/1 两行
+    await uc.execute(make_msg("9"))
+    assert "序号超范围" not in replier.replies[-1]  # 越界不命中待选
+    assert claude.prompts == ["第一问", "9"]  # 纯数字照常透传 Claude

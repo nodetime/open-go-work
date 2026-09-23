@@ -17,13 +17,17 @@ _TAG = re.compile(r"^(#[^\s#]+)\s*")
 class Parsed:
     """词法解析结果。"""
 
-    slash: str | None = None  # "switch" | "list" | "plan" | None(未知斜杠不认,留给正文)
+    # slash 值:switch | list | plan | new_session | sessions | model;None = 未知斜杠,留给正文
+    slash: str | None = None
     slash_arg: str = ""
     tags: tuple[str, ...] = ()  # 开头连续的井号词(已去 #)
     prompt: str = ""
 
 
-_KNOWN_SLASH = {"切换": "switch", "项目": "list", "plan": "plan", "方案": "plan"}
+_KNOWN_SLASH = {
+    "切换": "switch", "项目": "list", "plan": "plan", "方案": "plan",
+    "新会话": "new_session", "会话": "sessions", "模型": "model",
+}
 
 
 class MessageRouter:

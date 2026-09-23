@@ -72,3 +72,23 @@ def test_plan斜杠中英文都认():
     assert r.slash == "plan" and r.slash_arg == "给登录加验证码"
     r2 = MessageRouter().parse("/方案 修个bug")
     assert r2.slash == "plan" and r2.slash_arg == "修个bug"
+
+
+def test_新会话命令():
+    p = R.parse("/新会话")
+    assert p.slash == "new_session" and p.slash_arg == ""
+
+
+def test_会话命令():
+    p = R.parse("/会话")
+    assert p.slash == "sessions" and p.slash_arg == ""
+
+
+def test_模型命令():
+    p = R.parse("/模型")
+    assert p.slash == "model" and p.slash_arg == ""
+
+
+def test_会话带数字参数():
+    p = R.parse("/会话 2")
+    assert p.slash == "sessions" and p.slash_arg == "2"
