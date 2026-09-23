@@ -475,6 +475,11 @@ async def models_patch(
     if store.get(model_id) is None:
         raise HTTPException(404, f"模型 {model_id} 不存在")
     fields = body.model_dump(exclude_unset=True)
+    # 显式 null 一律拒绝:null ≠ 未传 ≠ 空串,无契约;api_key null 否则旁路清除密钥,
+    # bool 字段 null 则把列写 None(响应校验 500)——统一在入口闭掉
+    for key, val in fields.items():
+        if val is None:
+            raise HTTPException(422, f"字段 {key} 不接受 null")
     if "alias" in fields:
         raise HTTPException(422, "alias 不支持修改(删除重建)")
     if fields.get("api_key") == "":

@@ -133,6 +133,25 @@ def test_补丁空串key不改变(env):
     assert entry is not None and entry.api_key == "sk-1"  # 库里原值还在
 
 
+def test_补丁显式null一律422(env):
+    """显式 null 无契约(null ≠ 未传 ≠ 空串),一律 422;api_key null 不得旁路清除。"""
+    client, models, _gateway = env
+    mid = client.post(
+        "/api/models",
+        json={"alias": "glm", "litellm_model": "x", "api_key": "sk-1"},
+    ).json()["id"]
+
+    r = client.patch(f"/api/models/{mid}", json={"api_key": None})
+    assert r.status_code == 422
+    entry = models.get(mid)
+    assert entry is not None and entry.api_key == "sk-1"  # 库中密钥未被旁路清除
+    assert client.get("/api/models").json()["models"][0]["has_key"] is True
+
+    # 同根:bool 字段显式 null 也会把列写 None(响应校验 500),一并拒绝
+    assert client.patch(f"/api/models/{mid}", json={"enabled": None}).status_code == 422
+    assert client.patch(f"/api/models/{mid}", json={"is_default": None}).status_code == 422
+
+
 def test_删除后条目消失(env):
     client, models, _gateway = env
     mid = client.post("/api/models", json={"alias": "glm", "litellm_model": "x"}).json()["id"]

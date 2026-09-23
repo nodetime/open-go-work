@@ -131,7 +131,7 @@ class ModelPatchIn(BaseModel):
     """模型补丁:exclude_unset 语义,未传不动。
 
     api_key 传非空 = 更新,传空串 = 不变——不允许经 PATCH 清除 key(清除走 DELETE);
-    alias 不支持修改(删除重建),路由层显式拒绝。
+    字段显式传 null 无契约,路由层一律 422;alias 不支持修改(删除重建),显式拒绝。
     """
 
     alias: str | None = None
