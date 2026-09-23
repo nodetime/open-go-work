@@ -15,6 +15,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from application.ports import Contact
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
 from domain.project import Project
 from domain.session import ChatSession
@@ -323,6 +324,96 @@ class SqliteSessionStore:
             id=r.id, project_id=r.project_id, title=r.title,
             cc_session_id=r.cc_session_id, model_alias=r.model_alias,
             updated_at=str(r.updated_at),
+        )
+
+
+class SqliteModelStore:
+    """model_config 表:管理台 CRUD;置 default/vision 时先清其余行的同位。"""
+
+    _UPDATABLE = frozenset(
+        {"litellm_model", "base_url", "api_key", "is_default", "is_vision", "enabled", "remark"}
+    )
+
+    def __init__(self, engine: Engine) -> None:
+        Base.metadata.create_all(engine)
+        self._engine = engine
+
+    def list_all(self) -> list[ModelEntry]:
+        with Session(self._engine) as session:
+            rows = session.scalars(
+                select(ModelConfigRow).order_by(ModelConfigRow.id)
+            ).all()
+        return [self._to_entry(r) for r in rows]
+
+    def get(self, model_id: int) -> ModelEntry | None:
+        with Session(self._engine) as session:
+            row = session.get(ModelConfigRow, model_id)
+        return self._to_entry(row) if row else None
+
+    def create(self, entry: ModelEntry) -> int:
+        with Session(self._engine) as session:
+            dup = session.scalars(
+                select(ModelConfigRow).where(ModelConfigRow.alias == entry.alias)
+            ).first()
+            if dup is not None:
+                raise ValueError("同名模型已存在")
+            row = ModelConfigRow(
+                alias=entry.alias,
+                litellm_model=entry.litellm_model,
+                base_url=entry.base_url or None,
+                api_key=entry.api_key or None,
+                is_default=entry.is_default,
+                is_vision=entry.is_vision,
+                enabled=entry.enabled,
+                remark=entry.remark,
+            )
+            session.add(row)
+            session.commit()
+            return int(row.id)
+
+    def update(self, model_id: int, **fields: object) -> bool:
+        with Session(self._engine) as session:
+            row = session.get(ModelConfigRow, model_id)
+            if row is None:
+                return False
+            unknown = set(fields) - self._UPDATABLE
+            if unknown:
+                raise ValueError(f"未知字段: {', '.join(sorted(unknown))}")
+            # 唯一启用位:先清全部同位再置本行,保证至多一个 default/vision
+            if fields.get("is_default") is True:
+                session.query(ModelConfigRow).where(ModelConfigRow.is_default).update(
+                    {"is_default": False}
+                )
+            if fields.get("is_vision") is True:
+                session.query(ModelConfigRow).where(ModelConfigRow.is_vision).update(
+                    {"is_vision": False}
+                )
+            for key, value in fields.items():
+                setattr(row, key, value)
+            row.updated_at = datetime.now(UTC)
+            session.commit()
+            return True
+
+    def delete(self, model_id: int) -> bool:
+        with Session(self._engine) as session:
+            row = session.get(ModelConfigRow, model_id)
+            if row is None:
+                return False
+            session.delete(row)
+            session.commit()
+            return True
+
+    @staticmethod
+    def _to_entry(r: ModelConfigRow) -> ModelEntry:
+        return ModelEntry(
+            alias=r.alias,
+            litellm_model=r.litellm_model,
+            is_default=r.is_default,
+            is_vision=r.is_vision,
+            enabled=r.enabled,
+            base_url=r.base_url or "",
+            api_key=r.api_key or "",
+            remark=r.remark,
         )
 
 

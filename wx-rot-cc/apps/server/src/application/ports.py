@@ -11,6 +11,7 @@ from typing import Protocol
 
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
 from domain.project import Project
 from domain.session import ChatSession
@@ -117,6 +118,16 @@ class SessionStore(Protocol):
     def rename(self, session_id: int, title: str) -> bool: ...
     def set_model(self, session_id: int, alias: str | None) -> bool: ...
     def clear_all(self) -> None: ...  # 换绑:作废全部会话(连行删除)
+
+
+class ModelStore(Protocol):
+    """模型目录:管理台 CRUD;default/vision 应用层保证至多一个启用位。"""
+
+    def list_all(self) -> list[ModelEntry]: ...
+    def get(self, model_id: int) -> ModelEntry | None: ...
+    def create(self, entry: ModelEntry) -> int: ...
+    def update(self, model_id: int, **fields: object) -> bool: ...
+    def delete(self, model_id: int) -> bool: ...
 
 
 class PlanStore(Protocol):
