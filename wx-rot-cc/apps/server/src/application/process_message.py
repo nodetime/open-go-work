@@ -191,15 +191,18 @@ class ProcessMessage:
                 self._projects.set_current(msg.sender, hit.id)
                 text = f"✅ 已切到「{hit.name}」,接着上回聊。"
         elif parsed.slash == "new_session":
+            self._choices.clear(msg.sender)
             session = self._sessions.create(current.id, parsed.slash_arg[:20] or "新会话")
             self._sessions.set_current(current.id, session.id)
             text = f"✅ 已开新会话 #{session.id},直接发消息即可。"
         elif parsed.slash == "sessions":
+            self._choices.clear(msg.sender)
             if parsed.slash_arg.isdigit():
                 text = self._pick_session(msg.sender, current.id, int(parsed.slash_arg))
             else:
                 text = self._list_sessions(msg.sender, current.id)
         elif parsed.slash == "model":
+            self._choices.clear(msg.sender)
             text = self._model_menu(msg.sender) if not parsed.slash_arg.isdigit() \
                 else self._pick_model(msg.sender, current.id, int(parsed.slash_arg))
         elif parsed.slash == "plan":
@@ -267,8 +270,16 @@ class ProcessMessage:
         kind, value = picked
         if kind == "session":
             current = self._projects.ensure_default(msg.sender)
-            text = self._pick_session(msg.sender, current.id, int(value)) if value \
-                else "已取消。"
+            if value is None:
+                text = "已取消。"
+            else:
+                s = self._sessions.get(int(value))
+                if s is None or s.project_id != current.id:
+                    text = "会话已不存在,重发 /会话 看列表。"
+                else:
+                    self._sessions.set_current(current.id, s.id)
+                    tail = ",接着上回聊" if s.cc_session_id else ""
+                    text = f"✅ 已切到「{s.title or '未命名'}」{tail}。"
         else:
             current = self._projects.ensure_default(msg.sender)
             s = self._sessions.ensure_current(current.id)

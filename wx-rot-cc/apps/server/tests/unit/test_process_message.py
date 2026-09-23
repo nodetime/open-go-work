@@ -751,3 +751,29 @@ async def test_待选越界数字_不消费透传claude():
     await uc.execute(make_msg("9"))
     assert "序号超范围" not in replier.replies[-1]  # 越界不命中待选
     assert claude.prompts == ["第一问", "9"]  # 纯数字照常透传 Claude
+
+
+async def test_会话菜单回数字_按菜单行切线_回0取消():
+    sessions = FakeSessions()
+    uc, replier, _c, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))  # 会话 1(有历史)
+    await uc.execute(make_msg("/新会话"))  # 会话 2 成为当前,最新线在前
+    await uc.execute(make_msg("/会话"))  # 菜单:1.●新会话(新) 2.第一问(有历史)
+    await uc.execute(make_msg("1"))  # 菜单第 1 行 = 最新线(会话 2)
+    assert "已切到「新会话」" in replier.replies[-1]
+    assert sessions.current_of(1).id == 2  # 指针切到 list_of 第一条
+    await uc.execute(make_msg("/会话"))  # 消费即清,重发菜单
+    await uc.execute(make_msg("0"))
+    assert replier.replies[-1] == "已取消。"
+    assert sessions.current_of(1).id == 2  # 回 0 指针不动
+
+
+async def test_直切后裸数字透传_不命中旧菜单():
+    sessions = FakeSessions()
+    uc, _r, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))
+    await uc.execute(make_msg("/新会话"))
+    await uc.execute(make_msg("/会话"))  # 发菜单,产生 pending
+    await uc.execute(make_msg("/会话 2"))  # 带参直切
+    await uc.execute(make_msg("1"))  # 紧跟裸数字
+    assert claude.prompts[-1] == "1"  # 旧 pending 已清,透传 CC 不劫持

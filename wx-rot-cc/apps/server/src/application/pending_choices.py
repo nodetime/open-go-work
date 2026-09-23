@@ -36,3 +36,7 @@ class PendingChoices:
             return None
         del self._pending[sender]
         return kind, values[n]
+
+    def clear(self, sender: str) -> None:
+        """主动作废待选:带参直切/建新线等命令不入菜单流程,防旧菜单劫持裸数字。"""
+        self._pending.pop(sender, None)
