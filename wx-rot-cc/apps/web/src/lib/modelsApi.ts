@@ -18,6 +18,19 @@ export interface ModelsResponse {
   models: ModelEntryItem[]
 }
 
+export interface ModelCreateBody {
+  alias: string
+  litellm_model: string
+  base_url?: string
+  api_key?: string
+  is_default?: boolean
+  is_vision?: boolean
+  enabled?: boolean
+  remark?: string
+}
+
+export type ModelPatchBody = Partial<Omit<ModelCreateBody, "alias">>
+
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { "X-Admin-Key": getKey() } })
   if (res.status === 401) throw new NeedKeyError()
@@ -25,7 +38,48 @@ async function getJson<T>(url: string): Promise<T> {
   return (await res.json()) as T
 }
 
+async function sendJson<T>(method: string, url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
+    body: JSON.stringify(body), // undefined 字段自动丢弃;null 字段绝不产生
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(await errText(res))
+  return (await res.json()) as T
+}
+
+/** 后端错误体 FastAPI 风格:HTTPException 的 detail 为字符串,422 校验为数组。 */
+async function errText(res: Response): Promise<string> {
+  try {
+    const data = (await res.json()) as { detail?: unknown }
+    if (typeof data.detail === "string") return data.detail
+    if (Array.isArray(data.detail)) {
+      const first = data.detail[0] as { msg?: string } | undefined
+      if (first?.msg) return first.msg
+    }
+  } catch {
+    /* 响应体非 JSON,退回状态码 */
+  }
+  return `HTTP ${res.status}`
+}
+
 /** 模型目录 + 网关状态一屏取全(api_key 永不回传,has_key 仅表示已配置)。 */
 export function fetchModels(): Promise<ModelsResponse> {
   return getJson<ModelsResponse>("api/models")
+}
+
+/** 新增模型条目;置默认/视觉位时收回旧行唯一位,后网关热重启。 */
+export function createModel(body: ModelCreateBody): Promise<ModelEntryItem> {
+  return sendJson<ModelEntryItem>("POST", "api/models", body)
+}
+
+/** 部分更新:只传要改的字段(显式 null 后端一律 422,不得发送);api_key 空串=不变。 */
+export function updateModel(id: number, body: ModelPatchBody): Promise<ModelEntryItem> {
+  return sendJson<ModelEntryItem>("PATCH", `api/models/${id}`, body)
+}
+
+/** 删除模型条目(密钥随行删除,唯一的清 key 通道);后网关热重启。 */
+export async function deleteModel(id: number): Promise<void> {
+  await sendJson<{ ok: boolean }>("DELETE", `api/models/${id}`, {})
 }
