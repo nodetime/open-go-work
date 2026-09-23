@@ -30,10 +30,14 @@ class _Ack(Protocol):
 class SenderLanes:
     """submit 无阻塞入队;忙判定 = 该 sender 有正在执行的消息或队列非空。"""
 
-    def __init__(self, *, emit: Emit, ack: Ack, busy_text: str) -> None:
+    def __init__(self, *, emit: Emit, ack: Ack, busy_text: str,
+                 queue_max: int = 20,
+                 full_text: str = "⚠️ 排队已满({max} 条),这条没接住,等消化几条再发") -> None:
         self._emit = emit
         self._ack = ack
         self._busy_text = busy_text
+        self._queue_max = queue_max  # 0 = 无界(不设界)
+        self._full_text = full_text
         self._queues: dict[str, asyncio.Queue[InboundMessage]] = {}
         self._since: dict[str, float] = {}  # sender -> 当前执行任务的起点
         self._tasks: set[asyncio.Task[None]] = set()  # 持引用防 GC(RUF006)
@@ -46,9 +50,14 @@ class SenderLanes:
     def submit(self, msg: InboundMessage) -> None:
         q = self._queues.get(msg.sender)
         if q is None:
-            q = asyncio.Queue()
+            q = asyncio.Queue(maxsize=self._queue_max) if self._queue_max else asyncio.Queue()
             self._queues[msg.sender] = q
             self._spawn(self._lane(msg.sender, q))
+        if self._queue_max and q.full():  # 满即弃新条:回执明示,不静默
+            with contextlib.suppress(Exception):
+                self._spawn(self._ack(
+                    msg, self._full_text.format(max=self._queue_max)))
+            return
         busy = msg.sender in self._since or not q.empty()
         if busy:
             mins = 1

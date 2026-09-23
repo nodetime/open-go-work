@@ -109,3 +109,26 @@ async def test_连发三条_一条执行两条回执():
         ln.submit(msg("u", str(i)))
     await asyncio.sleep(0)
     assert len(ack.texts) == 2
+
+
+async def test_队列有界_满时丢新条并回执不静默():
+    rec, ack = Recorder(), AckRecorder()
+    rec.gate("u")
+    ln = SenderLanes(emit=rec.emit, ack=ack.ack, busy_text="⏳ 忙({min})",
+                     queue_max=3, full_text="⚠️ 满了({max}),这条没接住")
+    ln.submit(msg("u", "run"))  # 执行中(gated),占住队头
+    await asyncio.sleep(0)  # 让 lane 取走 run,队列腾空(界只算排队中的)
+    for i in range(3):  # 灌满队列(每条都忙回执)
+        ln.submit(msg("u", f"q{i}"))
+    await asyncio.sleep(0)  # 忙回执落账后取基线
+    busy = len(ack.texts)
+    assert busy == 3
+    ln.submit(msg("u", "overflow"))  # 在途 5 条:队列满
+    await asyncio.sleep(0)
+    assert "没接住" in ack.texts[-1] and "3" in ack.texts[-1]  # 满回执带容量
+    assert len(ack.texts) == busy + 1  # 只发满回执,不再叠忙回执
+    ack.texts.clear()
+    rec.gates["u"].set()
+    await asyncio.sleep(0.05)
+    assert [t for _s, t in rec.order] == ["run", "q0", "q1", "q2"]  # overflow 未入队
+    assert ack.texts == []

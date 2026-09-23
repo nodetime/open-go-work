@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     # 忙时回执:同 sender 上一条还在执行,新消息立即回此文案({min}=已执行分钟,不足 1 按 1);空 = 不发
     busy_ack_text: str = "⏳ 还在干上一个活({min} 分钟),这条已记录,完成即依次处理"
 
+    # 分道队列上限(条):同联系人积压满即弃新条并回执;0 = 无界
+    lane_queue_max: int = 20
+    # 队满回执文案({max} = 上限);空 = 不发(不建议:退回静默丢弃)
+    lane_full_text: str = "⚠️ 排队已满({max} 条),这条没接住,等消化几条再发"
+
     # 可选:指定模型(--model),留空用 claude 默认
     claude_model: str = ""
 

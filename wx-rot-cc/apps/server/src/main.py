@@ -92,8 +92,12 @@ async def lifespan(app: FastAPI):
 
         # 分道:同 sender FIFO 串行(防 CC resume 同会话分叉),跨 sender 并发;
         # 忙时新消息立即回执——长任务期间不再石沉大海(2026-09-23 夜 7 in 0 out)
-        lanes = SenderLanes(emit=run, ack=replier.reply,
-                            busy_text=settings.busy_ack_text)
+        lanes = SenderLanes(
+            emit=run, ack=replier.reply,
+            busy_text=settings.busy_ack_text,
+            queue_max=settings.lane_queue_max,
+            full_text=settings.lane_full_text,
+        )
 
         async def emit(m) -> None:
             lanes.submit(m)  # 薄包装:aggregator 的 emit 是 async 签名
