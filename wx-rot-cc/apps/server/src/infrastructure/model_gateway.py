@@ -1,7 +1,7 @@
 """LiteLLM 网关:server 托管子进程,CC 经 127.0.0.1 端口访问任意 provider。
 
 设计稿 §6:无启用条目不启动(升级零变化);CRUD 后 restart;
-随 server 生命周期退出;master key 内存态不落盘。
+随 server 生命周期退出;master key 随 yaml 落盘(0600,同文件本就含 provider key)。
 """
 from __future__ import annotations
 
@@ -59,7 +59,8 @@ class LitellmGateway:
             model_list.append({"model_name": e.alias, "litellm_params": params})
         return yaml.safe_dump(
             {"model_list": model_list,
-             "litellm_settings": {"drop_params": True}},
+             "litellm_settings": {"drop_params": True},
+             "general_settings": {"master_key": self._master_key}},
             allow_unicode=True,
         )
 
@@ -77,9 +78,12 @@ class LitellmGateway:
         path = Path(self._s.db_path).parent / "litellm.yaml"
         path.write_text(self._render_yaml(), encoding="utf-8")
         path.chmod(0o600)
-        args = [sys.executable, "-m", "litellm", "--config", str(path),
-                "--host", "127.0.0.1", "--port", str(self._s.gateway_port),
-                "--master_key", self._master_key]
+        # 入口用 venv 的 litellm console script:包本身无 __main__,
+        # python -m litellm 会秒退;该版本 CLI 也无 --master_key 选项,
+        # 鉴权 key 由 _render_yaml 落 general_settings(文件 0600,同含 provider key)
+        cli = Path(sys.executable).with_name("litellm")
+        args = [str(cli), "--config", str(path),
+                "--host", "127.0.0.1", "--port", str(self._s.gateway_port)]
         if not await self._spawn(args):
             self._state = "failed"
             return

@@ -44,6 +44,9 @@ def test_yaml渲染含启用条目与master_key(tmp_path):
     assert "model_name: glm" in text and "openai/glm-4.7" in text
     assert "api_key: sk-1" in text and "api_base: https://api.z.ai/api/public" in text
     assert g._master_key  # 生成过 master key
+    # CLI 无 --master_key 选项,鉴权 key 只能落 general_settings(文件 0600,
+    # 同文件本就含 provider api_key)
+    assert f"master_key: {g._master_key}" in text
 
 
 def test_yaml含drop_params与停用排除(tmp_path):
@@ -86,7 +89,10 @@ async def test_start就绪后running_stop后off(tmp_path, monkeypatch):
     monkeypatch.setattr(LitellmGateway, "_wait_healthy", fake_healthy)
     await g.start()
     assert g.state() == "running" and g.is_running() is True
-    assert procs and "-m" in procs[0] and "litellm" in procs[0]
+    # 入口是 venv 的 litellm console script(包无 __main__,python -m 直接秒退);
+    # 该版本 CLI 无 --master_key 选项,鉴权 key 走 yaml 的 general_settings
+    assert procs and procs[0][0].endswith("/litellm") and "--config" in procs[0]
+    assert "--master_key" not in procs[0]
     await g.stop()
     assert g.is_running() is False
 
