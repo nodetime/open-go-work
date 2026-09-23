@@ -31,6 +31,19 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     endRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [turns, busy])
 
+  // 切换/进入会话:从服务端转录恢复历史(微信里聊的也在其中)
+  useEffect(() => {
+    if (projectId == null) return
+    fetch(`api/projects/${projectId}/history?limit=60`, {
+      headers: { "X-Admin-Key": getKey() },
+    })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((h: { role: string; text: string }[]) => {
+        setTurns(h.map((m) => ({ role: m.role as "user" | "assistant", text: m.text })))
+      })
+      .catch(() => {})
+  }, [projectId])
+
   const project = projects.find((p) => p.id === projectId) ?? null
 
   async function send() {
@@ -69,11 +82,41 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-8rem)] flex-col lg:h-[calc(100dvh-4.5rem)]">
+    <div className="flex h-[calc(100dvh-8rem)] gap-6 lg:h-[calc(100dvh-4.5rem)]">
+      {/* 会话列表:项目即会话线,历史持久在服务端转录 */}
+      <aside className="hidden w-52 shrink-0 flex-col border-r border-border pr-4 lg:flex">
+        <h2 className="px-2 pb-2 text-xs font-medium text-muted-foreground">会话</h2>
+        <div className="space-y-1 overflow-y-auto">
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setProjectId(p.id)}
+              className={cn(
+                "w-full rounded-md px-3 py-2 text-left text-sm transition-colors",
+                projectId === p.id
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-foreground/75 hover:bg-muted"
+              )}
+            >
+              <div className="truncate">{p.name}</div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    p.has_session ? "bg-primary/60" : "bg-border"
+                  )}
+                />
+                {p.has_session ? "有历史" : "新会话"}
+              </div>
+            </button>
+          ))}
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex items-center gap-3 border-b border-border pb-3">
         <h1 className="text-xl font-semibold tracking-tight">对话</h1>
-        <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-          {project?.has_session ? "接续会话" : "新会话"}
+        <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
           <select
             className="h-8 rounded-md border border-input bg-card px-2 text-xs"
             value={projectId ?? ""}
@@ -86,6 +129,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             ))}
           </select>
         </label>
+        <span className="ml-auto hidden text-[11px] text-muted-foreground lg:block">
+          {project?.name} · 与微信共用同一会话
+        </span>
       </header>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5">
@@ -148,6 +194,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             <ArrowUp className="size-4" />
           </button>
         </div>
+      </div>
       </div>
     </div>
   )
