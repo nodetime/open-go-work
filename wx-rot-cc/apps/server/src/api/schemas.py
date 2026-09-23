@@ -43,11 +43,35 @@ class ProjectItem(BaseModel):
     has_session: bool
 
 
+class SessionItem(BaseModel):
+    """会话列表项:has_history = 有 --resume 锚点;is_current = 项目当前指针指向它。"""
+
+    id: int
+    project_id: int
+    title: str
+    has_history: bool
+    model_alias: str | None
+    is_current: bool
+    updated_at: str
+
+
+class SessionPatchIn(BaseModel):
+    """会话补丁:用 pydantic 的 fields_set 区分「未传」与「传 null」。
+
+    title 未传 = 不动,传 null = 422(标题不可清空);model_alias 未传 = 不动,
+    传 null = 清除(跟随默认)。路由经 model_dump(exclude_unset=True) 消费。
+    """
+
+    title: str | None = None
+    model_alias: str | None = None
+
+
 class ChatIn(BaseModel):
-    """Web 对话入参:锚定项目,一条指令。"""
+    """Web 对话入参:锚定项目,一条指令;session_id 显式携带(缺省走项目当前线)。"""
 
     project_id: int
     text: str
+    session_id: int | None = None
 
 
 class ChatOut(BaseModel):

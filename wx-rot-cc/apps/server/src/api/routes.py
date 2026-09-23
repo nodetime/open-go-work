@@ -19,10 +19,20 @@ from api.schemas import (
     ContactItem,
     MessageRecordItem,
     ProjectItem,
+    SessionItem,
+    SessionPatchIn,
     SkillPackItem,
     StatusResponse,
 )
-from application.ports import ContactStore, MessageLedger, ProjectStore, SessionStore
+from application.ports import (
+    ContactStore,
+    MessageLedger,
+    ModelStore,
+    ProjectStore,
+    SessionStore,
+)
+from domain.model_router import resolve_model
+from domain.session import ChatSession
 from domain.skill_router import SkillPack
 
 router = APIRouter()
@@ -50,6 +60,7 @@ async def messages(
     limit: int = 50,
     direction: str | None = None,
     project_id: int | None = None,
+    session_id: int | None = None,
 ) -> list[MessageRecordItem]:
     _admin(request)
     ledger: MessageLedger = request.app.state.ledger
@@ -66,7 +77,9 @@ async def messages(
             in_reply_to=r.in_reply_to,
             created_at=r.created_at,
         )
-        for r in ledger.list_recent(limit=limit, direction=direction, project_id=project_id)
+        for r in ledger.list_recent(
+            limit=limit, direction=direction, project_id=project_id, session_id=session_id
+        )
     ]
 
 
@@ -144,9 +157,10 @@ async def send(request: Request, to: str, text: str) -> object:
 # ---------------------------------------------------------------- 项目(控制平面)
 @router.post("/api/chat", response_model=ChatOut)
 async def chat(request: Request, body: ChatIn) -> ChatOut:
-    """Web 对话:锚定项目工作区,复用项目会话续接;同步等完整回复。
+    """Web 对话:锚定项目工作区,显式携带 session_id 或走项目当前线;同步等完整回复。
 
-    与微信链路共用同一个 runner/会话体系——微信和网页聊的是同一个数字员工。
+    执行链路对齐微信:always_on 技能包随行 + 会话级模型解析(resolve_model,
+    Web 暂无附件通道,has_attachments=False)——微信和网页聊的是同一个数字员工。
     """
     _admin(request)
     if not body.text.strip():
@@ -157,15 +171,34 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     )
     if project is None:
         raise HTTPException(404, f"项目 {body.project_id} 不存在")
+    sessions_store: SessionStore = request.app.state.sessions
+    if body.session_id is not None:
+        session = sessions_store.get(body.session_id)
+        if session is None or session.project_id != project.id:
+            raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
+    else:
+        session = sessions_store.ensure_current(project.id, body.text)
+    owned = request.app.state.skill_packs.packs_of(project.id)
+    models: ModelStore = request.app.state.models
+    settings = request.app.state.settings
+    model = resolve_model(
+        models.list_all(),
+        session_alias=session.model_alias,
+        has_attachments=False,  # Web 端暂无附件通道
+        env_default=settings.claude_model,
+        env_vision=settings.vision_model,
+    )
     claude = request.app.state.claude
-    sessions: SessionStore = request.app.state.sessions
     start = time.monotonic()
-    chat = sessions.ensure_current(project.id)
     result = await claude.run(
-        body.text.strip(), session_id=chat.cc_session_id, cwd=project.cwd
+        body.text.strip(),
+        session_id=session.cc_session_id,
+        packs=tuple(p.name for p in owned if p.always_on),
+        cwd=project.cwd,
+        model=model,
     )
     if result.session_id:
-        sessions.save_cc_session(chat.id, result.session_id)
+        sessions_store.save_cc_session(session.id, result.session_id, body.text[:20])
     return ChatOut(
         reply=result.text,
         session_id=result.session_id,
@@ -173,18 +206,89 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     )
 
 
-@router.get("/api/projects/{project_id}/history")
-async def project_history(
-    request: Request, project_id: int, limit: int = 60
-) -> list[dict[str, str]]:
-    """项目会话历史:读 CC 转录(微信+网页双端共用同一会话,历史统一)。"""
+# ---------------------------------------------------------------- 会话(对话线)
+def _session_item(s: ChatSession, cur: ChatSession | None) -> SessionItem:
+    return SessionItem(
+        id=s.id,
+        project_id=s.project_id,
+        title=s.title,
+        has_history=s.cc_session_id is not None,
+        model_alias=s.model_alias,
+        is_current=cur is not None and s.id == cur.id,
+        updated_at=s.updated_at,
+    )
+
+
+@router.get("/api/projects/{project_id}/sessions", response_model=list[SessionItem])
+async def sessions_list(request: Request, project_id: int) -> list[SessionItem]:
+    """项目下会话列表:is_current 按当前指针;updated_at 倒序(新线在前)。"""
     _admin(request)
     sessions: SessionStore = request.app.state.sessions
     cur = sessions.current_of(project_id)
-    session_id = cur.cc_session_id if cur else None
-    if not session_id:
+    return [_session_item(s, cur) for s in sessions.list_of(project_id)]
+
+
+@router.post("/api/projects/{project_id}/sessions", response_model=SessionItem)
+async def sessions_create(request: Request, project_id: int, title: str = "") -> SessionItem:
+    """新建对话线:只建不切,当前指针不动(不打断进行中的对话)。"""
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    if not any(p.id == project_id for p in projects.list_all()):
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    sessions: SessionStore = request.app.state.sessions
+    return _session_item(sessions.create(project_id, title.strip()[:64]), None)
+
+
+@router.patch("/api/sessions/{session_id}", response_model=SessionItem)
+async def sessions_patch(
+    request: Request, session_id: int, body: SessionPatchIn
+) -> SessionItem:
+    """改名/改模型:字段未传不动;model_alias 传 null = 清除(跟随默认)。"""
+    _admin(request)
+    sessions: SessionStore = request.app.state.sessions
+    session = sessions.get(session_id)
+    if session is None:
+        raise HTTPException(404, f"会话 {session_id} 不存在")
+    patch = body.model_dump(exclude_unset=True)
+    if "title" in patch:
+        title = (body.title or "").strip()
+        if not title:
+            raise HTTPException(422, "title 不能为空(标题不可清空)")
+        sessions.rename(session_id, title[:64])
+    if "model_alias" in patch:
+        sessions.set_model(session_id, body.model_alias)
+    updated = sessions.get(session_id)
+    assert updated is not None  # 开头已校验存在,patch 不会删行
+    return _session_item(updated, sessions.current_of(session.project_id))
+
+
+@router.post("/api/projects/{project_id}/sessions/{session_id}/select", response_model=None)
+async def sessions_select(
+    request: Request, project_id: int, session_id: int
+) -> object:
+    """切换项目的当前对话线(等价微信里 /会话 N)。"""
+    _admin(request)
+    sessions: SessionStore = request.app.state.sessions
+    if not sessions.set_current(project_id, session_id):
+        raise HTTPException(404, "会话不存在或不属于该项目")
+    return {"ok": True}
+
+
+@router.get("/api/sessions/{session_id}/history")
+async def session_history(
+    request: Request, session_id: int, limit: int = 60
+) -> list[dict[str, str]]:
+    """会话历史:读该线 cc_session_id 的 CC 转录(微信+网页同一线,历史统一)。
+
+    会话不存在或尚无转录锚点返回 [](前端按空会话渲染)。
+    """
+    _admin(request)
+    sessions: SessionStore = request.app.state.sessions
+    session = sessions.get(session_id)
+    cc = session.cc_session_id if session else None
+    if not cc:
         return []
-    return request.app.state.read_history(session_id, limit)
+    return request.app.state.read_history(cc, limit)
 
 
 @router.get("/api/projects", response_model=list[ProjectItem])

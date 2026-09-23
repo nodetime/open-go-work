@@ -1,0 +1,234 @@
+"""会话 API 用例:最小 FastAPI app(不 import main,避免拉起 ilink bridge)+ 文件内存库。
+
+覆盖:会话 CRUD 与当前指针、chat 显式携带或走当前指针(链路对齐微信:
+always_on 包 + resolve_model)、messages 按 session 过滤、失效指针回退。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from api.routes import router
+from application.ports import ClaudeResult
+from config import Settings
+from domain.model_router import ModelEntry
+from infrastructure.db import make_engine
+from infrastructure.repositories import (
+    ProjectRow,
+    SqliteMessageLedger,
+    SqliteModelStore,
+    SqliteProjectStore,
+    SqliteSessionStore,
+    SqliteSkillPackStore,
+)
+
+
+class FakeClaude:
+    """ClaudeRunner fake:记录调用参数,回固定文案 + 新 cc 锚点。"""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    async def run(
+        self,
+        prompt: str,
+        session_id: str | None = None,
+        *,
+        packs: tuple[str, ...] = (),
+        cwd: str | None = None,
+        model: str | None = None,
+        permission_mode: str | None = None,
+    ) -> ClaudeResult:
+        self.calls.append(
+            {
+                "prompt": prompt,
+                "session_id": session_id,
+                "packs": tuple(packs),
+                "cwd": cwd,
+                "model": model,
+                "permission_mode": permission_mode,
+            }
+        )
+        return ClaudeResult(text=f"好的:{prompt}", session_id=f"cc-new-{len(self.calls)}")
+
+
+def _make_read_history(seen: list[str]):
+    """read_history 替身:记录被读的 cc 锚点;仅 cc-1 有转录内容。"""
+
+    def read(session_id: str, limit: int = 60) -> list[dict[str, str]]:
+        seen.append(session_id)
+        if session_id == "cc-1":
+            return [{"role": "user", "text": "早", "ts": ""}]
+        return []
+
+    return read
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    """app + 全套 store(文件 SQLite,跨线程可见)+ FakeClaude 注入 app.state。"""
+    engine = make_engine(f"sqlite:///{tmp_path}/t.db")
+    projects = SqliteProjectStore(engine, work_root=tmp_path / "work")
+    project = projects.create("wxid_t", "demo")
+    seen: list[str] = []
+    fake = FakeClaude()
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(
+        _env_file=None, admin_key="k", claude_model="env-model", vision_model="env-vision"
+    )
+    app.state.projects = projects
+    app.state.sessions = SqliteSessionStore(engine)
+    app.state.models = SqliteModelStore(engine)
+    app.state.skill_packs = SqliteSkillPackStore(engine)
+    app.state.ledger = SqliteMessageLedger(engine)
+    app.state.claude = fake
+    app.state.read_history = _make_read_history(seen)
+    app.state.history_reads = seen  # 测试断言用:history 端点读过哪些 cc 锚点
+    client = TestClient(app, headers={"x-admin-key": "k"})
+    return client, app.state, fake, project, engine
+
+
+def test_会话CRUD与指针(env):
+    client, st, _fake, project, _engine = env
+    cur = st.sessions.ensure_current(project.id, "首线")
+    st.sessions.save_cc_session(cur.id, "cc-1", title_hint="首线")
+
+    # POST 建线不移动指针
+    r = client.post(f"/api/projects/{project.id}/sessions", params={"title": "调研线"})
+    assert r.status_code == 200
+    new = r.json()
+    assert new["title"] == "调研线"
+    assert new["project_id"] == project.id
+    assert new["is_current"] is False and new["has_history"] is False
+    assert st.sessions.current_of(project.id).id == cur.id
+
+    # 列表:is_current 按指针,updated_at 有真实值
+    rows = client.get(f"/api/projects/{project.id}/sessions").json()
+    by_id = {s["id"]: s for s in rows}
+    assert set(by_id) == {cur.id, new["id"]}
+    assert by_id[cur.id]["is_current"] is True and by_id[new["id"]]["is_current"] is False
+    assert by_id[cur.id]["has_history"] is True
+    assert all(s["updated_at"] for s in rows)
+
+    # select 移动指针;越界/跨项目 404
+    assert (
+        client.post(f"/api/projects/{project.id}/sessions/{new['id']}/select").status_code
+        == 200
+    )
+    assert st.sessions.current_of(project.id).id == new["id"]
+    assert client.post(f"/api/projects/{project.id}/sessions/9999/select").status_code == 404
+
+    # PATCH:改名、改模型、传 null 清除模型(未传字段不动)
+    r = client.patch(f"/api/sessions/{new['id']}", json={"title": "新名字"})
+    assert r.status_code == 200 and r.json()["title"] == "新名字"
+    assert r.json()["model_alias"] is None  # 上一步只传了 title
+    r = client.patch(f"/api/sessions/{new['id']}", json={"model_alias": "glm"})
+    assert r.json()["model_alias"] == "glm"
+    r = client.patch(f"/api/sessions/{new['id']}", json={"model_alias": None})
+    assert r.json()["model_alias"] is None  # null = 清除,跟随默认
+    assert client.patch("/api/sessions/9999", json={"title": "x"}).status_code == 404
+
+    # history:无 cc 锚点返回 [];有锚点读该线转录
+    assert client.get(f"/api/sessions/{new['id']}/history").json() == []
+    body = client.get(f"/api/sessions/{cur.id}/history").json()
+    assert body == [{"role": "user", "text": "早", "ts": ""}]
+    assert st.history_reads == ["cc-1"]  # 读的是该会话自己的 cc_session_id
+
+
+def test_chat带session_id走指定线(env):
+    client, st, fake, project, _engine = env
+    s2 = st.sessions.create(project.id, "乙线")
+    st.sessions.save_cc_session(s2.id, "cc-2")
+    st.skill_packs.upsert_pack("deep-research", "深度调研")
+    assert st.skill_packs.grant(project.id, "deep-research", always_on=True)
+    st.models.create(ModelEntry(alias="glm", litellm_model="zhipu/glm-4.7", is_default=True))
+    st.models.create(ModelEntry(alias="kimi", litellm_model="moonshot/kimi-k2"))
+
+    r = client.post(
+        "/api/chat",
+        json={"project_id": project.id, "text": " 调研下竞品 ", "session_id": s2.id},
+    )
+    assert r.status_code == 200
+    call = fake.calls[0]
+    assert call["session_id"] == "cc-2"  # resume 锚点 = 指定线的 cc_session_id
+    assert call["packs"] == ("deep-research",)  # always_on 包随行(对齐微信)
+    assert call["model"] == "glm"  # 会话无覆盖 → 目录默认条目
+    assert call["cwd"] == project.cwd
+    assert r.json()["reply"].startswith("好的")
+    assert st.sessions.get(s2.id).cc_session_id == "cc-new-1"  # 执行后回写锚点
+
+    # 会话级模型覆盖生效
+    st.sessions.set_model(s2.id, "kimi")
+    client.post("/api/chat", json={"project_id": project.id, "text": "继续", "session_id": s2.id})
+    assert fake.calls[1]["model"] == "kimi"
+
+    # 404:会话不存在 / 会话不属于该项目 / 项目不存在
+    assert client.post(
+        "/api/chat", json={"project_id": project.id, "text": "x", "session_id": 9999}
+    ).status_code == 404
+    other = st.projects.create("wxid_t", "other")
+    s3 = st.sessions.create(other.id, "别家线")
+    assert (
+        client.post(
+            "/api/chat",
+            json={"project_id": project.id, "text": "x", "session_id": s3.id},
+        ).status_code
+        == 404
+    )
+    assert client.post("/api/chat", json={"project_id": 424242, "text": "x"}).status_code == 404
+
+
+def test_chat不带session_id走当前指针(env):
+    client, st, fake, project, _engine = env
+    cur = st.sessions.ensure_current(project.id, "主线")
+    st.sessions.save_cc_session(cur.id, "cc-cur")
+
+    # 模型目录为空 → env 直连回退;无包 → packs 空
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "接着说"})
+    assert r.status_code == 200
+    call = fake.calls[0]
+    assert call["session_id"] == "cc-cur"
+    assert call["model"] == "env-model"
+    assert call["packs"] == ()
+
+
+def test_messages按session过滤(env):
+    client, st, _fake, project, _engine = env
+    s1 = st.sessions.create(project.id)
+    s2 = st.sessions.create(project.id)
+    st.ledger.record_outbound(
+        in_reply_to=1, sender="wxid_t", text="甲线回复", status="replied",
+        project_id=project.id, session_id=s1.id,
+    )
+    st.ledger.record_outbound(
+        in_reply_to=2, sender="wxid_t", text="乙线回复", status="replied",
+        project_id=project.id, session_id=s2.id,
+    )
+    rows = client.get("/api/messages", params={"session_id": s1.id}).json()
+    assert [m["text"] for m in rows] == ["甲线回复"]
+    assert len(client.get("/api/messages").json()) == 2  # 不带参数不过滤
+
+
+def test_失效指针回退(env):
+    client, st, fake, project, engine = env
+    s = st.sessions.create(project.id, "将失效的线")
+    st.sessions.set_current(project.id, s.id)
+    with Session(engine) as db:  # 模拟指针指向已删行
+        db.get(ProjectRow, project.id).current_session_id = 424242
+        db.commit()
+
+    # GET sessions 正常:无当前线,全部 is_current=False
+    rows = client.get(f"/api/projects/{project.id}/sessions").json()
+    assert [x["is_current"] for x in rows] == [False]
+
+    # chat 走 ensure_current 自动建新线(锚点空),执行后成为当前线
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "重新开始"})
+    assert r.status_code == 200
+    assert fake.calls[0]["session_id"] is None
+    new_cur = st.sessions.current_of(project.id)
+    assert new_cur.cc_session_id == "cc-new-1" and new_cur.title == "重新开始"
