@@ -44,7 +44,10 @@ class ClaudeRunner(Protocol):
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
-    ) -> ClaudeResult: ...
+        direct_model: str | None = None,
+    ) -> ClaudeResult:
+        """direct_model:env 直连模型,传 --model 但不绑网关(存量零变化路径)。"""
+        ...
 
 
 class ModelGateway(Protocol):

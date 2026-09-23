@@ -3,8 +3,10 @@
 会话接续:--output-format json 从 stdout 拿 session_id,再次调用带 --resume。
 可靠性:带 session 的执行失败(会话过期/不存在)自动降级为新会话重跑一次;
 首次执行失败与超时不重试——重跑只会双倍耗时,不解决任何问题。
-模型路由:传 --model 时 env 注入网关(ANTHROPIC_BASE_URL/API_KEY)指向 LiteLLM;
-网关未运行则记 ERROR 并降级为默认模型直连——CC 不认识别名,硬传必失败。
+模型路由分两通道:网关别名(model)传 --model 时 env 注入网关
+(ANTHROPIC_BASE_URL/API_KEY)指向 LiteLLM,网关未运行则记 ERROR 并降级为默认
+模型直连——CC 不认识别名,硬传必失败;env 直连模型(direct_model)只传
+--model 不绑网关,与网关状态无关(存量零变化路径)。
 """
 from __future__ import annotations
 
@@ -39,16 +41,21 @@ class ClaudeCliRunner:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
+        direct_model: str | None = None,
     ) -> ClaudeResult:
         try:
-            return await self._exec(prompt, session_id, packs, cwd, model, permission_mode)
+            return await self._exec(
+                prompt, session_id, packs, cwd, model, permission_mode, direct_model
+            )
         except ClaudeTimeoutError:
             raise  # 超时重跑只会双倍耗时,不重试
         except ClaudeExecutionError:
             if not session_id:
                 raise  # 首次执行就失败:与会话无关,不重试
             # 会话可能已过期/被清理:降级为新会话重跑一次
-            return await self._exec(prompt, None, packs, cwd, model, permission_mode)
+            return await self._exec(
+                prompt, None, packs, cwd, model, permission_mode, direct_model
+            )
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
         """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。"""
@@ -69,6 +76,7 @@ class ClaudeCliRunner:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
+        direct_model: str | None = None,
     ) -> ClaudeResult:
         args = ["claude", "-p", prompt, "--output-format", "json"]
         if session_id:
@@ -76,6 +84,9 @@ class ClaudeCliRunner:
         if permission_mode:
             args += ["--permission-mode", permission_mode]
         env: dict[str, str] | None = None
+        if direct_model:  # env 直连(存量零变化路径):不绑网关
+            args += ["--model", direct_model]
+            model = None  # 防御:两通道不同传,env 直连优先,免拼重复 --model
         if model and self._gateway is not None and self._gateway.is_running():
             # 单次路由的别名只有网关认识:env 指向网关,CC 经它访问任意 provider
             env = {
@@ -85,7 +96,7 @@ class ClaudeCliRunner:
         elif model:
             logger.error("模型 %s 需走网关但网关未运行,本次降级为默认模型直连", model)
             model = None
-        if model or self._s.claude_model:  # 单次路由优先于全局默认
+        if not direct_model and (model or self._s.claude_model):  # 单次路由优先于全局默认
             args += ["--model", model or self._s.claude_model]
         for d in self._pack_dirs(packs):
             args += ["--plugin-dir", d]

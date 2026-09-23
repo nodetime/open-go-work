@@ -111,18 +111,22 @@ class ProcessMessage:
             selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
             prompt = self._compose_prompt(selection.prompt, msg.attachments)
             session = self._sessions.ensure_current(project.id, parsed.prompt)
-            model = resolve_model(
+            choice = resolve_model(
                 self._models.list_all() if self._models else [],
                 session_alias=session.model_alias,
                 has_attachments=bool(msg.attachments),
                 env_default=self._env_default_model,
                 env_vision=self._env_vision_model,
             )
+            # 通道拆分:目录别名走网关(model),env 值直连(direct_model)
+            model = choice.alias if choice.via_gateway else None
+            direct = None if choice.via_gateway else choice.alias
             self._ledger.annotate_inbound(
                 in_id, project_id=project.id, session_id=session.id
             )
             result = await self._run_with_heartbeat(
-                msg, session.cc_session_id, prompt, selection.packs, project.cwd, model
+                msg, session.cc_session_id, prompt, selection.packs, project.cwd,
+                model=model, direct_model=direct,
             )
             if result.session_id:
                 self._sessions.save_cc_session(
@@ -396,12 +400,14 @@ class ProcessMessage:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
+        direct_model: str | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
         超时兜底在 ClaudeRunner(wait_for 4h);此处只负责体验,不负责终止。
-        prompt/packs/cwd/model 来自项目与技能路由:井号指令已剥离,选中的包
-        随本次执行挂载,工作区锚定项目,带附件时切多模态模型;
+        prompt/packs/cwd/model/direct_model 来自项目与技能路由:井号指令已剥离,
+        选中的包随本次执行挂载,工作区锚定项目,带附件时切多模态模型;
+        model=网关别名 / direct_model=env 直连值,两通道互斥;
         permission_mode 为 plan(只读调研)/acceptEdits(批准后执行)。
         """
         interval = self._policy.heartbeat_interval_sec
@@ -413,6 +419,7 @@ class ProcessMessage:
                 cwd=cwd,
                 model=model,
                 permission_mode=permission_mode,
+                direct_model=direct_model,
             )
         )
         if interval <= 0:

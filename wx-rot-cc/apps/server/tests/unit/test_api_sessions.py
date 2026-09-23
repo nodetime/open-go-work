@@ -42,6 +42,7 @@ class FakeClaude:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
+        direct_model: str | None = None,
     ) -> ClaudeResult:
         self.calls.append(
             {
@@ -51,6 +52,7 @@ class FakeClaude:
                 "cwd": cwd,
                 "model": model,
                 "permission_mode": permission_mode,
+                "direct_model": direct_model,
             }
         )
         return ClaudeResult(text=f"好的:{prompt}", session_id=f"cc-new-{len(self.calls)}")
@@ -188,12 +190,13 @@ def test_chat不带session_id走当前指针(env):
     cur = st.sessions.ensure_current(project.id, "主线")
     st.sessions.save_cc_session(cur.id, "cc-cur")
 
-    # 模型目录为空 → env 直连回退;无包 → packs 空
+    # 模型目录为空 → env 直连回退(direct 通道);无包 → packs 空
     r = client.post("/api/chat", json={"project_id": project.id, "text": "接着说"})
     assert r.status_code == 200
     call = fake.calls[0]
     assert call["session_id"] == "cc-cur"
-    assert call["model"] == "env-model"
+    assert call["direct_model"] == "env-model"  # env 来源走直连通道,不绑网关
+    assert call["model"] is None
     assert call["packs"] == ()
 
 

@@ -9,6 +9,8 @@
   - 有 model 且网关运行 → env 注入 ANTHROPIC_BASE_URL/API_KEY + --model
   - 有 model 但网关没跑 → 记 ERROR,降级直连不传 model
   - 无 model → 不注入 env,现状不变
+env 直连契约(direct_model,C1):
+  - direct_model 传入 → 照传 --model、不绑网关 env、不记 ERROR(与网关状态无关)
 """
 import logging
 from pathlib import Path
@@ -197,3 +199,18 @@ async def test_无模型_不注入env_现状不变(monkeypatch):
     r = ClaudeCliRunner(settings(), gateway=FakeGateway())
     await r.run("问题")
     assert envs[0] is None and "--model" not in calls[0]
+
+
+async def test_env直连_网关off_照传model无env无ERROR(monkeypatch, caplog):
+    """C1 forever:env 直连通道与网关状态无关——网关 off 也照传 --model。
+
+    存量视觉路由走 direct_model:不因网关未运行被误判为别名而降级,
+    --model 原样传、无网关 env、无 ERROR 假警报。
+    """
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False))
+    with caplog.at_level(logging.ERROR):
+        await r.run("看图", direct_model="glm-5.3-flash")
+    assert calls[0][calls[0].index("--model") + 1] == "glm-5.3-flash"
+    assert envs[0] is None  # env 直连:不绑网关
+    assert caplog.records == []  # 无 ERROR 假警报

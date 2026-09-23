@@ -1,5 +1,8 @@
-"""e008 迁移:旧 project_session 归位 chat_session、cwd 绝对化、env 种子停用。"""
-import os
+"""e008 迁移:旧 project_session 归位 chat_session、cwd 绝对化、env 种子停用。
+
+env 写入一律走 monkeypatch.setenv(migrations/env.py 在 command.upgrade 时读
+Settings() 即当时进程环境,setenv 先行即生效),不直写 os.environ 污染同进程。
+"""
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -9,8 +12,8 @@ from alembic.config import Config
 SERVER_ROOT = Path(__file__).resolve().parents[2]
 
 
-def run(db: Path, rev: str) -> None:
-    os.environ["WXROT_DB_PATH"] = str(db)  # migrations/env.py 从 Settings 取库地址
+def run(db: Path, rev: str, monkeypatch) -> None:
+    monkeypatch.setenv("WXROT_DB_PATH", str(db))  # migrations/env.py 从 Settings 取库地址
     cfg = Config(str(SERVER_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
     command.upgrade(cfg, rev)
@@ -19,7 +22,7 @@ def run(db: Path, rev: str) -> None:
 def test_旧会话归位与cwd修正与种子(tmp_path, monkeypatch):
     monkeypatch.setenv("WXROT_VISION_MODEL", "glm-5.3-flash")
     db = tmp_path / "db.sqlite"
-    run(db, "e006")  # 先到项目制,造旧数据
+    run(db, "e006", monkeypatch)  # 先到项目制,造旧数据
     eng = sa.create_engine(f"sqlite:///{db}")
     with eng.begin() as c:
         c.execute(sa.text(
@@ -28,7 +31,7 @@ def test_旧会话归位与cwd修正与种子(tmp_path, monkeypatch):
         c.execute(sa.text(
             "INSERT INTO project_session (project_id,session_id,updated_at) "
             "VALUES (1,'old-sid',CURRENT_TIMESTAMP)"))
-    run(db, "e008")
+    run(db, "e008", monkeypatch)
     with eng.begin() as c:
         sid, title = c.execute(sa.text(
             "SELECT cc_session_id,title FROM chat_session")).one()
@@ -46,4 +49,27 @@ def test_旧会话归位与cwd修正与种子(tmp_path, monkeypatch):
         left = c.execute(sa.text(
             "SELECT name FROM sqlite_master WHERE name='project_session'")).first()
         assert left is None  # 旧表已删
+    eng.dispose()
+
+
+def test_种子同值去重_迁移成功且只落一条(tmp_path, monkeypatch):
+    """WXROT_VISION_MODEL 与 WXROT_CLAUDE_MODEL 同值:去重避免撞 alias UNIQUE。
+
+    简单跳过第二条(vision 种子优先保留标记),迁移不炸、种子只有一行。
+    """
+    monkeypatch.setenv("WXROT_VISION_MODEL", "glm-5.3")
+    monkeypatch.setenv("WXROT_CLAUDE_MODEL", "glm-5.3")
+    db = tmp_path / "db.sqlite"
+    run(db, "e006", monkeypatch)
+    eng = sa.create_engine(f"sqlite:///{db}")
+    with eng.begin() as c:
+        c.execute(sa.text(
+            "INSERT INTO project (sender,name,cwd,executor,created_at) "
+            "VALUES ('u1','默认','..','local',CURRENT_TIMESTAMP)"))
+    run(db, "e008", monkeypatch)
+    with eng.begin() as c:
+        rows = c.execute(sa.text(
+            "SELECT alias,litellm_model,is_default,is_vision,enabled "
+            "FROM model_config")).fetchall()
+        assert rows == [("glm-5.3", "openai/glm-5.3", 0, 1, 0)]  # 只留 vision 种子
     eng.dispose()

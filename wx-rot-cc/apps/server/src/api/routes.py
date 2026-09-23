@@ -186,13 +186,16 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     owned = request.app.state.skill_packs.packs_of(project.id)
     models: ModelStore = request.app.state.models
     settings = request.app.state.settings
-    model = resolve_model(
+    choice = resolve_model(
         models.list_all(),
         session_alias=session.model_alias,
         has_attachments=False,  # Web 端暂无附件通道
         env_default=settings.claude_model,
         env_vision=settings.vision_model,
     )
+    # 通道拆分与微信主流程一致:目录别名走网关,env 值直连
+    model = choice.alias if choice.via_gateway else None
+    direct = None if choice.via_gateway else choice.alias
     claude = request.app.state.claude
     start = time.monotonic()
     result = await claude.run(
@@ -201,6 +204,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         packs=tuple(p.name for p in owned if p.always_on),
         cwd=project.cwd,
         model=model,
+        direct_model=direct,
     )
     if result.session_id:
         sessions_store.save_cc_session(session.id, result.session_id, body.text[:20])
@@ -486,7 +490,7 @@ async def models_patch(
         fields.pop("api_key")  # 空串 = 不变;不允许经 PATCH 清 key
     if fields:  # 置 is_default/is_vision 时 store 先清后置,唯一性成立
         store.update(model_id, **fields)
-    await request.app.state.gateway.restart()
+        await request.app.state.gateway.restart()  # no-op(null 检查/空串 pop 后无字段)不重启
     entry = store.get(model_id)
     assert entry is not None  # 开头已校验存在,patch 不会删行
     return _model_item(entry)

@@ -27,6 +27,19 @@ class ModelEntry:
     id: int = 0  # 目录行号:store 读取时回填,API 层据此定位 PATCH/DELETE;0 = 未入库
 
 
+@dataclass(frozen=True, slots=True)
+class ModelChoice:
+    """一次模型解析的产出:alias 即 --model 值;via_gateway 标记走哪条通道。
+
+    via_gateway=True → alias 是网关别名,runner 须绑网关 env(网关 off 才降级);
+    via_gateway=False → alias 是 env 直连模型,runner 传 --model 但不绑网关
+    (存量零变化路径)。两通道分开,env 视觉路由不会误入网关降级链而静默失效。
+    """
+
+    alias: str | None
+    via_gateway: bool
+
+
 def resolve_model(
     entries: Sequence[ModelEntry],
     *,
@@ -34,15 +47,17 @@ def resolve_model(
     has_attachments: bool,
     env_default: str = "",
     env_vision: str = "",
-) -> str | None:
+) -> ModelChoice:
     enabled = [e for e in entries if e.enabled]
     if not enabled:  # 网关体系未启用:env 直连(存量路径)
         if has_attachments and env_vision:
-            return env_vision
-        return env_default or None
+            return ModelChoice(env_vision, via_gateway=False)
+        return ModelChoice(env_default or None, via_gateway=False)
     vision = next((e for e in enabled if e.is_vision), None)  # 目录顺序首个,免哈希序
     default = next((e for e in enabled if e.is_default), None)
     chosen = session_alias if session_alias in {e.alias for e in enabled} else None
     if has_attachments and vision is not None and chosen != vision.alias:
-        return vision.alias  # 附件安全网
-    return chosen or (default.alias if default else None)
+        return ModelChoice(vision.alias, via_gateway=True)  # 附件安全网
+    return ModelChoice(
+        chosen or (default.alias if default else None), via_gateway=True
+    )

@@ -90,9 +90,9 @@ class ProjectRow(Base):
     name: Mapped[str] = mapped_column(String(32))
     cwd: Mapped[str] = mapped_column(String(256))
     executor: Mapped[str] = mapped_column(String(16), default="local")
-    current_session_id: Mapped[int | None] = mapped_column(
-        ForeignKey("chat_session.id"), default=None
-    )
+    # 指针语义由 store 层维护(失效允许、有回退),不加库级 FK 与迁移对齐
+    # (e008 迁移即裸列;SQLite 补 FK 需重建表,代价大于收益)
+    current_session_id: Mapped[int | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 

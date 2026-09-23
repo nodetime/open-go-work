@@ -152,6 +152,20 @@ def test_补丁显式null一律422(env):
     assert client.patch(f"/api/models/{mid}", json={"is_default": None}).status_code == 422
 
 
+def test_noop补丁不落库不重启(env):
+    """I4:清理后(fields 为空)的 no-op PATCH 直接返回现状,不重启网关。"""
+    client, _models, gateway = env
+    mid = client.post(
+        "/api/models", json={"alias": "glm", "litellm_model": "x", "api_key": "sk-1"}
+    ).json()["id"]
+    assert gateway.restarts == 1  # POST 触发过一次
+
+    r = client.patch(f"/api/models/{mid}", json={"api_key": ""})  # 空串 = 不变 → no-op
+    assert r.status_code == 200
+    assert r.json()["alias"] == "glm" and r.json()["has_key"] is True
+    assert gateway.restarts == 1  # 未重启
+
+
 def test_删除后条目消失(env):
     client, models, _gateway = env
     mid = client.post("/api/models", json={"alias": "glm", "litellm_model": "x"}).json()["id"]

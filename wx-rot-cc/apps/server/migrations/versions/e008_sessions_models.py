@@ -71,12 +71,15 @@ def upgrade() -> None:
             conn.execute(sa.text("UPDATE project SET cwd=:c WHERE id=:p"),
                          {"c": str(fixed), "p": pid})
     seeds: list[tuple[str, bool, bool]] = []
+    seen: set[str] = set()  # alias 唯一约束:env 双值同值时第二条跳过,免撞 UNIQUE
     import os
     if os.environ.get("WXROT_VISION_MODEL", "").strip():
         v = os.environ["WXROT_VISION_MODEL"].strip()
         seeds.append((v, False, True))
-    if os.environ.get("WXROT_CLAUDE_MODEL", "").strip():
-        seeds.append((os.environ["WXROT_CLAUDE_MODEL"].strip(), True, False))
+        seen.add(v)
+    cm = os.environ.get("WXROT_CLAUDE_MODEL", "").strip()
+    if cm and cm not in seen:  # 同值时简单跳过(保留 vision 种子标记),不回补另一标记
+        seeds.append((cm, True, False))
     for alias, is_default, is_vision in seeds:
         conn.execute(sa.text(
             "INSERT INTO model_config (alias,litellm_model,is_default,is_vision,"
