@@ -88,6 +88,9 @@ class ProjectRow(Base):
     name: Mapped[str] = mapped_column(String(32))
     cwd: Mapped[str] = mapped_column(String(256))
     executor: Mapped[str] = mapped_column(String(16), default="local")
+    current_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chat_session.id"), default=None
+    )
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -110,6 +113,38 @@ class ProjectSessionRow(Base):
         ForeignKey("project.id"), primary_key=True
     )
     session_id: Mapped[str] = mapped_column(String(128))
+    updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+class ChatSessionRow(Base):
+    """会话(一等实体):项目下的对话线,--resume 锚点在其 cc_session_id。"""
+
+    __tablename__ = "chat_session"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("project.id"), index=True)
+    title: Mapped[str] = mapped_column(String(64), default="")
+    cc_session_id: Mapped[str | None] = mapped_column(String(128), default=None)
+    model_alias: Mapped[str | None] = mapped_column(String(64), default=None)
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+class ModelConfigRow(Base):
+    """模型目录:alias 即 --model 值;经 litellm 网关路由到任意 provider。"""
+
+    __tablename__ = "model_config"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    alias: Mapped[str] = mapped_column(String(64), unique=True)
+    litellm_model: Mapped[str] = mapped_column(String(128))
+    base_url: Mapped[str | None] = mapped_column(String(256), default=None)
+    api_key: Mapped[str | None] = mapped_column(String(256), default=None)
+    is_default: Mapped[bool] = mapped_column(default=False)
+    is_vision: Mapped[bool] = mapped_column(default=False)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    remark: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -231,6 +266,7 @@ class MessageRecordRow(Base):
     detail: Mapped[str] = mapped_column(String(200), default="")
     in_reply_to: Mapped[int | None] = mapped_column(default=None)
     project_id: Mapped[int | None] = mapped_column(default=None, index=True)
+    session_id: Mapped[int | None] = mapped_column(default=None, index=True)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
