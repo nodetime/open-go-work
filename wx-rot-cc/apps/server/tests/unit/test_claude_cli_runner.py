@@ -1,11 +1,18 @@
-"""CLI Runner 单测:mock subprocess,验证 --resume 失败的自动降级。
+"""CLI Runner 单测:mock subprocess,验证 --resume 失败的自动降级与网关 env 绑定。
 
 会话接续的可靠性契约:
   - 带 session_id 执行失败(会话过期/不存在)→ 自动去 session 重跑一次
   - 首次执行(无 session)失败 → 不重试,直接抛
   - 超时 → 不重试(重跑只会双倍耗时)
+
+模型-网关绑定契约:
+  - 有 model 且网关运行 → env 注入 ANTHROPIC_BASE_URL/API_KEY + --model
+  - 有 model 但网关没跑 → 记 ERROR,降级直连不传 model
+  - 无 model → 不注入 env,现状不变
 """
+import logging
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -14,6 +21,20 @@ from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
 
 OK_JSON = '{"result":"答案","session_id":"s-new"}'
+
+
+class FakeGateway:
+    def __init__(self, running: bool = True) -> None:
+        self.running = running
+
+    def is_running(self) -> bool:
+        return self.running
+
+    def base_url(self) -> str:
+        return "http://127.0.0.1:4600"
+
+    def api_key(self) -> str:
+        return "sk-master"
 
 
 class FakeProc:
@@ -45,16 +66,20 @@ class TimeoutProc(FakeProc):
         return b"", b""
 
 
-def make_runner(monkeypatch, procs: list[FakeProc]) -> list[list[str]]:
-    """替换 create_subprocess_exec;返回每次调用的 argv 记录。"""
+def make_runner(
+    monkeypatch, procs: list[FakeProc]
+) -> tuple[list[list[str]], list[dict[str, str] | None]]:
+    """替换 create_subprocess_exec;返回(每次调用的 argv, 每次调用的 env)记录。"""
     calls: list[list[str]] = []
+    envs: list[dict[str, str] | None] = []
 
     async def fake_exec(*args: str, **kwargs: object) -> FakeProc:
         calls.append(list(args))
+        envs.append(cast(dict[str, str] | None, kwargs.get("env")))
         return procs.pop(0)
 
     monkeypatch.setattr("infrastructure.claude_runner.asyncio.create_subprocess_exec", fake_exec)
-    return calls
+    return calls, envs
 
 
 def settings() -> Settings:
@@ -62,7 +87,7 @@ def settings() -> Settings:
 
 
 async def test_带resume失败_自动降级新会话重跑一次(monkeypatch):
-    calls = make_runner(
+    calls, _ = make_runner(
         monkeypatch,
         [FakeProc(1, stderr="No conversation found"), FakeProc(0, stdout=OK_JSON)],
     )
@@ -75,7 +100,7 @@ async def test_带resume失败_自动降级新会话重跑一次(monkeypatch):
 
 
 async def test_首次执行失败_不重试直接抛(monkeypatch):
-    calls = make_runner(monkeypatch, [FakeProc(1, stderr="api error")])
+    calls, _ = make_runner(monkeypatch, [FakeProc(1, stderr="api error")])
     r = ClaudeCliRunner(settings())
     with pytest.raises(ClaudeExecutionError):
         await r.run("问题")
@@ -83,7 +108,7 @@ async def test_首次执行失败_不重试直接抛(monkeypatch):
 
 
 async def test_超时不重试_即使带了session(monkeypatch):
-    calls = make_runner(monkeypatch, [TimeoutProc()])
+    calls, _ = make_runner(monkeypatch, [TimeoutProc()])
     r = ClaudeCliRunner(settings())
     with pytest.raises(ClaudeExecutionError, match="超时"):
         await r.run("问题", session_id="s-1")
@@ -91,7 +116,7 @@ async def test_超时不重试_即使带了session(monkeypatch):
 
 
 async def test_降级重跑也失败_最终抛错(monkeypatch):
-    calls = make_runner(
+    calls, _ = make_runner(
         monkeypatch, [FakeProc(1, stderr="bad session"), FakeProc(1, stderr="api error")]
     )
     r = ClaudeCliRunner(settings())
@@ -109,7 +134,7 @@ def make_pack(tmp_path: Path, name: str) -> Path:
 
 async def test_技能包追加plugin_dir参数(monkeypatch, tmp_path):
     root = make_pack(tmp_path, "copywriting")
-    calls = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    calls, _ = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
     r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=root))
     await r.run("写标题", packs=("copywriting",))
     argv = calls[0]
@@ -118,7 +143,7 @@ async def test_技能包追加plugin_dir参数(monkeypatch, tmp_path):
 
 
 async def test_不存在的包拒止且不起进程(monkeypatch, tmp_path):
-    calls = make_runner(monkeypatch, [])
+    calls, _ = make_runner(monkeypatch, [])
     r = ClaudeCliRunner(
         Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=tmp_path / "packs")
     )
@@ -129,7 +154,7 @@ async def test_不存在的包拒止且不起进程(monkeypatch, tmp_path):
 
 async def test_路径穿越拒止(monkeypatch, tmp_path):
     make_pack(tmp_path, "copywriting")
-    calls = make_runner(monkeypatch, [])
+    calls, _ = make_runner(monkeypatch, [])
     r = ClaudeCliRunner(
         Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=tmp_path / "packs")
     )
@@ -139,9 +164,36 @@ async def test_路径穿越拒止(monkeypatch, tmp_path):
 
 
 async def test_permission_mode透传(monkeypatch):
-    calls = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    calls, _ = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
     r = ClaudeCliRunner(settings())
     await r.run("任务", permission_mode="plan")
     argv = calls[0]
     i = argv.index("--permission-mode")
     assert argv[i + 1] == "plan"
+
+
+async def test_有模型且网关运行_注入env且传model(monkeypatch):
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway())
+    await r.run("问题", model="glm")
+    argv = calls[0]
+    assert argv[argv.index("--model") + 1] == "glm"
+    assert envs[0] and envs[0]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"
+    assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
+
+
+async def test_有模型但网关没跑_降级直连不传model(monkeypatch, caplog):
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False))
+    with caplog.at_level(logging.ERROR):
+        await r.run("问题", model="glm")
+    assert "--model" not in calls[0]
+    assert envs[0] is None  # 降级直连:不注入网关 env
+    assert any("网关" in rec.getMessage() for rec in caplog.records)
+
+
+async def test_无模型_不注入env_现状不变(monkeypatch):
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway())
+    await r.run("问题")
+    assert envs[0] is None and "--model" not in calls[0]

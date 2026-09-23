@@ -3,20 +3,32 @@
 会话接续:--output-format json 从 stdout 拿 session_id,再次调用带 --resume。
 可靠性:带 session 的执行失败(会话过期/不存在)自动降级为新会话重跑一次;
 首次执行失败与超时不重试——重跑只会双倍耗时,不解决任何问题。
+模型路由:传 --model 时 env 注入网关(ANTHROPIC_BASE_URL/API_KEY)指向 LiteLLM;
+网关未运行则记 ERROR 并降级为默认模型直连——CC 不认识别名,硬传必失败。
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 from collections.abc import Sequence
 
-from application.ports import ClaudeExecutionError, ClaudeResult, ClaudeTimeoutError
+from application.ports import (
+    ClaudeExecutionError,
+    ClaudeResult,
+    ClaudeTimeoutError,
+    ModelGateway,
+)
 from config import Settings
+
+logger = logging.getLogger(__name__)
 
 
 class ClaudeCliRunner:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, gateway: ModelGateway | None = None) -> None:
         self._s = settings
+        self._gateway = gateway
 
     async def run(
         self,
@@ -63,6 +75,16 @@ class ClaudeCliRunner:
             args += ["--resume", session_id]
         if permission_mode:
             args += ["--permission-mode", permission_mode]
+        env: dict[str, str] | None = None
+        if model and self._gateway is not None and self._gateway.is_running():
+            # 单次路由的别名只有网关认识:env 指向网关,CC 经它访问任意 provider
+            env = {
+                "ANTHROPIC_BASE_URL": self._gateway.base_url(),
+                "ANTHROPIC_API_KEY": self._gateway.api_key(),
+            }
+        elif model:
+            logger.error("模型 %s 需走网关但网关未运行,本次降级为默认模型直连", model)
+            model = None
         if model or self._s.claude_model:  # 单次路由优先于全局默认
             args += ["--model", model or self._s.claude_model]
         for d in self._pack_dirs(packs):
@@ -73,6 +95,7 @@ class ClaudeCliRunner:
                 cwd=cwd or str(self._s.claude_cwd),  # 项目工作区锚点
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env={**os.environ, **env} if env else None,  # 合并 os.environ:PATH 等不丢
             )
         except FileNotFoundError as e:
             raise ClaudeExecutionError("找不到 claude 命令,请确认已安装并位于 PATH") from e
