@@ -159,6 +159,11 @@ class MessageLedger(Protocol):
     """消息流水:入站发号、出站关联、供管理界面读取。"""
 
     def record_inbound(self, msg: InboundMessage) -> int: ...
+    def annotate_inbound(
+        self, record_id: int, *, project_id: int, session_id: int
+    ) -> None:
+        """入站发号后回填归属维度(路由定位到项目/会话时调用)。"""
+        ...
     def record_outbound(
         self,
         *,
@@ -169,10 +174,13 @@ class MessageLedger(Protocol):
         sender_name: str = "",
         duration_sec: float = 0.0,
         detail: str = "",
+        project_id: int | None = None,
+        session_id: int | None = None,
     ) -> None: ...
     def list_recent(
         self,
         limit: int = 50,
         direction: str | None = None,
         project_id: int | None = None,
+        session_id: int | None = None,
     ) -> list[MessageRecord]: ...

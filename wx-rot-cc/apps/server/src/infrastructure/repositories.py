@@ -459,6 +459,16 @@ class SqliteMessageLedger:
             session.commit()
             return int(row.id)
 
+    def annotate_inbound(self, record_id: int, *, project_id: int, session_id: int) -> None:
+        """入站发号后回填归属维度(路由定位到项目/会话时调用)。"""
+        with Session(self._engine) as session:
+            row = session.get(MessageRecordRow, record_id)
+            if row is None:
+                return
+            row.project_id = project_id
+            row.session_id = session_id
+            session.commit()
+
     def record_outbound(
         self,
         *,
@@ -469,6 +479,8 @@ class SqliteMessageLedger:
         sender_name: str = "",
         duration_sec: float = 0.0,
         detail: str = "",
+        project_id: int | None = None,
+        session_id: int | None = None,
     ) -> None:
         with Session(self._engine) as session:
             session.add(
@@ -481,6 +493,8 @@ class SqliteMessageLedger:
                     duration_sec=duration_sec,
                     detail=detail,
                     in_reply_to=in_reply_to,
+                    project_id=project_id,
+                    session_id=session_id,
                 )
             )
             session.commit()
@@ -490,12 +504,15 @@ class SqliteMessageLedger:
         limit: int = 50,
         direction: str | None = None,
         project_id: int | None = None,
+        session_id: int | None = None,
     ) -> list[MessageRecord]:
         stmt = select(MessageRecordRow).order_by(MessageRecordRow.id.desc()).limit(limit)
         if direction:
             stmt = stmt.where(MessageRecordRow.direction == direction)
         if project_id is not None:
             stmt = stmt.where(MessageRecordRow.project_id == project_id)
+        if session_id is not None:
+            stmt = stmt.where(MessageRecordRow.session_id == session_id)
         with Session(self._engine) as session:
             rows = session.scalars(stmt).all()
         return [self._to_record(r) for r in rows]
