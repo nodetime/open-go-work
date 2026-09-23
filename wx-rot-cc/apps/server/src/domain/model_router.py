@@ -39,9 +39,9 @@ def resolve_model(
         if has_attachments and env_vision:
             return env_vision
         return env_default or None
-    vision_aliases = {e.alias for e in enabled if e.is_vision}
+    vision = next((e for e in enabled if e.is_vision), None)  # 目录顺序首个,免哈希序
     default = next((e for e in enabled if e.is_default), None)
     chosen = session_alias if session_alias in {e.alias for e in enabled} else None
-    if has_attachments and vision_aliases and chosen not in vision_aliases:
-        return next(iter(vision_aliases))  # 附件安全网
+    if has_attachments and vision is not None and chosen != vision.alias:
+        return vision.alias  # 附件安全网
     return chosen or (default.alias if default else None)

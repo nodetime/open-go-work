@@ -9,6 +9,7 @@ from dataclasses import replace
 from application.ports import ClaudeExecutionError, ClaudeResult
 from application.process_message import ProcessMessage
 from domain.message import InboundMessage
+from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
 from domain.project import Project
 from domain.reply_policy import ReplyPolicy
@@ -65,34 +66,42 @@ class FakeProjects:
 
 
 class FakeSessions:
-    """SessionStore fake:项目下多线对话 + 当前指针,内存实现(T6 再扩展)。"""
+    """SessionStore fake:内存会话表 + 项目指针。"""
 
     def __init__(self) -> None:
         self.next_id = 1
-        self.lines: dict[int, ChatSession] = {}
-        self.current: dict[int, int] = {}  # project_id -> chat_session_id
+        self.rows: dict[int, dict] = {}  # id -> {project_id,title,cc,model}
+        self.pointer: dict[int, int] = {}  # project_id -> chat_session_id
+
+    def _dom(self, i: int) -> ChatSession:
+        r = self.rows[i]
+        return ChatSession(
+            id=i, project_id=r["project_id"], title=r["title"],
+            cc_session_id=r["cc"], model_alias=r["model"], updated_at="",
+        )
 
     def list_of(self, project_id: int, limit: int = 20) -> list[ChatSession]:
-        return [s for s in self.lines.values() if s.project_id == project_id][:limit]
+        return [self._dom(i) for i in sorted(self.rows, reverse=True)  # 新线在前
+                if self.rows[i]["project_id"] == project_id][:limit]
 
-    def get(self, session_id: int) -> ChatSession | None:
-        return self.lines.get(session_id)
+    def get(self, i: int) -> ChatSession | None:
+        return self._dom(i) if i in self.rows else None
 
     def create(self, project_id: int, title: str = "") -> ChatSession:
-        s = ChatSession(id=self.next_id, project_id=project_id, title=title)
+        i = self.next_id
         self.next_id += 1
-        self.lines[s.id] = s
-        return s
+        self.rows[i] = {"project_id": project_id, "title": title, "cc": None,
+                        "model": None}
+        return self._dom(i)
 
     def current_of(self, project_id: int) -> ChatSession | None:
-        sid = self.current.get(project_id)
-        return self.lines.get(sid) if sid is not None else None
+        i = self.pointer.get(project_id)
+        return self._dom(i) if i in self.rows else None
 
     def set_current(self, project_id: int, chat_session_id: int) -> bool:
-        s = self.lines.get(chat_session_id)
-        if s is None or s.project_id != project_id:
+        if self.rows.get(chat_session_id, {}).get("project_id") != project_id:
             return False
-        self.current[project_id] = chat_session_id
+        self.pointer[project_id] = chat_session_id
         return True
 
     def ensure_current(self, project_id: int, title_hint: str = "") -> ChatSession:
@@ -100,33 +109,43 @@ class FakeSessions:
         if cur is not None:
             return cur
         s = self.create(project_id, title_hint[:20])
-        self.current[project_id] = s.id
+        self.set_current(project_id, s.id)
         return s
 
     def save_cc_session(
         self, chat_session_id: int, cc_session_id: str, title_hint: str = ""
     ) -> None:
-        s = self.lines.get(chat_session_id)
-        if s is not None:
-            self.lines[chat_session_id] = replace(s, cc_session_id=cc_session_id)
+        r = self.rows.get(chat_session_id)
+        if r:
+            r["cc"] = cc_session_id
+            if not r["title"] and title_hint:
+                r["title"] = title_hint[:20]
 
-    def rename(self, session_id: int, title: str) -> bool:
-        s = self.lines.get(session_id)
-        if s is None:
-            return False
-        self.lines[session_id] = replace(s, title=title)
-        return True
+    def rename(self, i: int, title: str) -> bool:
+        if i in self.rows:
+            self.rows[i]["title"] = title
+            return True
+        return False
 
-    def set_model(self, session_id: int, alias: str | None) -> bool:
-        s = self.lines.get(session_id)
-        if s is None:
-            return False
-        self.lines[session_id] = replace(s, model_alias=alias)
-        return True
+    def set_model(self, i: int, alias: str | None) -> bool:
+        if i in self.rows:
+            self.rows[i]["model"] = alias
+            return True
+        return False
 
     def clear_all(self) -> None:
-        self.lines.clear()
-        self.current.clear()
+        self.rows.clear()
+        self.pointer.clear()
+
+
+class FakeModels:
+    """ModelStore fake:固定目录条目。"""
+
+    def __init__(self, *entries: ModelEntry) -> None:
+        self.entries = list(entries)
+
+    def list_all(self) -> list[ModelEntry]:
+        return self.entries
 
 
 class FakeClaude:
@@ -233,10 +252,16 @@ class FakeLedger:
     def __init__(self) -> None:
         self.inbound: list[InboundMessage] = []
         self.outbound: list[dict] = []
+        self.annotations: list[tuple[int, int, int]] = []
 
     def record_inbound(self, msg: InboundMessage) -> int:
         self.inbound.append(msg)
         return len(self.inbound)
+
+    def annotate_inbound(
+        self, record_id: int, *, project_id: int, session_id: int
+    ) -> None:
+        self.annotations.append((record_id, project_id, session_id))
 
     def record_outbound(self, **kwargs: object) -> None:
         self.outbound.append(kwargs)
@@ -252,6 +277,9 @@ def make_use_case(
     projects: FakeProjects | None = None,
     plans: FakePlanStore | None = None,
     sessions: FakeSessions | None = None,
+    models: FakeModels | None = None,
+    env_default_model: str = "",
+    env_vision_model: str = "",
 ) -> tuple[
     ProcessMessage,
     FakeReplier,
@@ -265,6 +293,7 @@ def make_use_case(
     sharer = sharer or FakeSharer()
     projects = projects or FakeProjects()
     sessions = sessions or FakeSessions()
+    models = models if models is not None else FakeModels()
     uc = ProcessMessage(
         policy=policy or ReplyPolicy(max_chars=100, head_chars=20),
         claude=claude,
@@ -273,6 +302,9 @@ def make_use_case(
         ledger=ledger,
         projects=projects,
         sessions=sessions,
+        models=models,
+        env_default_model=env_default_model,
+        env_vision_model=env_vision_model,
         plans=plans,
     )
     return uc, replier, claude, sharer, ledger, projects
@@ -293,9 +325,11 @@ async def test_正常短答案_先回思考中再回正文_并记双向流水():
     assert replier.typing_count == 1
     assert replier.replies == ["🤔 思考中…", "答案"]
     assert len(ledger.inbound) == 1 and ledger.inbound[0].sender == "wxid_test"
+    assert ledger.annotations == [(1, 1, 1)]  # 入站回填:项目 1 的会话 1
     out = ledger.outbound[0]
     assert out["in_reply_to"] == 1 and out["status"] == "replied"
     assert out["text"] == "答案"
+    assert out["project_id"] == 1 and out["session_id"] == 1  # 出站维度落库
 
 
 async def test_长答案_走分享链接_回复含head与URL():
@@ -356,6 +390,7 @@ async def test_井号分流_项目与技能包共存():
         sharer=FakeSharer(),
         ledger=FakeLedger(),
         projects=projects,
+        sessions=FakeSessions(),
         packs=FakePacks(),
     )
     await uc2.execute(make_msg("#店铺 #电商 写上架文案"))
@@ -463,7 +498,7 @@ async def test_图文混发时用户文字保留():
 
 
 async def test_带附件走视觉模型_纯文本走默认模型():
-    """模型路由:消息带图片/文件 → vision_model;纯文本 → None(默认旗舰)。"""
+    """模型路由:消息带图片/文件 → env 视觉模型;纯文本 → None(默认旗舰)。"""
     uc, _r, claude, _s, _l, _p = make_use_case()
     uc2 = ProcessMessage(
         policy=uc._policy,
@@ -472,7 +507,8 @@ async def test_带附件走视觉模型_纯文本走默认模型():
         sharer=FakeSharer(),
         ledger=FakeLedger(),
         projects=FakeProjects(),
-        vision_model="glm-5.3-flash",
+        sessions=FakeSessions(),
+        env_vision_model="glm-5.3-flash",
     )
     await uc2.execute(make_msg("纯文本问题"))
     assert claude.models[-1] is None  # 默认模型
@@ -486,7 +522,7 @@ async def test_带附件走视觉模型_纯文本走默认模型():
 
 
 async def test_未配置视觉模型时不路由():
-    uc, _r, claude, _s, _l, _p = make_use_case()  # 默认 vision_model=""
+    uc, _r, claude, _s, _l, _p = make_use_case()  # 默认 env_vision_model=""
     uc_v = ProcessMessage(
         policy=uc._policy,
         claude=claude,
@@ -494,6 +530,7 @@ async def test_未配置视觉模型时不路由():
         sharer=FakeSharer(),
         ledger=FakeLedger(),
         projects=FakeProjects(),
+        sessions=FakeSessions(),
     )
     await uc_v.execute(
         InboundMessage(
@@ -502,6 +539,55 @@ async def test_未配置视觉模型时不路由():
         )
     )
     assert claude.models[-1] is None  # 未配置,不路由
+
+
+async def test_同项目第二次执行_resume的是会话cc锚点():
+    sessions = FakeSessions()
+    uc, _r, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))
+    assert claude.session_ids[0] is None  # 新会话无锚点
+    assert sessions.current_of(1).cc_session_id == "sess-1"  # 执行后锚点回写
+    await uc.execute(make_msg("第二问"))
+    assert claude.session_ids == [None, "sess-1"]  # 同项目走同一 chat_session 锚点
+
+
+async def test_会话模型覆盖透传runner():
+    sessions = FakeSessions()
+    models = FakeModels(ModelEntry(alias="m-fast", litellm_model="openai/m-fast"))
+    uc, _r, claude, _s, _l, _p = make_use_case(sessions=sessions, models=models)
+    cur = sessions.ensure_current(1)
+    sessions.set_model(cur.id, "m-fast")  # 会话级覆盖
+    await uc.execute(make_msg("快点回"))
+    assert claude.models == ["m-fast"]  # 覆盖透传 runner,不落默认
+
+
+async def test_无条目env视觉路由_存量零变化():
+    sessions = FakeSessions()
+    uc, _r, claude, _s, _l, _p = make_use_case(
+        sessions=sessions,
+        models=FakeModels(),  # 目录空:网关体系未启用,走 env 直连
+        env_vision_model="glm-5.3-flash",
+    )
+    await uc.execute(
+        InboundMessage(
+            sender="wxid_test", text="看图", context_token="c",
+            attachments=("/up/a.png",),
+        )
+    )
+    assert claude.models == ["glm-5.3-flash"]  # 带附件 → env 视觉
+    await uc.execute(make_msg("纯文本问题"))
+    assert claude.models[-1] is None  # 不带附件且无 env 默认 → None,存量零变化
+
+
+async def test_首条消息截二十字为会话标题():
+    sessions = FakeSessions()
+    uc, _r, _c, _s, _l, _p = make_use_case(sessions=sessions)
+    prompt = "帮我调研一下微信机器人框架的稳定性与消息可靠性保障方案"
+    assert len(prompt) > 20  # 串必须超 20 字,确保真截断而非原串
+    await uc.execute(make_msg(prompt))
+    cur = sessions.current_of(1)
+    assert cur is not None
+    assert cur.title == prompt[:20]  # 首条消息截 20 字为标题
 
 
 # -- Plan 模式:先请示后动手 -----------------------------------------------

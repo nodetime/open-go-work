@@ -1,9 +1,10 @@
 """核心用例:处理一条入站微信消息(项目制)。
 
 编排 = 过滤 -> 入站落账 -> 回执 -> 项目解析(井号/当前指针/斜杠命令)
--> 技能包路由(按项目) -> 调 Claude(cwd=项目工作区, packs=选中包)
--> 形态决策 -> (必要时)分享 -> 回复 -> 出站落账。
-业务规则全部来自 domain(MessageRouter/SkillRouter/ReplyPolicy)。
+-> 会话指针(ensure_current)+ 模型解析(目录三级/回退 env)-> 技能包路由(按项目)
+-> 调 Claude(cwd=项目工作区, packs=选中包) -> 形态决策 -> (必要时)分享
+-> 回复 -> 落账(入站补维度 + 出站带项目/会话)。
+业务规则全部来自 domain(MessageRouter/SkillRouter/ReplyPolicy/ModelRouter)。
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from application.ports import (
     ClaudeResult,
     ClaudeRunner,
     MessageLedger,
+    ModelStore,
     PlanStore,
     ProjectStore,
     Replier,
@@ -25,6 +27,7 @@ from application.ports import (
 )
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed
+from domain.model_router import resolve_model
 from domain.plan import PlanRequest
 from domain.project import Project
 from domain.reply_policy import ReplyPolicy
@@ -47,11 +50,13 @@ class ProcessMessage:
         sharer: Sharer,
         ledger: MessageLedger,
         projects: ProjectStore,
-        sessions: SessionStore | None = None,
+        sessions: SessionStore,
+        models: ModelStore | None = None,
         packs: SkillPackStore | None = None,
         plans: PlanStore | None = None,
         router: SkillRouter | None = None,
-        vision_model: str = "",
+        env_default_model: str = "",
+        env_vision_model: str = "",
     ) -> None:
         self._policy = policy
         self._claude = claude
@@ -60,11 +65,14 @@ class ProcessMessage:
         self._ledger = ledger
         self._projects = projects
         self._sessions = sessions
+        self._models = models
         self._packs = packs
         self._plans = plans
         self._skill_router = router or SkillRouter()
         self._message_router = MessageRouter()
-        self._vision_model = vision_model  # 带附件时切原生多模态模型(如 glm-5.3-flash)
+        # 网关目录为空时的 env 直连回退(存量行为):默认旗舰 + 带附件切多模态
+        self._env_default_model = env_default_model
+        self._env_vision_model = env_vision_model
 
     async def execute(self, msg: InboundMessage) -> str:
         """处理一条消息,返回终态:"replied" | "failed" | "skipped"。"""
@@ -93,15 +101,24 @@ class ProcessMessage:
             owned = self._packs.packs_of(project.id) if self._packs else []
             selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
             prompt = self._compose_prompt(selection.prompt, msg.attachments)
-            sessions = self._sessions
-            chat = sessions.ensure_current(project.id) if sessions else None
-            session_id = chat.cc_session_id if chat else None
-            model = self._vision_model if (msg.attachments and self._vision_model) else None
-            result = await self._run_with_heartbeat(
-                msg, session_id, prompt, selection.packs, project.cwd, model
+            session = self._sessions.ensure_current(project.id, parsed.prompt)
+            model = resolve_model(
+                self._models.list_all() if self._models else [],
+                session_alias=session.model_alias,
+                has_attachments=bool(msg.attachments),
+                env_default=self._env_default_model,
+                env_vision=self._env_vision_model,
             )
-            if result.session_id and sessions is not None and chat is not None:
-                sessions.save_cc_session(chat.id, result.session_id)
+            self._ledger.annotate_inbound(
+                in_id, project_id=project.id, session_id=session.id
+            )
+            result = await self._run_with_heartbeat(
+                msg, session.cc_session_id, prompt, selection.packs, project.cwd, model
+            )
+            if result.session_id:
+                self._sessions.save_cc_session(
+                    session.id, result.session_id, title_hint=parsed.prompt
+                )
             answer = result.text
             decision = self._policy.decide(answer)
             if decision.kind == "direct":
@@ -117,6 +134,8 @@ class ProcessMessage:
                 status="replied",
                 sender_name=msg.sender_name,
                 duration_sec=round(time.monotonic() - start, 2),
+                project_id=project.id,
+                session_id=session.id,
             )
             return "replied"
         except ClaudeExecutionError as e:

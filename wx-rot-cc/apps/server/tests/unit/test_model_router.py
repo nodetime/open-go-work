@@ -41,6 +41,11 @@ def test_带附件且会话选了非视觉_安全网覆盖():
     assert resolve_model(entries, session_alias="m-fast", has_attachments=True) == "m-eye"
 
 
+def test_多视觉条目_取目录顺序首个_不受哈希序影响():
+    entries = [E("m-eye-b", is_vision=True), E("m-eye-a", is_vision=True)]
+    assert resolve_model(entries, session_alias=None, has_attachments=True) == "m-eye-b"
+
+
 def test_带附件但无视觉条目_维持会话覆盖():
     entries = [E("m-fast")]
     assert resolve_model(entries, session_alias="m-fast", has_attachments=True) == "m-fast"
