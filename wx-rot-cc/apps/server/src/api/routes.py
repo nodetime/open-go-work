@@ -12,6 +12,7 @@ import qrcode
 import qrcode.image.svg
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from httpx import HTTPError as HttpxHTTPError
 
 from api.schemas import (
     ChatIn,
@@ -23,15 +24,19 @@ from api.schemas import (
     ModelItem,
     ModelPatchIn,
     ModelsResponse,
+    ProbeResultOut,
     ProjectItem,
     SessionItem,
     SessionPatchIn,
     SkillPackItem,
     StatusResponse,
+    UpstreamModelItem,
+    UpstreamModelsResponse,
 )
 from application.ports import (
     ContactStore,
     MessageLedger,
+    ModelProber,
     ModelStore,
     ProjectStore,
     SessionStore,
@@ -505,3 +510,38 @@ async def models_delete(request: Request, model_id: int) -> object:
         raise HTTPException(404, f"模型 {model_id} 不存在")
     await request.app.state.gateway.restart()
     return {"ok": True}
+
+
+@router.post("/api/models/{model_id}/probe", response_model=ProbeResultOut)
+async def models_probe(request: Request, model_id: int) -> ProbeResultOut:
+    """探测单条可用性:直打上游(不依赖网关状态,网关挂时正好定位);只读不动网关。"""
+    _admin(request)
+    store: ModelStore = request.app.state.models
+    entry = store.get(model_id)
+    if entry is None:
+        raise HTTPException(404, f"模型 {model_id} 不存在")
+    prober: ModelProber = request.app.state.prober
+    r = await prober.probe(entry)
+    return ProbeResultOut(ok=r.ok, latency_ms=r.latency_ms, detail=r.detail)
+
+
+@router.get("/api/models/upstream", response_model=UpstreamModelsResponse)
+async def models_upstream(request: Request) -> UpstreamModelsResponse:
+    """拉上游最新模型列表:凭据取首个带凭据的启用条目;标注是否已在目录。"""
+    _admin(request)
+    store: ModelStore = request.app.state.models
+    entry = next(
+        (e for e in store.list_all() if e.enabled and e.base_url and e.api_key), None)
+    if entry is None:
+        raise HTTPException(
+            400, "无启用条目带凭据:先跑 scripts/seed_models.py 或先配一条")
+    try:
+        prober: ModelProber = request.app.state.prober
+        ids = await prober.fetch_models(entry.base_url, entry.api_key)
+    except HttpxHTTPError as e:
+        raise HTTPException(502, f"上游不可达: {e}") from e
+    catalog = {e.alias for e in store.list_all()}
+    return UpstreamModelsResponse(
+        base_url=entry.base_url,
+        models=[UpstreamModelItem(id=i, in_catalog=i in catalog) for i in ids],
+    )

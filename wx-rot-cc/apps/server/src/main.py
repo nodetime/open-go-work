@@ -20,6 +20,7 @@ from infrastructure.claude_runner import ClaudeCliRunner
 from infrastructure.db import make_engine
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.model_gateway import LitellmGateway
+from infrastructure.model_probe import HttpProber
 from infrastructure.oss_share import OssShareSharer
 from infrastructure.repositories import (
     SqliteContactStore,
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
     app.state.contacts = contacts
     app.state.skill_packs = skill_packs
     app.state.gateway = gateway
+    app.state.prober = HttpProber()
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)

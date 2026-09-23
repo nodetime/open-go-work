@@ -31,6 +31,23 @@ export interface ModelCreateBody {
 
 export type ModelPatchBody = Partial<Omit<ModelCreateBody, "alias">>
 
+/** 单模型探测:2xx 即通(思考模型不吐字也算链路通),detail 带错误摘要。 */
+export interface ProbeResult {
+  ok: boolean
+  latency_ms: number
+  detail: string
+}
+
+export interface UpstreamModel {
+  id: string
+  in_catalog: boolean
+}
+
+export interface UpstreamResponse {
+  base_url: string
+  models: UpstreamModel[]
+}
+
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { "X-Admin-Key": getKey() } })
   if (res.status === 401) throw new NeedKeyError()
@@ -82,4 +99,14 @@ export function updateModel(id: number, body: ModelPatchBody): Promise<ModelEntr
 /** 删除模型条目(密钥随行删除,唯一的清 key 通道);后网关热重启。 */
 export async function deleteModel(id: number): Promise<void> {
   await sendJson<{ ok: boolean }>("DELETE", `api/models/${id}`, {})
+}
+
+/** 探测单条可用性:直打上游(不依赖网关状态);只读,不动网关。 */
+export function probeModel(id: number): Promise<ProbeResult> {
+  return sendJson<ProbeResult>("POST", `api/models/${id}/probe`, {})
+}
+
+/** 拉上游最新模型列表:凭据取首个带凭据的启用条目;in_catalog 标注是否已入库。 */
+export function fetchUpstream(): Promise<UpstreamResponse> {
+  return getJson<UpstreamResponse>("api/models/upstream")
 }

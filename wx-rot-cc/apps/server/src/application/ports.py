@@ -11,6 +11,7 @@ from typing import Protocol
 
 from domain.ledger import MessageRecord
 from domain.message import InboundMessage
+from domain.model_probe import ProbeResult
 from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
 from domain.project import Project
@@ -56,6 +57,14 @@ class ModelGateway(Protocol):
     def is_running(self) -> bool: ...
     def base_url(self) -> str: ...
     def api_key(self) -> str: ...
+
+
+class ModelProber(Protocol):
+    """上游探测:直打上游验证单条可用性 + 拉上游模型列表(不经自家网关)。"""
+
+    async def probe(self, entry: ModelEntry) -> ProbeResult: ...
+
+    async def fetch_models(self, base_url: str, api_key: str) -> list[str]: ...
 
 
 class Replier(Protocol):

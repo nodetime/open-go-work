@@ -5,19 +5,26 @@ import {
   createModel,
   deleteModel,
   fetchModels,
+  fetchUpstream,
+  probeModel,
   updateModel,
   type ModelEntryItem,
   type ModelPatchBody,
   type ModelsResponse,
+  type ProbeResult,
+  type UpstreamResponse,
 } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
-import { Cpu, Plus, X } from "lucide-react"
+import { CloudDownload, Cpu, Plus, X } from "lucide-react"
 
 /** 模型:LiteLLM 网关目录管理——状态条 + 表格 + 内联新增/编辑表单。 */
 export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
   const [data, setData] = useState<ModelsResponse | null>(null)
   const [editing, setEditing] = useState<ModelEntryItem | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<ModelCreatePreset | null>(null)
+  const [probing, setProbing] = useState<Record<number, "loading" | ProbeResult>>({})
+  const [upstream, setUpstream] = useState<UpstreamResponse | null>(null)
+  const [syncMsg, setSyncMsg] = useState("")
 
   const load = useCallback(() => {
     fetchModels().then(setData).catch(() => {})
@@ -25,9 +32,9 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
 
   useEffect(load, [load])
 
-  const formOpen = creating || editing != null
+  const formOpen = creating != null || editing != null
   const closeForm = () => {
-    setCreating(false)
+    setCreating(null)
     setEditing(null)
   }
 
@@ -43,6 +50,42 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
     }
   }
 
+  async function probe(m: ModelEntryItem) {
+    setProbing((p) => ({ ...p, [m.id]: "loading" }))
+    try {
+      const r = await probeModel(m.id)
+      setProbing((p) => ({ ...p, [m.id]: r }))
+    } catch (e) {
+      setProbing((p) => ({
+        ...p,
+        [m.id]: { ok: false, latency_ms: 0, detail: e instanceof Error ? e.message : "探测失败" },
+      }))
+    }
+  }
+
+  async function syncUpstream() {
+    setSyncMsg("同步中…")
+    setUpstream(null)
+    try {
+      setUpstream(await fetchUpstream())
+      setSyncMsg("")
+    } catch (e) {
+      setSyncMsg(e instanceof Error ? e.message : "同步失败")
+    }
+  }
+
+  /** 从上游面板一键入库:预填表单(密钥不回传,需手贴一次)。 */
+  function importFromUpstream(id: string) {
+    setUpstream(null)
+    setEditing(null)
+    setCreating({
+      alias: id,
+      litellm_model: `anthropic/${id}`,
+      base_url: upstream?.base_url ?? "",
+      remark: "自上游同步",
+    })
+  }
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
@@ -53,9 +96,14 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
           </p>
         </div>
         {!formOpen && (
-          <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
-            <Plus className="size-3.5" /> 添加模型
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => void syncUpstream()}>
+              <CloudDownload className="size-3.5" /> 同步上游
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setCreating({})}>
+              <Plus className="size-3.5" /> 添加模型
+            </Button>
+          </div>
         )}
       </header>
 
@@ -63,8 +111,9 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
 
       {formOpen && (
         <ModelForm
-          key={editing?.id ?? "new"}
+          key={editing?.id ?? creating?.alias ?? "new"}
           editing={editing}
+          preset={creating ?? undefined}
           onDone={() => {
             closeForm()
             load()
@@ -72,6 +121,54 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
           }}
           onCancel={closeForm}
         />
+      )}
+
+      {upstream && !formOpen && (
+        <section className="rounded-md border border-border bg-card p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-medium">
+              上游模型({upstream.models.length})
+              <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">
+                {upstream.base_url}
+              </span>
+            </h2>
+            <button
+              className="text-muted-foreground transition-colors hover:text-foreground"
+              onClick={() => setUpstream(null)}
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {upstream.models.map((m) => (
+              <span
+                key={m.id}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-sm px-2 py-1 font-mono text-[11px]",
+                  m.in_catalog ? "bg-muted text-muted-foreground" : "border border-border"
+                )}
+              >
+                {m.id}
+                {m.in_catalog ? (
+                  <span className="not-italic">已入库</span>
+                ) : (
+                  <button
+                    className="text-primary transition-colors hover:underline"
+                    onClick={() => importFromUpstream(m.id)}
+                  >
+                    + 入库
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+          <p className="mt-3 text-[11px] text-muted-foreground">
+            入库会预填同款凭据端点;密钥不回传,需在表单里贴一次
+          </p>
+        </section>
+      )}
+      {syncMsg && !upstream && (
+        <p className="text-[13px] text-muted-foreground">{syncMsg}</p>
       )}
 
       {!data || data.models.length === 0 ? (
@@ -116,6 +213,7 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
                     <Tag tone={m.enabled ? "primary" : undefined}>
                       {m.enabled ? "启用" : "停用"}
                     </Tag>
+                    <ProbeBadge state={probing[m.id]} />
                   </td>
                   <td className="hidden max-w-40 truncate px-4 py-2.5 text-[12px] text-muted-foreground lg:table-cell">
                     {m.remark || "—"}
@@ -123,8 +221,14 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
                     <button
                       className="text-[12px] text-muted-foreground transition-colors hover:text-primary"
+                      onClick={() => void probe(m)}
+                    >
+                      测
+                    </button>
+                    <button
+                      className="ml-3 text-[12px] text-muted-foreground transition-colors hover:text-primary"
                       onClick={() => {
-                        setCreating(false)
+                        setCreating(null)
                         setEditing(m)
                       }}
                     >
@@ -195,6 +299,25 @@ function GatewayBar({
   )
 }
 
+/** 探测结果徽标:加载中灰字 / 通=绿✓延迟 / 不通=红✗摘要(悬停看全文)。 */
+function ProbeBadge({ state }: { state: "loading" | ProbeResult | undefined }) {
+  if (state == null) return null
+  if (state === "loading") {
+    return <span className="block text-[11px] text-muted-foreground">探测中…</span>
+  }
+  return (
+    <span
+      className={cn(
+        "block max-w-56 truncate text-[11px]",
+        state.ok ? "text-primary" : "text-destructive"
+      )}
+      title={state.detail}
+    >
+      {state.ok ? `✓ ${state.latency_ms}ms` : `✗ ${state.detail}`}
+    </span>
+  )
+}
+
 /** 小 tag:默认/视觉/启用状态徽标;tone=primary 时松绿实底,否则纸灰。 */
 function Tag({ children, tone }: { children: ReactNode; tone?: "primary" }) {
   return (
@@ -220,20 +343,25 @@ const EMPTY = {
   remark: "",
 }
 
+/** 新增态预设:同步上游「+ 入库」时预填 alias/litellm_model/base_url/remark。 */
+type ModelCreatePreset = Partial<typeof EMPTY>
+
 /** 新增/编辑表单:编辑态 alias 禁用(PATCH 不支持改名),api_key 留空=保持不变。 */
 function ModelForm({
   editing,
+  preset,
   onDone,
   onCancel,
 }: {
   editing: ModelEntryItem | null
+  preset?: ModelCreatePreset
   onDone: () => void
   onCancel: () => void
 }) {
   const [f, setF] = useState(
     editing
       ? { ...EMPTY, ...editing, api_key: "" } // api_key 不回传,编辑态恒从空开始
-      : EMPTY
+      : { ...EMPTY, ...preset }
   )
   const [msg, setMsg] = useState("")
   const set = <K extends keyof typeof EMPTY>(k: K, v: (typeof EMPTY)[K]) =>

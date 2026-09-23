@@ -149,3 +149,25 @@ class ModelsResponse(BaseModel):
 
     gateway: GatewayStatus
     models: list[ModelItem]
+
+
+class ProbeResultOut(BaseModel):
+    """单模型探测结果:2xx 即通(思考模型不吐字也算链路通)。"""
+
+    ok: bool
+    latency_ms: int
+    detail: str
+
+
+class UpstreamModelItem(BaseModel):
+    """上游模型:id 即裸模型名;in_catalog 标注是否已入库(按 alias 匹配)。"""
+
+    id: str
+    in_catalog: bool
+
+
+class UpstreamModelsResponse(BaseModel):
+    """上游模型列表 + 所用凭据的 base_url(前端入库时预填同凭据)。"""
+
+    base_url: str
+    models: list[UpstreamModelItem]

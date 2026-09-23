@@ -18,6 +18,27 @@ from infrastructure.db import make_engine
 from infrastructure.repositories import SqliteModelStore
 
 
+class FakeProber:
+    """探测替身:可编程结果;记录被探测条目与所用凭据。"""
+
+    def __init__(self):
+        self.probed: list[str] = []
+        self.fetched: dict[str, str] | None = None
+        self.upstream: list[str] = []
+        self.error: Exception | None = None
+
+    async def probe(self, entry):
+        from domain.model_probe import ProbeResult
+        self.probed.append(entry.alias)
+        return ProbeResult(True, 12, f"HTTP 200 · {entry.alias} 链路通")
+
+    async def fetch_models(self, base_url, api_key):
+        if self.error is not None:
+            raise self.error
+        self.fetched = {"url": base_url, "key": api_key}
+        return self.upstream
+
+
 class FakeGateway:
     """网关替身:记录 restart 次数;state 恒 running。"""
 
@@ -37,11 +58,13 @@ def env(tmp_path: Path):
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
     models = SqliteModelStore(engine)
     gateway = FakeGateway()
+    prober = FakeProber()
     app = FastAPI()
     app.include_router(router)
     app.state.settings = Settings(_env_file=None, admin_key="k", gateway_port=4600)
     app.state.models = models
     app.state.gateway = gateway
+    app.state.prober = prober
     client = TestClient(app, headers={"x-admin-key": "k"})
     return client, models, gateway
 
@@ -190,3 +213,54 @@ def test_每个写操作都热重启(env):
     assert gateway.restarts == 3  # DELETE → restart
     client.get("/api/models")
     assert gateway.restarts == 3  # GET 不触发
+
+
+def test_探测不存在_404(env):
+    client, _models, _gateway = env
+    assert client.post("/api/models/99/probe").status_code == 404
+
+
+def test_探测透传结果_不触发网关重启(env, monkeypatch):
+    client, _models, gateway = env
+    mid = client.post(
+        "/api/models", json={"alias": "glm", "litellm_model": "anthropic/glm-5.3",
+                             "base_url": "https://x.cn", "api_key": "sk-1"}
+    ).json()["id"]
+    prober = client.app.state.prober
+    baseline = gateway.restarts  # 创建条目本身已触发过一次
+    r = client.post(f"/api/models/{mid}/probe")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "latency_ms": 12, "detail": "HTTP 200 · glm 链路通"}
+    assert prober.probed == ["glm"]  # 探测的是该行条目
+    assert gateway.restarts == baseline  # 只读探测不动网关
+
+
+def test_上游列表_目录空无凭据_400(env):
+    client, _models, _gateway = env
+    r = client.get("/api/models/upstream")
+    assert r.status_code == 400
+    assert "先配" in r.json()["detail"] or "种子" in r.json()["detail"]
+
+
+def test_上游列表_标注已入库与凭据来源(env):
+    client, _models, _gateway = env
+    client.post("/api/models", json={"alias": "glm-5.3", "litellm_model": "anthropic/glm-5.3",
+                                     "base_url": "https://x.cn", "api_key": "sk-1"})
+    prober = client.app.state.prober
+    prober.upstream = ["glm-5.3", "glm-5.3-flashx"]
+    r = client.get("/api/models/upstream")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["base_url"] == "https://x.cn"
+    assert body["models"] == [{"id": "glm-5.3", "in_catalog": True},
+                              {"id": "glm-5.3-flashx", "in_catalog": False}]
+    assert prober.fetched == {"url": "https://x.cn", "key": "sk-1"}  # 用启用条目的凭据
+
+
+def test_上游列表_上游不可达_502(env):
+    client, _models, _gateway = env
+    client.post("/api/models", json={"alias": "g", "litellm_model": "anthropic/g",
+                                     "base_url": "https://x.cn", "api_key": "sk"})
+    import httpx
+    client.app.state.prober.error = httpx.ConnectError("refused")
+    assert client.get("/api/models/upstream").status_code == 502
