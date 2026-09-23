@@ -25,6 +25,13 @@ class FakeProc:
         return 0
 
 
+class DeadProc(FakeProc):
+    """spawn 成功但进程秒退(端口被占/yaml 无效)后的僵尸句柄。"""
+
+    def terminate(self) -> None:
+        raise ProcessLookupError
+
+
 def gw(tmp_path, entries) -> LitellmGateway:
     s = Settings(db_path=tmp_path / "db.sqlite")
     return LitellmGateway(s, FakeModelStore(*entries))
@@ -82,3 +89,11 @@ async def test_start就绪后running_stop后off(tmp_path, monkeypatch):
     assert procs and "-m" in procs[0] and "litellm" in procs[0]
     await g.stop()
     assert g.is_running() is False
+
+
+async def test_stop时进程已死_terminate异常不炸穿(tmp_path):
+    g = gw(tmp_path, [ModelEntry(alias="on", litellm_model="x")])
+    g._proc = DeadProc()
+    g._state = "running"
+    await g.stop()  # 秒退进程 terminate 抛 ProcessLookupError,不得炸穿调用方
+    assert g._proc is None and g.state() == "off" and g.is_running() is False

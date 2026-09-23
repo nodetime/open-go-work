@@ -98,9 +98,12 @@ class LitellmGateway:
 
     async def stop(self) -> None:
         if self._proc is not None:
-            self._proc.terminate()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._proc.wait(), timeout=5)
+            # 子进程可能已秒退(端口被占/yaml 无效,watcher 收割后句柄僵尸化):
+            # terminate 会抛 ProcessLookupError——容错吞掉,失守也必须降级不炸穿
+            with contextlib.suppress(ProcessLookupError, OSError):
+                self._proc.terminate()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(self._proc.wait(), timeout=5)
             self._proc = None
         if self._state in ("running", "starting"):
             self._state = "off"
