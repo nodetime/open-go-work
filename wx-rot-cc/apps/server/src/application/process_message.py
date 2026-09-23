@@ -19,6 +19,7 @@ from application.ports import (
     PlanStore,
     ProjectStore,
     Replier,
+    SessionStore,
     Sharer,
     SkillPackStore,
 )
@@ -46,6 +47,7 @@ class ProcessMessage:
         sharer: Sharer,
         ledger: MessageLedger,
         projects: ProjectStore,
+        sessions: SessionStore | None = None,
         packs: SkillPackStore | None = None,
         plans: PlanStore | None = None,
         router: SkillRouter | None = None,
@@ -57,6 +59,7 @@ class ProcessMessage:
         self._sharer = sharer
         self._ledger = ledger
         self._projects = projects
+        self._sessions = sessions
         self._packs = packs
         self._plans = plans
         self._skill_router = router or SkillRouter()
@@ -90,13 +93,15 @@ class ProcessMessage:
             owned = self._packs.packs_of(project.id) if self._packs else []
             selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
             prompt = self._compose_prompt(selection.prompt, msg.attachments)
-            session_id = self._projects.session_of(project.id)
+            sessions = self._sessions
+            chat = sessions.ensure_current(project.id) if sessions else None
+            session_id = chat.cc_session_id if chat else None
             model = self._vision_model if (msg.attachments and self._vision_model) else None
             result = await self._run_with_heartbeat(
                 msg, session_id, prompt, selection.packs, project.cwd, model
             )
-            if result.session_id:
-                self._projects.save_session(project.id, result.session_id)
+            if result.session_id and sessions is not None and chat is not None:
+                sessions.save_cc_session(chat.id, result.session_id)
             answer = result.text
             decision = self._policy.decide(answer)
             if decision.kind == "direct":

@@ -42,14 +42,5 @@ def test_按名查找与当前指针(tmp_path):
     assert st.ensure_default("wxid_a").id == shop.id  # 切换后当前即店铺
     assert st.set_current("wxid_a", 999) is False  # 不存在的项目
 
-
-def test_项目会话独立存取与清空(tmp_path):
-    st = make_store(tmp_path)
-    st.ensure_default("wxid_a")
-    p2 = st.create("wxid_a", "店铺")
-    st.save_session(p2.id, "sess-shop")
-    assert st.session_of(p2.id) == "sess-shop"
-    assert st.session_of(1) is None  # 项目间隔离
-    st.save_session(p2.id, "sess-shop-2")  # 覆盖
-    st.clear_sessions()
-    assert st.session_of(p2.id) is None
+# 旧「项目单槽位会话」用例已随 ProjectStore.session_of/save_session/clear_sessions
+# 移除(T3);会话语义由 tests/unit/test_session_store.py 全量承接。

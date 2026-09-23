@@ -12,6 +12,7 @@ from domain.message import InboundMessage
 from domain.plan import PlanRequest
 from domain.project import Project
 from domain.reply_policy import ReplyPolicy
+from domain.session import ChatSession
 from domain.skill_router import SkillPack
 
 
@@ -24,12 +25,11 @@ def proj(pid: int, sender: str = "wxid_test", name: str = "默认") -> Project:
 
 
 class FakeProjects:
-    """ProjectStore fake:内存项目表 + 当前指针 + 会话。"""
+    """ProjectStore fake:内存项目表 + 当前指针。"""
 
     def __init__(self, projects: list[Project] | None = None) -> None:
         self.projects = projects or [proj(1)]
         self.current: dict[str, int] = {}
-        self.sessions: dict[int, str] = {}
 
     def projects_of(self, sender: str) -> list[Project]:
         return [p for p in self.projects if p.sender == sender]
@@ -63,14 +63,70 @@ class FakeProjects:
             return True
         return False
 
-    def session_of(self, project_id: int) -> str | None:
-        return self.sessions.get(project_id)
 
-    def save_session(self, project_id: int, session_id: str) -> None:
-        self.sessions[project_id] = session_id
+class FakeSessions:
+    """SessionStore fake:项目下多线对话 + 当前指针,内存实现(T6 再扩展)。"""
 
-    def clear_sessions(self) -> None:
-        self.sessions.clear()
+    def __init__(self) -> None:
+        self.next_id = 1
+        self.lines: dict[int, ChatSession] = {}
+        self.current: dict[int, int] = {}  # project_id -> chat_session_id
+
+    def list_of(self, project_id: int, limit: int = 20) -> list[ChatSession]:
+        return [s for s in self.lines.values() if s.project_id == project_id][:limit]
+
+    def get(self, session_id: int) -> ChatSession | None:
+        return self.lines.get(session_id)
+
+    def create(self, project_id: int, title: str = "") -> ChatSession:
+        s = ChatSession(id=self.next_id, project_id=project_id, title=title)
+        self.next_id += 1
+        self.lines[s.id] = s
+        return s
+
+    def current_of(self, project_id: int) -> ChatSession | None:
+        sid = self.current.get(project_id)
+        return self.lines.get(sid) if sid is not None else None
+
+    def set_current(self, project_id: int, chat_session_id: int) -> bool:
+        s = self.lines.get(chat_session_id)
+        if s is None or s.project_id != project_id:
+            return False
+        self.current[project_id] = chat_session_id
+        return True
+
+    def ensure_current(self, project_id: int, title_hint: str = "") -> ChatSession:
+        cur = self.current_of(project_id)
+        if cur is not None:
+            return cur
+        s = self.create(project_id, title_hint[:20])
+        self.current[project_id] = s.id
+        return s
+
+    def save_cc_session(
+        self, chat_session_id: int, cc_session_id: str, title_hint: str = ""
+    ) -> None:
+        s = self.lines.get(chat_session_id)
+        if s is not None:
+            self.lines[chat_session_id] = replace(s, cc_session_id=cc_session_id)
+
+    def rename(self, session_id: int, title: str) -> bool:
+        s = self.lines.get(session_id)
+        if s is None:
+            return False
+        self.lines[session_id] = replace(s, title=title)
+        return True
+
+    def set_model(self, session_id: int, alias: str | None) -> bool:
+        s = self.lines.get(session_id)
+        if s is None:
+            return False
+        self.lines[session_id] = replace(s, model_alias=alias)
+        return True
+
+    def clear_all(self) -> None:
+        self.lines.clear()
+        self.current.clear()
 
 
 class FakeClaude:
@@ -195,6 +251,7 @@ def make_use_case(
     sharer=None,
     projects: FakeProjects | None = None,
     plans: FakePlanStore | None = None,
+    sessions: FakeSessions | None = None,
 ) -> tuple[
     ProcessMessage,
     FakeReplier,
@@ -207,6 +264,7 @@ def make_use_case(
     replier, ledger = FakeReplier(), FakeLedger()
     sharer = sharer or FakeSharer()
     projects = projects or FakeProjects()
+    sessions = sessions or FakeSessions()
     uc = ProcessMessage(
         policy=policy or ReplyPolicy(max_chars=100, head_chars=20),
         claude=claude,
@@ -214,6 +272,7 @@ def make_use_case(
         sharer=sharer,
         ledger=ledger,
         projects=projects,
+        sessions=sessions,
         plans=plans,
     )
     return uc, replier, claude, sharer, ledger, projects
@@ -268,17 +327,18 @@ async def test_claude失败_回复错误提示_出站记failed():
 
 async def test_项目会话接续_同项目复用_跨项目隔离():
     projects = FakeProjects([proj(1, name="默认"), proj(2, name="店铺")])
-    uc, _r, claude, _s, _l, _p = make_use_case(projects=projects)
+    sessions = FakeSessions()
+    uc, _r, claude, _s, _l, _p = make_use_case(projects=projects, sessions=sessions)
     await uc.execute(make_msg("第一问"))
-    assert claude.session_ids[0] is None
-    assert projects.sessions[1] == "sess-1"
+    assert claude.session_ids[0] is None  # 新线无锚点
+    assert sessions.current_of(1).cc_session_id == "sess-1"  # 锚点已回写当前线
     await uc.execute(make_msg("第二问"))
-    assert claude.session_ids[1] == "sess-1"  # 同项目接续
+    assert claude.session_ids[1] == "sess-1"  # 同项目接续上一条线
     await uc.execute(make_msg("#店铺 帮我回差评"))
     assert claude.session_ids[2] is None  # 新项目全新会话
     assert claude.prompts[2] == "帮我回差评"  # 项目井号已剥离
     assert claude.cwds[2] == "/w/2"  # cwd 锚定项目工作区
-    assert projects.sessions[2] == "sess-3"
+    assert sessions.current_of(2).cc_session_id == "sess-3"
 
 
 async def test_井号分流_项目与技能包共存():

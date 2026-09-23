@@ -17,6 +17,7 @@ from domain.ledger import MessageRecord
 from domain.message import InboundMessage
 from domain.plan import PlanRequest
 from domain.project import Project
+from domain.session import ChatSession
 from domain.skill_router import SkillPack
 
 
@@ -101,18 +102,6 @@ class SenderStateRow(Base):
 
     sender: Mapped[str] = mapped_column(String(64), primary_key=True)
     current_project_id: Mapped[int] = mapped_column()
-    updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
-
-
-class ProjectSessionRow(Base):
-    """每个项目独立的 claude session_id(--resume 锚点)。"""
-
-    __tablename__ = "project_session"
-
-    project_id: Mapped[int] = mapped_column(
-        ForeignKey("project.id"), primary_key=True
-    )
-    session_id: Mapped[str] = mapped_column(String(128))
     updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -213,26 +202,6 @@ class SqliteProjectStore:
             self._set_current(session, sender, project_id)
         return True
 
-    def session_of(self, project_id: int) -> str | None:
-        with Session(self._engine) as session:
-            row = session.get(ProjectSessionRow, project_id)
-            return row.session_id if row else None
-
-    def save_session(self, project_id: int, session_id: str) -> None:
-        with Session(self._engine) as session:
-            row = session.get(ProjectSessionRow, project_id)
-            if row:
-                row.session_id = session_id
-                row.updated_at = datetime.now(UTC)
-            else:
-                session.add(ProjectSessionRow(project_id=project_id, session_id=session_id))
-            session.commit()
-
-    def clear_sessions(self) -> None:
-        with Session(self._engine) as session:
-            session.query(ProjectSessionRow).delete()
-            session.commit()
-
     def _current_id(self, sender: str) -> int | None:
         with Session(self._engine) as session:
             row = session.get(SenderStateRow, sender)
@@ -250,6 +219,111 @@ class SqliteProjectStore:
     @staticmethod
     def _to_domain(r: ProjectRow) -> Project:
         return Project(id=r.id, sender=r.sender, name=r.name, cwd=r.cwd, executor=r.executor)
+
+
+class SqliteSessionStore:
+    """chat_session 表:微信端指针语义(ensure_current),Web 端显式携带。"""
+
+    def __init__(self, engine: Engine) -> None:
+        Base.metadata.create_all(engine)
+        self._engine = engine
+
+    def list_of(self, project_id: int, limit: int = 20) -> list[ChatSession]:
+        with Session(self._engine) as session:
+            rows = session.scalars(
+                select(ChatSessionRow)
+                .where(ChatSessionRow.project_id == project_id)
+                .order_by(ChatSessionRow.updated_at.desc(), ChatSessionRow.id.desc())
+                .limit(limit)
+            ).all()
+        return [self._to_domain(r) for r in rows]
+
+    def get(self, session_id: int) -> ChatSession | None:
+        with Session(self._engine) as session:
+            row = session.get(ChatSessionRow, session_id)
+        return self._to_domain(row) if row else None
+
+    def create(self, project_id: int, title: str = "") -> ChatSession:
+        with Session(self._engine) as session:
+            row = ChatSessionRow(project_id=project_id, title=title.strip()[:64])
+            session.add(row)
+            session.commit()
+            return self._to_domain(row)
+
+    def current_of(self, project_id: int) -> ChatSession | None:
+        with Session(self._engine) as session:
+            proj = session.get(ProjectRow, project_id)
+            if proj is None or proj.current_session_id is None:
+                return None
+            row = session.get(ChatSessionRow, proj.current_session_id)
+            return self._to_domain(row) if row else None
+
+    def set_current(self, project_id: int, chat_session_id: int) -> bool:
+        with Session(self._engine) as session:
+            row = session.get(ChatSessionRow, chat_session_id)
+            if row is None or row.project_id != project_id:
+                return False
+            proj = session.get(ProjectRow, project_id)
+            if proj is None:
+                return False
+            proj.current_session_id = chat_session_id
+            session.commit()
+            return True
+
+    def ensure_current(self, project_id: int, title_hint: str = "") -> ChatSession:
+        cur = self.current_of(project_id)
+        if cur is not None:
+            return cur
+        s = self.create(project_id, title_hint.strip()[:20])
+        self.set_current(project_id, s.id)
+        return self.get(s.id) or s
+
+    def save_cc_session(
+        self, chat_session_id: int, cc_session_id: str, title_hint: str = ""
+    ) -> None:
+        """回写 --resume 锚点;title 为空且首条时用 title_hint 截 20 字补题。"""
+        with Session(self._engine) as session:
+            row = session.get(ChatSessionRow, chat_session_id)
+            if row is None:
+                return
+            row.cc_session_id = cc_session_id
+            if not row.title and title_hint:
+                row.title = title_hint.strip()[:20]
+            row.updated_at = datetime.now(UTC)
+            session.commit()
+
+    def rename(self, session_id: int, title: str) -> bool:
+        with Session(self._engine) as session:
+            row = session.get(ChatSessionRow, session_id)
+            if row is None:
+                return False
+            row.title = title.strip()[:64]
+            row.updated_at = datetime.now(UTC)
+            session.commit()
+            return True
+
+    def set_model(self, session_id: int, alias: str | None) -> bool:
+        with Session(self._engine) as session:
+            row = session.get(ChatSessionRow, session_id)
+            if row is None:
+                return False
+            row.model_alias = alias
+            session.commit()
+            return True
+
+    def clear_all(self) -> None:
+        with Session(self._engine) as session:
+            session.query(ChatSessionRow).delete()
+            session.query(ProjectRow).update({"current_session_id": None})
+            session.commit()
+
+    @staticmethod
+    def _to_domain(r: ChatSessionRow) -> ChatSession:
+        return ChatSession(
+            id=r.id, project_id=r.project_id, title=r.title,
+            cc_session_id=r.cc_session_id, model_alias=r.model_alias,
+            updated_at=str(r.updated_at),
+        )
 
 
 class MessageRecordRow(Base):

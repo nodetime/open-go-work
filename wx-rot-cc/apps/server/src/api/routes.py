@@ -22,7 +22,7 @@ from api.schemas import (
     SkillPackItem,
     StatusResponse,
 )
-from application.ports import ContactStore, MessageLedger, ProjectStore
+from application.ports import ContactStore, MessageLedger, ProjectStore, SessionStore
 from domain.skill_router import SkillPack
 
 router = APIRouter()
@@ -113,8 +113,8 @@ async def logout(request: Request) -> dict:
     _admin(request)
     result: dict = request.app.state.bridge.logout()
     if result.get("ok"):
-        projects: ProjectStore = request.app.state.projects
-        projects.clear_sessions()  # 换号后旧会话作废
+        sessions: SessionStore = request.app.state.sessions
+        sessions.clear_all()  # 换号后旧会话作废
     return result
 
 
@@ -158,13 +158,14 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     if project is None:
         raise HTTPException(404, f"项目 {body.project_id} 不存在")
     claude = request.app.state.claude
+    sessions: SessionStore = request.app.state.sessions
     start = time.monotonic()
-    session_id = projects.session_of(project.id)
+    chat = sessions.ensure_current(project.id)
     result = await claude.run(
-        body.text.strip(), session_id=session_id, cwd=project.cwd
+        body.text.strip(), session_id=chat.cc_session_id, cwd=project.cwd
     )
     if result.session_id:
-        projects.save_session(project.id, result.session_id)
+        sessions.save_cc_session(chat.id, result.session_id)
     return ChatOut(
         reply=result.text,
         session_id=result.session_id,
@@ -180,8 +181,9 @@ async def project_history(
     from infrastructure.transcripts import read_history
 
     _admin(request)
-    projects: ProjectStore = request.app.state.projects
-    session_id = projects.session_of(project_id)
+    sessions: SessionStore = request.app.state.sessions
+    cur = sessions.current_of(project_id)
+    session_id = cur.cc_session_id if cur else None
     if not session_id:
         return []
     return read_history(session_id, limit)
@@ -192,6 +194,7 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
     """项目列表;sender 过滤看某人的。含当前标记与包数。"""
     _admin(request)
     store: ProjectStore = request.app.state.projects
+    sessions: SessionStore = request.app.state.sessions
     packs_store = request.app.state.skill_packs
     all_projects = [p for p in store.list_all() if sender in (None, p.sender)]
     items: list[ProjectItem] = []
@@ -203,7 +206,7 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
                     id=p.id, sender=p.sender, name=p.name, cwd=p.cwd,
                     executor=p.executor, current=p.id == current.id,
                     pack_count=len(packs_store.packs_of(p.id)),
-                    has_session=store.session_of(p.id) is not None,
+                    has_session=sessions.current_of(p.id) is not None,
                 )
             )
     return items
