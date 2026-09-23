@@ -28,6 +28,7 @@ from infrastructure.repositories import (
     SqliteSessionStore,
     SqliteSkillPackStore,
 )
+from infrastructure.transcripts import read_history
 
 
 @asynccontextmanager
@@ -70,6 +71,7 @@ async def lifespan(app: FastAPI):
     app.state.skill_packs = skill_packs
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
+    app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
 
     async def worker() -> None:
         async def run(m) -> None:

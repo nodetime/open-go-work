@@ -178,15 +178,13 @@ async def project_history(
     request: Request, project_id: int, limit: int = 60
 ) -> list[dict[str, str]]:
     """项目会话历史:读 CC 转录(微信+网页双端共用同一会话,历史统一)。"""
-    from infrastructure.transcripts import read_history
-
     _admin(request)
     sessions: SessionStore = request.app.state.sessions
     cur = sessions.current_of(project_id)
     session_id = cur.cc_session_id if cur else None
     if not session_id:
         return []
-    return read_history(session_id, limit)
+    return request.app.state.read_history(session_id, limit)
 
 
 @router.get("/api/projects", response_model=list[ProjectItem])

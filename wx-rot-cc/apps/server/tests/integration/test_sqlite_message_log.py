@@ -54,7 +54,8 @@ def test_表结构字段完整():
     cols = {c.name for c in MessageRecordRow.__table__.columns}
     assert cols == {
         "id", "direction", "sender", "text", "status", "sender_name",
-        "duration_sec", "detail", "in_reply_to", "project_id", "created_at",
+        "duration_sec", "detail", "in_reply_to", "project_id", "session_id",
+        "created_at",
     }
 
 
