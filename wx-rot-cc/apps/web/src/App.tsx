@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { KeyGate } from "@/components/KeyGate"
+import { ChatPage } from "@/pages/ChatPage"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { OverviewPage } from "@/pages/OverviewPage"
 import { PacksPage } from "@/pages/PacksPage"
@@ -16,6 +17,7 @@ import {
 import { fetchProjects, type Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
 import {
+  Bot,
   Gauge,
   MessageSquareText,
   Package,
@@ -23,10 +25,11 @@ import {
   Workflow,
 } from "lucide-react"
 
-type View = "overview" | "projects" | "messages" | "packs" | "settings"
+type View = "overview" | "chat" | "projects" | "messages" | "packs" | "settings"
 
 const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "overview", label: "概览", icon: Gauge },
+  { key: "chat", label: "对话", icon: Bot },
   { key: "projects", label: "项目", icon: Workflow },
   { key: "messages", label: "消息", icon: MessageSquareText },
   { key: "packs", label: "技能包", icon: Package },
@@ -165,6 +168,7 @@ export default function App() {
             onChanged={load}
           />
         )}
+        {view === "chat" && <ChatPage projects={projects} />}
         {view === "messages" && <MessagesPage records={records} onChanged={load} />}
         {view === "packs" && <PacksPage projects={projects} onChanged={load} />}
         {view === "settings" && <SettingsPage status={status} onChanged={load} />}

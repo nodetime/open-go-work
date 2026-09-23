@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import time
 
 import qrcode
 import qrcode.image.svg
@@ -13,6 +14,8 @@ from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from api.schemas import (
+    ChatIn,
+    ChatOut,
     ContactItem,
     MessageRecordItem,
     ProjectItem,
@@ -139,6 +142,36 @@ async def send(request: Request, to: str, text: str) -> object:
 
 
 # ---------------------------------------------------------------- 项目(控制平面)
+@router.post("/api/chat", response_model=ChatOut)
+async def chat(request: Request, body: ChatIn) -> ChatOut:
+    """Web 对话:锚定项目工作区,复用项目会话续接;同步等完整回复。
+
+    与微信链路共用同一个 runner/会话体系——微信和网页聊的是同一个数字员工。
+    """
+    _admin(request)
+    if not body.text.strip():
+        raise HTTPException(422, "消息不能为空")
+    projects: ProjectStore = request.app.state.projects
+    project = next(
+        (p for p in projects.list_all() if p.id == body.project_id), None
+    )
+    if project is None:
+        raise HTTPException(404, f"项目 {body.project_id} 不存在")
+    claude = request.app.state.claude
+    start = time.monotonic()
+    session_id = projects.session_of(project.id)
+    result = await claude.run(
+        body.text.strip(), session_id=session_id, cwd=project.cwd
+    )
+    if result.session_id:
+        projects.save_session(project.id, result.session_id)
+    return ChatOut(
+        reply=result.text,
+        session_id=result.session_id,
+        duration_sec=round(time.monotonic() - start, 2),
+    )
+
+
 @router.get("/api/projects", response_model=list[ProjectItem])
 async def projects_list(request: Request, sender: str | None = None) -> list[ProjectItem]:
     """项目列表;sender 过滤看某人的。含当前标记与包数。"""

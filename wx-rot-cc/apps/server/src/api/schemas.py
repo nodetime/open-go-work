@@ -43,6 +43,21 @@ class ProjectItem(BaseModel):
     has_session: bool
 
 
+class ChatIn(BaseModel):
+    """Web 对话入参:锚定项目,一条指令。"""
+
+    project_id: int
+    text: str
+
+
+class ChatOut(BaseModel):
+    """Web 对话出参:完整回复(CC headless 为整段返回,流式留作演进)。"""
+
+    reply: str
+    session_id: str | None = None
+    duration_sec: float = 0.0
+
+
 class StatusResponse(BaseModel):
     state: str
     logged_in: bool
