@@ -21,6 +21,7 @@ def test_入站补维度_出站直接带():
     rows = led.list_recent(limit=10, project_id=1, session_id=9)
     assert len(rows) == 2 and all(r.text in {"hi", "ok"} for r in rows)
     assert led.list_recent(limit=10, project_id=2) == []
+    assert led.list_recent(limit=10, project_id=1, session_id=8) == []
 
 
 def test_旧调用不传新参_不炸():
