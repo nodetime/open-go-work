@@ -230,6 +230,7 @@ class MessageRecordRow(Base):
     duration_sec: Mapped[float] = mapped_column(default=0.0)
     detail: Mapped[str] = mapped_column(String(200), default="")
     in_reply_to: Mapped[int | None] = mapped_column(default=None)
+    project_id: Mapped[int | None] = mapped_column(default=None, index=True)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -284,11 +285,16 @@ class SqliteMessageLedger:
             session.commit()
 
     def list_recent(
-        self, limit: int = 50, direction: str | None = None
+        self,
+        limit: int = 50,
+        direction: str | None = None,
+        project_id: int | None = None,
     ) -> list[MessageRecord]:
         stmt = select(MessageRecordRow).order_by(MessageRecordRow.id.desc()).limit(limit)
         if direction:
             stmt = stmt.where(MessageRecordRow.direction == direction)
+        if project_id is not None:
+            stmt = stmt.where(MessageRecordRow.project_id == project_id)
         with Session(self._engine) as session:
             rows = session.scalars(stmt).all()
         return [self._to_record(r) for r in rows]

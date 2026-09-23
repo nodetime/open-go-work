@@ -1,0 +1,287 @@
+import { useCallback, useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { fetchMessages, type MessageRecord } from "@/lib/api"
+import {
+  fetchProjectPacks,
+  grantPackToProject,
+  revokePackFromProject,
+  type SkillPack,
+} from "@/lib/packsApi"
+import {
+  createProject,
+  selectProject,
+  type Project,
+} from "@/lib/projectsApi"
+import { cn } from "@/lib/utils"
+import { Plus, X } from "lucide-react"
+
+/** 项目:左列切换 + 右侧详情(技能包配置 + 项目流水)。 */
+export function ProjectsPage({
+  projects,
+  selected,
+  onSelect,
+  onChanged,
+}: {
+  projects: Project[]
+  selected: number | null
+  onSelect: (id: number | null) => void
+  onChanged: () => void
+}) {
+  const [creating, setCreating] = useState(false)
+  const current = projects.find((p) => p.id === selected) ?? null
+
+  return (
+    <div className="space-y-6">
+      <header className="flex items-center justify-between border-b border-border pb-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">项目</h1>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            每个项目一个独立工作区,微信里用 #项目名 直达
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setCreating((v) => !v)}
+        >
+          <Plus className="size-3.5" /> 新建项目
+        </Button>
+      </header>
+
+      {creating && (
+        <NewProjectForm
+          senders={[...new Set(projects.map((p) => p.sender))]}
+          onDone={() => {
+            setCreating(false)
+            onChanged()
+          }}
+        />
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
+        <nav className="space-y-1">
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => onSelect(p.id)}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md border px-3 py-2.5 text-left text-sm transition-colors",
+                selected === p.id
+                  ? "border-primary/40 bg-primary/5 font-medium"
+                  : "border-transparent hover:bg-muted"
+              )}
+            >
+              <span className="truncate">{p.name}</span>
+              {p.current && (
+                <span className="rounded-sm bg-primary/10 px-1.5 py-px text-[10px] text-primary">
+                  当前
+                </span>
+              )}
+            </button>
+          ))}
+          {projects.length === 0 && (
+            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+              还没有项目
+            </p>
+          )}
+        </nav>
+
+        {current ? (
+          <ProjectDetail project={current} onChanged={onChanged} />
+        ) : (
+          <div className="rounded-md border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+            选择左侧项目查看详情
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function NewProjectForm({
+  senders,
+  onDone,
+}: {
+  senders: string[]
+  onDone: () => void
+}) {
+  const [sender, setSender] = useState(senders[0] ?? "")
+  const [name, setName] = useState("")
+  const [msg, setMsg] = useState("")
+
+  async function create() {
+    if (!sender.trim() || !name.trim()) {
+      setMsg("联系人发送者与项目名都要填")
+      return
+    }
+    try {
+      await createProject(sender.trim(), name.trim())
+      onDone()
+    } catch (e) {
+      setMsg(e instanceof Error ? `创建失败:${e.message}` : "创建失败")
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3">
+      {senders.length > 1 || !senders[0] ? (
+        <Input
+          className="h-8 w-56 text-xs"
+          placeholder="联系人 sender"
+          value={sender}
+          onChange={(e) => setSender(e.target.value)}
+        />
+      ) : (
+        <span className="text-xs text-muted-foreground">{sender.slice(0, 16)}…</span>
+      )}
+      <Input
+        className="h-8 w-44 text-xs"
+        placeholder="项目名(如 店铺运营)"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && create()}
+      />
+      <Button size="sm" className="h-8" onClick={create}>
+        创建
+      </Button>
+      {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
+    </div>
+  )
+}
+
+function ProjectDetail({
+  project,
+  onChanged,
+}: {
+  project: Project
+  onChanged: () => void
+}) {
+  const [packs, setPacks] = useState<SkillPack[]>([])
+  const [records, setRecords] = useState<MessageRecord[]>([])
+
+  const load = useCallback(() => {
+    fetchProjectPacks(project.id).then(setPacks).catch(() => {})
+    fetchMessages(undefined, project.id).then(setRecords).catch(() => {})
+  }, [project.id])
+
+  useEffect(load, [load])
+
+  async function toggle(pack: SkillPack) {
+    const owned = packs.some((p) => p.name === pack.name)
+    try {
+      if (owned) await revokePackFromProject(project.id, pack.name)
+      else await grantPackToProject(project.id, pack.name, false)
+      load()
+    } catch {
+      /* 401 由全局轮询兜底 */
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-md border border-border bg-card p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-lg font-semibold">{project.name}</h2>
+          {project.current && (
+            <span className="rounded-sm bg-primary/10 px-2 py-0.5 text-[11px] text-primary">
+              当前项目
+            </span>
+          )}
+          {!project.current && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto h-7 text-xs"
+              onClick={async () => {
+                await selectProject(project.id, project.sender)
+                onChanged()
+              }}
+            >
+              设为当前
+            </Button>
+          )}
+        </div>
+        <dl className="mt-3 grid gap-x-6 gap-y-1 text-[12px] sm:grid-cols-2">
+          <div className="flex gap-2">
+            <dt className="text-muted-foreground">工作区</dt>
+            <dd className="truncate font-mono text-[11px]">{project.cwd}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="text-muted-foreground">执行器</dt>
+            <dd className="font-mono text-[11px]">{project.executor}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="text-muted-foreground">联系人</dt>
+            <dd className="truncate font-mono text-[11px]">{project.sender}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="text-muted-foreground">状态</dt>
+            <dd>{project.has_session ? "会话进行中" : "无会话"}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section>
+        <h3 className="mb-2.5 text-sm font-medium text-muted-foreground">
+          技能包 <span className="ml-1 text-[11px] font-normal">点击开关该项目挂载</span>
+        </h3>
+        {packs.length === 0 ? (
+          <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
+            尚未开通技能包,到「技能包」页浏览目录
+          </p>
+        ) : (
+          <div className="divide-y divide-border rounded-md border border-border bg-card">
+            {packs.map((p) => (
+              <div key={p.name} className="flex items-center gap-3 px-4 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-sm">{p.title}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {p.keywords.join(" / ")}
+                  </div>
+                </div>
+                <button
+                  onClick={() => toggle(p)}
+                  className="ml-auto rounded-sm border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
+                >
+                  <X className="mr-0.5 inline size-3" />
+                  移除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-2.5 text-sm font-medium text-muted-foreground">项目流水</h3>
+        {records.length === 0 ? (
+          <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
+            该项目还没有消息
+          </p>
+        ) : (
+          <div className="divide-y divide-border rounded-md border border-border bg-card">
+            {records.slice(0, 12).map((m) => (
+              <div key={m.record_id} className="px-4 py-2.5">
+                <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <span className={m.direction === "in" ? "text-primary" : ""}>
+                    {m.direction === "in" ? "入站" : "出站"}
+                  </span>
+                  <span className="tabular-nums">#{m.record_id}</span>
+                  {m.status === "failed" && <span className="text-destructive">失败</span>}
+                  <span className="ml-auto tabular-nums">
+                    {m.created_at &&
+                      new Date(m.created_at).toLocaleString("zh-CN", { hour12: false })}
+                  </span>
+                </div>
+                <p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm text-foreground/85">
+                  {m.text}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}

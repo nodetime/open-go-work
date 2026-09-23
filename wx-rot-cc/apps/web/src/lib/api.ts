@@ -67,8 +67,13 @@ export function fetchStatus(): Promise<StatusResponse> {
   return getJson<StatusResponse>("api/status")
 }
 
-export function fetchMessages(direction?: string): Promise<MessageRecord[]> {
-  const q = direction ? `&direction=${direction}` : ""
+export function fetchMessages(
+  direction?: string,
+  projectId?: number
+): Promise<MessageRecord[]> {
+  const q =
+    (direction ? `&direction=${direction}` : "") +
+    (projectId != null ? `&project_id=${projectId}` : "")
   return getJson<MessageRecord[]>(`api/messages?limit=60${q}`)
 }
 

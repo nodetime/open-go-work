@@ -141,5 +141,8 @@ class MessageLedger(Protocol):
         detail: str = "",
     ) -> None: ...
     def list_recent(
-        self, limit: int = 50, direction: str | None = None
+        self,
+        limit: int = 50,
+        direction: str | None = None,
+        project_id: int | None = None,
     ) -> list[MessageRecord]: ...

@@ -43,7 +43,10 @@ async def status(request: Request) -> StatusResponse:
 
 @router.get("/api/messages", response_model=list[MessageRecordItem])
 async def messages(
-    request: Request, limit: int = 50, direction: str | None = None
+    request: Request,
+    limit: int = 50,
+    direction: str | None = None,
+    project_id: int | None = None,
 ) -> list[MessageRecordItem]:
     _admin(request)
     ledger: MessageLedger = request.app.state.ledger
@@ -60,7 +63,7 @@ async def messages(
             in_reply_to=r.in_reply_to,
             created_at=r.created_at,
         )
-        for r in ledger.list_recent(limit=limit, direction=direction)
+        for r in ledger.list_recent(limit=limit, direction=direction, project_id=project_id)
     ]
 
 
