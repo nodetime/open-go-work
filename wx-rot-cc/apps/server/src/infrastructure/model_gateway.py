@@ -1,0 +1,129 @@
+"""LiteLLM 网关:server 托管子进程,CC 经 127.0.0.1 端口访问任意 provider。
+
+设计稿 §6:无启用条目不启动(升级零变化);CRUD 后 restart;
+随 server 生命周期退出;master key 内存态不落盘。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import secrets
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import httpx
+import yaml
+
+if TYPE_CHECKING:
+    from application.ports import ModelStore
+    from config import Settings
+
+logger = logging.getLogger(__name__)
+
+
+class LitellmGateway:
+    def __init__(self, settings: Settings, models: ModelStore) -> None:
+        self._s = settings
+        self._models = models
+        self._proc: asyncio.subprocess.Process | None = None
+        self._state = "off"  # off | starting | running | failed
+        self._master_key = ""
+
+    def state(self) -> str:
+        return self._state
+
+    def is_running(self) -> bool:
+        return self._state == "running" and self._proc is not None
+
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self._s.gateway_port}"
+
+    def api_key(self) -> str:
+        return self._master_key
+
+    def enabled_entries(self) -> list:
+        return [e for e in self._models.list_all() if e.enabled]
+
+    def _render_yaml(self) -> str:
+        if not self._master_key:
+            self._master_key = secrets.token_hex(16)
+        model_list = []
+        for e in self.enabled_entries():
+            params: dict[str, str] = {"model": e.litellm_model}
+            if e.api_key:
+                params["api_key"] = e.api_key
+            if e.base_url:
+                params["api_base"] = e.base_url
+            model_list.append({"model_name": e.alias, "litellm_params": params})
+        return yaml.safe_dump(
+            {"model_list": model_list,
+             "litellm_settings": {"drop_params": True}},
+            allow_unicode=True,
+        )
+
+    async def start(self) -> None:
+        if not self.enabled_entries():
+            self._state = "off"
+            return
+        try:
+            import litellm  # noqa: F401  可选依赖探测
+        except ImportError:
+            logger.error("litellm 未安装:uv pip install -e '.[gateway]' 后重启网关")
+            self._state = "off"
+            return
+        self._state = "starting"
+        path = Path(self._s.db_path).parent / "litellm.yaml"
+        path.write_text(self._render_yaml(), encoding="utf-8")
+        path.chmod(0o600)
+        args = [sys.executable, "-m", "litellm", "--config", str(path),
+                "--host", "127.0.0.1", "--port", str(self._s.gateway_port),
+                "--master_key", self._master_key]
+        if not await self._spawn(args):
+            self._state = "failed"
+            return
+        if not await self._wait_healthy(f"{self.base_url()}/health/liveliness"):
+            await self.stop()
+            self._state = "failed"
+            logger.error("网关 30s 内未就绪,标记 failed;CC 将降级直连")
+            return
+        self._state = "running"
+        logger.info("LiteLLM 网关就绪 %s(%d 个模型)", self.base_url(),
+                    len(self.enabled_entries()))
+
+    async def restart(self) -> None:
+        await self.stop()
+        await self.start()
+
+    async def stop(self) -> None:
+        if self._proc is not None:
+            self._proc.terminate()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._proc.wait(), timeout=5)
+            self._proc = None
+        if self._state in ("running", "starting"):
+            self._state = "off"
+
+    async def _spawn(self, args: list[str]) -> bool:
+        try:
+            self._proc = await asyncio.create_subprocess_exec(
+                *args, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL)
+            return True
+        except (OSError, FileNotFoundError) as e:
+            logger.error("网关子进程启动失败: %s", e)
+            return False
+
+    async def _wait_healthy(self, url: str, timeout: float = 30.0) -> bool:
+        deadline = asyncio.get_event_loop().time() + timeout
+        while asyncio.get_event_loop().time() < deadline:
+            try:
+                async with httpx.AsyncClient() as c:
+                    r = await c.get(url, timeout=1.0)
+                if r.status_code < 500:
+                    return True
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(0.5)
+        return False

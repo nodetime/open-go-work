@@ -19,6 +19,7 @@ from domain.reply_policy import ReplyPolicy
 from infrastructure.claude_runner import ClaudeCliRunner
 from infrastructure.db import make_engine
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
+from infrastructure.model_gateway import LitellmGateway
 from infrastructure.oss_share import OssShareSharer
 from infrastructure.repositories import (
     SqliteContactStore,
@@ -48,13 +49,14 @@ async def lifespan(app: FastAPI):
     plans = SqlitePlanStore(engine)
     bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
     replier = IlinkReplier(bridge)
+    gateway = LitellmGateway(settings, models)
     process_message = ProcessMessage(
         policy=ReplyPolicy(
             max_chars=settings.max_reply_chars,
             thinking_ack=settings.thinking_ack,
             heartbeat_interval_sec=settings.heartbeat_interval_sec,
         ),
-        claude=ClaudeCliRunner(settings),
+        claude=ClaudeCliRunner(settings, gateway=gateway),
         replier=replier,
         sharer=OssShareSharer(),
         ledger=ledger,
@@ -74,6 +76,7 @@ async def lifespan(app: FastAPI):
     app.state.models = models
     app.state.contacts = contacts
     app.state.skill_packs = skill_packs
+    app.state.gateway = gateway
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
@@ -98,6 +101,7 @@ async def lifespan(app: FastAPI):
             await aggregator.feed(msg)
 
     task = asyncio.create_task(worker())
+    await gateway.start()  # 无启用模型条目则零变化直落 off;bridge 起来前网关先就位
     bridge.boot()
     try:
         yield
@@ -105,6 +109,7 @@ async def lifespan(app: FastAPI):
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        await gateway.stop()
 
 
 app = FastAPI(

@@ -16,7 +16,13 @@ dependencies = [
     "sqlalchemy>=2.0.52",
     "alembic>=1.20.0",
     "python-multipart>=0.0.32",
+    "pyyaml>=6.0",
 ]
+
+# 网关可选组:litellm 体积大,运行时探测(未装则网关 off,CC 降级直连)。
+# 启用:uv sync --extra gateway
+[project.optional-dependencies]
+gateway = ["litellm[proxy]>=1.65.0"]
 
 # 平铺布局:src/ 下直接是 api/application/domain/... 顶级模块,不打包安装自身,
 # uv 只管依赖(虚拟项目)。运行:uv run uvicorn --app-dir src main:app
