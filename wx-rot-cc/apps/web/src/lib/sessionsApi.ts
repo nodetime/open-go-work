@@ -1,0 +1,68 @@
+/** 会话(对话线)API 客户端。 */
+import { getKey, NeedKeyError } from "@/lib/api"
+
+export interface ChatSession {
+  id: number
+  project_id: number
+  title: string
+  has_history: boolean
+  model_alias: string | null
+  is_current: boolean
+  updated_at: string
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as T
+}
+
+async function post(url: string): Promise<Response> {
+  const res = await fetch(url, { method: "POST", headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  return res
+}
+
+/** 项目下会话列表(updated_at 倒序,is_current 为该项目当前线)。 */
+export function fetchSessions(projectId: number): Promise<ChatSession[]> {
+  return getJson<ChatSession[]>(`api/projects/${projectId}/sessions`)
+}
+
+/** 新建对话线:只建不切,不动项目当前指针;返回新会话。 */
+export async function createSession(projectId: number, title = ""): Promise<ChatSession> {
+  const q = title ? `?title=${encodeURIComponent(title)}` : ""
+  const res = await post(`api/projects/${projectId}/sessions${q}`)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as ChatSession
+}
+
+/** 改名/改会话模型:字段未传不动;model_alias 传 null = 清除(跟随默认)。 */
+export async function patchSession(
+  sessionId: number,
+  body: { title?: string; model_alias?: string | null }
+): Promise<ChatSession> {
+  const res = await fetch(`api/sessions/${sessionId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as ChatSession
+}
+
+/** 切换项目的当前对话线(等价微信里 /会话 N)。 */
+export async function selectSession(projectId: number, sessionId: number): Promise<void> {
+  const res = await post(
+    `api/projects/${projectId}/sessions/${sessionId}/select`
+  )
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+/** 会话历史:读该线 CC 转录,无锚点/空历史返回 []。 */
+export function fetchSessionHistory(sessionId: number, limit = 60) {
+  return getJson<{ role: string; text: string }[]>(
+    `api/sessions/${sessionId}/history?limit=${limit}`
+  )
+}

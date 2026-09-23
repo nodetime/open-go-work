@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from "react"
 import Markdown from "react-markdown"
 import { getKey, NeedKeyError } from "@/lib/api"
+import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
+import {
+  createSession,
+  fetchSessionHistory,
+  fetchSessions,
+  patchSession,
+  type ChatSession,
+} from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
-import { ArrowUp, Bot, User } from "lucide-react"
+import { ArrowUp, Bot, Plus, User } from "lucide-react"
 
 interface Turn {
   role: "user" | "assistant"
@@ -11,14 +19,18 @@ interface Turn {
   duration?: number
 }
 
-/** 对话:网页端直接指挥数字员工——和微信聊的是同一个项目会话。 */
+/** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
 export function ChatPage({ projects }: { projects: Project[] }) {
   const [projectId, setProjectId] = useState<number | null>(null)
+  const [sessionId, setSessionId] = useState<number | null>(null)
+  const [sessionsMap, setSessionsMap] = useState<Record<number, ChatSession[]>>({})
+  const [models, setModels] = useState<ModelEntryItem[]>([])
   const [turns, setTurns] = useState<Turn[]>([])
   const [input, setInput] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const endRef = useRef<HTMLDivElement>(null)
+  const sessionIdRef = useRef<number | null>(null)
 
   // 默认选中当前项目
   useEffect(() => {
@@ -27,24 +39,107 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
   }, [projects, projectId])
 
+  // 拉取某项目会话列表并写回 map(失败静默,401 由全局轮询兜底)
+  function loadSessions(pid: number): Promise<ChatSession[]> {
+    return fetchSessions(pid)
+      .then((list) => {
+        setSessionsMap((prev) => ({ ...prev, [pid]: list }))
+        return list
+      })
+      .catch(() => [] as ChatSession[])
+  }
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId
+  }, [sessionId])
+
+  // 左栏两级树需要各项目的会话;当前项目另在切项目时刷新
+  useEffect(() => {
+    if (projects.length === 0) return
+    projects.forEach((p) => void loadSessions(p.id))
+  }, [projects])
+
+  // 切项目:刷新会话列表;选中会话不属于新项目时自动选其 current 线(无则 null)
+  useEffect(() => {
+    if (projectId == null) return
+    let alive = true
+    fetchSessions(projectId)
+      .then((list) => {
+        if (!alive) return
+        setSessionsMap((prev) => ({ ...prev, [projectId]: list }))
+        const cur = sessionIdRef.current
+        if (cur == null || !list.some((s) => s.id === cur)) {
+          setSessionId(list.find((s) => s.is_current)?.id ?? null)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [projectId])
+
+  // 模型下拉数据(一次取全,alias 只取 enabled 条目)
+  useEffect(() => {
+    fetchModels()
+      .then((r) => setModels(r.models))
+      .catch(() => {})
+  }, [])
+
+  // 历史恢复:选中会话变化即从服务端转录拉回;无选中清空
+  useEffect(() => {
+    if (sessionId == null) {
+      setTurns([])
+      return
+    }
+    let alive = true
+    setTurns([])
+    fetchSessionHistory(sessionId)
+      .then((h) => {
+        if (!alive) return
+        setTurns(h.map((m) => ({ role: m.role as "user" | "assistant", text: m.text })))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [sessionId])
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [turns, busy])
 
-  // 切换/进入会话:从服务端转录恢复历史(微信里聊的也在其中)
-  useEffect(() => {
-    if (projectId == null) return
-    fetch(`api/projects/${projectId}/history?limit=60`, {
-      headers: { "X-Admin-Key": getKey() },
-    })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((h: { role: string; text: string }[]) => {
-        setTurns(h.map((m) => ({ role: m.role as "user" | "assistant", text: m.text })))
-      })
-      .catch(() => {})
-  }, [projectId])
-
   const project = projects.find((p) => p.id === projectId) ?? null
+  const sessions = projectId != null ? (sessionsMap[projectId] ?? []) : []
+  const session = sessions.find((s) => s.id === sessionId) ?? null
+  const enabledModels = models.filter((m) => m.enabled)
+
+  /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。 */
+  async function newSession() {
+    if (projectId == null) return
+    try {
+      const created = await createSession(projectId)
+      await loadSessions(projectId)
+      setSessionId(created.id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "新建会话失败")
+    }
+  }
+
+  /** 会话级模型切换:空值 = 清除别名,跟随默认。 */
+  async function changeModel(alias: string) {
+    if (!session) return
+    try {
+      const updated = await patchSession(session.id, { model_alias: alias || null })
+      setSessionsMap((prev) => ({
+        ...prev,
+        [updated.project_id]: (prev[updated.project_id] ?? []).map((s) =>
+          s.id === updated.id ? updated : s
+        ),
+      }))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "切换模型失败")
+    }
+  }
 
   async function send() {
     const text = input.trim()
@@ -57,7 +152,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       const res = await fetch("api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
-        body: JSON.stringify({ project_id: project.id, text }),
+        body: JSON.stringify({
+          project_id: project.id,
+          text,
+          ...(sessionId != null ? { session_id: sessionId } : {}),
+        }),
       })
       if (res.status === 401) throw new NeedKeyError()
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -66,11 +165,19 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         ...t,
         { role: "assistant", text: data.reply, duration: data.duration_sec },
       ])
+      // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
+      void loadSessions(project.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : "发送失败")
     } finally {
       setBusy(false)
     }
+  }
+
+  /** 点其他项目分组下的会话:连项目一起切;切项目 effect 会保留仍有效的选中。 */
+  function pickSession(target: ChatSession) {
+    if (target.project_id !== projectId) setProjectId(target.project_id)
+    setSessionId(target.id)
   }
 
   if (projects.length === 0) {
@@ -83,41 +190,80 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
   return (
     <div className="flex h-[calc(100dvh-8rem)] gap-6 lg:h-[calc(100dvh-4.5rem)]">
-      {/* 会话列表:项目即会话线,历史持久在服务端转录 */}
+      {/* 会话树:项目分组 > 会话线,历史持久在服务端转录 */}
       <aside className="hidden w-52 shrink-0 flex-col border-r border-border pr-4 lg:flex">
-        <h2 className="px-2 pb-2 text-xs font-medium text-muted-foreground">会话</h2>
-        <div className="space-y-1 overflow-y-auto">
+        <div className="flex items-center justify-between px-2 pb-2">
+          <h2 className="text-xs font-medium text-muted-foreground">会话</h2>
+          <button
+            onClick={() => void newSession()}
+            disabled={projectId == null}
+            className="flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+          >
+            <Plus className="size-3" /> 新会话
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
           {projects.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => setProjectId(p.id)}
-              className={cn(
-                "w-full rounded-md px-3 py-2 text-left text-sm transition-colors",
-                projectId === p.id
-                  ? "bg-primary/10 font-medium text-primary"
-                  : "text-foreground/75 hover:bg-muted"
-              )}
-            >
-              <div className="truncate">{p.name}</div>
-              <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    p.has_session ? "bg-primary/60" : "bg-border"
-                  )}
-                />
-                {p.has_session ? "有历史" : "新会话"}
+            <div key={p.id}>
+              <button
+                onClick={() => setProjectId(p.id)}
+                className="w-full truncate rounded-sm px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {p.name}
+              </button>
+              <div className="space-y-0.5">
+                {(sessionsMap[p.id] ?? []).map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => pickSession(s)}
+                    className={cn(
+                      "w-full rounded-md px-3 py-1.5 text-left text-sm transition-colors",
+                      sessionId === s.id
+                        ? "bg-primary/10 font-medium text-primary"
+                        : "text-foreground/75 hover:bg-muted"
+                    )}
+                  >
+                    <div className="truncate">{s.title || "未命名"}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          s.has_history ? "bg-primary/60" : "bg-border"
+                        )}
+                      />
+                      {s.has_history ? "有历史" : "新"}
+                    </div>
+                  </button>
+                ))}
               </div>
-            </button>
+            </div>
           ))}
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b border-border pb-3">
+      <header className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
         <h1 className="text-xl font-semibold tracking-tight">对话</h1>
+        <select
+          aria-label="会话模型"
+          className="h-8 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40"
+          value={session?.model_alias ?? ""}
+          disabled={!session}
+          onChange={(e) => void changeModel(e.target.value)}
+        >
+          <option value="">跟随默认</option>
+          {enabledModels.map((m) => (
+            <option key={m.id} value={m.alias}>
+              {m.alias}
+            </option>
+          ))}
+          {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
+            <option value={session.model_alias}>{session.model_alias}</option>
+          )}
+        </select>
         <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
           <select
+            aria-label="项目"
             className="h-8 rounded-md border border-input bg-card px-2 text-xs"
             value={projectId ?? ""}
             onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
@@ -128,9 +274,22 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               </option>
             ))}
           </select>
+          <select
+            aria-label="会话"
+            className="h-8 max-w-28 rounded-md border border-input bg-card px-2 text-xs"
+            value={sessionId ?? ""}
+            onChange={(e) => setSessionId(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">自动新线</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title || "未命名"}
+              </option>
+            ))}
+          </select>
         </label>
         <span className="ml-auto hidden text-[11px] text-muted-foreground lg:block">
-          {project?.name} · 与微信共用同一会话
+          {project?.name} · {session?.title ?? "自动新线"} · 微信各走各线
         </span>
       </header>
 
@@ -142,7 +301,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               直接对「{project?.name}」项目的数字员工下指令
             </p>
             <p className="mt-1 text-xs text-muted-foreground/70">
-              它能读写项目工作区、跑命令、改代码——微信里聊的和这里是同一个它
+              它能读写项目工作区、跑命令、改代码——微信和网页各走各线,背后是同一个它
             </p>
           </div>
         )}
