@@ -579,6 +579,30 @@ async def test_无条目env视觉路由_存量零变化():
     assert claude.models[-1] is None  # 不带附件且无 env 默认 → None,存量零变化
 
 
+async def test_升级零变化_无条目无env():
+    """网关目录空 + env 双空:升级路径与旧版单槽位语义等价。
+
+    model=None 透传(不传 --model)、首条自动建线(ensure_current)、
+    第二条 resume 第一条返回的锚点,回复与流水维度照常——升级零变化。
+    """
+    sessions = FakeSessions()
+    uc, replier, claude, _s, ledger, _p = make_use_case(
+        sessions=sessions,
+        models=FakeModels(),  # 目录空:网关体系未启用
+    )  # env_default_model / env_vision_model 均为默认 ""
+    await uc.execute(make_msg("第一问"))
+    assert claude.models == [None]  # 无条目无 env → 不传 --model,旧版行为
+    assert replier.replies == ["🤔 思考中…", "答案"]  # 回复正常
+    anchor = sessions.current_of(1)  # 首条自动建线
+    assert anchor is not None and anchor.cc_session_id == "sess-1"
+    assert ledger.annotations == [(1, 1, 1)]  # 入站回填项目/会话维度
+    assert ledger.outbound[0]["session_id"] == 1
+    await uc.execute(make_msg("第二问"))
+    assert claude.session_ids == [None, "sess-1"]  # resume 同线锚点 = 单槽位等价
+    assert claude.models == [None, None]
+    assert sessions.current_of(1).id == anchor.id  # 未另开新线,始终一条
+
+
 async def test_首条消息截二十字为会话标题():
     sessions = FakeSessions()
     uc, _r, _c, _s, _l, _p = make_use_case(sessions=sessions)
