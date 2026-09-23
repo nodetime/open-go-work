@@ -91,3 +91,61 @@ class StatusResponse(BaseModel):
     stats: dict[str, int]
     queue_size: int
     uptime_sec: float
+
+
+class GatewayStatus(BaseModel):
+    """LiteLLM 网关状态:off | starting | running | failed;port 为本机监听端口。"""
+
+    state: str
+    port: int
+
+
+class ModelItem(BaseModel):
+    """模型目录条目:api_key 永不回传,has_key 仅表示已配置(三不原则)。"""
+
+    id: int
+    alias: str
+    litellm_model: str
+    base_url: str
+    has_key: bool
+    is_default: bool
+    is_vision: bool
+    enabled: bool
+    remark: str
+
+
+class ModelCreateIn(BaseModel):
+    """新增模型:alias 即 --model 值;is_default/is_vision 置位时收回旧行唯一位。"""
+
+    alias: str
+    litellm_model: str
+    base_url: str = ""
+    api_key: str = ""
+    is_default: bool = False
+    is_vision: bool = False
+    enabled: bool = True
+    remark: str = ""
+
+
+class ModelPatchIn(BaseModel):
+    """模型补丁:exclude_unset 语义,未传不动。
+
+    api_key 传非空 = 更新,传空串 = 不变——不允许经 PATCH 清除 key(清除走 DELETE);
+    alias 不支持修改(删除重建),路由层显式拒绝。
+    """
+
+    alias: str | None = None
+    litellm_model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    is_default: bool | None = None
+    is_vision: bool | None = None
+    enabled: bool | None = None
+    remark: str | None = None
+
+
+class ModelsResponse(BaseModel):
+    """模型目录 + 网关状态(管理台模型页一屏取全)。"""
+
+    gateway: GatewayStatus
+    models: list[ModelItem]

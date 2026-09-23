@@ -24,6 +24,7 @@ class ModelEntry:
     base_url: str = ""
     api_key: str = ""
     remark: str = ""
+    id: int = 0  # 目录行号:store 读取时回填,API 层据此定位 PATCH/DELETE;0 = 未入库
 
 
 def resolve_model(

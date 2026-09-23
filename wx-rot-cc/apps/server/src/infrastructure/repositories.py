@@ -406,6 +406,7 @@ class SqliteModelStore:
     @staticmethod
     def _to_entry(r: ModelConfigRow) -> ModelEntry:
         return ModelEntry(
+            id=r.id,
             alias=r.alias,
             litellm_model=r.litellm_model,
             is_default=r.is_default,

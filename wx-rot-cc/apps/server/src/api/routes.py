@@ -17,7 +17,12 @@ from api.schemas import (
     ChatIn,
     ChatOut,
     ContactItem,
+    GatewayStatus,
     MessageRecordItem,
+    ModelCreateIn,
+    ModelItem,
+    ModelPatchIn,
+    ModelsResponse,
     ProjectItem,
     SessionItem,
     SessionPatchIn,
@@ -31,7 +36,7 @@ from application.ports import (
     ProjectStore,
     SessionStore,
 )
-from domain.model_router import resolve_model
+from domain.model_router import ModelEntry, resolve_model
 from domain.session import ChatSession
 from domain.skill_router import SkillPack
 
@@ -397,4 +402,97 @@ async def packs_delete(request: Request, name: str) -> object:
     _admin(request)
     if not request.app.state.skill_packs.delete_pack(name):
         raise HTTPException(404, "包不存在")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- 模型(网关目录)
+def _model_item(e: ModelEntry) -> ModelItem:
+    return ModelItem(
+        id=e.id,
+        alias=e.alias,
+        litellm_model=e.litellm_model,
+        base_url=e.base_url,
+        has_key=bool(e.api_key),  # 密钥不回传,只报「已配置」
+        is_default=e.is_default,
+        is_vision=e.is_vision,
+        enabled=e.enabled,
+        remark=e.remark,
+    )
+
+
+@router.get("/api/models", response_model=ModelsResponse)
+async def models_list(request: Request) -> ModelsResponse:
+    """模型目录 + 网关状态(管理台模型页一屏取全;密钥不回传)。"""
+    _admin(request)
+    store: ModelStore = request.app.state.models
+    gateway = request.app.state.gateway
+    settings = request.app.state.settings
+    return ModelsResponse(
+        gateway=GatewayStatus(state=gateway.state(), port=settings.gateway_port),
+        models=[_model_item(e) for e in store.list_all()],
+    )
+
+
+@router.post("/api/models", response_model=ModelItem)
+async def models_create(request: Request, body: ModelCreateIn) -> ModelItem:
+    """新增模型条目;置默认/视觉位时经 store 先清后置收回旧行,随后热重启网关。"""
+    _admin(request)
+    store: ModelStore = request.app.state.models
+    try:
+        mid = store.create(
+            ModelEntry(
+                alias=body.alias.strip()[:64],
+                litellm_model=body.litellm_model.strip()[:128],
+                base_url=body.base_url.strip()[:256],
+                api_key=body.api_key,
+                is_default=body.is_default,
+                is_vision=body.is_vision,
+                enabled=body.enabled,
+                remark=body.remark.strip()[:128],
+            )
+        )
+    except ValueError as e:  # alias 冲突
+        raise HTTPException(409, str(e)) from e
+    # 挂账收回:复用 update 的先清后置,清掉其他行的同位(update 会清掉
+    # create 刚写入的其他行 default/vision,再置回本行——语义正确)
+    if body.is_default:
+        store.update(mid, is_default=True)
+    if body.is_vision:
+        store.update(mid, is_vision=True)
+    await request.app.state.gateway.restart()  # T9 挂账:首个调用方,await 到状态结算
+    entry = store.get(mid)
+    assert entry is not None  # 开头刚创建,delete 不可能在中间发生
+    return _model_item(entry)
+
+
+@router.patch("/api/models/{model_id}", response_model=ModelItem)
+async def models_patch(
+    request: Request, model_id: int, body: ModelPatchIn
+) -> ModelItem:
+    """部分更新:未传不动;api_key 非空=更新、空串=不变(清除走 DELETE);后热重启网关。"""
+    _admin(request)
+    store: ModelStore = request.app.state.models
+    if store.get(model_id) is None:
+        raise HTTPException(404, f"模型 {model_id} 不存在")
+    fields = body.model_dump(exclude_unset=True)
+    if "alias" in fields:
+        raise HTTPException(422, "alias 不支持修改(删除重建)")
+    if fields.get("api_key") == "":
+        fields.pop("api_key")  # 空串 = 不变;不允许经 PATCH 清 key
+    if fields:  # 置 is_default/is_vision 时 store 先清后置,唯一性成立
+        store.update(model_id, **fields)
+    await request.app.state.gateway.restart()
+    entry = store.get(model_id)
+    assert entry is not None  # 开头已校验存在,patch 不会删行
+    return _model_item(entry)
+
+
+@router.delete("/api/models/{model_id}", response_model=None)
+async def models_delete(request: Request, model_id: int) -> object:
+    """删除模型条目(密钥随行删除,唯一的清 key 通道);后热重启网关。"""
+    _admin(request)
+    store: ModelStore = request.app.state.models
+    if not store.delete(model_id):
+        raise HTTPException(404, f"模型 {model_id} 不存在")
+    await request.app.state.gateway.restart()
     return {"ok": True}
