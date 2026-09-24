@@ -151,6 +151,19 @@ app = FastAPI(
 )
 app.include_router(router)
 
+
+@app.middleware("http")
+async def cache_policy(request, call_next):
+    """发版可见性:index.html 每次协商缓存(no-cache),浏览器立刻拿新 hash 的
+    assets,不再出现「改了没生效要硬刷新」;带 hash 的 assets 反向长缓存(immutable)。"""
+    response = await call_next(request)
+    if request.url.path.startswith("/assets/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif "text/html" in response.headers.get("content-type", ""):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # 前端托管(可选):apps/web 构建产物存在则由本服务静态托管,
 # API 路由已注册在前,mount("/") 只兜底未命中的路径。独立部署时用 deploy/nginx.conf。
 _settings = Settings()
