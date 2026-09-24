@@ -90,7 +90,7 @@ function TelegraphRow({
         </span>
         {inbound && (
           <button
-            className="hover:text-primary"
+            className="-mx-1 rounded px-1.5 py-1 hover:text-primary"
             title="设置备注名"
             onClick={(e) => {
               e.stopPropagation()

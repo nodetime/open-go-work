@@ -22,9 +22,11 @@ import {
   Cpu,
   Gauge,
   MessageSquareText,
+  MoreHorizontal,
   Package,
   Settings,
   Workflow,
+  X,
 } from "lucide-react"
 
 type View =
@@ -45,6 +47,10 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "models", label: "模型", icon: Cpu },
   { key: "settings", label: "设置", icon: Settings },
 ]
+
+/** 移动端底部 tab(拇指区,≤5 格规范):4 个高频直达 + 「更多」收低频。 */
+const TAB_BAR: View[] = ["chat", "projects", "messages", "packs"]
+const MORE_VIEWS: View[] = ["overview", "models", "settings"]
 
 /** 重页面 memo:props 引用稳定后,App 轮询/切 tab 不再触发其重渲染。 */
 const MOverviewPage = memo(OverviewPage)
@@ -88,6 +94,7 @@ export default function App() {
   const [projectId, setProjectId] = useState<number | null>(null)
   // 访问过即保活:切 tab 只切 hidden,不卸载——不重拉数据、图表动画不重放
   const [visited, setVisited] = useState<Set<View>>(() => new Set([initialView()]))
+  const [moreOpen, setMoreOpen] = useState(false) // 移动端「更多」弹层
 
   const load = useCallback(() => {
     Promise.all([fetchStatus(), fetchMessages(), fetchProjects()])
@@ -110,6 +117,7 @@ export default function App() {
 
   const switchView = useCallback((v: View) => {
     setView(v)
+    setMoreOpen(false)
     setVisited((prev) => (prev.has(v) ? prev : new Set(prev).add(v)))
     localStorage.setItem(VIEW_KEY, v)
   }, [])
@@ -141,26 +149,17 @@ export default function App() {
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[216px_1fr]">
-      {/* 移动端顶栏 */}
-      <header className="sticky top-0 z-20 flex items-center gap-3 bg-sidebar px-4 py-2.5 text-sidebar-foreground lg:hidden">
+      {/* 移动端顶栏:品牌 + 通道状态,导航全在底部 tab */}
+      <header className="sticky top-0 z-20 flex items-center gap-2.5 bg-sidebar px-4 py-2.5 text-sidebar-foreground lg:hidden">
         <Mark dark />
         <span className="text-sm font-semibold">wx-rot-cc</span>
-        <nav className="scrollbar-none ml-auto flex gap-1 overflow-x-auto">
-          {NAV.map((n) => (
-            <button
-              key={n.key}
-              onClick={() => switchView(n.key)}
-              className={cn(
-                "rounded px-2.5 py-1 text-xs whitespace-nowrap",
-                view === n.key
-                  ? "bg-sidebar-active text-sidebar-foreground"
-                  : "text-sidebar-muted"
-              )}
-            >
-              {n.label}
-            </button>
-          ))}
-        </nav>
+        <span className="ml-auto flex items-center gap-1.5 text-[11px] text-sidebar-muted">
+          <span
+            className="inline-block size-1.5 rounded-full"
+            style={{ background: running ? "var(--primary)" : "var(--destructive)" }}
+          />
+          {status ? (running ? "在线" : "离线") : "连接中"}
+        </span>
       </header>
 
       {/* 桌面侧栏:唯一的重色块 */}
@@ -203,7 +202,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="min-w-0 w-full px-4 py-6 pb-20 sm:px-6 lg:py-8">
+      <main className="min-w-0 w-full px-4 py-5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:px-6 lg:py-8 lg:pb-8">
         {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden */}
         {NAV.filter((n) => visited.has(n.key)).map((n) => (
           <div key={n.key} className={view === n.key ? "block" : "hidden"}>
@@ -232,6 +231,82 @@ export default function App() {
           </div>
         ))}
       </main>
+
+      {/* 移动端「更多」弹层:低频视图(概览/模型/设置)从底栏唤起 */}
+      {moreOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+            onClick={() => setMoreOpen(false)}
+          />
+          <div className="fixed inset-x-0 bottom-0 z-40 rounded-t-xl border-t border-border bg-card p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-2xl lg:hidden">
+            <div className="mb-2 flex items-center px-1">
+              <span className="text-xs font-medium text-muted-foreground">更多</span>
+              <button
+                className="ml-auto rounded p-1.5 text-muted-foreground"
+                onClick={() => setMoreOpen(false)}
+                aria-label="关闭"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            {MORE_VIEWS.map((k) => {
+              const n = NAV.find((x) => x.key === k)!
+              const Icon = n.icon
+              return (
+                <button
+                  key={k}
+                  onClick={() => switchView(k)}
+                  className={cn(
+                    "flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-sm transition-colors",
+                    view === k ? "text-primary" : "text-foreground/80 active:bg-muted"
+                  )}
+                >
+                  <Icon className="size-4.5" strokeWidth={1.75} />
+                  <span className="font-medium">{n.label}</span>
+                  {view === k && (
+                    <span className="ml-auto text-[11px] text-muted-foreground">当前</span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+
+      {/* 移动端底部 tab:4 高频直达 + 更多;拇指区,safe-area 撑底 */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-card/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden">
+        {TAB_BAR.map((k) => {
+          const n = NAV.find((x) => x.key === k)!
+          const Icon = n.icon
+          const active = view === k
+          return (
+            <button
+              key={k}
+              onClick={() => switchView(k)}
+              className={cn(
+                "flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5",
+                active ? "text-primary" : "text-muted-foreground active:text-foreground"
+              )}
+            >
+              <Icon className="size-5" strokeWidth={active ? 2 : 1.75} />
+              <span className="text-[10px] leading-none">{n.label}</span>
+            </button>
+          )
+        })}
+        <button
+          onClick={() => setMoreOpen((v) => !v)}
+          className={cn(
+            "flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5",
+            moreOpen || MORE_VIEWS.includes(view)
+              ? "text-primary"
+              : "text-muted-foreground active:text-foreground"
+          )}
+        >
+          <MoreHorizontal className="size-5" strokeWidth={moreOpen ? 2 : 1.75} />
+          <span className="text-[10px] leading-none">更多</span>
+        </button>
+      </nav>
     </div>
   )
 }

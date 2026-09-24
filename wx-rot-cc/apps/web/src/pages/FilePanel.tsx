@@ -17,8 +17,8 @@ import {
 
 /** 文件栏(Codex 风):数据源注入(项目工作区 / 插件目录同一套 UI)。
  *
- * 右侧窄侧边栏形态(对话页/插件页共用);浏览态 = 面包屑 + 目录列表,
- * 预览态 = 文件内容(文本可编辑/图片直显),返回回列表。
+ * 双形态:桌面(lg+)右侧窄侧边栏;手机全屏覆盖(带关闭,弹出即用)。
+ * 浏览态 = 面包屑 + 目录列表,预览态 = 文件内容(文本可编辑/图片直显)。
  */
 export interface FileSource {
   files: (path: string) => Promise<FileEntry[]>
@@ -126,7 +126,13 @@ export function FilePanel({
   const crumbs = path ? path.split("/") : []
 
   return (
-    <aside className="hidden w-72 shrink-0 flex-col border-l border-border pl-3 lg:flex">
+    <aside
+      className={cn(
+        // 手机:全屏覆盖层;桌面:右侧窄侧栏
+        "fixed inset-0 z-40 flex flex-col bg-background p-4 pt-[calc(1rem+env(safe-area-inset-top))]",
+        "lg:static lg:z-auto lg:w-72 lg:shrink-0 lg:border-l lg:border-border lg:bg-transparent lg:p-0 lg:pl-3 lg:pt-0"
+      )}
+    >
       <input
         ref={fileInput}
         type="file"

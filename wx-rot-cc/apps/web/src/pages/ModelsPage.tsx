@@ -315,7 +315,7 @@ function UsageView() {
   return (
     <div className="space-y-6">
       {/* 统计头卡 */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Stat label="总消耗" value={total ? fmtTokens(total.total) : "—"} sub="tokens 全口径" />
         <Stat label="请求次数" value={total ? total.requests.toLocaleString() : "—"} sub={total ? Object.keys(total.models).length + " 个模型" : ""} />
         <Stat label="缓存命中率" value={cacheRate ? `${cacheRate}%` : "—"} sub="缓存读占总消耗" />

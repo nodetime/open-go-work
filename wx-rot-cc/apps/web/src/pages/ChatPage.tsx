@@ -394,7 +394,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-8rem)] gap-4 lg:h-[calc(100dvh-4.5rem)]">
+    <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] gap-4 lg:h-[calc(100dvh-4.5rem)]">
       {/* 会话树:项目分组 > 会话线,历史持久在服务端转录 */}
       <aside className="hidden w-52 shrink-0 flex-col border-r border-border pr-4 lg:flex">
         <div className="flex items-center justify-between px-2 pb-2">
@@ -744,7 +744,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           })()}
           <button
             className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-md transition-colors",
+              // 手机触控 ≥44px,桌面回到 32px
+              "flex size-11 shrink-0 items-center justify-center rounded-md transition-colors lg:size-8",
               input.trim() && !busy
                 ? "bg-primary text-primary-foreground hover:opacity-90"
                 : "bg-muted text-muted-foreground"
@@ -752,7 +753,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             disabled={!input.trim() || busy}
             onClick={() => void send()}
           >
-            <ArrowUp className="size-4" />
+            <ArrowUp className="size-4.5 lg:size-4" />
           </button>
         </div>
       </div>

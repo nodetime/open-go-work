@@ -43,7 +43,7 @@ export function OverviewPage({
               : "正在获取状态"}
           </p>
         </div>
-        <div className="ml-auto flex divide-x divide-border text-center">
+        <div className="ml-auto grid grid-cols-5 text-center sm:flex sm:divide-x sm:divide-border">
           <Metric label="收到" value={stats?.received} />
           <Metric label="回复" value={stats?.replied} />
           <Metric label="失败" value={stats?.failed} warn={(stats?.failed ?? 0) > 0} />
@@ -137,10 +137,10 @@ function Metric({
   warn?: boolean
 }) {
   return (
-    <div className="px-4 first:pl-0">
+    <div className="px-1.5 sm:px-4 sm:first:pl-0">
       <div
         className={cn(
-          "text-xl font-semibold tabular-nums",
+          "text-lg font-semibold tabular-nums sm:text-xl",
           warn && "text-destructive"
         )}
       >
