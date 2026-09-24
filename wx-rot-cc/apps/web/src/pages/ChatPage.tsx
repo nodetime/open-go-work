@@ -570,7 +570,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5">
+      <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto py-5">
         {turns.length === 0 && (
           <div className="py-14 text-center">
             <Bot className="mx-auto size-8 text-primary/50" strokeWidth={1.5} />
@@ -602,7 +602,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         <div ref={endRef} />
       </div>
 
-      <div className="border-t border-border pt-3">
+      <div className="min-w-0 border-t border-border pt-3">
         <div className="relative flex items-end gap-2 rounded-md border border-input bg-card p-2 focus-within:border-primary/50">
           {/* 指令面板(/ 唤醒):全部可用指令,↑↓/Enter/Tab 键盘流,点击直填 */}
           {cmdOpen && cmdMatches.length > 0 && (
@@ -783,10 +783,10 @@ function TurnBubble({
       <Avatar role={turn.role} />
       <div
         className={cn(
-          "max-w-[85%] rounded-md px-4 py-3 text-sm leading-relaxed",
+          "max-w-[85%] min-w-0 overflow-hidden rounded-md px-4 py-3 text-sm leading-relaxed",
           user
             ? "bg-primary/10 text-foreground"
-            : "border border-border bg-card [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:font-mono [&_code]:text-[13px] [&_p]:my-1.5 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-3 [&_h2]:mt-3 [&_h3]:mt-2.5 [&_a]:text-primary [&_a]:underline"
+            : "border border-border bg-card [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-1.5 [&_p]:break-words [&_li]:break-words [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-3 [&_h2]:mt-3 [&_h3]:mt-2.5 [&_table]:my-2 [&_table]:block [&_table]:overflow-x-auto"
         )}
       >
         {turn.plan ? (
