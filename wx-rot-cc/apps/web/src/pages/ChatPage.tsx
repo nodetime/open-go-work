@@ -17,6 +17,7 @@ import {
   ArrowUp,
   Bot,
   CheckCircle2,
+  ChevronDown,
   Gauge,
   PanelRight,
   Plus,
@@ -53,6 +54,20 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [error, setError] = useState("")
   const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
   const [filesOpen, setFilesOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState<Record<number, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("wxrot.projCollapsed") ?? "{}")
+    } catch {
+      return {}
+    }
+  })
+  const toggleProject = (pid: number) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [pid]: !prev[pid] }
+      localStorage.setItem("wxrot.projCollapsed", JSON.stringify(next))
+      return next
+    })
+  }
   const [ctxUsage, setCtxUsage] = useState<UsageContext | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<number | null>(null)
@@ -329,53 +344,90 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             <Plus className="size-3" /> 新会话
           </button>
         </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
-          {projects.map((p) => (
-            <div key={p.id}>
-              <button
-                onClick={() => setProjectId(p.id)}
-                className="w-full truncate rounded-sm px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {p.name}
-              </button>
-              <div className="space-y-0.5">
-                {(sessionsMap[p.id] ?? []).map((s) => (
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+          {projects.map((p) => {
+            const list = sessionsMap[p.id] ?? []
+            const isCur = projectId === p.id
+            const open = isCur || !collapsed[p.id] // 当前项目强制展开
+            return (
+              <div key={p.id}>
+                <div className="flex items-center">
                   <button
-                    key={s.id}
-                    onClick={() => pickSession(s)}
+                    onClick={() => toggleProject(p.id)}
+                    title={open ? "收拢" : "展开"}
+                    className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <ChevronDown
+                      className={cn(
+                        "size-3 transition-transform duration-200",
+                        !open && "-rotate-90"
+                      )}
+                    />
+                  </button>
+                  <button
+                    onClick={() => setProjectId(p.id)}
                     className={cn(
-                      "w-full rounded-md px-3 py-1.5 text-left text-sm transition-colors",
-                      sessionId === s.id
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "text-foreground/75 hover:bg-muted"
+                      "ml-0.5 flex min-w-0 flex-1 items-baseline gap-1.5 truncate rounded-sm px-1.5 py-1 text-left text-xs font-medium transition-colors",
+                      isCur ? "text-foreground" : "text-muted-foreground hover:text-foreground"
                     )}
                   >
-                    <div className="truncate">{s.title || "未命名"}</div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                      <span
-                        className={cn(
-                          "size-1.5 rounded-full",
-                          s.has_history ? "bg-primary/60" : "bg-border"
-                        )}
-                      />
-                      {s.has_history ? "有历史" : "新"}
-                      {s.cc_session_id && (
-                        <span
-                          className="cursor-copy font-mono"
-                          title={`${s.cc_session_id}(双击复制)`}
-                          onDoubleClick={() => void copyAnchor(s.cc_session_id!)}
+                    <span className="truncate">{p.name}</span>
+                    <span className="shrink-0 text-[10px] font-normal text-muted-foreground/60">
+                      {list.length}
+                    </span>
+                  </button>
+                </div>
+                <div
+                  className={cn(
+                    "grid transition-[grid-template-rows] duration-200",
+                    open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+                  )}
+                >
+                  <div className="overflow-hidden">
+                    <div className="space-y-0.5 pl-1">
+                      {list.map((s) => (
+                        <button
+                          key={s.id}
+                          onClick={() => pickSession(s)}
+                          className={cn(
+                            "w-full rounded-md px-3 py-1.5 text-left text-sm transition-colors",
+                            sessionId === s.id
+                              ? "bg-primary/10 font-medium text-primary"
+                              : "text-foreground/75 hover:bg-muted"
+                          )}
                         >
-                          {copiedAnchor === s.cc_session_id
-                            ? "✓ 已复制"
-                            : `${s.cc_session_id.slice(0, 8)}…`}
-                        </span>
+                          <div className="truncate">{s.title || "未命名"}</div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                s.has_history ? "bg-primary/60" : "bg-border"
+                              )}
+                            />
+                            {s.has_history ? "有历史" : "新"}
+                            {s.cc_session_id && (
+                              <span
+                                className="font-mono"
+                                title={`${s.cc_session_id}(双击复制)`}
+                                onDoubleClick={() => void copyAnchor(s.cc_session_id!)}
+                              >
+                                {copiedAnchor === s.cc_session_id
+                                  ? "✓ 已复制"
+                                  : `${s.cc_session_id.slice(0, 8)}…`}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                      {open && list.length === 0 && (
+                        <p className="px-3 py-1 text-[10px] text-muted-foreground/60">无会话</p>
                       )}
                     </div>
-                  </button>
-                ))}
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </aside>
 

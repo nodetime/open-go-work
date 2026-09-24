@@ -46,9 +46,20 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "settings", label: "设置", icon: Settings },
 ]
 
-/** 布局壳:深松侧栏 + 纸面内容区;视图内 state 路由(零路由库依赖)。 */
+/** 布局壳:深松侧栏 + 纸面内容区;视图内 state 路由(零路由库依赖)。
+ *
+ * 默认落在对话(Codex 口子习惯);记住上次访问的视图,localStorage 持久。
+ */
+const VIEW_KEY = "wxrot.view"
+
+function initialView(): View {
+  const saved = localStorage.getItem(VIEW_KEY)
+  const keys = ["overview", "chat", "projects", "messages", "packs", "models", "settings"]
+  return (saved && keys.includes(saved) ? saved : "chat") as View
+}
+
 export default function App() {
-  const [view, setView] = useState<View>("overview")
+  const [view, setView] = useState<View>(initialView)
   const [status, setStatus] = useState<StatusResponse | null>(null)
   const [records, setRecords] = useState<MessageRecord[]>([])
   const [projects, setProjects] = useState<Project[]>([])
@@ -73,6 +84,11 @@ export default function App() {
     const timer = setInterval(load, 5000)
     return () => clearInterval(timer)
   }, [load])
+
+  const switchView = useCallback((v: View) => {
+    setView(v)
+    localStorage.setItem(VIEW_KEY, v)
+  }, [])
 
   if (needKey && !getKey()) {
     return (
@@ -103,7 +119,7 @@ export default function App() {
           {NAV.map((n) => (
             <button
               key={n.key}
-              onClick={() => setView(n.key)}
+              onClick={() => switchView(n.key)}
               className={cn(
                 "rounded px-2.5 py-1 text-xs whitespace-nowrap",
                 view === n.key
@@ -133,7 +149,7 @@ export default function App() {
             return (
               <button
                 key={n.key}
-                onClick={() => setView(n.key)}
+                onClick={() => switchView(n.key)}
                 className={cn(
                   "flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
                   active
