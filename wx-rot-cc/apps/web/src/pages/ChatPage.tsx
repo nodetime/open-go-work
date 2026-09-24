@@ -23,16 +23,14 @@ import { Tip } from "@/components/charts"
 import { cn } from "@/lib/utils"
 import {
   ArrowUp,
-  Bot,
   CheckCircle2,
   ChevronDown,
   Gauge,
   PanelRight,
   Plus,
-  User,
+  SquareSlash,
   XCircle,
 } from "lucide-react"
-import { formatFriendlyTime } from "@/lib/time"
 import { fetchUsageContext, fmtTokens, type UsageContext } from "@/lib/usageApi"
 import { fetchCommands, type CommandItem } from "@/lib/commandsApi"
 import {
@@ -495,11 +493,26 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
-        <h1 className="text-xl font-semibold tracking-tight">对话</h1>
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border pb-2">
+        {/* 会话身份:标题即页面名;锚点是调试信息,弱化成小字 */}
+        <div className="min-w-0 max-w-[50%]">
+          <div className="truncate text-sm font-medium">
+            {session?.title || "新对话"}
+            {session && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">微信各走各线</span>}
+          </div>
+          {session?.cc_session_id && (
+            <span
+              className="cursor-copy font-mono text-[10px] text-muted-foreground/70"
+              title={`${session.cc_session_id}(双击复制)`}
+              onDoubleClick={() => void copyAnchor(session.cc_session_id!)}
+            >
+              {copiedAnchor === session.cc_session_id ? "✓ 已复制" : session.cc_session_id.slice(0, 8)}
+            </span>
+          )}
+        </div>
         <select
           aria-label="会话模型"
-          className="h-8 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40"
+          className="ml-auto h-7 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40"
           value={session?.model_alias ?? ""}
           disabled={!session}
           onChange={(e) => void changeModel(e.target.value)}
@@ -514,10 +527,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             <option value={session.model_alias}>{session.model_alias}</option>
           )}
         </select>
-        <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground lg:hidden">
+        <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground lg:hidden">
           <select
             aria-label="项目"
-            className="h-8 rounded-md border border-input bg-card px-2 text-xs"
+            className="h-7 rounded-md border border-input bg-card px-1.5 text-xs"
             value={projectId ?? ""}
             onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
           >
@@ -529,11 +542,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           </select>
           <select
             aria-label="会话"
-            className="h-8 max-w-28 rounded-md border border-input bg-card px-2 text-xs"
+            className="h-7 max-w-24 rounded-md border border-input bg-card px-1.5 text-xs"
             value={sessionId ?? ""}
             onChange={(e) => setSessionId(e.target.value ? Number(e.target.value) : null)}
           >
-            <option value="">自动新线</option>
+            <option value="">新线</option>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.title || "未命名"}
@@ -541,26 +554,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             ))}
           </select>
         </label>
-        <span className="ml-auto hidden items-center gap-1.5 text-[11px] text-muted-foreground lg:flex">
-          {project?.name} · {session?.title ?? "自动新线"} · 微信各走各线
-          {session?.cc_session_id && (
-            <span
-              className="cursor-copy font-mono"
-              title={`${session.cc_session_id}(双击复制)`}
-              onDoubleClick={() => void copyAnchor(session.cc_session_id!)}
-            >
-              ·{" "}
-              {copiedAnchor === session.cc_session_id
-                ? "✓ 已复制"
-                : `${session.cc_session_id.slice(0, 8)}…`}
-            </span>
-          )}
-        </span>
         <button
           title="项目工作区文件"
           onClick={() => setFilesOpen((v) => !v)}
           className={cn(
-            "ml-1.5 shrink-0 rounded-md p-1.5 transition-colors",
+            "shrink-0 rounded-md p-1.5 transition-colors",
             filesOpen
               ? "bg-primary/10 text-primary"
               : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -570,41 +568,57 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         </button>
       </header>
 
-      <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto py-5">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto py-5">
+        {/* 消息列限宽居中:长文档最佳行宽;移动端自然全宽 */}
+        <div className="mx-auto w-full max-w-3xl space-y-6 px-1 pb-1 sm:px-2">
         {turns.length === 0 && (
-          <div className="py-14 text-center">
-            <Bot className="mx-auto size-8 text-primary/50" strokeWidth={1.5} />
-            <p className="mt-3 text-sm text-muted-foreground">
-              直接对「{project?.name}」项目的数字员工下指令
+          <div className="py-16 text-center">
+            {/* 工牌:数字员工的在场证明;示例指令即邀请行动 */}
+            <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">
+              微
+            </div>
+            <h2 className="mt-3 text-base font-semibold">数字员工 · {project?.name}</h2>
+            <p className="mx-auto mt-1.5 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
+              它能读写项目工作区、跑命令、改代码——你在微信或这里说的话,背后是同一个它。
             </p>
-            <p className="mt-1 text-xs text-muted-foreground/70">
-              它能读写项目工作区、跑命令、改代码——微信和网页各走各线,背后是同一个它
-            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {["/plan 重构登录页", "#copywriting 写个标题"].map((s) => (
+                <button
+                  key={s}
+                  onClick={() => {
+                    setInput(s)
+                    setCmdClosed(false)
+                  }}
+                  className="rounded-full border border-border bg-card px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
           </div>
         )}
         {turns.map((t, i) => (
           <TurnBubble key={i} turn={t} onPlanAction={planAction} />
         ))}
         {busy && (
-          <div className="flex gap-3">
-            <Avatar role="assistant" />
-            <div className="rounded-md border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
-              <span className="inline-flex gap-1">
-                <Dot delay="0ms" />
-                <Dot delay="160ms" />
-                <Dot delay="320ms" />
-              </span>
-              <span className="ml-2">正在执行(长任务可能需要几分钟)</span>
-            </div>
+          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <span className="inline-flex gap-1">
+              <Dot delay="0ms" />
+              <Dot delay="160ms" />
+              <Dot delay="320ms" />
+            </span>
+            数字员工正在执行(长任务可能需要几分钟)
           </div>
         )}
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
         <div ref={endRef} />
+        </div>
       </div>
 
-      <div className="min-w-0 border-t border-border pt-3">
-        <div className="relative flex items-end gap-2 rounded-md border border-input bg-card p-2 focus-within:border-primary/50">
-          {/* 指令面板(/ 唤醒):全部可用指令,↑↓/Enter/Tab 键盘流,点击直填 */}
+      <div className="min-w-0 pt-3">
+        <div className="mx-auto w-full max-w-3xl">
+        <div className="relative flex items-end gap-1.5 rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50">
+          {/* 指令按钮:/ 显式入口(移动端无键盘也能开面板),点了往输入框插斜杠 */}
           {cmdOpen && cmdMatches.length > 0 && (
             <div className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
               <p className="border-b border-border px-3 py-1.5 text-[10px] text-muted-foreground">
@@ -651,9 +665,19 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               })}
             </div>
           )}
+          <button
+            title="指令面板"
+            onClick={() => {
+              setInput((v) => (v.startsWith("/") ? v : "/" + v))
+              setCmdClosed(false)
+            }}
+            className="mb-0.5 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+          >
+            <SquareSlash className="size-4.5" strokeWidth={1.75} />
+          </button>
           <textarea
-            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none"
-            placeholder={`#技能名 任务 · / 唤醒指令 · (Enter 发送,Shift+Enter 换行)`}
+            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none"
+            placeholder="给数字员工派个活,或点 / 唤醒指令"
             rows={1}
             value={input}
             onChange={(e) => {
@@ -744,8 +768,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           })()}
           <button
             className={cn(
-              // 手机触控 ≥44px,桌面回到 32px
-              "flex size-11 shrink-0 items-center justify-center rounded-md transition-colors lg:size-8",
+              // 圆形发送钮:手机 44px 触控,桌面 36px
+              "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors lg:size-9",
               input.trim() && !busy
                 ? "bg-primary text-primary-foreground hover:opacity-90"
                 : "bg-muted text-muted-foreground"
@@ -753,8 +777,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             disabled={!input.trim() || busy}
             onClick={() => void send()}
           >
-            <ArrowUp className="size-4.5 lg:size-4" />
+            <ArrowUp className="size-4.5 lg:size-4" strokeWidth={2.25} />
           </button>
+        </div>
+        <p className="mt-1.5 hidden pr-1 text-right text-[10px] text-muted-foreground/60 lg:block">
+          Enter 发送 · Shift+Enter 换行 · / 指令 · # 技能点名
+        </p>
         </div>
       </div>
       </div>
@@ -770,6 +798,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   )
 }
 
+/** 消息双形态:你说的 = 微信式绿气泡(右,紧凑);它交付的 = 纸面文档(左,铺开)。 */
 function TurnBubble({
   turn,
   onPlanAction,
@@ -778,46 +807,37 @@ function TurnBubble({
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
 }) {
   const user = turn.role === "user"
-  const friendly = turn.at ? formatFriendlyTime(turn.at) : ""
-  return (
-    <div className={cn("group flex gap-3", user && "flex-row-reverse")}>
-      <Avatar role={turn.role} />
-      <div
-        className={cn(
-          "max-w-[85%] min-w-0 overflow-hidden rounded-md px-4 py-3 text-sm leading-relaxed",
-          user
-            ? "bg-primary/10 text-foreground"
-            : "border border-border bg-card [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-1.5 [&_p]:break-words [&_li]:break-words [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-3 [&_h2]:mt-3 [&_h3]:mt-2.5 [&_table]:my-2 [&_table]:block [&_table]:overflow-x-auto"
-        )}
-      >
-        {turn.plan ? (
-          <PlanCard
-            plan={turn.plan}
-            onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
-            onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
-          />
-        ) : user ? (
-          <p className="whitespace-pre-wrap break-words">{turn.text}</p>
-        ) : (
-          <Markdown>{turn.text}</Markdown>
-        )}
-        {!user && turn.duration != null && (
-          <p className="mt-2 border-t border-dashed border-border pt-1.5 text-[10px] tabular-nums text-muted-foreground">
-            {turn.duration}s
-          </p>
-        )}
-      </div>
-      {/* hover 时间:气泡外侧淡入(Codex 桌面端体验),小屏隐藏;title 悬停看全量 */}
-      {friendly && (
-        <span
-          className={cn(
-            "hidden w-24 shrink-0 self-center text-[10px] tabular-nums text-muted-foreground opacity-0 transition-opacity duration-200 group-hover:opacity-100 md:block",
-            user ? "text-right" : "text-left"
-          )}
-          title={turn.at ? new Date(turn.at).toLocaleString() : undefined}
+  const at = turn.at ? new Date(turn.at) : null
+  if (user) {
+    return (
+      <div className="flex justify-end">
+        <p
+          className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
+          title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
         >
-          {friendly}
-        </span>
+          {turn.text}
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className="min-w-0">
+      {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名,不抢内容 */}
+      <p className="mb-1.5 flex items-baseline gap-2 text-[11px] tabular-nums text-muted-foreground">
+        <span className="font-medium text-primary/80">数字员工</span>
+        {at && <span>{at.toLocaleString("zh-CN", { hour12: false })}</span>}
+        {turn.duration != null && <span>{turn.duration}s</span>}
+      </p>
+      {turn.plan ? (
+        <PlanCard
+          plan={turn.plan}
+          onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
+          onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
+        />
+      ) : (
+        <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
+          <Markdown>{turn.text}</Markdown>
+        </div>
       )}
     </div>
   )
@@ -842,7 +862,7 @@ function PlanCard({
   }
   const m = meta[plan.status] ?? { tone: "text-muted-foreground", text: plan.status }
   return (
-    <div className="w-full">
+    <div className="w-full rounded-lg border border-border bg-card p-3.5">
       <div className={cn("mb-2 text-[11px] font-medium", m.tone)}>{m.text}</div>
       <Markdown>{plan.plan_text}</Markdown>
       {plan.status === "pending" && (
@@ -866,24 +886,6 @@ function PlanCard({
           <div className="mb-1 text-[11px] text-muted-foreground">执行结果</div>
           <Markdown>{plan.result}</Markdown>
         </div>
-      )}
-    </div>
-  )
-}
-
-function Avatar({ role }: { role: "user" | "assistant" }) {
-  const user = role === "user"
-  return (
-    <div
-      className={cn(
-        "flex size-7 shrink-0 items-center justify-center rounded-md",
-        user ? "bg-secondary text-secondary-foreground" : "bg-primary text-primary-foreground"
-      )}
-    >
-      {user ? (
-        <User className="size-3.5" strokeWidth={2} />
-      ) : (
-        <Bot className="size-3.5" strokeWidth={2} />
       )}
     </div>
   )
