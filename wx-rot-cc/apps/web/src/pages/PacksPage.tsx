@@ -233,10 +233,14 @@ function PackDetailView({
         <span className="font-mono">{detail.name}</span>
         {detail.version && <span>v{detail.version}</span>}
         {detail.description && <span>· {detail.description}</span>}
+        {detail.has_hooks && (
+          <span className="rounded-sm bg-muted px-1.5 py-px text-[10px]">含钩子 hooks</span>
+        )}
       </div>
       <Section title="专家" tech="agent" items={detail.agents} />
       <Section title="技能" tech="skill" items={detail.skills} expandable />
       <Section title="指令" tech="command" items={detail.commands} expandable />
+      <Section title="连接器" tech="mcp" items={detail.connectors ?? []} />
     </div>
   )
 }

@@ -31,6 +31,8 @@ class PackDetail:
     skills: list[PackMember]
     commands: list[PackMember]
     agents: list[PackMember]
+    connectors: list[PackMember] = ()  # type: ignore[assignment]  # .mcp.json servers
+    has_hooks: bool = False  # hooks/hooks.json 存在
 
 
 def _parse_md(path: Path) -> PackMember:
@@ -76,6 +78,22 @@ def read_pack_detail(pack_root: Path, name: str) -> PackDetail:
     agents = [
         _parse_md(a) for a in sorted((pdir / "agents").glob("*.md"))
     ] if (pdir / "agents").is_dir() else []
+    connectors: list[PackMember] = []
+    mcpf = pdir / ".mcp.json"
+    if mcpf.is_file():
+        with contextlib.suppress(json.JSONDecodeError, OSError):
+            servers = json.loads(
+                mcpf.read_text(encoding="utf-8")).get("mcpServers", {})
+            for key, cfg in servers.items():
+                desc = " ".join(filter(None, [
+                    str(cfg.get("command", "")),
+                    " ".join(cfg.get("args", [])) if isinstance(
+                        cfg.get("args"), list) else "",
+                    str(cfg.get("url", "")),
+                ])).strip()
+                connectors.append(PackMember(
+                    name=key, description=desc or "mcp server", body=""))
+    has_hooks = (pdir / "hooks" / "hooks.json").is_file()
     return PackDetail(
         name=str(manifest.get("name", name)),
         description=str(manifest.get("description", "")),
@@ -83,4 +101,6 @@ def read_pack_detail(pack_root: Path, name: str) -> PackDetail:
         skills=skills,
         commands=commands,
         agents=agents,
+        connectors=connectors,
+        has_hooks=has_hooks,
     )

@@ -296,7 +296,7 @@ class PackMemberItem(BaseModel):
 
 
 class PackDetailItem(BaseModel):
-    """插件详情:manifest + 三分结构(产品语:技能 Skill/指令 Command/专家 Agent)。"""
+    """插件详情:manifest + 四分结构(技能/指令/专家/连接器,产品语+技术语)。"""
 
     name: str
     description: str
@@ -304,3 +304,5 @@ class PackDetailItem(BaseModel):
     skills: list[PackMemberItem]
     commands: list[PackMemberItem]
     agents: list[PackMemberItem]
+    connectors: list[PackMemberItem] = []
+    has_hooks: bool = False

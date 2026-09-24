@@ -63,6 +63,8 @@ export interface PackDetail {
   skills: PackMember[]
   commands: PackMember[]
   agents: PackMember[]
+  connectors?: PackMember[]
+  has_hooks?: boolean
 }
 
 /** 插件详情:manifest + 三分结构(技能 Skill / 指令 Command / 专家 Agent)。 */

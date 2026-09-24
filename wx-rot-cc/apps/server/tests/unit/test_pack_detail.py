@@ -78,3 +78,20 @@ def test_路由_详情与404(tmp_path):
     body = client.get("/api/packs/demo/detail").json()
     assert body["skills"][0]["name"] == "s1" and "正文" in body["skills"][0]["body"]
     assert client.get("/api/packs/nope/detail").status_code == 404
+
+
+def test_mcp连接器与hooks识别(root):
+    (root / "demo" / ".mcp.json").write_text(
+        '{"mcpServers": {"web": {"command": "npx", "args": ["-y", "web-search"]},'
+        ' "db": {"url": "http://localhost:9 "}}}', encoding="utf-8")
+    (root / "demo" / "hooks").mkdir()
+    (root / "demo" / "hooks" / "hooks.json").write_text("{}", encoding="utf-8")
+    d = read_pack_detail(root, "demo")
+    assert [c.name for c in d.connectors] == ["web", "db"]
+    assert d.connectors[0].description == "npx -y web-search"
+    assert d.has_hooks is True
+
+
+def test_无mcp无hooks为零态(root):
+    d = read_pack_detail(root, "demo")
+    assert d.connectors == [] and d.has_hooks is False

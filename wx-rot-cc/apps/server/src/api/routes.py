@@ -571,6 +571,8 @@ async def pack_detail(request: Request, name: str) -> PackDetailItem:
         skills=[PackMemberItem(**asdict(m)) for m in d.skills],
         commands=[PackMemberItem(**asdict(m)) for m in d.commands],
         agents=[PackMemberItem(**asdict(m)) for m in d.agents],
+        connectors=[PackMemberItem(**asdict(m)) for m in d.connectors],
+        has_hooks=d.has_hooks,
     )
 
 
