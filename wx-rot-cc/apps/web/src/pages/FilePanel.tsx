@@ -124,7 +124,7 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
   const crumbs = path ? path.split("/") : []
 
   return (
-    <aside className="hidden w-72 shrink-0 flex-col border-r border-border pr-3 lg:flex">
+    <aside className="hidden w-72 shrink-0 flex-col border-l border-border pl-3 lg:flex">
       <input
         ref={fileInput}
         type="file"
@@ -135,8 +135,12 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
           e.target.value = ""
         }}
       />
+      {/* tab 条(Codex 风):文件 */}
+      <div className="flex items-center gap-1 border-b border-border pb-1 text-[11px]">
+        <span className="rounded-sm px-2 py-1 font-medium text-foreground">文件</span>
+      </div>
       {/* 工具行:面包屑 + 增改图标 */}
-      <div className="flex items-center gap-0.5 border-b border-border px-1 py-1.5">
+      <div className="flex items-center gap-0.5 px-1 py-1.5">
         {preview ? (
           <button
             className="flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"

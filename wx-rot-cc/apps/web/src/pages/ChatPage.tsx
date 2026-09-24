@@ -12,7 +12,15 @@ import {
 import type { Project } from "@/lib/projectsApi"
 import { FilePanel } from "@/pages/FilePanel"
 import { cn } from "@/lib/utils"
-import { ArrowUp, Bot, CheckCircle2, FolderOpen, Plus, User, XCircle } from "lucide-react"
+import {
+  ArrowUp,
+  Bot,
+  CheckCircle2,
+  PanelRight,
+  Plus,
+  User,
+  XCircle,
+} from "lucide-react"
 import { formatFriendlyTime } from "@/lib/time"
 import {
   approvePlan,
@@ -353,23 +361,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         </div>
       </aside>
 
-      {filesOpen && <FilePanel projectId={project?.id ?? null} />}
-
       <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
         <h1 className="text-xl font-semibold tracking-tight">对话</h1>
-        <button
-          title="项目工作区文件"
-          onClick={() => setFilesOpen((v) => !v)}
-          className={cn(
-            "rounded-md p-1.5 transition-colors",
-            filesOpen
-              ? "bg-primary/10 text-primary"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground"
-          )}
-        >
-          <FolderOpen className="size-4" strokeWidth={1.75} />
-        </button>
         <select
           aria-label="会话模型"
           className="h-8 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40"
@@ -414,6 +408,18 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             ))}
           </select>
         </label>
+        <button
+          title="项目工作区文件"
+          onClick={() => setFilesOpen((v) => !v)}
+          className={cn(
+            "rounded-md p-1.5 transition-colors",
+            filesOpen
+              ? "bg-primary/10 text-primary"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          <PanelRight className="size-4" strokeWidth={1.75} />
+        </button>
         <span className="ml-auto hidden items-center gap-1.5 text-[11px] text-muted-foreground lg:flex">
           {project?.name} · {session?.title ?? "自动新线"} · 微信各走各线
           {session?.cc_session_id && (
@@ -462,6 +468,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
         <div ref={endRef} />
       </div>
+
+      {filesOpen && <FilePanel projectId={project?.id ?? null} />}
 
       <div className="border-t border-border pt-3">
         <div className="flex items-end gap-2 rounded-md border border-input bg-card p-2 focus-within:border-primary/50">
