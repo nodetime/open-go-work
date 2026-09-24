@@ -85,7 +85,7 @@ def make_runner(
 
 
 def settings() -> Settings:
-    return Settings(claude_cwd=Path("."), claude_timeout=5)
+    return Settings(_env_file=None, claude_cwd=Path("."), claude_timeout=5)
 
 
 async def test_带resume失败_自动降级新会话重跑一次(monkeypatch):

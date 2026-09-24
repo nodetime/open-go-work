@@ -265,3 +265,27 @@ def test_chat井号技能点名_对齐微信链路(env):
 
     client.post("/api/chat", json={"project_id": project.id, "text": "#demo 你好"})
     assert calls[-1]["prompt"] == "你好"  # #项目名剔除(项目由左侧树选)
+
+
+def test_chat斜杠指令前缀自动挂包(env):
+    """/包名:指令 = 指令全名点名(CC headless 只认全名),非 always_on 包也随行。"""
+    client, st, fake, project, _engine = env
+    st.skill_packs.upsert_pack("copywriting", "文案包")
+    st.skill_packs.grant(project.id, "copywriting", always_on=False)
+
+    r = client.post(
+        "/api/chat", json={"project_id": project.id, "text": "/copywriting:xhs 保温杯"}
+    )
+    assert r.status_code == 200
+    call = fake.calls[-1]
+    assert call["packs"] == ("copywriting",)  # 指令点名,包自动随行
+    assert call["prompt"] == "/copywriting:xhs 保温杯"  # 原文透传
+
+
+def test_chat斜杠指令白名单外包不挂(env):
+    """未 grant 给项目的包名不自动挂(与 #点名同一白名单语义,防任意注入)。"""
+    client, st, fake, project, _engine = env
+    st.skill_packs.upsert_pack("other", "别的包")  # 目录有但未给项目开通
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/other:cmd 干活"})
+    assert r.status_code == 200
+    assert fake.calls[-1]["packs"] == ()

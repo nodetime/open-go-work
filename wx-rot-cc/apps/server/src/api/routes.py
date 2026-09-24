@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -20,6 +21,7 @@ from httpx import HTTPError as HttpxHTTPError
 from api.schemas import (
     ChatIn,
     ChatOut,
+    CommandItem,
     ContactItem,
     DailyPoint,
     FileContentItem,
@@ -75,11 +77,17 @@ def _chat_context(
     request: Request, project, text: str
 ) -> tuple[str, tuple[str, ...], str | None, str | None]:
     """Web 链路共享前置:井号 tags 解析(剔除项目名,项目由左侧树选)+
-    技能点名 + 会话模型解析。返回 (prompt, packs, model, direct_model)。"""
+    技能点名 + 斜杠指令点名 + 会话模型解析。返回 (prompt, packs, model, direct_model)。"""
     parsed = _message_router.parse(text.strip())
     owned = request.app.state.skill_packs.packs_of(project.id)
     tags = tuple(t for t in parsed.tags if t != project.name)
     selection = _skill_router.select(parsed.prompt, owned, tags)
+    packs = selection.packs
+    # /包名:指令 前缀 = 指令全名点名(CC headless 只认 包:指令 全名):
+    # 包已给项目开通但未随行时自动补挂,白名单外的包名忽略(与 #点名同语义)
+    m = re.match(r"^/([A-Za-z0-9_-]+):", selection.prompt)
+    if m and m.group(1) in {p.name for p in owned} and m.group(1) not in packs:
+        packs = (*packs, m.group(1))
     models: ModelStore = request.app.state.models
     settings = request.app.state.settings
     choice = resolve_model(
@@ -91,7 +99,7 @@ def _chat_context(
     )
     model = choice.alias if choice.via_gateway else None
     direct = None if choice.via_gateway else choice.alias
-    return selection.prompt, selection.packs, model, direct
+    return selection.prompt, packs, model, direct
 
 
 def _admin(request: Request) -> None:
@@ -555,6 +563,28 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
         cache_read=sum(r.cache_read for r in records),
         model=last_model.model if last_model else "",
     )
+
+
+# ---------------------------------------------------------------- 项目指令(/唤醒面板)
+@router.get("/api/projects/{project_id}/commands", response_model=list[CommandItem])
+async def project_commands(request: Request, project_id: int) -> list[CommandItem]:
+    """项目可用指令清单:挂载包的 CC 指令,全名「包:指令」(headless 发送用全名)。"""
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    out: list[CommandItem] = []
+    for pk in request.app.state.skill_packs.packs_of(project_id):
+        try:
+            detail = request.app.state.read_pack(pk.name)
+        except FileNotFoundError:
+            continue  # 目录里没有该包(目录与磁盘允许暂不同步)
+        out.extend(
+            CommandItem(name=f"{pk.name}:{c.name}", pack=pk.name, description=c.description)
+            for c in detail.commands
+        )
+    return out
 
 
 # ---------------------------------------------------------------- 插件详情

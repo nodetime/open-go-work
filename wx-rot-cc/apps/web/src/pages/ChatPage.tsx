@@ -34,6 +34,7 @@ import {
 } from "lucide-react"
 import { formatFriendlyTime } from "@/lib/time"
 import { fetchUsageContext, fmtTokens, type UsageContext } from "@/lib/usageApi"
+import { fetchCommands, type CommandItem } from "@/lib/commandsApi"
 import {
   approvePlan,
   cancelPlan,
@@ -58,6 +59,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [models, setModels] = useState<ModelEntryItem[]>([])
   const [turns, setTurns] = useState<Turn[]>([])
   const [input, setInput] = useState("")
+  // 指令面板(/ 唤醒):项目可用指令清单 + 高亮行;Esc 关闭,输入变化重开
+  const [commands, setCommands] = useState<CommandItem[]>([])
+  const [cmdIdx, setCmdIdx] = useState(0)
+  const [cmdClosed, setCmdClosed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
@@ -256,6 +261,38 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       setError(e instanceof Error ? e.message : "操作失败")
     }
   }
+
+  // 指令清单:项目挂载包的指令(全名 包:指令)+ 内置 /plan;面板按前缀过滤
+  useEffect(() => {
+    if (projectId == null) return
+    fetchCommands(projectId)
+      .then(setCommands)
+      .catch(() => setCommands([]))
+  }, [projectId])
+
+  const allCommands = useMemo(
+    () => [
+      { name: "plan", pack: "", description: "先出方案,批准后执行(审批流)" },
+      ...commands,
+    ],
+    [commands]
+  )
+  // 面板开 = 斜杠开头且未进参数阶段(出现空格即视为已在写参数)
+  const cmdOpen = input.startsWith("/") && !input.slice(1).includes(" ") && !cmdClosed
+  const cmdQuery = input.slice(1).toLowerCase()
+  const cmdMatches = useMemo(
+    () =>
+      cmdQuery
+        ? allCommands.filter(
+            (c) =>
+              c.name.toLowerCase().includes(cmdQuery) ||
+              c.description.toLowerCase().includes(cmdQuery)
+          )
+        : allCommands,
+    [allCommands, cmdQuery]
+  )
+  const cmdSel = cmdMatches.length ? cmdMatches[Math.min(cmdIdx, cmdMatches.length - 1)] : null
+  useEffect(() => setCmdIdx(0), [input])
 
   async function send() {
     const text = input.trim()
@@ -564,14 +601,68 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       </div>
 
       <div className="border-t border-border pt-3">
-        <div className="flex items-end gap-2 rounded-md border border-input bg-card p-2 focus-within:border-primary/50">
+        <div className="relative flex items-end gap-2 rounded-md border border-input bg-card p-2 focus-within:border-primary/50">
+          {/* 指令面板(/ 唤醒):全部可用指令,↑↓/Enter/Tab 键盘流,点击直填 */}
+          {cmdOpen && cmdMatches.length > 0 && (
+            <div className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
+              <p className="border-b border-border px-3 py-1.5 text-[10px] text-muted-foreground">
+                指令 command · ↑↓ 选择 · Enter/Tab 补全 · Esc 关闭
+              </p>
+              {cmdMatches.map((c, i) => (
+                <button
+                  key={c.name}
+                  className={cn(
+                    "flex w-full items-baseline gap-2 px-3 py-2 text-left",
+                    i === Math.min(cmdIdx, cmdMatches.length - 1)
+                      ? "bg-muted"
+                      : "hover:bg-muted/50"
+                  )}
+                  onClick={() => setInput(`/${c.name} `)}
+                >
+                  <span className="shrink-0 font-mono font-medium text-primary">/{c.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                    {c.description}
+                  </span>
+                  {c.pack && (
+                    <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {c.pack}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
           <textarea
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none"
-            placeholder={`#技能名 任务 · /plan 先出方案审批 · (Enter 发送,Shift+Enter 换行)`}
+            placeholder={`#技能名 任务 · / 唤醒指令 · (Enter 发送,Shift+Enter 换行)`}
             rows={1}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value)
+              setCmdClosed(false)
+            }}
             onKeyDown={(e) => {
+              if (cmdOpen && cmdSel) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault()
+                  setCmdIdx((i) => (i + 1) % cmdMatches.length)
+                  return
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault()
+                  setCmdIdx((i) => (i - 1 + cmdMatches.length) % cmdMatches.length)
+                  return
+                }
+                if (e.key === "Escape") {
+                  setCmdClosed(true)
+                  return
+                }
+                if ((e.key === "Enter" || e.key === "Tab") && input !== `/${cmdSel.name}`) {
+                  e.preventDefault() // 未构成完整指令:先补全,再 Enter 才发送
+                  setInput(`/${cmdSel.name} `)
+                  return
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 void send()

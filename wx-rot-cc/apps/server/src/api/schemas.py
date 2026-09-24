@@ -295,6 +295,14 @@ class PackMemberItem(BaseModel):
     body: str
 
 
+class CommandItem(BaseModel):
+    """项目可用指令:挂载包的 CC 指令,发送用全名 /包:指令。"""
+
+    name: str
+    pack: str
+    description: str
+
+
 class PackDetailItem(BaseModel):
     """插件详情:manifest + 四分结构(技能/指令/专家/连接器,产品语+技术语)。"""
 
