@@ -33,6 +33,8 @@ from api.schemas import (
     ModelItem,
     ModelPatchIn,
     ModelsResponse,
+    PackDetailItem,
+    PackMemberItem,
     PlanCreateIn,
     PlanItem,
     ProbeResultOut,
@@ -552,6 +554,23 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
         output_tokens=sum(r.output_tokens for r in records),
         cache_read=sum(r.cache_read for r in records),
         model=last_model.model if last_model else "",
+    )
+
+
+# ---------------------------------------------------------------- 插件详情
+@router.get("/api/packs/{name}/detail", response_model=PackDetailItem)
+async def pack_detail(request: Request, name: str) -> PackDetailItem:
+    """插件详情:manifest + 技能/指令/专家三分结构(manifest 坏时容忍)。"""
+    _admin(request)
+    try:
+        d = request.app.state.read_pack(name)
+    except FileNotFoundError:
+        raise HTTPException(404, f"插件 {name} 不存在") from None
+    return PackDetailItem(
+        name=d.name, description=d.description, version=d.version,
+        skills=[PackMemberItem(**asdict(m)) for m in d.skills],
+        commands=[PackMemberItem(**asdict(m)) for m in d.commands],
+        agents=[PackMemberItem(**asdict(m)) for m in d.agents],
     )
 
 

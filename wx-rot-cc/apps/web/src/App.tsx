@@ -41,7 +41,7 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "chat", label: "对话", icon: Bot },
   { key: "projects", label: "项目", icon: Workflow },
   { key: "messages", label: "消息", icon: MessageSquareText },
-  { key: "packs", label: "技能包", icon: Package },
+  { key: "packs", label: "插件", icon: Package },
   { key: "models", label: "模型", icon: Cpu },
   { key: "settings", label: "设置", icon: Settings },
 ]

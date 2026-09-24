@@ -1,4 +1,4 @@
-/** 技能包 API 客户端(目录 + 项目维度开通)。 */
+/** 插件(技能包)API 客户端:目录 + 项目开通 + 详情(技能/指令/专家)。 */
 import { getKey, NeedKeyError } from "@/lib/api"
 
 export interface SkillPack {
@@ -47,4 +47,30 @@ export function revokePackFromProject(projectId: number, pack: string): Promise<
     `api/projects/${projectId}/packs?pack=${encodeURIComponent(pack)}`,
     "DELETE"
   )
+}
+
+
+export interface PackMember {
+  name: string
+  description: string
+  body: string
+}
+
+export interface PackDetail {
+  name: string
+  description: string
+  version: string
+  skills: PackMember[]
+  commands: PackMember[]
+  agents: PackMember[]
+}
+
+/** 插件详情:manifest + 三分结构(技能 Skill / 指令 Command / 专家 Agent)。 */
+export async function fetchPackDetail(name: string): Promise<PackDetail> {
+  const res = await fetch(`api/packs/${encodeURIComponent(name)}/detail`, {
+    headers: { "X-Admin-Key": getKey() },
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as PackDetail
 }

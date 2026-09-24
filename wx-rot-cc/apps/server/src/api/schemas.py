@@ -285,3 +285,22 @@ class UsageContextResponse(BaseModel):
     output_tokens: int
     cache_read: int
     model: str
+
+
+class PackMemberItem(BaseModel):
+    """插件成员(技能/指令/专家):frontmatter 名称描述 + 正文预览。"""
+
+    name: str
+    description: str
+    body: str
+
+
+class PackDetailItem(BaseModel):
+    """插件详情:manifest + 三分结构(产品语:技能 Skill/指令 Command/专家 Agent)。"""
+
+    name: str
+    description: str
+    version: str
+    skills: list[PackMemberItem]
+    commands: list[PackMemberItem]
+    agents: list[PackMemberItem]

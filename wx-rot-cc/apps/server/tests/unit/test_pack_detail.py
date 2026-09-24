@@ -1,0 +1,80 @@
+"""插件详情用例:pack 目录读取——manifest + 技能/指令/专家三分结构。
+
+CC 插件规范:pack 根下 .claude-plugin/plugin.json(manifest)、
+skills/<s>/SKILL.md(frontmatter: name/description + 正文)、
+commands/*.md、agents/*.md(frontmatter 兼容)。名字越界一律拒绝。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from infrastructure.packs import read_pack_detail
+
+
+@pytest.fixture()
+def root(tmp_path: Path) -> Path:
+    pk = tmp_path / "packs"
+    (pk / "demo" / ".claude-plugin").mkdir(parents=True)
+    (pk / "demo" / ".claude-plugin" / "plugin.json").write_text(
+        '{"name": "demo", "description": "演示插件", "version": "1.2.0"}',
+        encoding="utf-8")
+    (pk / "demo" / "skills" / "crawl").mkdir(parents=True)
+    (pk / "demo" / "skills" / "crawl" / "SKILL.md").write_text(
+        "---\nname: crawl\ndescription: 网页抓取技能\n---\n\n# 抓取\n按步骤来",
+        encoding="utf-8")
+    (pk / "demo" / "skills" / "write").mkdir(parents=True)
+    (pk / "demo" / "skills" / "write" / "SKILL.md").write_text(
+        "---\nname: write\ndescription: 写作技能\n---\n\n正文", encoding="utf-8")
+    (pk / "demo" / "commands").mkdir()
+    (pk / "demo" / "commands" / "gen.md").write_text(
+        "---\ndescription: 生成日报\n---\n命令体", encoding="utf-8")
+    (pk / "demo" / "agents").mkdir()
+    (pk / "demo" / "agents" / "coder.md").write_text(
+        "---\ndescription: 编码专家\n---\n专家设定", encoding="utf-8")
+    return pk
+
+
+def test_读取三分结构(root):
+    d = read_pack_detail(root, "demo")
+    assert (d.name, d.description, d.version) == ("demo", "演示插件", "1.2.0")
+    assert [s.name for s in d.skills] == ["crawl", "write"]
+    assert d.skills[0].description == "网页抓取技能"
+    assert "按步骤来" in d.skills[0].body
+    assert [c.name for c in d.commands] == ["gen"]
+    assert d.commands[0].description == "生成日报"
+    assert [a.name for a in d.agents] == ["coder"]
+
+
+def test_缺manifest与空目录容忍(root):
+    (root / "bare").mkdir()
+    d = read_pack_detail(root, "bare")
+    assert d.name == "bare" and d.version == "" and d.skills == []
+
+
+def test_名字越界与不存在拒绝(root):
+    (root / "secret").mkdir()
+    for bad in ("../etc", "..%2f", "nope"):
+        with pytest.raises(FileNotFoundError):
+            read_pack_detail(root, bad)
+
+
+def test_路由_详情与404(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import router
+    from config import Settings
+
+    (tmp_path / "packs" / "demo" / "skills" / "s1").mkdir(parents=True)
+    (tmp_path / "packs" / "demo" / "skills" / "s1" / "SKILL.md").write_text(
+        "---\nname: s1\ndescription: d\n---\n正文", encoding="utf-8")
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.read_pack = lambda name: read_pack_detail(tmp_path / "packs", name)
+    client = TestClient(app, headers={"x-admin-key": "k"})
+    body = client.get("/api/packs/demo/detail").json()
+    assert body["skills"][0]["name"] == "s1" and "正文" in body["skills"][0]["body"]
+    assert client.get("/api/packs/nope/detail").status_code == 404

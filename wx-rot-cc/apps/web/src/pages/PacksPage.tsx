@@ -3,9 +3,14 @@ import { fetchPackCatalog, grantPackToProject, revokePackFromProject, type Skill
 import { fetchProjectPacks } from "@/lib/packsApi"
 import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
-import { Sparkles } from "lucide-react"
+import {
+  fetchPackDetail,
+  type PackDetail,
+  type PackMember,
+} from "@/lib/packsApi"
+import { ChevronDown, Sparkles } from "lucide-react"
 
-/** 技能包:目录 + 按项目开通。选中项目后卡片出现挂载开关。 */
+
 export function PacksPage({
   projects,
   onChanged,
@@ -16,6 +21,22 @@ export function PacksPage({
   const [projectId, setProjectId] = useState<number | null>(null)
   const [catalog, setCatalog] = useState<SkillPack[]>([])
   const [owned, setOwned] = useState<string[]>([])
+  const [detail, setDetail] = useState<PackDetail | null>(null)
+  const [openSkill, setOpenSkill] = useState<string | null>(null)
+
+  /** 点包卡片标题行:拉详情(再点收起)。 */
+  function openDetail(name: string) {
+    if (detail?.name === name || (detail == null && false)) {
+      setDetail(null)
+      setOpenSkill(null)
+      return
+    }
+    setDetail(null)
+    setOpenSkill(null)
+    fetchPackDetail(name)
+      .then(setDetail)
+      .catch(() => setDetail(null))
+  }
 
   useEffect(() => {
     fetchPackCatalog().then(setCatalog).catch(() => {})
@@ -50,7 +71,9 @@ export function PacksPage({
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">技能包</h1>
+          <h1 className="text-xl font-semibold tracking-tight">
+            插件 <span className="text-sm font-normal text-muted-foreground">plugin</span>
+          </h1>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
             可插拔的能力套件,按项目开通,微信里用 #包名 唤醒
           </p>
@@ -90,11 +113,21 @@ export function PacksPage({
                   on ? "border-primary/50" : "border-border"
                 )}
               >
-                <div className="flex items-center gap-2">
-                  <Sparkles className="size-4 text-primary" strokeWidth={1.75} />
+                <button
+                  className="flex w-full items-center gap-2 text-left"
+                  onClick={() => openDetail(p.name)}
+                  title="查看插件详情"
+                >
+                  <Sparkles className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
                   <span className="font-medium">{p.title}</span>
                   <span className="font-mono text-[10px] text-muted-foreground">{p.name}</span>
-                </div>
+                  <ChevronDown
+                    className={cn(
+                      "ml-auto size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200",
+                      detail?.name === p.name ? "" : "-rotate-90"
+                    )}
+                  />
+                </button>
                 {p.keywords.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {p.keywords.map((k) => (
@@ -106,6 +139,9 @@ export function PacksPage({
                       </span>
                     ))}
                   </div>
+                )}
+                {detail?.name === p.name && (
+                  <PackDetailView detail={detail} openSkill={openSkill} setOpenSkill={setOpenSkill} />
                 )}
                 <div className="mt-3 flex items-center justify-between">
                   <span className="text-[11px] text-muted-foreground">
@@ -130,6 +166,77 @@ export function PacksPage({
           })}
         </div>
       )}
+    </div>
+  )
+}
+
+
+/** 插件详情:manifest + 三分结构(双术语:技能 Skill / 指令 Command / 专家 Agent);
+ * 技能项可再展开 SKILL.md 正文预览。 */
+function PackDetailView({
+  detail,
+  openSkill,
+  setOpenSkill,
+}: {
+  detail: PackDetail
+  openSkill: string | null
+  setOpenSkill: (v: string | null) => void
+}) {
+  const Section = ({
+    title,
+    tech,
+    items,
+    expandable,
+  }: {
+    title: string
+    tech: string
+    items: PackMember[]
+    expandable?: boolean
+  }) => (
+    <div>
+      <div className="mb-1 text-[11px] font-medium">
+        {title}{" "}
+        <span className="font-mono text-[10px] font-normal text-muted-foreground/70">{tech}</span>
+        <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+          {items.length ? `${items.length}` : "暂无"}
+        </span>
+      </div>
+      {items.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground/60">—</p>
+      ) : (
+        <div className="space-y-0.5">
+          {items.map((m) => (
+            <div key={m.name}>
+              <button
+                className="flex w-full items-baseline gap-1.5 rounded-sm px-1 py-0.5 text-left text-xs transition-colors hover:bg-muted/60"
+                onClick={() => expandable && setOpenSkill(openSkill === m.name ? null : m.name)}
+              >
+                <span className="shrink-0 font-medium">{m.name}</span>
+                <span className="truncate text-[11px] text-muted-foreground">
+                  {m.description || "—"}
+                </span>
+              </button>
+              {expandable && openSkill === m.name && m.body && (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed">
+                  {m.body}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+  return (
+    <div className="mt-3 space-y-3 rounded-md border border-border bg-muted/20 p-3">
+      <div className="flex flex-wrap items-baseline gap-2 text-[11px] text-muted-foreground">
+        <span className="font-mono">{detail.name}</span>
+        {detail.version && <span>v{detail.version}</span>}
+        {detail.description && <span>· {detail.description}</span>}
+      </div>
+      <Section title="专家" tech="agent" items={detail.agents} />
+      <Section title="技能" tech="skill" items={detail.skills} expandable />
+      <Section title="指令" tech="command" items={detail.commands} expandable />
     </div>
   )
 }
