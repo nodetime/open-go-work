@@ -3,7 +3,17 @@
  * 4px 圆角数据端、热力单色阶、hairline 网格退后、tooltip 卡片必配动效。
  * 零图表依赖:纯 SVG + group-hover。
  */
-import { useState, type ReactNode } from "react"
+import { type ReactNode } from "react"
+import {
+  CartesianGrid,
+  Legend,
+  Line as RLine,
+  LineChart as RLineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts"
 import { cn } from "@/lib/utils"
 
 /** categorical 固定序(dataviz 参考色板 light);第 n 个实体永远第 n 个色。 */
@@ -32,110 +42,68 @@ function fmtM(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}m`
 }
 
-/** 折线图:多序列(categorical 固定序);2px 线 + hover 十字线 + 分序列 tooltip;
- * >=2 序列必带图例(规范),极值只标首序列免噪。 */
+/** 折线图(Recharts):多序列平滑曲线 + 入场动画 + 十字线 tooltip + 图例。
+ * props 与旧手绘版一致(points/series),规范不变:2px 线、categorical 固定序、
+ * tooltip 带色点与数值、网格 hairline 退后。 */
 export function LineChart({
   points,
   series,
-  height = 180,
+  height = 200,
 }: {
   points: { date: string; [k: string]: number | string }[]
   series: { key: string; label: string }[]
   height?: number
 }) {
-  const W = 720
-  const H = height
-  const padL = 8
-  const padB = 18
-  const [hover, setHover] = useState<number | null>(null)
-  const vals = points.flatMap((p) => series.map((s) => Number(p[s.key] ?? 0)))
-  const max = Math.max(...vals, 1)
-  const x = (i: number) => padL + (i * (W - padL * 2)) / Math.max(points.length - 1, 1)
-  const y = (v: number) => (H - padB) * (1 - v / max) + 6
   return (
-    <div>
-      <div className="group relative">
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="w-full"
-          onMouseLeave={() => setHover(null)}
-          onMouseMove={(e) => {
-            const rect = (e.target as SVGElement).closest("svg")!.getBoundingClientRect()
-            const rel = ((e.clientX - rect.left) / rect.width) * W
-            const i = Math.round(((rel - padL) / (W - padL * 2)) * (points.length - 1))
-            setHover(Math.max(0, Math.min(points.length - 1, i)))
+    <ResponsiveContainer width="100%" height={height}>
+      <RLineChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+        <CartesianGrid stroke="var(--border)" strokeDasharray="0" vertical={false} />
+        <XAxis
+          dataKey="date"
+          tickFormatter={(d: string) => d.slice(5)}
+          tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+          axisLine={{ stroke: "var(--border)" }}
+          tickLine={false}
+          minTickGap={24}
+        />
+        <YAxis
+          tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+          axisLine={false}
+          tickLine={false}
+          width={44}
+          tickFormatter={(v: number) => fmtM(v)}
+        />
+        <Tooltip
+          contentStyle={{
+            background: "var(--card)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            fontSize: 11,
+            boxShadow: "0 8px 24px rgb(0 0 0 / 0.12)",
           }}
-        >
-          {[0.25, 0.5, 0.75].map((f) => (
-            <line key={f} x1={padL} x2={W - padL} y1={y(max * f)} y2={y(max * f)}
-              stroke="currentColor" className="text-border" strokeWidth="1" />
-          ))}
-          <line x1={padL} x2={W - padL} y1={H - padB + 6} y2={H - padB + 6}
-            stroke="currentColor" className="text-border" strokeWidth="1" />
-          {series.map((s, si) => {
-            const path = points
-              .map((p, i) => `${i ? "L" : "M"}${x(i)},${y(Number(p[s.key] ?? 0))}`)
-              .join(" ")
-            return (
-              <path key={s.key} d={path} fill="none" stroke={SERIES[si % SERIES.length]}
-                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            )
-          })}
-          {points
-            .filter((_, i) => i % 7 === points.length % 7 || i === points.length - 1)
-            .map((_, k) => {
-              const i = Math.min(points.length - 1, k * 7)
-              return (
-                <text key={i} x={x(i)} y={H - 4} textAnchor="middle" fontSize="9"
-                  fill="currentColor" className="text-muted-foreground">
-                  {points[i].date.slice(5)}
-                </text>
-              )
-            })}
-          {hover != null && (
-            <>
-              <line x1={x(hover)} x2={x(hover)} y1={6} y2={H - padB + 6}
-                stroke="currentColor" className="text-muted-foreground" strokeWidth="1" />
-              {series.map((s, si) => (
-                <circle key={s.key} cx={x(hover)} cy={y(Number(points[hover][s.key] ?? 0))}
-                  r="4" fill={SERIES[si % SERIES.length]}
-                  stroke="var(--background, #fff)" strokeWidth="2" />
-              ))}
-            </>
-          )}
-        </svg>
-        {hover != null && points[hover] && (
-          <div
-            className="pointer-events-none absolute top-0 rounded-md border border-border bg-card px-2.5 py-2 text-[11px] shadow-xl"
-            style={{ left: `${(x(hover) / W) * 100}%`, transform: "translateX(-50%)" }}
-          >
-            <div className="mb-1 font-medium">{points[hover].date.slice(5)}</div>
-            {series.map((s, si) => (
-              <div key={s.key} className="flex items-center justify-between gap-3">
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block size-2 rounded-full"
-                    style={{ background: SERIES[si % SERIES.length] }} />
-                  <span className="text-muted-foreground">{s.label}</span>
-                </span>
-                <span className="tabular-nums">
-                  {Number(points[hover][s.key] ?? 0).toLocaleString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      {/* 图例:>=2 序列必带(规范) */}
-      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+          labelStyle={{ fontWeight: 600, marginBottom: 4 }}
+          formatter={(value, name) => [Number(value ?? 0).toLocaleString(), name as string]}
+        />
+        <Legend
+          iconType="plainline"
+          iconSize={14}
+          wrapperStyle={{ fontSize: 11, color: "var(--muted-foreground)" }}
+        />
         {series.map((s, si) => (
-          <span key={s.key} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-            <span className="inline-block h-0.5 w-3 rounded-full"
-              style={{ background: SERIES[si % SERIES.length] }} />
-            {s.label}
-          </span>
+          <RLine
+            key={s.key}
+            type="monotone"
+            dataKey={s.key}
+            name={s.label}
+            stroke={SERIES[si % SERIES.length]}
+            strokeWidth={2}
+            dot={false}
+            activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
+            animationDuration={600}
+          />
         ))}
-      </div>
-    </div>
+      </RLineChart>
+    </ResponsiveContainer>
   )
 }
 
