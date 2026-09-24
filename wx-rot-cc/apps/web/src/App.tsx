@@ -157,12 +157,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main
-        className={cn(
-          "w-full px-4 py-6 pb-20 sm:px-6 lg:py-8",
-          view !== "chat" && "mx-auto max-w-5xl" /* 对话页满宽:右侧文件栏有真实用途 */
-        )}
-      >
+      <main className="w-full px-4 py-6 pb-20 sm:px-6 lg:py-8">
         {view === "overview" && (
           <OverviewPage
             status={status}
