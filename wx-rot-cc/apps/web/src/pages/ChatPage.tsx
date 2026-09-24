@@ -493,44 +493,63 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border pb-2">
-        {/* 会话身份:标题即页面名;锚点是调试信息,弱化成小字 */}
-        <div className="min-w-0 max-w-[50%]">
-          <div className="truncate text-sm font-medium">
-            {session?.title || "新对话"}
-            {session && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">微信各走各线</span>}
+      <header className="border-b border-border pb-2">
+        {/* 第一行:会话名 + 桌面侧控件(模型/文件);锚点/双通道文案桌面专属 */}
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-medium">
+              {session?.title || "新对话"}
+              {session && (
+                <span className="ml-1.5 hidden text-[11px] font-normal text-muted-foreground lg:inline">
+                  微信各走各线
+                </span>
+              )}
+            </div>
+            {session?.cc_session_id && (
+              <span
+                className="hidden cursor-copy font-mono text-[10px] text-muted-foreground/70 sm:inline"
+                title={`${session.cc_session_id}(双击复制)`}
+                onDoubleClick={() => void copyAnchor(session.cc_session_id!)}
+              >
+                {copiedAnchor === session.cc_session_id ? "✓ 已复制" : session.cc_session_id.slice(0, 8)}
+              </span>
+            )}
           </div>
-          {session?.cc_session_id && (
-            <span
-              className="cursor-copy font-mono text-[10px] text-muted-foreground/70"
-              title={`${session.cc_session_id}(双击复制)`}
-              onDoubleClick={() => void copyAnchor(session.cc_session_id!)}
-            >
-              {copiedAnchor === session.cc_session_id ? "✓ 已复制" : session.cc_session_id.slice(0, 8)}
-            </span>
-          )}
+          <select
+            aria-label="会话模型"
+            className="hidden h-7 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40 lg:block"
+            value={session?.model_alias ?? ""}
+            disabled={!session}
+            onChange={(e) => void changeModel(e.target.value)}
+          >
+            <option value="">跟随默认</option>
+            {enabledModels.map((m) => (
+              <option key={m.id} value={m.alias}>
+                {m.alias}
+              </option>
+            ))}
+            {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
+              <option value={session.model_alias}>{session.model_alias}</option>
+            )}
+          </select>
+          <button
+            title="项目工作区文件"
+            onClick={() => setFilesOpen((v) => !v)}
+            className={cn(
+              "shrink-0 rounded-md p-1.5 transition-colors",
+              filesOpen
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            )}
+          >
+            <PanelRight className="size-4" strokeWidth={1.75} />
+          </button>
         </div>
-        <select
-          aria-label="会话模型"
-          className="ml-auto h-7 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40"
-          value={session?.model_alias ?? ""}
-          disabled={!session}
-          onChange={(e) => void changeModel(e.target.value)}
-        >
-          <option value="">跟随默认</option>
-          {enabledModels.map((m) => (
-            <option key={m.id} value={m.alias}>
-              {m.alias}
-            </option>
-          ))}
-          {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
-            <option value={session.model_alias}>{session.model_alias}</option>
-          )}
-        </select>
-        <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground lg:hidden">
+        {/* 移动端第二行:项目/会话/模型三个下拉收一行,字号小、不折行 */}
+        <div className="mt-1.5 flex items-center gap-1.5 lg:hidden">
           <select
             aria-label="项目"
-            className="h-7 rounded-md border border-input bg-card px-1.5 text-xs"
+            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-card px-1.5 text-xs"
             value={projectId ?? ""}
             onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
           >
@@ -542,30 +561,32 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           </select>
           <select
             aria-label="会话"
-            className="h-7 max-w-24 rounded-md border border-input bg-card px-1.5 text-xs"
+            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-card px-1.5 text-xs"
             value={sessionId ?? ""}
             onChange={(e) => setSessionId(e.target.value ? Number(e.target.value) : null)}
           >
-            <option value="">新线</option>
+            <option value="">自动新线</option>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.title || "未命名"}
               </option>
             ))}
           </select>
-        </label>
-        <button
-          title="项目工作区文件"
-          onClick={() => setFilesOpen((v) => !v)}
-          className={cn(
-            "shrink-0 rounded-md p-1.5 transition-colors",
-            filesOpen
-              ? "bg-primary/10 text-primary"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground"
-          )}
-        >
-          <PanelRight className="size-4" strokeWidth={1.75} />
-        </button>
+          <select
+            aria-label="会话模型"
+            className="h-7 shrink-0 rounded-md border border-input bg-card px-1.5 text-xs disabled:opacity-40"
+            value={session?.model_alias ?? ""}
+            disabled={!session}
+            onChange={(e) => void changeModel(e.target.value)}
+          >
+            <option value="">默认模型</option>
+            {enabledModels.map((m) => (
+              <option key={m.id} value={m.alias}>
+                {m.alias}
+              </option>
+            ))}
+          </select>
+        </div>
       </header>
 
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto py-5">
@@ -798,6 +819,17 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   )
 }
 
+/** 消息时间 IM 语感:当天只显 HH:mm,跨天补 M/d;悬停 title 看全量。 */
+function fmtMsgTime(at: Date): string {
+  const now = new Date()
+  const sameDay =
+    at.getFullYear() === now.getFullYear() &&
+    at.getMonth() === now.getMonth() &&
+    at.getDate() === now.getDate()
+  const hm = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`
+  return sameDay ? hm : `${at.getMonth() + 1}/${at.getDate()} ${hm}`
+}
+
 /** 消息双形态:你说的 = 微信式绿气泡(右,紧凑);它交付的 = 纸面文档(左,铺开)。 */
 function TurnBubble({
   turn,
@@ -825,7 +857,9 @@ function TurnBubble({
       {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名,不抢内容 */}
       <p className="mb-1.5 flex items-baseline gap-2 text-[11px] tabular-nums text-muted-foreground">
         <span className="font-medium text-primary/80">数字员工</span>
-        {at && <span>{at.toLocaleString("zh-CN", { hour12: false })}</span>}
+        {at && (
+          <span title={at.toLocaleString("zh-CN", { hour12: false })}>{fmtMsgTime(at)}</span>
+        )}
         {turn.duration != null && <span>{turn.duration}s</span>}
       </p>
       {turn.plan ? (
