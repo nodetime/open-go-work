@@ -29,6 +29,8 @@ import {
   X,
 } from "lucide-react"
 
+declare const __BUILD_TIME__: string
+
 type View =
   | "overview"
   | "chat"
@@ -270,6 +272,9 @@ export default function App() {
                 </button>
               )
             })}
+            <p className="px-3 pt-1 text-[10px] text-muted-foreground/60">
+              build {__BUILD_TIME__}
+            </p>
           </div>
         </>
       )}
