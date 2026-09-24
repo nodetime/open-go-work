@@ -183,12 +183,62 @@ def test_路由_项目指令聚合(tmp_path):
     app.state.projects = projects
     app.state.skill_packs = packs_store
     app.state.read_pack = lambda name: read_pack_detail(tmp_path / "packs", name)
+    from infrastructure.packs import read_dir_commands
+    app.state.read_dir_commands = read_dir_commands
     client = TestClient(app, headers={"x-admin-key": "k"})
 
     rows = client.get(f"/api/projects/{p.id}/commands").json()
-    assert sorted(r["name"] for r in rows) == ["copywriting:moments", "copywriting:xhs"]
+    cmd_names = [r["name"] for r in rows if r.get("kind", "command") == "command"]
+    assert sorted(cmd_names) == ["copywriting:moments", "copywriting:xhs"]
     by = {r["name"]: r for r in rows}
     assert by["copywriting:xhs"]["description"] == "xhs的描述"
     assert by["copywriting:xhs"]["pack"] == "copywriting"
     assert all(not r["name"].startswith("zhipu") for r in rows)  # 未挂载不出现
     assert client.get("/api/projects/9999/commands").status_code == 404
+
+
+def test_路由_指令聚合含项目级与包技能(tmp_path):
+    """项目工作区 .claude/commands(短名,pack 空)+ 挂载包技能(kind=skill)。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import router
+    from config import Settings
+    from infrastructure.db import make_engine
+    from infrastructure.repositories import (
+        SqliteProjectStore,
+        SqliteSkillPackStore,
+    )
+
+    work = tmp_path / "work" / "p1"
+    (work / ".claude" / "commands").mkdir(parents=True)
+    (work / ".claude" / "commands" / "daily.md").write_text(
+        "---\ndescription: 项目日报\n---\n正文", encoding="utf-8")
+    pk = tmp_path / "packs" / "copywriting"
+    (pk / "skills" / "xhs" / ".." / ".." / "commands").mkdir(parents=True, exist_ok=True)
+    (pk / "skills" / "xhs").mkdir(parents=True, exist_ok=True)
+    (pk / "skills" / "xhs" / "SKILL.md").write_text(
+        "---\nname: xhs\ndescription: 小红书标题\n---\n正文", encoding="utf-8")
+
+    engine = make_engine(f"sqlite:///{tmp_path}/t.db")
+    projects = SqliteProjectStore(engine, work_root=tmp_path / "work")
+    p = projects.create("wxid_t", "demo")
+    packs_store = SqliteSkillPackStore(engine)
+    packs_store.upsert_pack("copywriting", "文案")
+    packs_store.grant(p.id, "copywriting", always_on=True)
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.projects = projects
+    app.state.skill_packs = packs_store
+    app.state.read_pack = lambda name: read_pack_detail(tmp_path / "packs", name)
+    from infrastructure.packs import read_dir_commands
+    app.state.read_dir_commands = read_dir_commands
+    client = TestClient(app, headers={"x-admin-key": "k"})
+
+    rows = client.get(f"/api/projects/{p.id}/commands").json()
+    by = {r["name"]: r for r in rows}
+    assert by["daily"]["pack"] == "" and by["daily"]["description"] == "项目日报"
+    assert by["daily"].get("kind", "command") == "command"
+    assert by["xhs"]["pack"] == "copywriting" and by["xhs"]["kind"] == "skill"

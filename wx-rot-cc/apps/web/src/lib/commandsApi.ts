@@ -2,9 +2,10 @@
 import { getKey, NeedKeyError } from "@/lib/api"
 
 export interface CommandItem {
-  name: string // 全名:包:指令(如 copywriting:xhs)
-  pack: string
+  name: string // 指令:包:指令全名或项目短名;技能:技能名
+  pack: string // "" = 项目工作区自带
   description: string
+  kind?: string // command(默认)| skill(# 点名)
 }
 
 /** 项目可用指令(headless 下 CC 只认 包:指令 全名,这里直接给可发送形态)。 */

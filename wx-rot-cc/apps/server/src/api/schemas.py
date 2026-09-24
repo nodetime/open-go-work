@@ -296,11 +296,12 @@ class PackMemberItem(BaseModel):
 
 
 class CommandItem(BaseModel):
-    """项目可用指令:挂载包的 CC 指令,发送用全名 /包:指令。"""
+    """项目可用能力条目:指令(command,可 / 发送)或技能(skill,可 # 点名)。"""
 
     name: str
-    pack: str
+    pack: str  # "" = 项目工作区自带(.claude/commands 短名指令)
     description: str
+    kind: str = "command"  # command | skill
 
 
 class PackDetailItem(BaseModel):

@@ -55,6 +55,17 @@ def _parse_md(path: Path) -> PackMember:
     return PackMember(name=name, description=desc, body=body[:BODY_LIMIT])
 
 
+def read_dir_commands(root: Path) -> list[PackMember]:
+    """读目录下 commands/*.md(项目工作区传 .claude;结构与包内一致)。
+
+    项目级指令在 CC 里以短名生效(headless 实测 /daily 直达),无需包前缀。
+    """
+    d = Path(root) / "commands"
+    if not d.is_dir():
+        return []
+    return [_parse_md(c) for c in sorted(d.glob("*.md"))]
+
+
 def read_pack_detail(pack_root: Path, name: str) -> PackDetail:
     """读取一个包的三分结构;名字必须落在 pack 根内(防穿越)。"""
     root = Path(pack_root).resolve()

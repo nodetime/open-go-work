@@ -277,6 +277,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     ],
     [commands]
   )
+  /** 补全前缀:指令 /、技能 #(点名包);项目级技能/连接器自动随行不在面板 */
+  const cmdPrefix = (c: { kind?: string }) => (c.kind === "skill" ? "#" : "/")
   // 面板开 = 斜杠开头且未进参数阶段(出现空格即视为已在写参数)
   const cmdOpen = input.startsWith("/") && !input.slice(1).includes(" ") && !cmdClosed
   const cmdQuery = input.slice(1).toLowerCase()
@@ -606,30 +608,47 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           {cmdOpen && cmdMatches.length > 0 && (
             <div className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
               <p className="border-b border-border px-3 py-1.5 text-[10px] text-muted-foreground">
-                指令 command · ↑↓ 选择 · Enter/Tab 补全 · Esc 关闭
+                指令 / · 技能 # · ↑↓ 选择 · Enter/Tab 补全 · Esc 关闭
               </p>
-              {cmdMatches.map((c, i) => (
-                <button
-                  key={c.name}
-                  className={cn(
-                    "flex w-full items-baseline gap-2 px-3 py-2 text-left",
-                    i === Math.min(cmdIdx, cmdMatches.length - 1)
-                      ? "bg-muted"
-                      : "hover:bg-muted/50"
-                  )}
-                  onClick={() => setInput(`/${c.name} `)}
-                >
-                  <span className="shrink-0 font-mono font-medium text-primary">/{c.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                    {c.description}
-                  </span>
-                  {c.pack && (
-                    <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      {c.pack}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {(["command", "skill"] as const).map((kind) => {
+                const group = cmdMatches.filter((c) => (c.kind ?? "command") === kind)
+                if (!group.length) return null
+                return (
+                  <div key={kind}>
+                    <p className="bg-muted/40 px-3 py-1 text-[10px] font-medium text-muted-foreground">
+                      {kind === "command" ? "指令 command" : "技能 skill(# 点名)"}
+                    </p>
+                    {group.map((c) => {
+                      const i = cmdMatches.indexOf(c)
+                      return (
+                        <button
+                          key={`${kind}:${c.pack}:${c.name}`}
+                          className={cn(
+                            "flex w-full items-baseline gap-2 px-3 py-2 text-left",
+                            i === Math.min(cmdIdx, cmdMatches.length - 1)
+                              ? "bg-muted"
+                              : "hover:bg-muted/50"
+                          )}
+                          onClick={() => setInput(`${cmdPrefix(c)}${c.name} `)}
+                        >
+                          <span className="shrink-0 font-mono font-medium text-primary">
+                            {cmdPrefix(c)}
+                            {c.name}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                            {c.description}
+                          </span>
+                          {c.pack && (
+                            <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              {c.pack}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              })}
             </div>
           )}
           <textarea
@@ -657,9 +676,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                   setCmdClosed(true)
                   return
                 }
-                if ((e.key === "Enter" || e.key === "Tab") && input !== `/${cmdSel.name}`) {
+                if (
+                  (e.key === "Enter" || e.key === "Tab") &&
+                  input !== `${cmdPrefix(cmdSel)}${cmdSel.name}`
+                ) {
                   e.preventDefault() // 未构成完整指令:先补全,再 Enter 才发送
-                  setInput(`/${cmdSel.name} `)
+                  setInput(`${cmdPrefix(cmdSel)}${cmdSel.name} `)
                   return
                 }
               }

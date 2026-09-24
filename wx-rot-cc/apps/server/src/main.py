@@ -25,7 +25,7 @@ from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
 from infrastructure.oss_share import OssShareSharer
-from infrastructure.packs import read_pack_detail
+from infrastructure.packs import read_dir_commands, read_pack_detail
 from infrastructure.repositories import (
     SqliteContactStore,
     SqliteMessageLedger,
@@ -91,6 +91,8 @@ async def lifespan(app: FastAPI):
         Path.home() / ".claude" / "projects")  # CC jsonl 转录:唯一真相含直连
     app.state.read_pack = lambda name: read_pack_detail(
         settings.pack_root, name)  # 插件详情:manifest+技能/指令/专家
+    app.state.read_dir_commands = lambda cwd: read_dir_commands(
+        cwd)  # 项目工作区 .claude/commands(/ 面板短名指令)
     app.state.pack_browser = lambda name: SafeFileBrowser(
         settings.pack_root / name)  # 插件文件:全套浏览编辑(白名单在路由)
     app.state.process_message = process_message

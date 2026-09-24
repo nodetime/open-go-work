@@ -568,13 +568,17 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
 # ---------------------------------------------------------------- 项目指令(/唤醒面板)
 @router.get("/api/projects/{project_id}/commands", response_model=list[CommandItem])
 async def project_commands(request: Request, project_id: int) -> list[CommandItem]:
-    """项目可用指令清单:挂载包的 CC 指令,全名「包:指令」(headless 发送用全名)。"""
+    """/ 面板数据:项目工作区自带指令(短名)+ 挂载包指令(全名 包:指令)
+    + 挂载包技能(kind=skill,# 点名用)。项目级技能/连接器自动随行,不在此列。"""
     _admin(request)
     projects: ProjectStore = request.app.state.projects
     project = next((p for p in projects.list_all() if p.id == project_id), None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
-    out: list[CommandItem] = []
+    out: list[CommandItem] = list(
+        CommandItem(name=c.name, pack="", description=c.description)
+        for c in request.app.state.read_dir_commands(Path(project.cwd) / ".claude")
+    )
     for pk in request.app.state.skill_packs.packs_of(project_id):
         try:
             detail = request.app.state.read_pack(pk.name)
@@ -583,6 +587,10 @@ async def project_commands(request: Request, project_id: int) -> list[CommandIte
         out.extend(
             CommandItem(name=f"{pk.name}:{c.name}", pack=pk.name, description=c.description)
             for c in detail.commands
+        )
+        out.extend(
+            CommandItem(name=s.name, pack=pk.name, description=s.description, kind="skill")
+            for s in detail.skills
         )
     return out
 
