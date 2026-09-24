@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { memo, useCallback, useEffect, useState } from "react"
 import { KeyGate } from "@/components/KeyGate"
 import { ChatPage } from "@/pages/ChatPage"
 import { MessagesPage } from "@/pages/MessagesPage"
@@ -46,6 +46,27 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "settings", label: "设置", icon: Settings },
 ]
 
+/** 重页面 memo:props 引用稳定后,App 轮询/切 tab 不再触发其重渲染。 */
+const MOverviewPage = memo(OverviewPage)
+const MChatPage = memo(ChatPage)
+const MProjectsPage = memo(ProjectsPage)
+const MMessagesPage = memo(MessagesPage)
+const MPacksPage = memo(PacksPage)
+const MModelsPage = memo(ModelsPage)
+const MSettingsPage = memo(SettingsPage)
+
+/** 内容相同不换引用:5s 轮询的 setState 不再连环触发全树重渲染。
+ * status 的 uptime_sec 归一到分钟再比(侧栏显示本来就是分钟粒度)。 */
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function sameStatus(a: StatusResponse | null, b: StatusResponse): boolean {
+  if (a == null) return false
+  const norm = (s: StatusResponse) => ({ ...s, uptime_sec: Math.floor((s.uptime_sec ?? 0) / 60) })
+  return sameJson(norm(a), norm(b))
+}
+
 /** 布局壳:深松侧栏 + 纸面内容区;视图内 state 路由(零路由库依赖)。
  *
  * 默认落在对话(Codex 口子习惯);记住上次访问的视图,localStorage 持久。
@@ -65,14 +86,16 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>([])
   const [needKey, setNeedKey] = useState(false)
   const [projectId, setProjectId] = useState<number | null>(null)
+  // 访问过即保活:切 tab 只切 hidden,不卸载——不重拉数据、图表动画不重放
+  const [visited, setVisited] = useState<Set<View>>(() => new Set([initialView()]))
 
   const load = useCallback(() => {
     Promise.all([fetchStatus(), fetchMessages(), fetchProjects()])
       .then(([s, m, p]) => {
-        setStatus(s)
-        setRecords(m)
-        setProjects(p)
         setNeedKey(false)
+        setStatus((prev) => (sameStatus(prev, s) ? prev : s))
+        setRecords((prev) => (sameJson(prev, m) ? prev : m))
+        setProjects((prev) => (sameJson(prev, p) ? prev : p))
       })
       .catch((e: unknown) => {
         if (e instanceof NeedKeyError) setNeedKey(true)
@@ -87,8 +110,15 @@ export default function App() {
 
   const switchView = useCallback((v: View) => {
     setView(v)
+    setVisited((prev) => (prev.has(v) ? prev : new Set(prev).add(v)))
     localStorage.setItem(VIEW_KEY, v)
   }, [])
+
+  const openProject = useCallback((id: number) => {
+    setProjectId(id)
+    switchView("projects")
+  }, [switchView])
+  const openMessages = useCallback(() => switchView("messages"), [switchView])
 
   if (needKey && !getKey()) {
     return (
@@ -174,31 +204,33 @@ export default function App() {
       </aside>
 
       <main className="w-full px-4 py-6 pb-20 sm:px-6 lg:py-8">
-        {view === "overview" && (
-          <OverviewPage
-            status={status}
-            records={records}
-            projects={projects}
-            onOpenProject={(id) => {
-              setProjectId(id)
-              setView("projects")
-            }}
-            onOpenMessages={() => setView("messages")}
-          />
-        )}
-        {view === "projects" && (
-          <ProjectsPage
-            projects={projects}
-            selected={projectId}
-            onSelect={setProjectId}
-            onChanged={load}
-          />
-        )}
-        {view === "chat" && <ChatPage projects={projects} />}
-        {view === "messages" && <MessagesPage records={records} onChanged={load} />}
-        {view === "packs" && <PacksPage projects={projects} onChanged={load} />}
-        {view === "models" && <ModelsPage onChanged={load} />}
-        {view === "settings" && <SettingsPage status={status} onChanged={load} />}
+        {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden */}
+        {NAV.filter((n) => visited.has(n.key)).map((n) => (
+          <div key={n.key} className={view === n.key ? "block" : "hidden"}>
+            {n.key === "overview" && (
+              <MOverviewPage
+                status={status}
+                records={records}
+                projects={projects}
+                onOpenProject={openProject}
+                onOpenMessages={openMessages}
+              />
+            )}
+            {n.key === "projects" && (
+              <MProjectsPage
+                projects={projects}
+                selected={projectId}
+                onSelect={setProjectId}
+                onChanged={load}
+              />
+            )}
+            {n.key === "chat" && <MChatPage projects={projects} />}
+            {n.key === "messages" && <MMessagesPage records={records} onChanged={load} />}
+            {n.key === "packs" && <MPacksPage projects={projects} onChanged={load} />}
+            {n.key === "models" && <MModelsPage onChanged={load} />}
+            {n.key === "settings" && <MSettingsPage status={status} onChanged={load} />}
+          </div>
+        ))}
       </main>
     </div>
   )
