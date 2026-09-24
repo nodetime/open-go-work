@@ -224,10 +224,14 @@ class MkdirIn(BaseModel):
 
 
 class DailyPoint(BaseModel):
-    """一日消耗(本地时区,缺日补零)——折线图。"""
+    """一日四维消耗(本地时区,缺日补零)——多序列折线图。"""
 
     date: str
-    total: int
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read: int = 0
+    cache_creation: int = 0
+    total: int = 0
 
 
 class SessionUsage(BaseModel):

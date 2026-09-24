@@ -293,15 +293,20 @@ function UsageView() {
 
   const projects = data?.projects ?? []
   const total = data?.total
-  // 全局折线 = 各项目 daily 逐日求和
+  // 全局折线 = 各项目 daily 四维逐日求和(输入/输出/缓存读/缓存写各一线)
   const daily = useMemo(() => {
-    const sums = new Map<string, number>()
+    const dims = ["input_tokens", "output_tokens", "cache_read", "cache_creation"] as const
+    const byDate = new Map<string, Record<string, number>>()
     for (const p of projects)
-      for (const d of p.daily ?? [])
-        sums.set(d.date, (sums.get(d.date) ?? 0) + d.total)
-    return [...sums.entries()]
+      for (const d of p.daily ?? []) {
+        const row = byDate.get(d.date) ?? { total: 0 }
+        for (const dim of dims) row[dim] = (row[dim] ?? 0) + (d[dim] ?? 0)
+        row.total += d.total
+        byDate.set(d.date, row)
+      }
+    return [...byDate.entries()]
       .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-      .map(([date, v]) => ({ date, total: v }))
+      .map(([date, v]) => ({ date, ...v }))
   }, [projects])
   const cacheRate =
     total && total.total > 0 ? Math.round((total.cache_read / total.total) * 100) : 0
@@ -319,9 +324,17 @@ function UsageView() {
 
       {/* 折线:30 天趋势 */}
       <section className="rounded-md border border-border bg-card p-4">
-        <h3 className="mb-2 text-sm font-medium">每日消耗(近 30 天,北京时区)</h3>
+        <h3 className="mb-2 text-sm font-medium">每日消耗四维(近 30 天,北京时区)</h3>
         {daily.length > 1 ? (
-          <LineChart points={daily} />
+          <LineChart
+            points={daily}
+            series={[
+              { key: "input_tokens", label: "输入" },
+              { key: "cache_read", label: "缓存读" },
+              { key: "output_tokens", label: "输出" },
+              { key: "cache_creation", label: "缓存写" },
+            ]}
+          />
         ) : (
           <p className="py-10 text-center text-sm text-muted-foreground">
             记录不足两天,发起对话后可看趋势

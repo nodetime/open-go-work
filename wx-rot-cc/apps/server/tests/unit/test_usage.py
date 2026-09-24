@@ -139,3 +139,19 @@ def test_会话维度聚合():
     ]
     by = aggregate_by_session(recs)
     assert set(by) == {"s", "s2"} and by["s"].input_tokens == 10
+
+
+def test_每日多维序列_四维各自累计():
+    from domain.usage import daily_full
+    recs = [
+        UsageRecord(session_id="s", project_key="p1", model="m",
+                    ts="2026-09-24T01:00:00Z", req_id="a",
+                    input_tokens=100, output_tokens=10, cache_read=50, cache_creation=5),
+        UsageRecord(session_id="s", project_key="p1", model="m",
+                    ts="2026-09-24T05:00:00Z", req_id="b",
+                    input_tokens=1, output_tokens=2, cache_read=3, cache_creation=4),
+    ]
+    days = daily_full(recs, end="2026-09-24", days=2)
+    assert days[0] == ("2026-09-23", 0, 0, 0, 0)  # 缺日补零
+    d, inp, out, cr, cc = days[1]
+    assert (d, inp, out, cr, cc) == ("2026-09-24", 101, 12, 53, 9)

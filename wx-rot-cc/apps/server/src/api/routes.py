@@ -475,7 +475,7 @@ async def usage(request: Request) -> UsageResponse:
         UsageTotal,
         aggregate_by_project,
         aggregate_by_session,
-        daily_series,
+        daily_full,
         heatmap_cells,
     )
 
@@ -492,8 +492,13 @@ async def usage(request: Request) -> UsageResponse:
         p = by_dir.get(key)
         proj_records = [r for r in records if r.project_key == key]
         row = _usage_row(key, p.id if p else None, p.name if p else key, t)
-        row.daily = [DailyPoint(date=d, total=v) for d, v in
-                     daily_series(proj_records, end=today, tz_shift=tz)]
+        row.daily = [
+            DailyPoint(date=d, input_tokens=i, output_tokens=o,
+                       cache_read=cr, cache_creation=cc,
+                       total=i + o + cr + cc)
+            for d, i, o, cr, cc in daily_full(
+                proj_records, end=today, tz_shift=tz)
+        ]
         # 会话明细:标题经 chat_session 锚点映射(项目存在才查,已删项目用锚点截短)
         title_by_cc: dict[str, str] = {}
         if p is not None:

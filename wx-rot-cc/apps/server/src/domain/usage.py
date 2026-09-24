@@ -100,6 +100,40 @@ def daily_series(
     return out
 
 
+def daily_full(
+    records: list[UsageRecord], *, end: str, days: int = 30, tz_shift: int = 0
+) -> list[tuple[str, int, int, int, int]]:
+    """按本地日的四维序列(缺日补零):(date, input, output, cache_read, cache_creation)。"""
+    from datetime import datetime, timedelta
+
+    def _day(ts: str) -> str:
+        try:
+            return str(
+                datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                + timedelta(hours=tz_shift)
+            )[:10]
+        except ValueError:
+            return ""
+
+    buckets: dict[str, list[int]] = {}
+    for r in records:
+        d = _day(r.ts)
+        if not d:
+            continue
+        b = buckets.setdefault(d, [0, 0, 0, 0])
+        b[0] += r.input_tokens
+        b[1] += r.output_tokens
+        b[2] += r.cache_read
+        b[3] += r.cache_creation
+    out: list[tuple[str, int, int, int, int]] = []
+    end_d = datetime.fromisoformat(end)
+    for i in range(days - 1, -1, -1):
+        d = str(end_d - timedelta(days=i))[:10]
+        b = buckets.get(d, [0, 0, 0, 0])
+        out.append((d, b[0], b[1], b[2], b[3]))
+    return out
+
+
 def heatmap_cells(
     records: list[UsageRecord], *, tz_shift: int = 0
 ) -> dict[tuple[str, int], int]:

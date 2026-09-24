@@ -32,12 +32,15 @@ function fmtM(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}m`
 }
 
-/** 折线图:单序列 30 天;hairline 网格 + 端点圆点 + hover 十字线 tooltip。 */
+/** 折线图:多序列(categorical 固定序);2px 线 + hover 十字线 + 分序列 tooltip;
+ * >=2 序列必带图例(规范),极值只标首序列免噪。 */
 export function LineChart({
   points,
-  height = 160,
+  series,
+  height = 180,
 }: {
-  points: { date: string; total: number }[]
+  points: { date: string; [k: string]: number | string }[]
+  series: { key: string; label: string }[]
   height?: number
 }) {
   const W = 720
@@ -45,77 +48,93 @@ export function LineChart({
   const padL = 8
   const padB = 18
   const [hover, setHover] = useState<number | null>(null)
-  const max = Math.max(...points.map((p) => p.total), 1)
+  const vals = points.flatMap((p) => series.map((s) => Number(p[s.key] ?? 0)))
+  const max = Math.max(...vals, 1)
   const x = (i: number) => padL + (i * (W - padL * 2)) / Math.max(points.length - 1, 1)
   const y = (v: number) => (H - padB) * (1 - v / max) + 6
-  const path = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.total)}`).join(" ")
-  const area = `${path} L${x(points.length - 1)},${H - padB + 6} L${x(0)},${H - padB + 6} Z`
-  const maxI = points.reduce((m, p, i) => (p.total > points[m].total ? i : m), 0)
   return (
-    <div className="group relative">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full"
-        onMouseLeave={() => setHover(null)}
-        onMouseMove={(e) => {
-          const rect = (e.target as SVGElement).closest("svg")!.getBoundingClientRect()
-          const rel = ((e.clientX - rect.left) / rect.width) * W
-          const i = Math.round(((rel - padL) / (W - padL * 2)) * (points.length - 1))
-          setHover(Math.max(0, Math.min(points.length - 1, i)))
-        }}
-      >
-        {[0.25, 0.5, 0.75].map((f) => (
-          <line
-            key={f}
-            x1={padL}
-            x2={W - padL}
-            y1={y(max * f)}
-            y2={y(max * f)}
-            stroke="currentColor"
-            className="text-border"
-            strokeWidth="1"
-          />
-        ))}
-        <line
-          x1={padL} x2={W - padL} y1={H - padB + 6} y2={H - padB + 6}
-          stroke="currentColor" className="text-border" strokeWidth="1"
-        />
-        <path d={area} fill={SERIES[0]} opacity="0.1" />
-        <path
-          d={path} fill="none" stroke={SERIES[0]} strokeWidth="2"
-          strokeLinecap="round" strokeLinejoin="round"
-        />
-        {/* 极值点直接标注(规范:只标端点/极值,不全标) */}
-        <circle cx={x(maxI)} cy={y(points[maxI]?.total ?? 0)} r="4" fill={SERIES[0]} stroke="var(--background, #fff)" strokeWidth="2" />
-        {points
-          .filter((_, i) => i % 7 === points.length % 7 || i === points.length - 1)
-          .map((_, k) => {
-            const i = Math.min(points.length - 1, k * 7)
+    <div>
+      <div className="group relative">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="w-full"
+          onMouseLeave={() => setHover(null)}
+          onMouseMove={(e) => {
+            const rect = (e.target as SVGElement).closest("svg")!.getBoundingClientRect()
+            const rel = ((e.clientX - rect.left) / rect.width) * W
+            const i = Math.round(((rel - padL) / (W - padL * 2)) * (points.length - 1))
+            setHover(Math.max(0, Math.min(points.length - 1, i)))
+          }}
+        >
+          {[0.25, 0.5, 0.75].map((f) => (
+            <line key={f} x1={padL} x2={W - padL} y1={y(max * f)} y2={y(max * f)}
+              stroke="currentColor" className="text-border" strokeWidth="1" />
+          ))}
+          <line x1={padL} x2={W - padL} y1={H - padB + 6} y2={H - padB + 6}
+            stroke="currentColor" className="text-border" strokeWidth="1" />
+          {series.map((s, si) => {
+            const path = points
+              .map((p, i) => `${i ? "L" : "M"}${x(i)},${y(Number(p[s.key] ?? 0))}`)
+              .join(" ")
             return (
-              <text key={i} x={x(i)} y={H - 4} textAnchor="middle" fontSize="9"
-                fill="currentColor" className="text-muted-foreground">
-                {points[i].date.slice(5)}
-              </text>
+              <path key={s.key} d={path} fill="none" stroke={SERIES[si % SERIES.length]}
+                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             )
           })}
-        {hover != null && (
-          <line
-            x1={x(hover)} x2={x(hover)} y1={6} y2={H - padB + 6}
-            stroke={SERIES[0]} strokeWidth="1" opacity="0.4"
-          />
-        )}
-      </svg>
-      {hover != null && points[hover] && (
-        <div
-          className="pointer-events-none absolute top-0 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] shadow-xl"
-          style={{ left: `${(x(hover) / W) * 100}%`, transform: "translateX(-50%)" }}
-        >
-          <div className="font-medium">{points[hover].date.slice(5)}</div>
-          <div className="tabular-nums text-muted-foreground">
-            {points[hover].total.toLocaleString()} tokens
+          {points
+            .filter((_, i) => i % 7 === points.length % 7 || i === points.length - 1)
+            .map((_, k) => {
+              const i = Math.min(points.length - 1, k * 7)
+              return (
+                <text key={i} x={x(i)} y={H - 4} textAnchor="middle" fontSize="9"
+                  fill="currentColor" className="text-muted-foreground">
+                  {points[i].date.slice(5)}
+                </text>
+              )
+            })}
+          {hover != null && (
+            <>
+              <line x1={x(hover)} x2={x(hover)} y1={6} y2={H - padB + 6}
+                stroke="currentColor" className="text-muted-foreground" strokeWidth="1" />
+              {series.map((s, si) => (
+                <circle key={s.key} cx={x(hover)} cy={y(Number(points[hover][s.key] ?? 0))}
+                  r="4" fill={SERIES[si % SERIES.length]}
+                  stroke="var(--background, #fff)" strokeWidth="2" />
+              ))}
+            </>
+          )}
+        </svg>
+        {hover != null && points[hover] && (
+          <div
+            className="pointer-events-none absolute top-0 rounded-md border border-border bg-card px-2.5 py-2 text-[11px] shadow-xl"
+            style={{ left: `${(x(hover) / W) * 100}%`, transform: "translateX(-50%)" }}
+          >
+            <div className="mb-1 font-medium">{points[hover].date.slice(5)}</div>
+            {series.map((s, si) => (
+              <div key={s.key} className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block size-2 rounded-full"
+                    style={{ background: SERIES[si % SERIES.length] }} />
+                  <span className="text-muted-foreground">{s.label}</span>
+                </span>
+                <span className="tabular-nums">
+                  {Number(points[hover][s.key] ?? 0).toLocaleString()}
+                </span>
+              </div>
+            ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
+      {/* 图例:>=2 序列必带(规范) */}
+      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+        {series.map((s, si) => (
+          <span key={s.key} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span className="inline-block h-0.5 w-3 rounded-full"
+              style={{ background: SERIES[si % SERIES.length] }} />
+            {s.label}
+          </span>
+        ))}
+      </div>
     </div>
   )
 }

@@ -3,6 +3,10 @@ import { getKey, NeedKeyError } from "@/lib/api"
 
 export interface DailyPoint {
   date: string
+  input_tokens?: number
+  output_tokens?: number
+  cache_read?: number
+  cache_creation?: number
   total: number
 }
 
