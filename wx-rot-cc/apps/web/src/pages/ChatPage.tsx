@@ -393,19 +393,19 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
   return (
     <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] gap-4 lg:h-[calc(100dvh-4.5rem)]">
-      {/* 会话树:项目分组 > 会话线,历史持久在服务端转录 */}
-      <aside className="hidden w-52 shrink-0 flex-col border-r border-border pr-4 lg:flex">
+      {/* 会话树(新语言):项目分组 > 会话线;锚点/「有历史」字样退场,圆点即状态 */}
+      <aside className="hidden w-56 shrink-0 flex-col pr-5 lg:flex">
         <div className="flex items-center justify-between px-2 pb-2">
           <h2 className="text-xs font-medium text-muted-foreground">会话</h2>
           <button
             onClick={() => void newSession()}
             disabled={projectId == null}
-            className="flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+            className="flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
           >
             <Plus className="size-3" /> 新会话
           </button>
         </div>
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
           {projects.map((p) => {
             const list = sessionsMap[p.id] ?? []
             const isCur = projectId === p.id
@@ -416,7 +416,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                   <button
                     onClick={() => toggleProject(p.id)}
                     title={open ? "收拢" : "展开"}
-                    className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground"
+                    className="rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground"
                   >
                     <ChevronDown
                       className={cn(
@@ -428,12 +428,14 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                   <button
                     onClick={() => setProjectId(p.id)}
                     className={cn(
-                      "ml-0.5 flex min-w-0 flex-1 items-baseline gap-1.5 truncate rounded-sm px-1.5 py-1 text-left text-xs font-medium transition-colors",
-                      isCur ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+                      "ml-0.5 flex min-w-0 flex-1 items-baseline gap-1.5 truncate rounded px-1.5 py-1 text-left text-xs transition-colors",
+                      isCur
+                        ? "font-medium text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
                     )}
                   >
                     <span className="truncate">{p.name}</span>
-                    <span className="shrink-0 text-[10px] font-normal text-muted-foreground/60">
+                    <span className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground/50">
                       {list.length}
                     </span>
                   </button>
@@ -445,43 +447,35 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                   )}
                 >
                   <div className="overflow-hidden">
-                    <div className="space-y-0.5 pl-1">
+                    <div className="mt-0.5 space-y-0.5">
                       {list.map((s) => (
                         <button
                           key={s.id}
                           onClick={() => pickSession(s)}
+                          title={s.cc_session_id ? `${s.cc_session_id}(双击复制)` : undefined}
+                          onDoubleClick={() => s.cc_session_id && void copyAnchor(s.cc_session_id)}
                           className={cn(
-                            "w-full rounded-md px-3 py-1.5 text-left text-sm transition-colors",
+                            "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
                             sessionId === s.id
                               ? "bg-primary/10 font-medium text-primary"
-                              : "text-foreground/75 hover:bg-muted"
+                              : "text-foreground/75 hover:bg-muted/60"
                           )}
                         >
-                          <div className="truncate">{s.title || "未命名"}</div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                            <span
-                              className={cn(
-                                "size-1.5 rounded-full",
-                                s.has_history ? "bg-primary/60" : "bg-border"
-                              )}
-                            />
-                            {s.has_history ? "有历史" : "新"}
-                            {s.cc_session_id && (
-                              <span
-                                className="font-mono"
-                                title={`${s.cc_session_id}(双击复制)`}
-                                onDoubleClick={() => void copyAnchor(s.cc_session_id!)}
-                              >
-                                {copiedAnchor === s.cc_session_id
-                                  ? "✓ 已复制"
-                                  : `${s.cc_session_id.slice(0, 8)}…`}
-                              </span>
+                          <span
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              sessionId === s.id
+                                ? "bg-primary"
+                                : s.has_history
+                                  ? "bg-primary/40"
+                                  : "bg-border"
                             )}
-                          </div>
+                          />
+                          <span className="truncate">{s.title || "未命名"}</span>
                         </button>
                       ))}
                       {open && list.length === 0 && (
-                        <p className="px-3 py-1 text-[10px] text-muted-foreground/60">无会话</p>
+                        <p className="px-2.5 py-1.5 text-[11px] text-muted-foreground/60">无会话</p>
                       )}
                     </div>
                   </div>
