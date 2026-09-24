@@ -11,14 +11,22 @@ import {
 } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
-import { ArrowUp, Bot, Plus, User } from "lucide-react"
+import { ArrowUp, Bot, CheckCircle2, Plus, User, XCircle } from "lucide-react"
 import { formatFriendlyTime } from "@/lib/time"
+import {
+  approvePlan,
+  cancelPlan,
+  createPlan,
+  getPlan,
+  type PlanItem,
+} from "@/lib/plansApi"
 
 interface Turn {
   role: "user" | "assistant"
   text: string
   duration?: number
   at?: string // 发生时刻(ISO):hover 淡入的友好时间;历史带 created_at,本地发送取本机
+  plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
 }
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
@@ -150,9 +158,46 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
   }
 
+  /** 轮询执行中的方案,终态落卡片(3s 一拍,running 清单空则不设拍)。 */
+  useEffect(() => {
+    const running = turns.filter((t) => t.plan?.status === "running")
+    if (running.length === 0) return
+    const timer = setInterval(() => {
+      for (const t of running) {
+        const pid = t.plan!.id
+        void getPlan(pid)
+          .then((p) =>
+            setTurns((prev) =>
+              prev.map((x) => (x.plan?.id === pid ? { ...x, plan: p } : x))
+            )
+          )
+          .catch(() => {}) /* 下拍再试 */
+      }
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [turns])
+
+  function patchPlan(pid: number, p: PlanItem) {
+    setTurns((prev) => prev.map((x) => (x.plan?.id === pid ? { ...x, plan: p } : x)))
+  }
+
+  /** 方案按钮动作:失败落页面提示(卡片态由成功响应更新)。 */
+  async function planAction(pid: number, action: "approve" | "cancel") {
+    try {
+      patchPlan(pid, action === "approve" ? await approvePlan(pid) : await cancelPlan(pid))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "操作失败")
+    }
+  }
+
   async function send() {
     const text = input.trim()
     if (!text || busy || !project) return
+    const planTask = text.match(/^\/plan\s+([\s\S]+)$/)
+    if (planTask) {
+      await sendPlan(project.id, sessionId ?? undefined, planTask[1].trim())
+      return
+    }
     setInput("")
     setError("")
     setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
@@ -178,6 +223,29 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       void loadSessions(project.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : "发送失败")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** /plan 出方案:assistant turn 换成方案卡片(按钮审批 + 轮询)。 */
+  async function sendPlan(projectId: number, sessionId: number | undefined, task: string) {
+    setInput("")
+    setError("")
+    setBusy(true)
+    setTurns((t) => [
+      ...t,
+      { role: "user" as const, text: `/plan ${task}`, at: new Date().toISOString() },
+    ])
+    try {
+      const plan = await createPlan({ project_id: projectId, session_id: sessionId, text: task })
+      setTurns((t) => [
+        ...t,
+        { role: "assistant" as const, text: "", plan, at: new Date().toISOString() },
+      ])
+      void loadSessions(projectId) // 新线/锚点可能刚建,刷新左侧树
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "出方案失败")
     } finally {
       setBusy(false)
     }
@@ -360,7 +428,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           </div>
         )}
         {turns.map((t, i) => (
-          <TurnBubble key={i} turn={t} />
+          <TurnBubble key={i} turn={t} onPlanAction={planAction} />
         ))}
         {busy && (
           <div className="flex gap-3">
@@ -383,7 +451,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         <div className="flex items-end gap-2 rounded-md border border-input bg-card p-2 focus-within:border-primary/50">
           <textarea
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none"
-            placeholder={`对 ${project?.name ?? ""} 项目下指令…(Enter 发送,Shift+Enter 换行)`}
+            placeholder={`#技能名 任务 · /plan 先出方案审批 · (Enter 发送,Shift+Enter 换行)`}
             rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -413,7 +481,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   )
 }
 
-function TurnBubble({ turn }: { turn: Turn }) {
+function TurnBubble({
+  turn,
+  onPlanAction,
+}: {
+  turn: Turn
+  onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
+}) {
   const user = turn.role === "user"
   const friendly = turn.at ? formatFriendlyTime(turn.at) : ""
   return (
@@ -427,7 +501,13 @@ function TurnBubble({ turn }: { turn: Turn }) {
             : "border border-border bg-card [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:font-mono [&_code]:text-[13px] [&_p]:my-1.5 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-3 [&_h2]:mt-3 [&_h3]:mt-2.5 [&_a]:text-primary [&_a]:underline"
         )}
       >
-        {user ? (
+        {turn.plan ? (
+          <PlanCard
+            plan={turn.plan}
+            onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
+            onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
+          />
+        ) : user ? (
           <p className="whitespace-pre-wrap break-words">{turn.text}</p>
         ) : (
           <Markdown>{turn.text}</Markdown>
@@ -449,6 +529,54 @@ function TurnBubble({ turn }: { turn: Turn }) {
         >
           {friendly}
         </span>
+      )}
+    </div>
+  )
+}
+
+/** 方案卡片:/plan 的产出——方案正文 + 按钮审批,执行结果随轮询追加。 */
+function PlanCard({
+  plan,
+  onApprove,
+  onCancel,
+}: {
+  plan: PlanItem
+  onApprove: () => void
+  onCancel: () => void
+}) {
+  const meta: Record<string, { tone: string; text: string }> = {
+    pending: { tone: "text-accent-foreground", text: "📋 方案待审" },
+    running: { tone: "text-muted-foreground", text: "🚀 执行中,完成后自动更新…" },
+    done: { tone: "text-primary", text: "✅ 已执行" },
+    failed: { tone: "text-destructive", text: "❌ 执行失败" },
+    cancelled: { tone: "text-muted-foreground", text: "🗑 已取消" },
+  }
+  const m = meta[plan.status] ?? { tone: "text-muted-foreground", text: plan.status }
+  return (
+    <div className="w-full">
+      <div className={cn("mb-2 text-[11px] font-medium", m.tone)}>{m.text}</div>
+      <Markdown>{plan.plan_text}</Markdown>
+      {plan.status === "pending" && (
+        <div className="mt-3 flex items-center gap-2 border-t border-dashed border-border pt-2.5">
+          <button
+            className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground transition-opacity hover:opacity-90"
+            onClick={onApprove}
+          >
+            <CheckCircle2 className="size-3.5" /> 批准执行
+          </button>
+          <button
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            onClick={onCancel}
+          >
+            <XCircle className="size-3.5" /> 取消
+          </button>
+        </div>
+      )}
+      {(plan.status === "done" || plan.status === "failed") && plan.result && (
+        <div className="mt-3 border-t border-dashed border-border pt-2.5">
+          <div className="mb-1 text-[11px] text-muted-foreground">执行结果</div>
+          <Markdown>{plan.result}</Markdown>
+        </div>
       )}
     </div>
   )
