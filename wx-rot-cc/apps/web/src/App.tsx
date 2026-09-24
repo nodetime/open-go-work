@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { KeyGate } from "@/components/KeyGate"
 import { ChatPage } from "@/pages/ChatPage"
+import { FilesPage } from "@/pages/FilesPage"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { ModelsPage } from "@/pages/ModelsPage"
 import { OverviewPage } from "@/pages/OverviewPage"
@@ -20,6 +21,7 @@ import { cn } from "@/lib/utils"
 import {
   Bot,
   Cpu,
+  FolderOpen,
   Gauge,
   MessageSquareText,
   Package,
@@ -31,6 +33,7 @@ type View =
   | "overview"
   | "chat"
   | "projects"
+  | "files"
   | "messages"
   | "packs"
   | "models"
@@ -40,6 +43,7 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "overview", label: "概览", icon: Gauge },
   { key: "chat", label: "对话", icon: Bot },
   { key: "projects", label: "项目", icon: Workflow },
+  { key: "files", label: "文件", icon: FolderOpen },
   { key: "messages", label: "消息", icon: MessageSquareText },
   { key: "packs", label: "技能包", icon: Package },
   { key: "models", label: "模型", icon: Cpu },
@@ -179,6 +183,7 @@ export default function App() {
           />
         )}
         {view === "chat" && <ChatPage projects={projects} />}
+        {view === "files" && <FilesPage projects={projects} />}
         {view === "messages" && <MessagesPage records={records} onChanged={load} />}
         {view === "packs" && <PacksPage projects={projects} onChanged={load} />}
         {view === "models" && <ModelsPage onChanged={load} />}

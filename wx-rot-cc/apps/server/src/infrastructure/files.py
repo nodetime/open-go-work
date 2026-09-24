@@ -1,0 +1,98 @@
+"""项目工作区文件浏览与读写(管理台「文件」页的引擎)。
+
+红线:一切 path 解析后必须落在项目 cwd 内——../ 穿越、symlink 出逃一律
+PermissionError(路由转 404);这是公网管理台,只信 resolve 后的边界。
+读三态:text(64KB 截断)/ image(base64 data URL,2MB 上限)/ binary(只标识)。
+"""
+from __future__ import annotations
+
+import base64
+import mimetypes
+from pathlib import Path
+
+from domain.files import FileContent, FileEntry
+
+TEXT_LIMIT = 64 * 1024
+IMAGE_LIMIT = 2 * 1024 * 1024
+LIST_LIMIT = 500
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+
+
+class SafeFileBrowser:
+    def __init__(self, root: Path) -> None:
+        self._root = Path(root).resolve()
+
+    def _resolve(self, rel: str) -> Path:
+        p = (self._root / rel).resolve() if rel else self._root
+        if p != self._root and self._root not in p.parents:
+            raise PermissionError(f"越界路径: {rel}")
+        return p
+
+    def list_dir(self, rel: str) -> list[FileEntry]:
+        d = self._resolve(rel)
+        if not d.is_dir():
+            raise FileNotFoundError(rel)
+        out: list[FileEntry] = []
+        for c in sorted(d.iterdir(), key=lambda x: (not x.is_dir(), x.name)):
+            if c.name == ".claude":  # 会话转录等运行时产物,不属用户文件
+                continue
+            st = c.stat()
+            out.append(FileEntry(c.name, c.is_dir(), st.st_size, st.st_mtime))
+            if len(out) >= LIST_LIMIT:
+                break
+        return out
+
+    def read_file(self, rel: str) -> FileContent:
+        p = self._resolve(rel)
+        if p.is_dir():
+            raise IsADirectoryError(rel)
+        if not p.is_file():
+            raise FileNotFoundError(rel)
+        size = p.stat().st_size
+        if p.suffix.lower() in _IMAGE_EXTS:
+            if size > IMAGE_LIMIT:
+                return FileContent("binary", "", False, size)
+            mime = mimetypes.guess_type(p.name)[0] or "image/png"
+            b64 = base64.b64encode(p.read_bytes()).decode()
+            return FileContent("image", f"data:{mime};base64,{b64}", False, size)
+        raw = p.read_bytes()
+        if b"\x00" in raw[:4096]:  # NUL 在头块即判二进制
+            return FileContent("binary", "", False, size)
+        head = raw[:TEXT_LIMIT]
+        try:
+            text = head.decode("utf-8")
+        except UnicodeDecodeError as e:
+            # 仅截断边界劈开多字节字符(错误起点贴着边界)→ 丢残尾仍是文本;
+            # 错误在中间/开头 → 整体非 UTF-8,按二进制处理
+            if len(head) == TEXT_LIMIT and e.start >= TEXT_LIMIT - 3:
+                text = head[: e.start].decode("utf-8")
+            else:
+                return FileContent("binary", "", False, size)
+        return FileContent("text", text, size > TEXT_LIMIT, size)
+
+    def write_text(self, rel: str, content: str) -> None:
+        p = self._resolve(rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+
+    def save_bytes(self, rel: str, data: bytes) -> None:
+        p = self._resolve(rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+
+    def mkdir(self, rel: str) -> None:
+        self._resolve(rel).mkdir(parents=True, exist_ok=True)
+
+    def delete(self, rel: str) -> None:
+        import shutil
+
+        p = self._resolve(rel)
+        if p == self._root:
+            raise PermissionError("不能删除项目根目录")
+        if p.is_dir():
+            shutil.rmtree(p)
+        elif p.exists():
+            p.unlink()
+        else:
+            raise FileNotFoundError(rel)

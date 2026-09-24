@@ -1,0 +1,103 @@
+"""SafeFileBrowser 用例:项目工作区文件管理(浏览/读写/删/建/存),红线是越界拒绝。
+
+覆盖:列表排序与上限、文本/图片/二进制三态读、64KB 截断、写保存、递归删、
+mkdir、字节保存(上传);../ 与 symlink 逃逸一律 PermissionError。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from infrastructure.files import SafeFileBrowser
+
+
+@pytest.fixture()
+def root(tmp_path: Path) -> Path:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.txt").write_text("hello", encoding="utf-8")
+    (tmp_path / "docs" / "子目录").mkdir()
+    (tmp_path / "b.md").write_text("# 标题", encoding="utf-8")
+    (tmp_path / "img.png").write_bytes(b"\x89PNG\r\n\x1a\n fake")
+    (tmp_path / "bin.dat").write_bytes(b"\x00\x01\x02")
+    return tmp_path
+
+
+def br(root: Path) -> SafeFileBrowser:
+    return SafeFileBrowser(root)
+
+
+def test_列表目录优先_含点文件与中文(root):
+    entries = br(root).list_dir("docs")
+    assert [e.name for e in entries] == ["子目录", "a.txt"]  # 目录在前,名称排序
+    assert entries[0].is_dir is True and entries[1].size == 5
+
+
+def test_列表上限500(root):
+    for i in range(505):
+        (root / f"f{i}.txt").write_text("x", encoding="utf-8")
+    assert len(br(root).list_dir("")) == 500
+
+
+def test_读文本_图片_二进制三态(root):
+    b = br(root)
+    t = b.read_file("docs/a.txt")
+    assert (t.encoding, t.content, t.truncated) == ("text", "hello", False)
+    img = b.read_file("img.png")
+    assert img.encoding == "image" and img.content.startswith("data:image/png;base64,")
+    bi = b.read_file("bin.dat")
+    assert bi.encoding == "binary" and bi.content == ""
+
+
+def test_读超长文本截断(root):
+    (root / "big.txt").write_text("字" * 70000, encoding="utf-8")
+    r = br(root).read_file("big.txt")
+    assert r.truncated is True and len(r.content) < 70000
+
+
+def test_写保存与读回_自动建父目录(root):
+    b = br(root)
+    b.write_text("docs/new/n.txt", "内容")
+    assert (root / "docs" / "new" / "n.txt").read_text(encoding="utf-8") == "内容"
+
+
+def test_字节保存上传(root):
+    b = br(root)
+    b.save_bytes("up/图.png", b"\x89PNG fake")
+    assert (root / "up" / "图.png").read_bytes() == b"\x89PNG fake"
+
+
+def test_mkdir与递归删(root):
+    b = br(root)
+    b.mkdir("x/y")
+    assert (root / "x" / "y").is_dir()
+    b.delete("x")
+    assert not (root / "x").exists()
+    b.delete("docs/a.txt")
+    assert not (root / "docs" / "a.txt").exists()
+
+
+def test_不存在与读目录报错(root):
+    b = br(root)
+    with pytest.raises(FileNotFoundError):
+        b.read_file("nope.txt")
+    with pytest.raises(IsADirectoryError):
+        b.read_file("docs")
+
+
+def test_路径穿越与symlink逃逸一律拒绝(root):
+    b = br(root)
+    outside = root.parent / "secret.txt"
+    outside.write_text("s", encoding="utf-8")
+    (root / "link").symlink_to(root.parent)
+    for fn in (
+        lambda: b.read_file("../secret.txt"),
+        lambda: b.write_text("../w.txt", "x"),
+        lambda: b.delete("../docs"),
+        lambda: b.read_file("link/secret.txt"),
+        lambda: b.save_bytes("../up.bin", b"x"),
+        lambda: b.delete("link"),
+    ):
+        with pytest.raises(PermissionError):
+            fn()
+    assert outside.exists()  # 越界操作全部未生效

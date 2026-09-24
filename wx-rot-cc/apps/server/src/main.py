@@ -20,6 +20,7 @@ from config import Settings
 from domain.reply_policy import ReplyPolicy
 from infrastructure.claude_runner import ClaudeCliRunner
 from infrastructure.db import make_engine
+from infrastructure.files import SafeFileBrowser
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI):
     app.state.gateway = gateway
     app.state.prober = HttpProber()
     app.state.plan_service = PlanService(claude=process_message._claude, plans=plans)
+    app.state.make_browser = SafeFileBrowser  # 按项目 cwd 现建(routes 不见 infra)
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)

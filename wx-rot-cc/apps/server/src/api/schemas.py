@@ -190,3 +190,34 @@ class PlanItem(BaseModel):
     plan_text: str
     result: str
     session_id: str | None
+
+
+class FileEntryItem(BaseModel):
+    """目录一行:目录在前、名称排序(emoji/中文按码点)。"""
+
+    name: str
+    is_dir: bool
+    size: int
+    mtime: float
+
+
+class FileContentItem(BaseModel):
+    """读结果三态:encoding = text | image | binary;截断仅文本(64KB)。"""
+
+    encoding: str
+    content: str
+    truncated: bool
+    size: int
+
+
+class FileSaveIn(BaseModel):
+    """编辑保存:父目录不存在自动建;path 越界 404。"""
+
+    path: str
+    content: str
+
+
+class MkdirIn(BaseModel):
+    """新建目录(parents 语义)。"""
+
+    path: str

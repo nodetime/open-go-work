@@ -1,0 +1,87 @@
+"""files API 用例:项目工作区文件管理——浏览/读/编辑保存/上传/删除/建目录。
+
+真 SafeFileBrowser + 临时项目目录;越界一律 404(不泄露存在性)。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.routes import router
+from config import Settings
+from infrastructure.files import SafeFileBrowser
+from infrastructure.repositories import SqliteProjectStore
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    from infrastructure.db import make_engine
+
+    store = SqliteProjectStore(
+        make_engine(f"sqlite:///{tmp_path}/t.db"), work_root=tmp_path / "work"
+    )
+    project = store.create("wxid_t", "demo")
+    sample = tmp_path / "work" / f"p{project.id}"  # create 已建工作区
+    (sample / "hello.txt").write_text("你好", encoding="utf-8")
+    (sample / "sub").mkdir()
+    (sample / "sub" / "n.md").write_text("# n", encoding="utf-8")
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.projects = store
+    app.state.make_browser = SafeFileBrowser
+    client = TestClient(app, headers={"x-admin-key": "k"})
+    return client, project, sample
+
+
+def test_列表与读文本(env):
+    client, project, _sample = env
+    rows = client.get(f"/api/projects/{project.id}/files").json()
+    assert [r["name"] for r in rows] == ["sub", "hello.txt"]  # 目录在前
+    body = client.get(f"/api/projects/{project.id}/file", params={"path": "hello.txt"}).json()
+    assert body["encoding"] == "text" and body["content"] == "你好"
+
+
+def test_编辑保存读回_自动建父目录(env):
+    client, project, sample = env
+    r = client.put(f"/api/projects/{project.id}/file",
+                   json={"path": "docs/new.txt", "content": "改过"})
+    assert r.status_code == 200
+    assert (sample / "docs" / "new.txt").read_text(encoding="utf-8") == "改过"
+    assert client.get(f"/api/projects/{project.id}/file",
+                      params={"path": "docs/new.txt"}).json()["content"] == "改过"
+
+
+def test_上传multipart落到指定目录(env):
+    client, project, sample = env
+    r = client.post(f"/api/projects/{project.id}/upload",
+                    data={"path": "sub"},
+                    files={"file": ("图.png", b"\x89PNG fake", "image/png")})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert (sample / "sub" / "图.png").read_bytes() == b"\x89PNG fake"
+
+
+def test_mkdir与删除_目录递归(env):
+    client, project, sample = env
+    assert client.post(f"/api/projects/{project.id}/mkdir",
+                       json={"path": "a/b"}).status_code == 200
+    assert (sample / "a" / "b").is_dir()
+    assert client.delete(f"/api/projects/{project.id}/entry",
+                         params={"path": "sub"}).status_code == 200
+    assert not (sample / "sub").exists()  # 递归删干净
+
+
+def test_越界与不存在一律404(env):
+    client, project, _sample = env
+    for method, url, kw in [
+        ("get", f"/api/projects/{project.id}/files", {"params": {"path": "../"}}),
+        ("get", f"/api/projects/{project.id}/file", {"params": {"path": "../xx"}}),
+        ("put", f"/api/projects/{project.id}/file", {"json": {"path": "../w.txt", "content": "x"}}),
+        ("delete", f"/api/projects/{project.id}/entry", {"params": {"path": ".."}}),
+        ("get", f"/api/projects/{project.id}/file", {"params": {"path": "nope.txt"}}),
+    ]:
+        assert getattr(client, method)(url, **kw).status_code == 404
+    assert client.get("/api/projects/999/files").status_code == 404

@@ -7,10 +7,13 @@ from __future__ import annotations
 import asyncio
 import io
 import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Annotated
 
 import qrcode
 import qrcode.image.svg
-from fastapi import APIRouter, Form, HTTPException, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from httpx import HTTPError as HttpxHTTPError
 
@@ -18,8 +21,12 @@ from api.schemas import (
     ChatIn,
     ChatOut,
     ContactItem,
+    FileContentItem,
+    FileEntryItem,
+    FileSaveIn,
     GatewayStatus,
     MessageRecordItem,
+    MkdirIn,
     ModelCreateIn,
     ModelItem,
     ModelPatchIn,
@@ -38,6 +45,7 @@ from api.schemas import (
 from application.plan_service import PlanService
 from application.ports import (
     ContactStore,
+    FileBrowser,
     MessageLedger,
     ModelProber,
     ModelStore,
@@ -319,6 +327,123 @@ async def plans_get(request: Request, plan_id: int) -> PlanItem:
     if plan is None:
         raise HTTPException(404, f"方案 {plan_id} 不存在")
     return _plan_item(plan)
+
+
+# ---------------------------------------------------------------- 文件(项目工作区)
+def _browser_of(request: Request, project) -> FileBrowser:
+    """按项目 cwd 现建浏览器(轻对象);类型见 main 装配的 make_browser。"""
+    return request.app.state.make_browser(Path(project.cwd))
+
+
+def _file_errors(e: Exception) -> HTTPException:
+    """统一错误映射:越界/不存在一律 404(不泄露边界外的存在性)。"""
+    if isinstance(e, PermissionError):
+        return HTTPException(404, "路径不存在或不可访问")
+    if isinstance(e, FileNotFoundError):
+        return HTTPException(404, "路径不存在")
+    if isinstance(e, IsADirectoryError):
+        return HTTPException(400, "这是目录,不是文件")
+    return HTTPException(500, str(e))
+
+
+@router.get("/api/projects/{project_id}/files", response_model=list[FileEntryItem])
+async def files_list(request: Request, project_id: int, path: str = "") -> list[FileEntryItem]:
+    """目录列表(一层):目录在前、名称排序,含点文件,上限 500 条。"""
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    try:
+        entries = _browser_of(request, project).list_dir(path)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return [FileEntryItem(**asdict(e)) for e in entries]
+
+
+@router.get("/api/projects/{project_id}/file", response_model=FileContentItem)
+async def file_read(request: Request, project_id: int, path: str) -> FileContentItem:
+    """文件内容:text(64KB 截断)/ image(data URL)/ binary(只标识)。"""
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    try:
+        c = _browser_of(request, project).read_file(path)
+    except (PermissionError, FileNotFoundError, IsADirectoryError) as e:
+        raise _file_errors(e) from e
+    return FileContentItem(**asdict(c))
+
+
+@router.put("/api/projects/{project_id}/file")
+async def file_save(request: Request, project_id: int, body: FileSaveIn) -> dict:
+    """编辑保存:父目录自动建;20MB 上限;path 越界 404。"""
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    if len(body.content.encode("utf-8")) > 20 * 1024 * 1024:
+        raise HTTPException(413, "内容超过 20MB 上限")
+    try:
+        _browser_of(request, project).write_text(body.path, body.content)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True}
+
+
+@router.post("/api/projects/{project_id}/upload")
+async def file_upload(
+    request: Request, project_id: int,
+    file: Annotated[UploadFile, File()],
+    path: str = Form(""),
+) -> dict:
+    """上传:multipart 落到 path 目录(根目录传空),同名覆盖;20MB 上限。"""
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    data = await file.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(413, "文件超过 20MB 上限")
+    name = Path(file.filename or "upload.bin").name  # basename 化,不带分隔符
+    dest = f"{path}/{name}" if path else name
+    try:
+        _browser_of(request, project).save_bytes(dest, data)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True, "name": name}
+
+
+@router.post("/api/projects/{project_id}/mkdir")
+async def file_mkdir(request: Request, project_id: int, body: MkdirIn) -> dict:
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    try:
+        _browser_of(request, project).mkdir(body.path)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True}
+
+
+@router.delete("/api/projects/{project_id}/entry")
+async def file_delete(request: Request, project_id: int, path: str) -> dict:
+    """删除:目录递归删(前端强确认);项目根不可删;越界 404。"""
+    _admin(request)
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    try:
+        _browser_of(request, project).delete(path)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- 会话(对话线)
