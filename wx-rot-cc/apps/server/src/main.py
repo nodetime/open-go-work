@@ -91,6 +91,8 @@ async def lifespan(app: FastAPI):
         Path.home() / ".claude" / "projects")  # CC jsonl 转录:唯一真相含直连
     app.state.read_pack = lambda name: read_pack_detail(
         settings.pack_root, name)  # 插件详情:manifest+技能/指令/专家
+    app.state.pack_browser = lambda name: SafeFileBrowser(
+        settings.pack_root / name)  # 插件文件:全套浏览编辑(白名单在路由)
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)

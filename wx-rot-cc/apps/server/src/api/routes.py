@@ -576,6 +576,92 @@ async def pack_detail(request: Request, name: str) -> PackDetailItem:
     )
 
 
+# ---------------------------------------------------------------- 插件文件(全套复用项目版能力)
+def _pack_browser(request: Request, name: str) -> FileBrowser:
+    """插件根 = pack_root/<name>;名字带路径分隔/不存在一律 404(不泄露)。"""
+    if not name or "/" in name or "\\" in name or Path(name).name != name:
+        raise HTTPException(404, f"插件 {name} 不存在")
+    try:
+        return request.app.state.pack_browser(name)
+    except (PermissionError, FileNotFoundError):
+        raise HTTPException(404, f"插件 {name} 不存在") from None
+
+
+@router.get("/api/packs/{name}/files", response_model=list[FileEntryItem])
+async def pack_files_list(request: Request, name: str, path: str = "") -> list[FileEntryItem]:
+    """插件目录列表(一层):技能/指令/专家等全部文件可见。"""
+    _admin(request)
+    try:
+        entries = _pack_browser(request, name).list_dir(path)
+    except (PermissionError, FileNotFoundError, IsADirectoryError) as e:
+        raise _file_errors(e) from e
+    return [FileEntryItem(**asdict(e)) for e in entries]
+
+
+@router.get("/api/packs/{name}/file", response_model=FileContentItem)
+async def pack_file_read(request: Request, name: str, path: str) -> FileContentItem:
+    _admin(request)
+    try:
+        c = _pack_browser(request, name).read_file(path)
+    except (PermissionError, FileNotFoundError, IsADirectoryError) as e:
+        raise _file_errors(e) from e
+    return FileContentItem(**asdict(c))
+
+
+@router.put("/api/packs/{name}/file")
+async def pack_file_save(request: Request, name: str, body: FileSaveIn) -> dict:
+    """编辑插件文件(SKILL.md/指令/专家定义可在线改)。"""
+    _admin(request)
+    if len(body.content.encode("utf-8")) > 20 * 1024 * 1024:
+        raise HTTPException(413, "内容超过 20MB 上限")
+    try:
+        _pack_browser(request, name).write_text(body.path, body.content)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True}
+
+
+@router.post("/api/packs/{name}/upload")
+async def pack_file_upload(
+    request: Request, name: str,
+    file: Annotated[UploadFile, File()],
+    path: str = Form(""),
+) -> dict:
+    """上传资产到插件目录(同名覆盖;20MB 上限)。"""
+    _admin(request)
+    data = await file.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(413, "文件超过 20MB 上限")
+    fname = Path(file.filename or "upload.bin").name
+    dest = f"{path}/{fname}" if path else fname
+    try:
+        _pack_browser(request, name).save_bytes(dest, data)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True, "name": fname}
+
+
+@router.post("/api/packs/{name}/mkdir")
+async def pack_file_mkdir(request: Request, name: str, body: MkdirIn) -> dict:
+    _admin(request)
+    try:
+        _pack_browser(request, name).mkdir(body.path)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True}
+
+
+@router.delete("/api/packs/{name}/entry")
+async def pack_file_delete(request: Request, name: str, path: str) -> dict:
+    """删除插件内文件/目录(递归,前端强确认)。"""
+    _admin(request)
+    try:
+        _pack_browser(request, name).delete(path)
+    except (PermissionError, FileNotFoundError) as e:
+        raise _file_errors(e) from e
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- 会话(对话线)
 def _session_item(s: ChatSession, cur: ChatSession | None) -> SessionItem:
     return SessionItem(

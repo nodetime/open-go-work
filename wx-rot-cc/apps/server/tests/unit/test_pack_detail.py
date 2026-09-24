@@ -95,3 +95,34 @@ def test_mcp连接器与hooks识别(root):
 def test_无mcp无hooks为零态(root):
     d = read_pack_detail(root, "demo")
     assert d.connectors == [] and d.has_hooks is False
+
+
+def test_插件文件全套_浏览读写删(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import router
+    from config import Settings
+    from infrastructure.files import SafeFileBrowser
+
+    (tmp_path / "packs" / "demo").mkdir(parents=True)
+    (tmp_path / "packs" / "demo" / "SKILL.md").write_text("# hi", encoding="utf-8")
+    (tmp_path / "packs" / "demo" / "sub").mkdir()
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.pack_browser = lambda name: SafeFileBrowser(tmp_path / "packs" / name)
+    client = TestClient(app, headers={"x-admin-key": "k"})
+
+    rows = client.get("/api/packs/demo/files").json()
+    assert [r["name"] for r in rows] == ["sub", "SKILL.md"]  # .claude-plugin 等照显
+    body = client.get("/api/packs/demo/file", params={"path": "SKILL.md"}).json()
+    assert body["content"] == "# hi"
+    assert client.put("/api/packs/demo/file",
+                      json={"path": "new.md", "content": "写"}).status_code == 200
+    assert (tmp_path / "packs" / "demo" / "new.md").read_text(encoding="utf-8") == "写"
+    assert client.delete("/api/packs/demo/entry",
+                         params={"path": "new.md"}).status_code == 200
+    assert not (tmp_path / "packs" / "demo" / "new.md").exists()
+    # 越界:插件名带路径分隔一律 404
+    assert client.get("/api/packs/..%2Fdemo/files").status_code in (404, 422)

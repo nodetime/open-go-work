@@ -9,6 +9,15 @@ import {
   type PackMember,
 } from "@/lib/packsApi"
 import { ChevronDown, Sparkles } from "lucide-react"
+import { FilePanel, type FileSource } from "@/pages/FilePanel"
+import {
+  fetchPackFile,
+  fetchPackFiles,
+  mkdirPack,
+  removePackEntry,
+  savePackFile,
+  uploadPackFile,
+} from "@/lib/filesApi"
 
 
 export function PacksPage({
@@ -241,6 +250,26 @@ function PackDetailView({
       <Section title="技能" tech="skill" items={detail.skills} expandable />
       <Section title="指令" tech="command" items={detail.commands} expandable />
       <Section title="连接器" tech="mcp" items={detail.connectors ?? []} />
+      <div>
+        <div className="mb-1 text-[11px] font-medium">
+          文件{" "}
+          <span className="font-mono text-[10px] font-normal text-muted-foreground/70">files</span>
+        </div>
+        <FilePanel variant="embedded" source={packFileSource(detail.name)} />
+      </div>
     </div>
   )
+}
+
+
+/** 插件文件数据源:同一套 FilePanel UI,root 锁插件目录内。 */
+function packFileSource(name: string): FileSource {
+  return {
+    files: (path: string) => fetchPackFiles(name, path),
+    file: (path: string) => fetchPackFile(name, path),
+    save: (path: string, content: string) => savePackFile(name, path, content),
+    upload: (path: string, f: File) => uploadPackFile(name, path, f),
+    mkdir: (path: string) => mkdirPack(name, path),
+    remove: (path: string) => removePackEntry(name, path),
+  }
 }

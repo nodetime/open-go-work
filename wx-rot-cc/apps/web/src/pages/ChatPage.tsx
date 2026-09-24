@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import Markdown from "react-markdown"
 import { getKey, NeedKeyError } from "@/lib/api"
 import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
@@ -11,6 +11,14 @@ import {
 } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import { FilePanel } from "@/pages/FilePanel"
+import {
+  fetchFile,
+  fetchFiles,
+  mkdir,
+  removeEntry,
+  saveFile,
+  uploadFile,
+} from "@/lib/filesApi"
 import { Tip } from "@/components/charts"
 import { cn } from "@/lib/utils"
 import {
@@ -159,6 +167,22 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const sessions = projectId != null ? (sessionsMap[projectId] ?? []) : []
   const session = sessions.find((s) => s.id === sessionId) ?? null
   const enabledModels = models.filter((m) => m.enabled)
+
+  // 文件栏数据源:当前项目工作区(useMemo 稳定引用,key 切换时重挂载归零)
+  const projectFileSource = useMemo(
+    () =>
+      projectId == null
+        ? null
+        : {
+            files: (path: string) => fetchFiles(projectId, path),
+            file: (path: string) => fetchFile(projectId, path),
+            save: (path: string, content: string) => saveFile(projectId, path, content),
+            upload: (path: string, f: File) => uploadFile(projectId, path, f),
+            mkdir: (path: string) => mkdir(projectId, path),
+            remove: (path: string) => removeEntry(projectId, path),
+          },
+    [projectId]
+  )
 
   // 上下文占用:锚点变化(切会话)或新一轮回复落定(turns 长度变)时刷新
   const cc = session?.cc_session_id ?? null
@@ -621,7 +645,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       </div>
       </div>
 
-      {filesOpen && <FilePanel projectId={project?.id ?? null} />}
+      {filesOpen && (
+        <FilePanel key={project?.id ?? "none"} source={projectFileSource} />
+      )}
     </div>
   )
 }

@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import {
-  fetchFile,
-  fetchFiles,
-  mkdir,
-  removeEntry,
-  saveFile,
-  uploadFile,
-  type FileContent,
-  type FileEntry,
-} from "@/lib/filesApi"
+import type { FileContent, FileEntry } from "@/lib/filesApi"
 import { cn } from "@/lib/utils"
 import {
   ArrowLeft,
@@ -23,11 +14,27 @@ import {
   Upload,
 } from "lucide-react"
 
-/** 对话页内嵌文件栏(Codex 风):项目跟随当前对话;浏览/预览编辑/上传/删除/新建。
+/** 文件栏(Codex 风):数据源注入(项目工作区 / 插件目录同一套 UI)。
  *
  * 浏览态 = 面包屑 + 目录列表;预览态 = 文件内容(文本可编辑/图片直显),返回回列表。
+ * variant="side" 对话页右侧栏;variant="embedded" 嵌入详情卡的宽版。
  */
-export function FilePanel({ projectId }: { projectId: number | null }) {
+export interface FileSource {
+  files: (path: string) => Promise<FileEntry[]>
+  file: (path: string) => Promise<FileContent>
+  save?: (path: string, content: string) => Promise<void>
+  upload?: (path: string, f: File) => Promise<void>
+  mkdir?: (path: string) => Promise<void>
+  remove?: (path: string) => Promise<void>
+}
+
+export function FilePanel({
+  source,
+  variant = "side",
+}: {
+  source: FileSource | null
+  variant?: "side" | "embedded"
+}) {
   const [path, setPath] = useState("")
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [preview, setPreview] = useState<{ path: string; content: FileContent } | null>(null)
@@ -37,26 +44,20 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
   const fileInput = useRef<HTMLInputElement>(null)
 
   const load = useCallback(() => {
-    if (projectId == null) return
-    fetchFiles(projectId, path)
+    if (source == null) return
+    source.files(path)
       .then(setEntries)
       .catch((e) => setMsg(e instanceof Error ? e.message : "读取目录失败"))
-  }, [projectId, path])
+  }, [source, path])
 
   useEffect(load, [load])
-  // 切项目回到根
-  useEffect(() => {
-    setPath("")
-    setPreview(null)
-    setEditing(false)
-  }, [projectId])
 
   const full = (name: string) => (path ? `${path}/${name}` : name)
 
   function open(name: string) {
-    if (projectId == null) return
+    if (source == null) return
     setMsg("")
-    fetchFile(projectId, full(name))
+    source.file(full(name))
       .then((content) => {
         setPreview({ path: full(name), content })
         setEditing(false)
@@ -65,9 +66,9 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
   }
 
   async function save() {
-    if (projectId == null || preview == null) return
+    if (source?.save == null || preview == null) return
     try {
-      await saveFile(projectId, preview.path, draft)
+      await source.save(preview.path, draft)
       setPreview({
         path: preview.path,
         content: { ...preview.content, content: draft, truncated: false },
@@ -80,11 +81,11 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
   }
 
   async function remove(name: string, isDir: boolean) {
-    if (projectId == null) return
+    if (source?.remove == null) return
     const warn = isDir ? `删除目录「${name}」及其全部内容?` : `删除文件「${name}」?`
     if (!confirm(`${warn}不可恢复。`)) return
     try {
-      await removeEntry(projectId, full(name))
+      await source.remove(full(name))
       if (preview?.path === full(name)) setPreview(null)
       load()
     } catch (e) {
@@ -93,9 +94,9 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
   }
 
   async function doUpload(f: File) {
-    if (projectId == null) return
+    if (source?.upload == null) return
     try {
-      await uploadFile(projectId, path, f)
+      await source.upload(path, f)
       load()
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "上传失败")
@@ -103,19 +104,19 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
   }
 
   function newFolder() {
-    if (projectId == null) return
+    if (source?.mkdir == null) return
     const name = prompt("新目录名(可含子路径,如 a/b)")
     if (!name) return
-    void mkdir(projectId, full(name))
+    void source.mkdir(full(name))
       .then(load)
       .catch((e) => setMsg(e instanceof Error ? e.message : "创建失败"))
   }
 
   function newFile() {
-    if (projectId == null) return
+    if (source?.save == null) return
     const name = prompt("新文件名(如 notes.md)")
     if (!name) return
-    void saveFile(projectId, full(name), "")
+    void source.save(full(name), "")
       .then(() => open(name))
       .then(() => load())
       .catch((e) => setMsg(e instanceof Error ? e.message : "创建失败"))
@@ -124,7 +125,14 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
   const crumbs = path ? path.split("/") : []
 
   return (
-    <aside className="hidden w-72 shrink-0 flex-col border-l border-border pl-3 lg:flex">
+    <aside
+      className={cn(
+        "flex-col",
+        variant === "side"
+          ? "hidden w-72 shrink-0 border-l border-border pl-3 lg:flex"
+          : "h-96 w-full rounded-md border border-border"
+      )}
+    >
       <input
         ref={fileInput}
         type="file"
@@ -172,12 +180,16 @@ export function FilePanel({ projectId }: { projectId: number | null }) {
         <div className={cn("flex items-center gap-0.5", !preview && "ml-auto")}>
           {!preview && (
             <>
-              <IconBtn title="上传" onClick={() => fileInput.current?.click()}>
-                <Upload className="size-3" />
-              </IconBtn>
+              {source?.upload != null && (
+                <IconBtn title="上传" onClick={() => fileInput.current?.click()}>
+                  <Upload className="size-3" />
+                </IconBtn>
+              )}
+              {source?.mkdir != null && (
               <IconBtn title="新建目录" onClick={newFolder}>
                 <FolderPlus className="size-3" />
               </IconBtn>
+              )}
               <IconBtn title="新建文件" onClick={newFile}>
                 <FilePlus2 className="size-3" />
               </IconBtn>

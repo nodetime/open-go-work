@@ -80,3 +80,52 @@ export function mkdir(projectId: number, path: string): Promise<void> {
 export function removeEntry(projectId: number, path: string): Promise<void> {
   return send(`api/projects/${projectId}/entry?path=${encodeURIComponent(path)}`, "DELETE")
 }
+
+
+// ---------------- 插件维度(packs/<name>):与项目版同一能力,root 锁插件内 ----------------
+
+/** 插件目录列表(一层);技能/指令/专家等全部文件可见。 */
+export function fetchPackFiles(name: string, path: string): Promise<FileEntry[]> {
+  const q = path ? `?path=${encodeURIComponent(path)}` : ""
+  return getJson<FileEntry[]>(`api/packs/${encodeURIComponent(name)}/files${q}`)
+}
+
+/** 读插件文件(文本 64KB 截断 / 图片 data URL / 二进制只标识)。 */
+export function fetchPackFile(name: string, path: string): Promise<FileContent> {
+  return getJson<FileContent>(
+    `api/packs/${encodeURIComponent(name)}/file?path=${encodeURIComponent(path)}`
+  )
+}
+
+/** 编辑插件文件(SKILL.md / 指令 / 专家定义可在线改)。 */
+export function savePackFile(name: string, path: string, content: string): Promise<void> {
+  return send(`api/packs/${encodeURIComponent(name)}/file`, "PUT", { path, content })
+}
+
+/** 上传资产到插件目录(同名覆盖,20MB 上限)。 */
+export async function uploadPackFile(
+  name: string, path: string, file: globalThis.File
+): Promise<void> {
+  const form = new FormData()
+  form.append("path", path)
+  form.append("file", file)
+  const res = await fetch(`api/packs/${encodeURIComponent(name)}/upload`, {
+    method: "POST",
+    headers: { "X-Admin-Key": getKey() },
+    body: form,
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+/** 插件内建目录。 */
+export function mkdirPack(name: string, path: string): Promise<void> {
+  return send(`api/packs/${encodeURIComponent(name)}/mkdir`, "POST", { path })
+}
+
+/** 删除插件内文件/目录(递归,前端强确认)。 */
+export function removePackEntry(name: string, path: string): Promise<void> {
+  return send(
+    `api/packs/${encodeURIComponent(name)}/entry?path=${encodeURIComponent(path)}`, "DELETE"
+  )
+}
