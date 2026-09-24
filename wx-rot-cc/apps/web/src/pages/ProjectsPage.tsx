@@ -13,6 +13,7 @@ import {
   selectProject,
   type Project,
 } from "@/lib/projectsApi"
+import { fetchUsage, fmtTokens, type UsageRow } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
 import { Plus, X } from "lucide-react"
 
@@ -167,6 +168,20 @@ function ProjectDetail({
 
   useEffect(load, [load])
 
+  // Token 消耗:项目详情卡一列(hover 看输入/输出/缓存明细)
+  const [usage, setUsage] = useState<UsageRow | null>(null)
+  useEffect(() => {
+    let alive = true
+    fetchUsage()
+      .then((r) => {
+        if (alive) setUsage(r.projects.find((x) => x.project_id === project.id) ?? null)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [project.id])
+
   async function toggle(pack: SkillPack) {
     const owned = packs.some((p) => p.name === pack.name)
     try {
@@ -218,6 +233,17 @@ function ProjectDetail({
           <div className="flex gap-2">
             <dt className="text-muted-foreground">状态</dt>
             <dd>{project.has_session ? "会话进行中" : "无会话"}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="text-muted-foreground">Token 消耗</dt>
+            <dd
+              className="tabular-nums"
+              title={usage ? `请求 ${usage.requests} 次\n输入 ${usage.input_tokens.toLocaleString()}\n输出 ${usage.output_tokens.toLocaleString()}\n缓存读 ${usage.cache_read.toLocaleString()}` : undefined}
+            >
+              {usage
+                ? `${fmtTokens(usage.total)}(${usage.requests} 次)`
+                : "—"}
+            </dd>
           </div>
         </dl>
       </section>

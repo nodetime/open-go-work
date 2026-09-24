@@ -221,3 +221,36 @@ class MkdirIn(BaseModel):
     """新建目录(parents 语义)。"""
 
     path: str
+
+
+class UsageRow(BaseModel):
+    """一个项目(或合计)的 token 消耗;project_id 空 = 工作区在项目已删。"""
+
+    project_key: str
+    project_id: int | None
+    name: str
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cache_read: int
+    cache_creation: int
+    total: int
+    models: dict[str, int]
+
+
+class UsageResponse(BaseModel):
+    """全局用量:各项目 + 合计。"""
+
+    projects: list[UsageRow]
+    total: UsageRow
+
+
+class UsageContextResponse(BaseModel):
+    """单会话:当前上下文占用 + 累计消耗(输入框右下角图标数据)。"""
+
+    context_tokens: int
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cache_read: int
+    model: str

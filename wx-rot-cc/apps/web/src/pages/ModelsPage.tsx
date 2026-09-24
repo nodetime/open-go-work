@@ -14,11 +14,13 @@ import {
   type ProbeResult,
   type UpstreamResponse,
 } from "@/lib/modelsApi"
+import { fetchUsage, fmtTokens, type UsageResponse } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
 import { CloudDownload, Cpu, Plus, X } from "lucide-react"
 
-/** 模型:LiteLLM 网关目录管理——状态条 + 表格 + 内联新增/编辑表单。 */
+/** 模型:LiteLLM 网关目录管理 + 用量 tab(各项目 token 消耗,数据源 CC jsonl)。 */
 export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
+  const [tab, setTab] = useState<"models" | "usage">("models")
   const [data, setData] = useState<ModelsResponse | null>(null)
   const [editing, setEditing] = useState<ModelEntryItem | null>(null)
   const [creating, setCreating] = useState<ModelCreatePreset | null>(null)
@@ -88,12 +90,33 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-        <div>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+        <div className="flex items-center gap-4">
           <h1 className="text-xl font-semibold tracking-tight">模型</h1>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">
-            LiteLLM 网关目录,对话与微信 /模型 切换的取用范围
-          </p>
+          <div className="flex items-center gap-1 text-[13px]">
+            <button
+              className={cn(
+                "rounded-md px-2.5 py-1 transition-colors",
+                tab === "models"
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              onClick={() => setTab("models")}
+            >
+              模型
+            </button>
+            <button
+              className={cn(
+                "rounded-md px-2.5 py-1 transition-colors",
+                tab === "usage"
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              onClick={() => setTab("usage")}
+            >
+              用量
+            </button>
+          </div>
         </div>
         {!formOpen && (
           <div className="flex items-center gap-2">
@@ -107,6 +130,10 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
         )}
       </header>
 
+      {tab === "usage" ? (
+        <UsageView />
+      ) : (
+        <>
       <GatewayBar gateway={data?.gateway} hasEnabled={data?.models.some((m) => m.enabled) ?? false} />
 
       {formOpen && (
@@ -248,6 +275,94 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
           </table>
         </div>
       )}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** 用量视图:各项目 token 消耗(CC jsonl 口径,含降级直连)。 */
+function UsageView() {
+  const [data, setData] = useState<UsageResponse | null>(null)
+  const load = useCallback(() => {
+    fetchUsage().then(setData).catch(() => {})
+  }, [])
+  useEffect(load, [load])
+  const rows = data?.projects ?? []
+  const total = data?.total
+  return (
+    <div className="overflow-x-auto rounded-md border border-border bg-card">
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr className="border-b border-border text-[11px] text-muted-foreground">
+            <th className="px-4 py-2.5 font-medium">项目</th>
+            <th className="px-4 py-2.5 font-medium">请求</th>
+            <th className="px-4 py-2.5 font-medium">输入</th>
+            <th className="px-4 py-2.5 font-medium">输出</th>
+            <th className="hidden px-4 py-2.5 font-medium md:table-cell">缓存读</th>
+            <th className="hidden px-4 py-2.5 font-medium md:table-cell">缓存写</th>
+            <th className="px-4 py-2.5 font-medium">合计</th>
+            <th className="hidden px-4 py-2.5 font-medium lg:table-cell">模型分布</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={8} className="px-4 py-14 text-center text-muted-foreground">
+                还没有用量记录(发起一次对话后可查)
+              </td>
+            </tr>
+          )}
+          {rows.map((r) => (
+            <tr key={r.project_key} className="transition-colors hover:bg-muted/50">
+              <td className="px-4 py-2.5">
+                {r.name}
+                {r.project_id == null && (
+                  <span className="ml-1.5 text-[10px] text-muted-foreground">(项目已删)</span>
+                )}
+              </td>
+              <td className="px-4 py-2.5 tabular-nums">{r.requests}</td>
+              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(r.input_tokens)}</td>
+              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(r.output_tokens)}</td>
+              <td className="hidden px-4 py-2.5 tabular-nums text-muted-foreground md:table-cell">
+                {fmtTokens(r.cache_read)}
+              </td>
+              <td className="hidden px-4 py-2.5 tabular-nums text-muted-foreground md:table-cell">
+                {fmtTokens(r.cache_creation)}
+              </td>
+              <td className="px-4 py-2.5 font-medium tabular-nums">{fmtTokens(r.total)}</td>
+              <td className="hidden px-4 py-2.5 text-[11px] text-muted-foreground lg:table-cell">
+                {Object.entries(r.models)
+                  .map(([m, n]) => `${m}×${n}`)
+                  .join(" · ")}
+              </td>
+            </tr>
+          ))}
+          {total && (
+            <tr className="border-t-2 border-border bg-muted/30 font-medium">
+              <td className="px-4 py-2.5">合计</td>
+              <td className="px-4 py-2.5 tabular-nums">{total.requests}</td>
+              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(total.input_tokens)}</td>
+              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(total.output_tokens)}</td>
+              <td className="hidden px-4 py-2.5 tabular-nums md:table-cell">
+                {fmtTokens(total.cache_read)}
+              </td>
+              <td className="hidden px-4 py-2.5 tabular-nums md:table-cell">
+                {fmtTokens(total.cache_creation)}
+              </td>
+              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(total.total)}</td>
+              <td className="hidden px-4 py-2.5 text-[11px] text-muted-foreground lg:table-cell">
+                {Object.entries(total.models)
+                  .map(([m, n]) => `${m}×${n}`)
+                  .join(" · ")}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      <p className="border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
+        数据源:CC 会话转录(jsonl,含网关与直连);口径:assistant 消息 usage,同请求去重
+      </p>
     </div>
   )
 }

@@ -16,12 +16,14 @@ import {
   ArrowUp,
   Bot,
   CheckCircle2,
+  Gauge,
   PanelRight,
   Plus,
   User,
   XCircle,
 } from "lucide-react"
 import { formatFriendlyTime } from "@/lib/time"
+import { fetchUsageContext, fmtTokens, type UsageContext } from "@/lib/usageApi"
 import {
   approvePlan,
   cancelPlan,
@@ -50,6 +52,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [error, setError] = useState("")
   const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
   const [filesOpen, setFilesOpen] = useState(false)
+  const [ctxUsage, setCtxUsage] = useState<UsageContext | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<number | null>(null)
 
@@ -135,10 +138,24 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     endRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [turns, busy])
 
+
   const project = projects.find((p) => p.id === projectId) ?? null
   const sessions = projectId != null ? (sessionsMap[projectId] ?? []) : []
   const session = sessions.find((s) => s.id === sessionId) ?? null
   const enabledModels = models.filter((m) => m.enabled)
+
+  // 上下文占用:锚点变化(切会话)或新一轮回复落定(turns 长度变)时刷新
+  const cc = session?.cc_session_id ?? null
+  useEffect(() => {
+    if (!cc) return setCtxUsage(null)
+    let alive = true
+    fetchUsageContext(cc)
+      .then((u) => alive && setCtxUsage(u))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [cc, turns.length])
 
   /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。 */
   async function newSession() {
@@ -484,6 +501,20 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               }
             }}
           />
+          {ctxUsage && ctxUsage.requests > 0 && (
+            <span
+              className="flex shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground"
+              title={
+                `上下文 ≈ ${ctxUsage.context_tokens.toLocaleString()} tokens(${ctxUsage.model})\n` +
+                `本会话累计:${ctxUsage.requests} 次请求\n` +
+                `输入 ${ctxUsage.input_tokens.toLocaleString()} · 输出 ${ctxUsage.output_tokens.toLocaleString()}\n` +
+                `缓存读 ${ctxUsage.cache_read.toLocaleString()}(命中省钱)`
+              }
+            >
+              <Gauge className="size-3.5" strokeWidth={1.75} />
+              {fmtTokens(ctxUsage.context_tokens)}
+            </span>
+          )}
           <button
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-md transition-colors",

@@ -1,0 +1,103 @@
+"""usage 采集用例:CC jsonl 转录 → token 消耗记录 → 聚合(项目/会话/上下文)。
+
+数据源口径:assistant 行的 message.usage(API 计费口径);同一 message.id
+多行(CC 流式每块一行)只计末行,免重复累计;user/attachment 等行跳过。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from domain.usage import aggregate_by_project, context_of
+from infrastructure.usage import scan_usage
+
+
+def write_jsonl(path: Path, lines: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for ln in lines:
+            f.write(json.dumps(ln, ensure_ascii=False) + "\n")
+
+
+def assistant(sid: str, msg_id: str, model: str, ts: str, **usage) -> dict:
+    return {
+        "type": "assistant", "sessionId": sid, "timestamp": ts,
+        "message": {"id": msg_id, "role": "assistant", "model": model, "usage": {
+            "input_tokens": usage.get("inp", 0),
+            "output_tokens": usage.get("out", 0),
+            "cache_read_input_tokens": usage.get("cr", 0),
+            "cache_creation_input_tokens": usage.get("cc", 0),
+        }},
+    }
+
+
+def _projects_root(tmp_path: Path) -> Path:
+    """仿 ~/.claude/projects 目录布局:项目目录名 = cwd 路径转义(-work-pN 结尾)。"""
+    return tmp_path / "projects"
+
+
+def test_扫描提取usage_同message去重取末行(tmp_path):
+    root = _projects_root(tmp_path)
+    write_jsonl(root / "-home-admin-x-work-p1" / "s1.jsonl", [
+        {"type": "user", "sessionId": "s1", "message": {"role": "user"}},
+        assistant("s1", "m1", "glm-5.3", "2026-09-24T01:00:00Z", inp=100, out=10, cr=50, cc=5),
+        assistant("s1", "m1", "glm-5.3", "2026-09-24T01:00:01Z", inp=100, out=40, cr=50, cc=5),
+        assistant("s1", "m2", "glm-5.3-flash", "2026-09-24T02:00:00Z", inp=200, out=20),
+    ])
+    recs = scan_usage(root)
+    assert len(recs) == 2  # m1 两行只计一行
+    m1 = next(r for r in recs if r.req_id == "m1")
+    assert m1.output_tokens == 40  # 取末行(流式最终值)
+    assert m1.project_key == "p1" and m1.session_id == "s1"
+    assert m1.model == "glm-5.3"
+
+
+def test_多项目多会话聚合(tmp_path):
+    root = _projects_root(tmp_path)
+    write_jsonl(root / "-home-admin-x-work-p1" / "s1.jsonl", [
+        assistant("s1", "a", "glm-5.3", "2026-09-24T01:00:00Z", inp=100, out=10, cr=1000),
+    ])
+    write_jsonl(root / "-home-admin-x-work-p1" / "s2.jsonl", [
+        assistant("s2", "b", "glm-5.3", "2026-09-24T02:00:00Z", inp=50, out=5, cc=200),
+    ])
+    write_jsonl(root / "-home-admin-x-work-p2" / "s3.jsonl", [
+        assistant("s3", "c", "glm-5.3-flash", "2026-09-24T03:00:00Z", inp=10, out=1),
+    ])
+    recs = scan_usage(root)
+    by_proj = aggregate_by_project(recs)
+    assert set(by_proj) == {"p1", "p2"}
+    p1 = by_proj["p1"]
+    assert p1.requests == 2 and p1.input_tokens == 150 and p1.output_tokens == 15
+    assert p1.cache_read == 1000 and p1.cache_creation == 200
+    assert p1.models == {"glm-5.3": 2}
+    assert by_proj["p2"].models == {"glm-5.3-flash": 1}
+
+
+def test_上下文占用取该会话最末一条(tmp_path):
+    root = _projects_root(tmp_path)
+    write_jsonl(root / "-home-admin-x-work-p1" / "s1.jsonl", [
+        assistant("s1", "old", "glm-5.3", "2026-09-24T01:00:00Z", inp=100, out=10, cr=50),
+        assistant("s1", "new", "glm-5.3", "2026-09-24T09:00:00Z", inp=300, out=20, cr=700, cc=100),
+    ])
+    recs = scan_usage(root)
+    ctx = context_of(recs, "s1")
+    assert ctx == 300 + 700 + 100  # 最末请求的 input+cache_read+cache_creation ≈ 上下文
+    assert context_of(recs, "nobody") == 0
+
+
+def test_非work目录与其他项目不误扫(tmp_path):
+    root = _projects_root(tmp_path)
+    write_jsonl(root / "-home-admin-somethingelse" / "s9.jsonl", [
+        assistant("s9", "x", "m", "2026-09-24T01:00:00Z", inp=1, out=1),
+    ])
+    assert scan_usage(root) == []
+
+
+def test_合成行不计费(tmp_path):
+    root = _projects_root(tmp_path)
+    write_jsonl(root / "-home-admin-x-work-p1" / "s1.jsonl", [
+        assistant("s1", "syn", "<synthetic>", "2026-09-24T01:00:00Z", inp=999),
+        assistant("s1", "real", "glm-5.3", "2026-09-24T02:00:00Z", inp=10),
+    ])
+    recs = scan_usage(root)
+    assert [r.model for r in recs] == ["glm-5.3"]

@@ -1,0 +1,70 @@
+"""usage API 用例:全局各项目聚合(pN 映射项目名)+ 会话上下文占用。
+
+scan 挂 app.state(组装根注入),路由只见可调用 + domain 聚合。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.routes import router
+from config import Settings
+from domain.usage import UsageRecord
+from infrastructure.repositories import SqliteProjectStore
+
+
+def rec(sid: str, pkey: str, model: str, ts: str, inp: int, out: int,
+        cr: int = 0, cc: int = 0) -> UsageRecord:
+    return UsageRecord(session_id=sid, project_key=pkey, model=model, ts=ts,
+                       req_id=f"{sid}-{ts}", input_tokens=inp, output_tokens=out,
+                       cache_read=cr, cache_creation=cc)
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    from infrastructure.db import make_engine
+
+    store = SqliteProjectStore(
+        make_engine(f"sqlite:///{tmp_path}/t.db"), work_root=tmp_path / "work"
+    )
+    project = store.create("wxid_t", "demo")  # cwd = work/p1
+    records = [
+        rec("s1", "p1", "glm-5.3", "2026-09-24T01:00:00Z", 100, 10, cr=1000),
+        rec("s1", "p1", "glm-5.3", "2026-09-24T09:00:00Z", 300, 20, cr=700, cc=100),
+        rec("s2", "p1", "glm-5.3-flash", "2026-09-24T03:00:00Z", 50, 5),
+        rec("s9", "p7", "glm-5.3", "2026-09-24T04:00:00Z", 7, 1),  # 已删项目
+    ]
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.projects = store
+    app.state.scan_usage = lambda: records
+    client = TestClient(app, headers={"x-admin-key": "k"})
+    return client, project
+
+
+def test_全局聚合_映射项目名(env):
+    client, project = env
+    body = client.get("/api/usage").json()
+    rows = {r["project_key"]: r for r in body["projects"]}
+    p1 = rows["p1"]
+    assert p1["project_id"] == project.id and p1["name"] == "demo"
+    assert p1["requests"] == 3 and p1["input_tokens"] == 450
+    assert p1["cache_read"] == 1700 and p1["total"] == 450 + 35 + 1700 + 100
+    assert p1["models"] == {"glm-5.3": 2, "glm-5.3-flash": 1}
+    assert rows["p7"]["project_id"] is None  # 工作区还在但项目已删
+    assert body["total"]["requests"] == 4
+
+
+def test_会话上下文占用(env):
+    client, _project = env
+    body = client.get("/api/usage/context",
+                      params={"cc": "s1"}).json()
+    assert body["context_tokens"] == 300 + 700 + 100  # 最末请求 in+cr+cc
+    assert body["requests"] == 2 and body["input_tokens"] == 400
+    assert body["model"] == "glm-5.3"  # 最末请求所用模型
+    empty = client.get("/api/usage/context", params={"cc": "nope"}).json()
+    assert empty["context_tokens"] == 0 and empty["requests"] == 0

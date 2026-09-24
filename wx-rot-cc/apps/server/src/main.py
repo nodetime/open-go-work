@@ -35,6 +35,7 @@ from infrastructure.repositories import (
     SqliteSkillPackStore,
 )
 from infrastructure.transcripts import read_history
+from infrastructure.usage import scan_usage
 
 
 @asynccontextmanager
@@ -85,6 +86,8 @@ async def lifespan(app: FastAPI):
     app.state.prober = HttpProber()
     app.state.plan_service = PlanService(claude=process_message._claude, plans=plans)
     app.state.make_browser = SafeFileBrowser  # 按项目 cwd 现建(routes 不见 infra)
+    app.state.scan_usage = lambda: scan_usage(
+        Path.home() / ".claude" / "projects")  # CC jsonl 转录:唯一真相含直连
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)

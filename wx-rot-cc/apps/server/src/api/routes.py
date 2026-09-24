@@ -41,6 +41,9 @@ from api.schemas import (
     StatusResponse,
     UpstreamModelItem,
     UpstreamModelsResponse,
+    UsageContextResponse,
+    UsageResponse,
+    UsageRow,
 )
 from application.plan_service import PlanService
 from application.ports import (
@@ -444,6 +447,60 @@ async def file_delete(request: Request, project_id: int, path: str) -> dict:
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- 用量(token)
+def _usage_row(key: str, project_id: int | None, name: str, t) -> UsageRow:
+    return UsageRow(
+        project_key=key, project_id=project_id, name=name,
+        requests=t.requests, input_tokens=t.input_tokens,
+        output_tokens=t.output_tokens, cache_read=t.cache_read,
+        cache_creation=t.cache_creation, total=t.total, models=t.models,
+    )
+
+
+@router.get("/api/usage", response_model=UsageResponse)
+async def usage(request: Request) -> UsageResponse:
+    """全局 token 用量(各项目 + 合计):数据源 CC jsonl,含降级直连。"""
+    _admin(request)
+    from domain.usage import UsageTotal, aggregate_by_project
+
+    projects: ProjectStore = request.app.state.projects
+    by_dir = {p.cwd.rstrip("/").rsplit("/work/", 1)[-1]: p  # work/pN → 项目
+              for p in projects.list_all() if "/work/" in p.cwd}
+    grand = UsageTotal()
+    rows: list[UsageRow] = []
+    for key, t in sorted(aggregate_by_project(request.app.state.scan_usage()).items()):
+        p = by_dir.get(key)
+        rows.append(_usage_row(key, p.id if p else None, p.name if p else key, t))
+        for _ in range(t.requests):
+            grand.requests += 1
+        grand.input_tokens += t.input_tokens
+        grand.output_tokens += t.output_tokens
+        grand.cache_read += t.cache_read
+        grand.cache_creation += t.cache_creation
+        for m, n in t.models.items():
+            grand.models[m] = grand.models.get(m, 0) + n
+    return UsageResponse(projects=rows, total=_usage_row("total", None, "合计", grand))
+
+
+@router.get("/api/usage/context", response_model=UsageContextResponse)
+async def usage_context(request: Request, cc: str) -> UsageContextResponse:
+    """单会话上下文占用 + 累计消耗(输入框右下角图标)。"""
+    _admin(request)
+    from domain.usage import context_of
+
+    records = [r for r in request.app.state.scan_usage() if r.session_id == cc]
+    total_in = sum(r.input_tokens for r in records)
+    last_model = max(records, key=lambda r: r.ts, default=None)
+    return UsageContextResponse(
+        context_tokens=context_of(request.app.state.scan_usage(), cc),
+        requests=len(records),
+        input_tokens=total_in,
+        output_tokens=sum(r.output_tokens for r in records),
+        cache_read=sum(r.cache_read for r in records),
+        model=last_model.model if last_model else "",
+    )
 
 
 # ---------------------------------------------------------------- 会话(对话线)

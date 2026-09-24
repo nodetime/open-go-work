@@ -1,0 +1,53 @@
+/** token 用量 API:数据源 CC jsonl(含降级直连),口径 = assistant message.usage。 */
+import { getKey, NeedKeyError } from "@/lib/api"
+
+export interface UsageRow {
+  project_key: string
+  project_id: number | null
+  name: string
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_creation: number
+  total: number
+  models: Record<string, number>
+}
+
+export interface UsageResponse {
+  projects: UsageRow[]
+  total: UsageRow
+}
+
+export interface UsageContext {
+  context_tokens: number
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  model: string
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as T
+}
+
+/** 全局用量:各项目 + 合计(pN 自动映射项目名)。 */
+export function fetchUsage(): Promise<UsageResponse> {
+  return getJson<UsageResponse>("api/usage")
+}
+
+/** 单会话:当前上下文占用 + 累计消耗(输入框右下角图标)。 */
+export function fetchUsageContext(ccSessionId: string): Promise<UsageContext> {
+  return getJson<UsageContext>(`api/usage/context?cc=${encodeURIComponent(ccSessionId)}`)
+}
+
+/** 千分位缩写:1234 → 1.2k,5678901 → 5.7m。 */
+export function fmtTokens(n: number): string {
+  if (n < 1000) return `${n}`
+  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`
+  return `${(n / 1_000_000).toFixed(1)}m`
+}
