@@ -11,6 +11,7 @@ import {
 } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import { FilePanel } from "@/pages/FilePanel"
+import { Tip } from "@/components/charts"
 import { cn } from "@/lib/utils"
 import {
   ArrowUp,
@@ -501,20 +502,57 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               }
             }}
           />
-          {ctxUsage && ctxUsage.requests > 0 && (
-            <span
-              className="flex shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground"
-              title={
-                `上下文 ≈ ${ctxUsage.context_tokens.toLocaleString()} tokens(${ctxUsage.model})\n` +
-                `本会话累计:${ctxUsage.requests} 次请求\n` +
-                `输入 ${ctxUsage.input_tokens.toLocaleString()} · 输出 ${ctxUsage.output_tokens.toLocaleString()}\n` +
-                `缓存读 ${ctxUsage.cache_read.toLocaleString()}(命中省钱)`
-              }
-            >
-              <Gauge className="size-3.5" strokeWidth={1.75} />
-              {fmtTokens(ctxUsage.context_tokens)}
-            </span>
-          )}
+          {ctxUsage && ctxUsage.requests > 0 && (() => {
+            const cachePct = Math.round(
+              (ctxUsage.cache_read /
+                Math.max(
+                  ctxUsage.input_tokens + ctxUsage.output_tokens + ctxUsage.cache_read,
+                  1
+                )) * 100
+            )
+            return (
+              <span className="group/tip relative flex shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground">
+                <Gauge className="size-3.5" strokeWidth={1.75} />
+                {fmtTokens(ctxUsage.context_tokens)}
+                <Tip className="right-0 left-auto translate-x-0 w-52">
+                  <span className="block text-base font-semibold tabular-nums text-foreground">
+                    {ctxUsage.context_tokens.toLocaleString()}
+                    <span className="ml-1 text-[11px] font-normal text-muted-foreground">
+                      tokens 上下文
+                    </span>
+                  </span>
+                  <span className="mt-1 block font-mono text-[10px] text-muted-foreground">
+                    {ctxUsage.model || "—"}
+                  </span>
+                  <span className="my-1.5 block border-t border-dashed border-border" />
+                  <span className="flex justify-between">
+                    <span className="text-muted-foreground">本会话请求</span>
+                    <span className="tabular-nums">{ctxUsage.requests} 次</span>
+                  </span>
+                  <span className="flex justify-between">
+                    <span className="text-muted-foreground">输入</span>
+                    <span className="tabular-nums">{fmtTokens(ctxUsage.input_tokens)}</span>
+                  </span>
+                  <span className="flex justify-between">
+                    <span className="text-muted-foreground">输出</span>
+                    <span className="tabular-nums">{fmtTokens(ctxUsage.output_tokens)}</span>
+                  </span>
+                  <span className="mt-1.5 block">
+                    <span className="flex justify-between text-[10px] text-muted-foreground">
+                      <span>缓存命中</span>
+                      <span className="tabular-nums">{cachePct}%</span>
+                    </span>
+                    <span className="mt-0.5 block h-1 overflow-hidden rounded-full bg-muted">
+                      <span
+                        className="block h-full rounded-full bg-primary transition-[width] duration-500"
+                        style={{ width: `${cachePct}%` }}
+                      />
+                    </span>
+                  </span>
+                </Tip>
+              </span>
+            )
+          })()}
           <button
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-md transition-colors",

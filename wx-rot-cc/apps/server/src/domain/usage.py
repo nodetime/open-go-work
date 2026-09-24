@@ -70,6 +70,57 @@ def aggregate_by_session(records: list[UsageRecord]) -> dict[str, UsageTotal]:
     return out
 
 
+def daily_series(
+    records: list[UsageRecord], *, end: str, days: int = 30, tz_shift: int = 0
+) -> list[tuple[str, int]]:
+    """按本地日聚合的连续序列(缺日补零):(date, total) 供折线图。"""
+    from datetime import datetime, timedelta
+
+    def _day(ts: str) -> str:
+        try:
+            return str(
+                datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                + timedelta(hours=tz_shift)
+            )[:10]
+        except ValueError:
+            return ""
+
+    buckets: dict[str, int] = {}
+    for r in records:
+        d = _day(r.ts)
+        if d:
+            buckets[d] = buckets.get(d, 0) + (
+                r.input_tokens + r.output_tokens + r.cache_read + r.cache_creation
+            )
+    out: list[tuple[str, int]] = []
+    end_d = datetime.fromisoformat(end)
+    for i in range(days - 1, -1, -1):
+        d = str(end_d - timedelta(days=i))[:10]
+        out.append((d, buckets.get(d, 0)))
+    return out
+
+
+def heatmap_cells(
+    records: list[UsageRecord], *, tz_shift: int = 0
+) -> dict[tuple[str, int], int]:
+    """(本地日, 小时段) → total 的稀疏矩阵,供天x小时热力图。"""
+    from datetime import datetime, timedelta
+
+    cells: dict[tuple[str, int], int] = {}
+    for r in records:
+        try:
+            local = datetime.fromisoformat(r.ts.replace("Z", "+00:00")) + timedelta(
+                hours=tz_shift
+            )
+        except ValueError:
+            continue
+        key = (str(local)[:10], local.hour)
+        cells[key] = cells.get(key, 0) + (
+            r.input_tokens + r.output_tokens + r.cache_read + r.cache_creation
+        )
+    return cells
+
+
 def context_of(records: list[UsageRecord], session_id: str) -> int:
     """当前上下文占用:该会话时间最末一次请求的 input+cache_read+cache_creation。"""
     last = max(

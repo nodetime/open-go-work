@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -14,6 +14,7 @@ import {
   type ProbeResult,
   type UpstreamResponse,
 } from "@/lib/modelsApi"
+import { BarList, Heatmap, LineChart } from "@/components/charts"
 import { fetchUsage, fmtTokens, type UsageResponse } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
 import { CloudDownload, Cpu, Plus, X } from "lucide-react"
@@ -281,88 +282,138 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
   )
 }
 
-/** 用量视图:各项目 token 消耗(CC jsonl 口径,含降级直连)。 */
+/** 用量视图:统计头卡 + 30 天折线 + 项目条形(点选下钻会话)+ 天x小时热力。 */
 function UsageView() {
   const [data, setData] = useState<UsageResponse | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
   const load = useCallback(() => {
     fetchUsage().then(setData).catch(() => {})
   }, [])
   useEffect(load, [load])
-  const rows = data?.projects ?? []
+
+  const projects = data?.projects ?? []
   const total = data?.total
+  // 全局折线 = 各项目 daily 逐日求和
+  const daily = useMemo(() => {
+    const sums = new Map<string, number>()
+    for (const p of projects)
+      for (const d of p.daily ?? [])
+        sums.set(d.date, (sums.get(d.date) ?? 0) + d.total)
+    return [...sums.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([date, v]) => ({ date, total: v }))
+  }, [projects])
+  const cacheRate =
+    total && total.total > 0 ? Math.round((total.cache_read / total.total) * 100) : 0
+  const active = projects.find((p) => p.project_key === picked) ?? null
+
   return (
-    <div className="overflow-x-auto rounded-md border border-border bg-card">
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b border-border text-[11px] text-muted-foreground">
-            <th className="px-4 py-2.5 font-medium">项目</th>
-            <th className="px-4 py-2.5 font-medium">请求</th>
-            <th className="px-4 py-2.5 font-medium">输入</th>
-            <th className="px-4 py-2.5 font-medium">输出</th>
-            <th className="hidden px-4 py-2.5 font-medium md:table-cell">缓存读</th>
-            <th className="hidden px-4 py-2.5 font-medium md:table-cell">缓存写</th>
-            <th className="px-4 py-2.5 font-medium">合计</th>
-            <th className="hidden px-4 py-2.5 font-medium lg:table-cell">模型分布</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {rows.length === 0 && (
-            <tr>
-              <td colSpan={8} className="px-4 py-14 text-center text-muted-foreground">
-                还没有用量记录(发起一次对话后可查)
-              </td>
-            </tr>
+    <div className="space-y-6">
+      {/* 统计头卡 */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="总消耗" value={total ? fmtTokens(total.total) : "—"} sub="tokens 全口径" />
+        <Stat label="请求次数" value={total ? total.requests.toLocaleString() : "—"} sub={total ? Object.keys(total.models).length + " 个模型" : ""} />
+        <Stat label="缓存命中率" value={cacheRate ? `${cacheRate}%` : "—"} sub="缓存读占总消耗" />
+        <Stat label="项目数" value={String(projects.length)} sub={active ? `下钻:${active.name}` : "点条形图下钻会话"} />
+      </div>
+
+      {/* 折线:30 天趋势 */}
+      <section className="rounded-md border border-border bg-card p-4">
+        <h3 className="mb-2 text-sm font-medium">每日消耗(近 30 天,北京时区)</h3>
+        {daily.length > 1 ? (
+          <LineChart points={daily} />
+        ) : (
+          <p className="py-10 text-center text-sm text-muted-foreground">
+            记录不足两天,发起对话后可看趋势
+          </p>
+        )}
+      </section>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        {/* 条形:项目对比(点选下钻) */}
+        <section className="rounded-md border border-border bg-card p-4">
+          <h3 className="mb-3 text-sm font-medium">项目对比(点击下钻会话)</h3>
+          {projects.length > 0 ? (
+            <BarList
+              items={projects.map((p) => ({
+                key: p.project_key,
+                label: p.project_id == null ? `${p.name}(已删)` : p.name,
+                value: p.total,
+              }))}
+              activeKey={picked ?? undefined}
+              onPick={(k) => setPicked((prev) => (prev === k ? null : k))}
+            />
+          ) : (
+            <p className="py-10 text-center text-sm text-muted-foreground">还没有用量记录</p>
           )}
-          {rows.map((r) => (
-            <tr key={r.project_key} className="transition-colors hover:bg-muted/50">
-              <td className="px-4 py-2.5">
-                {r.name}
-                {r.project_id == null && (
-                  <span className="ml-1.5 text-[10px] text-muted-foreground">(项目已删)</span>
-                )}
-              </td>
-              <td className="px-4 py-2.5 tabular-nums">{r.requests}</td>
-              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(r.input_tokens)}</td>
-              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(r.output_tokens)}</td>
-              <td className="hidden px-4 py-2.5 tabular-nums text-muted-foreground md:table-cell">
-                {fmtTokens(r.cache_read)}
-              </td>
-              <td className="hidden px-4 py-2.5 tabular-nums text-muted-foreground md:table-cell">
-                {fmtTokens(r.cache_creation)}
-              </td>
-              <td className="px-4 py-2.5 font-medium tabular-nums">{fmtTokens(r.total)}</td>
-              <td className="hidden px-4 py-2.5 text-[11px] text-muted-foreground lg:table-cell">
-                {Object.entries(r.models)
-                  .map(([m, n]) => `${m}×${n}`)
-                  .join(" · ")}
-              </td>
-            </tr>
-          ))}
-          {total && (
-            <tr className="border-t-2 border-border bg-muted/30 font-medium">
-              <td className="px-4 py-2.5">合计</td>
-              <td className="px-4 py-2.5 tabular-nums">{total.requests}</td>
-              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(total.input_tokens)}</td>
-              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(total.output_tokens)}</td>
-              <td className="hidden px-4 py-2.5 tabular-nums md:table-cell">
-                {fmtTokens(total.cache_read)}
-              </td>
-              <td className="hidden px-4 py-2.5 tabular-nums md:table-cell">
-                {fmtTokens(total.cache_creation)}
-              </td>
-              <td className="px-4 py-2.5 tabular-nums">{fmtTokens(total.total)}</td>
-              <td className="hidden px-4 py-2.5 text-[11px] text-muted-foreground lg:table-cell">
-                {Object.entries(total.models)
-                  .map(([m, n]) => `${m}×${n}`)
-                  .join(" · ")}
-              </td>
-            </tr>
+        </section>
+
+        {/* 会话明细:选中项目的 sessions */}
+        <section className="rounded-md border border-border bg-card p-4">
+          <h3 className="mb-3 text-sm font-medium">
+            会话明细{active ? ` · ${active.name}` : "(先在左边选项目)"}
+          </h3>
+          {active && (active.sessions ?? []).length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border text-[11px] text-muted-foreground">
+                    <th className="py-2 pr-3 font-medium">会话</th>
+                    <th className="py-2 pr-3 font-medium">请求</th>
+                    <th className="py-2 font-medium">消耗</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {(active.sessions ?? []).map((s) => (
+                    <tr key={s.cc_session_id}>
+                      <td className="max-w-52 truncate py-2 pr-3">
+                        {s.title}
+                        <span
+                          className="ml-1.5 cursor-copy font-mono text-[10px] text-muted-foreground"
+                          title={`${s.cc_session_id}(双击复制)`}
+                          onDoubleClick={() => void navigator.clipboard?.writeText(s.cc_session_id).catch(() => {})}
+                        >
+                          {s.cc_session_id.slice(0, 8)}…
+                        </span>
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums text-muted-foreground">{s.requests}</td>
+                      <td className="py-2 tabular-nums font-medium">{fmtTokens(s.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              {active ? "该项目暂无会话记录" : "点击左侧项目条查看其会话级消耗"}
+            </p>
           )}
-        </tbody>
-      </table>
-      <p className="border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
+        </section>
+      </div>
+
+      {/* 热力:天 x 小时 */}
+      <section className="rounded-md border border-border bg-card p-4">
+        <h3 className="mb-3 text-sm font-medium">活跃热力(近 28 天 x 24 小时,北京时区)</h3>
+        {(data?.heatmap ?? []).length > 0 ? (
+          <Heatmap cells={data!.heatmap!} />
+        ) : (
+          <p className="py-10 text-center text-sm text-muted-foreground">还没有请求记录</p>
+        )}
+      </section>
+
+      <p className="text-[11px] text-muted-foreground">
         数据源:CC 会话转录(jsonl,含网关与直连);口径:assistant 消息 usage,同请求去重
       </p>
+    </div>
+  )
+}
+
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="rounded-md border border-border bg-card px-4 py-3">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-xl font-semibold tabular-nums tracking-tight">{value}</div>
+      {sub && <div className="mt-0.5 text-[10px] text-muted-foreground/70">{sub}</div>}
     </div>
   )
 }

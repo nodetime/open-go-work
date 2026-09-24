@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from domain.usage import aggregate_by_project, context_of
+from domain.usage import UsageRecord, aggregate_by_project, context_of
 from infrastructure.usage import scan_usage
 
 
@@ -101,3 +101,41 @@ def test_合成行不计费(tmp_path):
     ])
     recs = scan_usage(root)
     assert [r.model for r in recs] == ["glm-5.3"]
+
+
+def test_每日序列补零连续():
+    from domain.usage import daily_series
+    recs = [
+        rec_of("2026-09-22T10:00:00Z", 100),
+        rec_of("2026-09-24T10:00:00Z", 50),
+    ]
+    days = daily_series(recs, end="2026-09-24", days=3)
+    assert days == [("2026-09-22", 100), ("2026-09-23", 0), ("2026-09-24", 50)]
+
+
+def test_热力气泡_天乘小时():
+    from domain.usage import heatmap_cells
+    recs = [rec_of("2026-09-24T01:30:00Z", 10), rec_of("2026-09-24T01:59:00Z", 5),
+            rec_of("2026-09-24T16:00:00Z", 7)]
+    cells = heatmap_cells(recs, tz_shift=8)
+    assert cells[("2026-09-24", 9)] == 15   # UTC 1 点段 → 本地 9 点段累加
+    assert cells[("2026-09-25", 0)] == 7    # UTC 16 + 8 = 24 → 次日 0 点
+    assert ("2026-09-24", 8) not in cells
+
+
+def rec_of(ts: str, total: int) -> UsageRecord:
+    return UsageRecord(session_id="s", project_key="p1", model="m", ts=ts,
+                       req_id=ts, input_tokens=total, output_tokens=0,
+                       cache_read=0, cache_creation=0)
+
+
+def test_会话维度聚合():
+    from domain.usage import aggregate_by_session
+    recs = [
+        rec_of("2026-09-24T01:00:00Z", 10),
+        UsageRecord(session_id="s2", project_key="p1", model="m",
+                    ts="2026-09-24T02:00:00Z", req_id="r2",
+                    input_tokens=5, output_tokens=1, cache_read=0, cache_creation=0),
+    ]
+    by = aggregate_by_session(recs)
+    assert set(by) == {"s", "s2"} and by["s"].input_tokens == 10

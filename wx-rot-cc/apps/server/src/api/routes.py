@@ -21,10 +21,12 @@ from api.schemas import (
     ChatIn,
     ChatOut,
     ContactItem,
+    DailyPoint,
     FileContentItem,
     FileEntryItem,
     FileSaveIn,
     GatewayStatus,
+    HeatCell,
     MessageRecordItem,
     MkdirIn,
     ModelCreateIn,
@@ -37,6 +39,7 @@ from api.schemas import (
     ProjectItem,
     SessionItem,
     SessionPatchIn,
+    SessionUsage,
     SkillPackItem,
     StatusResponse,
     UpstreamModelItem,
@@ -461,18 +464,56 @@ def _usage_row(key: str, project_id: int | None, name: str, t) -> UsageRow:
 
 @router.get("/api/usage", response_model=UsageResponse)
 async def usage(request: Request) -> UsageResponse:
-    """全局 token 用量(各项目 + 合计):数据源 CC jsonl,含降级直连。"""
-    _admin(request)
-    from domain.usage import UsageTotal, aggregate_by_project
+    """全局 token 用量:各项目(daily 折线 + 会话明细)+ 合计 + 天x小时热力。
 
-    projects: ProjectStore = request.app.state.projects
+    数据源 CC jsonl(含降级直连);时区按北京时间(+8)折算展示。
+    """
+    _admin(request)
+    from datetime import datetime
+
+    from domain.usage import (
+        UsageTotal,
+        aggregate_by_project,
+        aggregate_by_session,
+        daily_series,
+        heatmap_cells,
+    )
+
+    tz = 8
+    today = str(datetime.now())[:10]
+    records = request.app.state.scan_usage()
+    projects_store: ProjectStore = request.app.state.projects
     by_dir = {p.cwd.rstrip("/").rsplit("/work/", 1)[-1]: p  # work/pN → 项目
-              for p in projects.list_all() if "/work/" in p.cwd}
+              for p in projects_store.list_all() if "/work/" in p.cwd}
+    sessions_store: SessionStore = request.app.state.sessions
     grand = UsageTotal()
     rows: list[UsageRow] = []
-    for key, t in sorted(aggregate_by_project(request.app.state.scan_usage()).items()):
+    for key, t in sorted(aggregate_by_project(records).items()):
         p = by_dir.get(key)
-        rows.append(_usage_row(key, p.id if p else None, p.name if p else key, t))
+        proj_records = [r for r in records if r.project_key == key]
+        row = _usage_row(key, p.id if p else None, p.name if p else key, t)
+        row.daily = [DailyPoint(date=d, total=v) for d, v in
+                     daily_series(proj_records, end=today, tz_shift=tz)]
+        # 会话明细:标题经 chat_session 锚点映射(项目存在才查,已删项目用锚点截短)
+        title_by_cc: dict[str, str] = {}
+        if p is not None:
+            for s in sessions_store.list_of(p.id, limit=100):
+                if s.cc_session_id:
+                    title_by_cc[s.cc_session_id] = s.title or "未命名"
+        by_session = aggregate_by_session(proj_records)
+        row.sessions = sorted(
+            (
+                SessionUsage(
+                    cc_session_id=sid,
+                    title=title_by_cc.get(sid, f"{sid[:8]}…"),
+                    requests=v.requests,
+                    total=v.total,
+                )
+                for sid, v in by_session.items()
+            ),
+            key=lambda x: -x.total,
+        )[:12]
+        rows.append(row)
         for _ in range(t.requests):
             grand.requests += 1
         grand.input_tokens += t.input_tokens
@@ -481,7 +522,13 @@ async def usage(request: Request) -> UsageResponse:
         grand.cache_creation += t.cache_creation
         for m, n in t.models.items():
             grand.models[m] = grand.models.get(m, 0) + n
-    return UsageResponse(projects=rows, total=_usage_row("total", None, "合计", grand))
+    heat = [HeatCell(date=d, hour=h, total=v)
+            for (d, h), v in heatmap_cells(records, tz_shift=tz).items()]
+    return UsageResponse(
+        projects=rows,
+        total=_usage_row("total", None, "合计", grand),
+        heatmap=heat,
+    )
 
 
 @router.get("/api/usage/context", response_model=UsageContextResponse)

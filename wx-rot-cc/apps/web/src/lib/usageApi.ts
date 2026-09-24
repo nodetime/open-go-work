@@ -1,6 +1,18 @@
 /** token 用量 API:数据源 CC jsonl(含降级直连),口径 = assistant message.usage。 */
 import { getKey, NeedKeyError } from "@/lib/api"
 
+export interface DailyPoint {
+  date: string
+  total: number
+}
+
+export interface SessionUsage {
+  cc_session_id: string
+  title: string
+  requests: number
+  total: number
+}
+
 export interface UsageRow {
   project_key: string
   project_id: number | null
@@ -12,11 +24,20 @@ export interface UsageRow {
   cache_creation: number
   total: number
   models: Record<string, number>
+  daily?: DailyPoint[]
+  sessions?: SessionUsage[]
+}
+
+export interface HeatCell {
+  date: string
+  hour: number
+  total: number
 }
 
 export interface UsageResponse {
   projects: UsageRow[]
   total: UsageRow
+  heatmap?: HeatCell[]
 }
 
 export interface UsageContext {

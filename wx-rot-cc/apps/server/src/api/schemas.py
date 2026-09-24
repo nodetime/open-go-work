@@ -223,6 +223,22 @@ class MkdirIn(BaseModel):
     path: str
 
 
+class DailyPoint(BaseModel):
+    """一日消耗(本地时区,缺日补零)——折线图。"""
+
+    date: str
+    total: int
+
+
+class SessionUsage(BaseModel):
+    """一个会话的消耗;title 来自 chat_session,未映射用锚点截短。"""
+
+    cc_session_id: str
+    title: str
+    requests: int
+    total: int
+
+
 class UsageRow(BaseModel):
     """一个项目(或合计)的 token 消耗;project_id 空 = 工作区在项目已删。"""
 
@@ -236,13 +252,24 @@ class UsageRow(BaseModel):
     cache_creation: int
     total: int
     models: dict[str, int]
+    daily: list[DailyPoint] = []
+    sessions: list[SessionUsage] = []
+
+
+class HeatCell(BaseModel):
+    """热力气泡:(本地日, 小时段) → total。"""
+
+    date: str
+    hour: int
+    total: int
 
 
 class UsageResponse(BaseModel):
-    """全局用量:各项目 + 合计。"""
+    """全局用量:各项目 + 合计 + 全局热力(天x小时)。"""
 
     projects: list[UsageRow]
     total: UsageRow
+    heatmap: list[HeatCell] = []
 
 
 class UsageContextResponse(BaseModel):

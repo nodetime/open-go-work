@@ -40,7 +40,10 @@ def env(tmp_path: Path):
     app = FastAPI()
     app.include_router(router)
     app.state.settings = Settings(_env_file=None, admin_key="k")
+    from infrastructure.repositories import SqliteSessionStore
+
     app.state.projects = store
+    app.state.sessions = SqliteSessionStore(make_engine(f"sqlite:///{tmp_path}/t.db"))
     app.state.scan_usage = lambda: records
     client = TestClient(app, headers={"x-admin-key": "k"})
     return client, project
@@ -68,3 +71,20 @@ def test_会话上下文占用(env):
     assert body["model"] == "glm-5.3"  # 最末请求所用模型
     empty = client.get("/api/usage/context", params={"cc": "nope"}).json()
     assert empty["context_tokens"] == 0 and empty["requests"] == 0
+
+
+def test_全局含daily热力与会话明细(env):
+    from infrastructure.db import make_engine
+    from infrastructure.repositories import SqliteSessionStore
+
+    client, project = env
+    # 给 s1 一个可映射的会话标题(经 chat_session 锚点)
+    st = client.app.state
+    st.sessions = SqliteSessionStore(make_engine(f"sqlite:///{__import__('pathlib').Path('/tmp/t-usage-s.db')}"))
+    s = st.sessions.create(project.id, "主线")
+    st.sessions.save_cc_session(s.id, "s1")
+    body = client.get("/api/usage").json()
+    p1 = next(r for r in body["projects"] if r["project_key"] == "p1")
+    assert p1["daily"][-1]["date"]  # 序列在
+    assert any(x["cc_session_id"] == "s1" and x["title"] == "主线" for x in p1["sessions"])
+    assert any(c["hour"] == 9 for c in body["heatmap"])  # tz+8:01Z → 9 点段
