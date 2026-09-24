@@ -24,6 +24,8 @@ from api.schemas import (
     ModelItem,
     ModelPatchIn,
     ModelsResponse,
+    PlanCreateIn,
+    PlanItem,
     ProbeResultOut,
     ProjectItem,
     SessionItem,
@@ -33,6 +35,7 @@ from api.schemas import (
     UpstreamModelItem,
     UpstreamModelsResponse,
 )
+from application.plan_service import PlanService
 from application.ports import (
     ContactStore,
     MessageLedger,
@@ -41,11 +44,38 @@ from application.ports import (
     ProjectStore,
     SessionStore,
 )
+from domain.message_router import MessageRouter
 from domain.model_router import ModelEntry, resolve_model
 from domain.session import ChatSession
-from domain.skill_router import SkillPack
+from domain.skill_router import SkillPack, SkillRouter
 
 router = APIRouter()
+
+_message_router = MessageRouter()  # 纯词法,零状态
+_skill_router = SkillRouter()  # 点名 > 关键词 > 常驻,零状态
+
+
+def _chat_context(
+    request: Request, project, text: str
+) -> tuple[str, tuple[str, ...], str | None, str | None]:
+    """Web 链路共享前置:井号 tags 解析(剔除项目名,项目由左侧树选)+
+    技能点名 + 会话模型解析。返回 (prompt, packs, model, direct_model)。"""
+    parsed = _message_router.parse(text.strip())
+    owned = request.app.state.skill_packs.packs_of(project.id)
+    tags = tuple(t for t in parsed.tags if t != project.name)
+    selection = _skill_router.select(parsed.prompt, owned, tags)
+    models: ModelStore = request.app.state.models
+    settings = request.app.state.settings
+    choice = resolve_model(
+        models.list_all(),
+        session_alias=None,  # 会话级覆盖由调用方先行套用(见 chat 端点)
+        has_attachments=False,  # Web 端暂无附件通道
+        env_default=settings.claude_model,
+        env_vision=settings.vision_model,
+    )
+    model = choice.alias if choice.via_gateway else None
+    direct = None if choice.via_gateway else choice.alias
+    return selection.prompt, selection.packs, model, direct
 
 
 def _admin(request: Request) -> None:
@@ -188,25 +218,19 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
     else:
         session = sessions_store.ensure_current(project.id, body.text)
-    owned = request.app.state.skill_packs.packs_of(project.id)
+    prompt, packs, model, direct = _chat_context(request, project, body.text)
+    # 会话级模型覆盖:目录内别名才生效(与微信 resolve 语义一致)
     models: ModelStore = request.app.state.models
-    settings = request.app.state.settings
-    choice = resolve_model(
-        models.list_all(),
-        session_alias=session.model_alias,
-        has_attachments=False,  # Web 端暂无附件通道
-        env_default=settings.claude_model,
-        env_vision=settings.vision_model,
-    )
-    # 通道拆分与微信主流程一致:目录别名走网关,env 值直连
-    model = choice.alias if choice.via_gateway else None
-    direct = None if choice.via_gateway else choice.alias
+    if session.model_alias:
+        enabled = {e.alias for e in models.list_all() if e.enabled}
+        if session.model_alias in enabled:
+            model, direct = session.model_alias, None
     claude = request.app.state.claude
     start = time.monotonic()
     result = await claude.run(
-        body.text.strip(),
+        prompt,
         session_id=session.cc_session_id,
-        packs=tuple(p.name for p in owned if p.always_on),
+        packs=packs,
         cwd=project.cwd,
         model=model,
         direct_model=direct,
@@ -218,6 +242,83 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         session_id=result.session_id,
         duration_sec=round(time.monotonic() - start, 2),
     )
+
+
+# ---------------------------------------------------------------- 方案(/plan Web 版)
+def _plan_item(p) -> PlanItem:
+    return PlanItem(
+        id=p.id, status=p.status, plan_text=p.plan_text,
+        result=p.result, session_id=p.session_id,
+    )
+
+
+@router.post("/api/plans", response_model=PlanItem)
+async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
+    """Web 版 /plan:同步出方案(只读 plan 模式)存待审;按钮审批走独立端点。"""
+    _admin(request)
+    text = body.text.strip()
+    if not text.lstrip("/plan").strip():
+        raise HTTPException(422, "任务描述不能为空")
+    projects: ProjectStore = request.app.state.projects
+    project = next(
+        (p for p in projects.list_all() if p.id == body.project_id), None
+    )
+    if project is None:
+        raise HTTPException(404, f"项目 {body.project_id} 不存在")
+    sessions_store: SessionStore = request.app.state.sessions
+    if body.session_id is not None:
+        session = sessions_store.get(body.session_id)
+        if session is None or session.project_id != project.id:
+            raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
+    else:
+        session = sessions_store.ensure_current(project.id, text[:20])
+    prompt, packs, model, direct = _chat_context(request, project, text)
+    svc: PlanService = request.app.state.plan_service
+    plan = await svc.create(
+        sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
+        model=model, direct_model=direct, session_id=session.cc_session_id,
+    )
+    if session.cc_session_id is None and plan.session_id:
+        sessions_store.save_cc_session(session.id, plan.session_id, text[:20])
+    return _plan_item(plan)
+
+
+@router.post("/api/plans/{plan_id}/approve", response_model=PlanItem)
+async def plans_approve(request: Request, plan_id: int) -> PlanItem:
+    """批准:pending → running,后台 resume 同一会话切 acceptEdits 执行;轮询取终态。"""
+    _admin(request)
+    svc: PlanService = request.app.state.plan_service
+    plan = svc.approve(plan_id)
+    if plan is None:
+        existing = svc.get(plan_id)
+        if existing is None:
+            raise HTTPException(404, f"方案 {plan_id} 不存在")
+        raise HTTPException(409, f"方案已处于 {existing.status},不能批准")
+    return _plan_item(plan)
+
+
+@router.post("/api/plans/{plan_id}/cancel", response_model=PlanItem)
+async def plans_cancel(request: Request, plan_id: int) -> PlanItem:
+    """取消:仅 pending 可;running 等终态(409)。"""
+    _admin(request)
+    svc: PlanService = request.app.state.plan_service
+    plan = svc.cancel(plan_id)
+    if plan is None:
+        existing = svc.get(plan_id)
+        if existing is None:
+            raise HTTPException(404, f"方案 {plan_id} 不存在")
+        raise HTTPException(409, f"方案已开工({existing.status}),等结果吧")
+    return _plan_item(plan)
+
+
+@router.get("/api/plans/{plan_id}", response_model=PlanItem)
+async def plans_get(request: Request, plan_id: int) -> PlanItem:
+    """轮询:status 终态(done/failed)时 result 带执行结果文本。"""
+    _admin(request)
+    plan = request.app.state.plan_service.get(plan_id)
+    if plan is None:
+        raise HTTPException(404, f"方案 {plan_id} 不存在")
+    return _plan_item(plan)
 
 
 # ---------------------------------------------------------------- 会话(对话线)

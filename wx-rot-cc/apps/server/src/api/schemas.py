@@ -172,3 +172,21 @@ class UpstreamModelsResponse(BaseModel):
 
     base_url: str
     models: list[UpstreamModelItem]
+
+
+class PlanCreateIn(BaseModel):
+    """Web 版 /plan:同步出方案存待审(按钮审批 + 轮询在独立端点)。"""
+
+    project_id: int
+    session_id: int | None = None
+    text: str
+
+
+class PlanItem(BaseModel):
+    """方案视图:status 终态(done/failed)时 result 有值。"""
+
+    id: int
+    status: str  # pending / running / done / failed / cancelled / expired / superseded
+    plan_text: str
+    result: str
+    session_id: str | None

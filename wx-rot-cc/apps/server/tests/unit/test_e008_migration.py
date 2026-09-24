@@ -73,3 +73,28 @@ def test_种子同值去重_迁移成功且只落一条(tmp_path, monkeypatch):
             "FROM model_config")).fetchall()
         assert rows == [("glm-5.3", "openai/glm-5.3", 0, 1, 0)]  # 只留 vision 种子
     eng.dispose()
+
+
+def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
+    """升级路径:旧库 plan_request 无 result 列 → e009 补列带默认空串。"""
+    import sqlite3
+    db = tmp_path / "old.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE plan_request (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+              "sender VARCHAR(64), plan_text TEXT, session_id VARCHAR(128),"
+              "cwd VARCHAR(256), status VARCHAR(16) DEFAULT 'pending',"
+              "created_at DATETIME)")
+    c.execute("INSERT INTO plan_request (sender, plan_text, status, created_at)"
+              " VALUES ('wxid_old', '旧方案', 'cancelled', '2026-09-01 00:00:00')")
+    c.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+    c.execute("INSERT INTO alembic_version VALUES ('e008')")  # 旧库已升到 e008
+    c.commit()
+    c.close()
+    monkeypatch.setenv("WXROT_DB_PATH", str(db))
+    run(db, "head", monkeypatch)
+    c = sqlite3.connect(db)
+    rows = c.execute("SELECT sender, result FROM plan_request").fetchall()
+    version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    c.close()
+    assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
+    assert version == "e009"

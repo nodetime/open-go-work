@@ -245,3 +245,23 @@ def test_会话项露出原生cc会话锚点(env):
     by_title = {r["title"]: r for r in rows}
     assert by_title["锚点线"]["cc_session_id"] == "cc-anchor-9"  # 原生 id 露出
     assert by_title["锚点线"]["has_history"] is True
+
+
+def test_chat井号技能点名_对齐微信链路(env):
+    """#技能名 任务:tags 解析消费(不透传 CC),点名包挂载;#项目名剔除。"""
+    client, st, _fake, project, _engine = env
+    st.skill_packs.upsert_pack("pack-crawl", "爬虫引擎", alias="爬虫")
+    st.skill_packs.grant(project.id, "pack-crawl")
+    st.skill_packs.upsert_pack("pack-always", "常驻包")
+    st.skill_packs.grant(project.id, "pack-always", always_on=True)
+
+    r = client.post("/api/chat", json={"project_id": project.id,
+                                       "text": "#爬虫 抓价格走势"})
+    assert r.status_code == 200
+    calls = _fake.calls
+    assert calls[-1]["prompt"] == "抓价格走势"  # 井号被解析消费
+    assert "pack-crawl" in calls[-1]["packs"]  # 点名包挂载(优先于常驻)
+    assert "pack-always" in calls[-1]["packs"]  # 常驻照挂
+
+    client.post("/api/chat", json={"project_id": project.id, "text": "#demo 你好"})
+    assert calls[-1]["prompt"] == "你好"  # #项目名剔除(项目由左侧树选)

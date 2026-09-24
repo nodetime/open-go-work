@@ -652,6 +652,7 @@ class PlanRequestRow(Base):
     session_id: Mapped[str | None] = mapped_column(String(128))
     cwd: Mapped[str | None] = mapped_column(String(256))
     status: Mapped[str] = mapped_column(String(16), default="pending")
+    result: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -702,6 +703,25 @@ class SqlitePlanStore:
                 row.status = status
                 session.commit()
 
+    def get(self, plan_id: int) -> PlanRequest | None:
+        with Session(self._engine) as session:
+            row = session.get(PlanRequestRow, plan_id)
+            return None if row is None else SqlitePlanStore._to_domain(row)
+
+    def update_status(
+        self, plan_id: int, status: str, result: str | None = None
+    ) -> bool:
+        """状态迁移 + 可选结果落库(Web 版 running→done/failed 用);命中返回 True。"""
+        with Session(self._engine) as session:
+            row = session.get(PlanRequestRow, plan_id)
+            if row is None:
+                return False
+            row.status = status
+            if result is not None:
+                row.result = result
+            session.commit()
+            return True
+
     @staticmethod
     def _to_domain(r: PlanRequestRow) -> PlanRequest:
         return PlanRequest(
@@ -711,6 +731,7 @@ class SqlitePlanStore:
             session_id=r.session_id,
             cwd=r.cwd,
             status=r.status,
+            result=r.result or "",
             created_at=str(r.created_at),
         )
 

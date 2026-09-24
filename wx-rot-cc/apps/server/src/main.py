@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from api.routes import router
 from application.aggregator import MessageAggregator
 from application.lanes import SenderLanes
+from application.plan_service import PlanService
 from application.process_message import ProcessMessage
 from config import Settings
 from domain.reply_policy import ReplyPolicy
@@ -81,6 +82,7 @@ async def lifespan(app: FastAPI):
     app.state.skill_packs = skill_packs
     app.state.gateway = gateway
     app.state.prober = HttpProber()
+    app.state.plan_service = PlanService(claude=process_message._claude, plans=plans)
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
