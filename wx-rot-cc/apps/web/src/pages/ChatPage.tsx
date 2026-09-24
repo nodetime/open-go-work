@@ -45,7 +45,7 @@ interface Turn {
   role: "user" | "assistant"
   text: string
   duration?: number
-  at?: string // 发生时刻(ISO):hover 淡入的友好时间;历史带 created_at,本地发送取本机
+  at?: string // 发生时刻(ISO):署名行显示;历史带转录 ts,本地发送取本机
   plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
 }
 
@@ -151,7 +151,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           h.map((m) => ({
             role: m.role as "user" | "assistant",
             text: m.text,
-            at: m.created_at ?? undefined,
+            at: m.ts ?? undefined,
           }))
         )
       })
@@ -692,7 +692,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           </button>
           <textarea
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none"
-            placeholder="给数字员工派个活,或点 / 唤醒指令"
+            placeholder="给数字员工派个活"
             rows={1}
             value={input}
             onChange={(e) => {
