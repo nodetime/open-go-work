@@ -759,7 +759,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       </div>
 
       {filesOpen && (
-        <FilePanel key={project?.id ?? "none"} source={projectFileSource} />
+        <FilePanel
+          key={project?.id ?? "none"}
+          source={projectFileSource}
+          onClose={() => setFilesOpen(false)}
+        />
       )}
     </div>
   )

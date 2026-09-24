@@ -8,7 +8,7 @@ import {
   type PackDetail,
   type PackMember,
 } from "@/lib/packsApi"
-import { ChevronDown, Sparkles } from "lucide-react"
+import { ChevronDown, FolderClosed, Sparkles } from "lucide-react"
 import { FilePanel, type FileSource } from "@/pages/FilePanel"
 import {
   fetchPackFile,
@@ -32,10 +32,12 @@ export function PacksPage({
   const [owned, setOwned] = useState<string[]>([])
   const [detail, setDetail] = useState<PackDetail | null>(null)
   const [openSkill, setOpenSkill] = useState<string | null>(null)
+  // 文件侧边栏:点详情里的「浏览文件」拉起(与对话页同形态),X/切换收起
+  const [filesPack, setFilesPack] = useState<string | null>(null)
 
   /** 点包卡片标题行:拉详情(再点收起)。 */
   function openDetail(name: string) {
-    if (detail?.name === name || (detail == null && false)) {
+    if (detail?.name === name) {
       setDetail(null)
       setOpenSkill(null)
       return
@@ -77,7 +79,8 @@ export function PacksPage({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex gap-4">
+      <div className="min-w-0 flex-1 space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">
@@ -150,7 +153,12 @@ export function PacksPage({
                   </div>
                 )}
                 {detail?.name === p.name && (
-                  <PackDetailView detail={detail} openSkill={openSkill} setOpenSkill={setOpenSkill} />
+                  <PackDetailView
+                    detail={detail}
+                    openSkill={openSkill}
+                    setOpenSkill={setOpenSkill}
+                    onBrowseFiles={setFilesPack}
+                  />
                 )}
                 <div className="mt-3 flex items-center justify-between">
                   <span className="text-[11px] text-muted-foreground">
@@ -175,6 +183,15 @@ export function PacksPage({
           })}
         </div>
       )}
+      </div>
+      {/* 文件侧边栏:同一套 FilePanel,root 锁当前浏览的插件目录 */}
+      {filesPack && (
+        <FilePanel
+          key={filesPack}
+          source={packFileSource(filesPack)}
+          onClose={() => setFilesPack(null)}
+        />
+      )}
     </div>
   )
 }
@@ -186,10 +203,12 @@ function PackDetailView({
   detail,
   openSkill,
   setOpenSkill,
+  onBrowseFiles,
 }: {
   detail: PackDetail
   openSkill: string | null
   setOpenSkill: (v: string | null) => void
+  onBrowseFiles: (name: string) => void
 }) {
   const Section = ({
     title,
@@ -255,7 +274,13 @@ function PackDetailView({
           文件{" "}
           <span className="font-mono text-[10px] font-normal text-muted-foreground/70">files</span>
         </div>
-        <FilePanel variant="embedded" source={packFileSource(detail.name)} />
+        <button
+          onClick={() => onBrowseFiles(detail.name)}
+          className="inline-flex items-center gap-1.5 rounded-sm border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+        >
+          <FolderClosed className="size-3" />
+          浏览文件(右侧栏)
+        </button>
       </div>
     </div>
   )

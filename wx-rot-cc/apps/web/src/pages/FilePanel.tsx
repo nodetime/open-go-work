@@ -12,12 +12,13 @@ import {
   RefreshCw,
   Trash2,
   Upload,
+  X,
 } from "lucide-react"
 
 /** 文件栏(Codex 风):数据源注入(项目工作区 / 插件目录同一套 UI)。
  *
- * 浏览态 = 面包屑 + 目录列表;预览态 = 文件内容(文本可编辑/图片直显),返回回列表。
- * variant="side" 对话页右侧栏;variant="embedded" 嵌入详情卡的宽版。
+ * 右侧窄侧边栏形态(对话页/插件页共用);浏览态 = 面包屑 + 目录列表,
+ * 预览态 = 文件内容(文本可编辑/图片直显),返回回列表。
  */
 export interface FileSource {
   files: (path: string) => Promise<FileEntry[]>
@@ -30,10 +31,10 @@ export interface FileSource {
 
 export function FilePanel({
   source,
-  variant = "side",
+  onClose,
 }: {
   source: FileSource | null
-  variant?: "side" | "embedded"
+  onClose?: () => void
 }) {
   const [path, setPath] = useState("")
   const [entries, setEntries] = useState<FileEntry[]>([])
@@ -125,14 +126,7 @@ export function FilePanel({
   const crumbs = path ? path.split("/") : []
 
   return (
-    <aside
-      className={cn(
-        "flex-col",
-        variant === "side"
-          ? "hidden w-72 shrink-0 border-l border-border pl-3 lg:flex"
-          : "h-96 w-full rounded-md border border-border"
-      )}
-    >
+    <aside className="hidden w-72 shrink-0 flex-col border-l border-border pl-3 lg:flex">
       <input
         ref={fileInput}
         type="file"
@@ -143,9 +137,18 @@ export function FilePanel({
           e.target.value = ""
         }}
       />
-      {/* tab 条(Codex 风):文件 */}
+      {/* tab 条(Codex 风):文件 + 收起 */}
       <div className="flex items-center gap-1 border-b border-border pb-1 text-[11px]">
         <span className="rounded-sm px-2 py-1 font-medium text-foreground">文件</span>
+        {onClose && (
+          <button
+            title="收起"
+            onClick={onClose}
+            className="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-3" />
+          </button>
+        )}
       </div>
       {/* 工具行:面包屑 + 增改图标 */}
       <div className="flex items-center gap-0.5 px-1 py-1.5">
