@@ -214,3 +214,26 @@ async def test_env直连_网关off_照传model无env无ERROR(monkeypatch, caplog
     assert calls[0][calls[0].index("--model") + 1] == "glm-5.3-flash"
     assert envs[0] is None  # env 直连:不绑网关
     assert caplog.records == []  # 无 ERROR 假警报
+
+
+async def test_配了zhipu_key_所有通道都注入子进程env(monkeypatch):
+    """连接器 key 通道:packs .mcp.json 的 ${ZHIPU_API_KEY} 由子进程环境展开。"""
+    _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5,
+                                 zhipu_api_key="zk-1"))
+    await r.run("问题")
+    assert envs[0] and envs[0]["ZHIPU_API_KEY"] == "zk-1"
+    # 不误绑网关:不覆盖 os.environ 已有的 ANTHROPIC_*(本测试进程自身可能带)
+    import os
+    assert envs[0].get("ANTHROPIC_API_KEY") != "sk-master"
+    assert envs[0].get("ANTHROPIC_BASE_URL", os.environ.get(
+        "ANTHROPIC_BASE_URL")) == os.environ.get("ANTHROPIC_BASE_URL")
+
+
+async def test_zhipu_key与网关env并存(monkeypatch):
+    _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5,
+                                 zhipu_api_key="zk-1"), gateway=FakeGateway())
+    await r.run("问题", model="glm")
+    assert envs[0]["ZHIPU_API_KEY"] == "zk-1"
+    assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"

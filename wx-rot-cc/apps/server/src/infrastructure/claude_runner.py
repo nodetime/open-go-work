@@ -96,6 +96,9 @@ class ClaudeCliRunner:
         elif model:
             logger.error("模型 %s 需走网关但网关未运行,本次降级为默认模型直连", model)
             model = None
+        if self._s.zhipu_api_key:
+            # 连接器 key 随行所有通道:插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开
+            env = {**(env or {}), "ZHIPU_API_KEY": self._s.zhipu_api_key}
         if not direct_model and (model or self._s.claude_model):  # 单次路由优先于全局默认
             args += ["--model", model or self._s.claude_model]
         for d in self._pack_dirs(packs):

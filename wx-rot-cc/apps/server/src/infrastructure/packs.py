@@ -85,11 +85,15 @@ def read_pack_detail(pack_root: Path, name: str) -> PackDetail:
             servers = json.loads(
                 mcpf.read_text(encoding="utf-8")).get("mcpServers", {})
             for key, cfg in servers.items():
+                headers = cfg.get("headers")
+                auth = (headers.get("Authorization", "") if isinstance(
+                    headers, dict) else "")
                 desc = " ".join(filter(None, [
                     str(cfg.get("command", "")),
                     " ".join(cfg.get("args", [])) if isinstance(
                         cfg.get("args"), list) else "",
                     str(cfg.get("url", "")),
+                    str(auth),  # ${ENV} 引用字面量,非明文
                 ])).strip()
                 connectors.append(PackMember(
                     name=key, description=desc or "mcp server", body=""))

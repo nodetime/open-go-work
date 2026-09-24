@@ -126,3 +126,24 @@ def test_插件文件全套_浏览读写删(tmp_path):
     assert not (tmp_path / "packs" / "demo" / "new.md").exists()
     # 越界:插件名带路径分隔一律 404
     assert client.get("/api/packs/..%2Fdemo/files").status_code in (404, 422)
+
+
+def test_智谱mcp连接器_desc带url与env引用鉴权(root):
+    """url 型连接器:desc = url + Authorization;${ENV} 字面量保留(非明文 key)。"""
+    (root / "zhipu" / ".claude-plugin").mkdir(parents=True)
+    (root / "zhipu" / ".claude-plugin" / "plugin.json").write_text(
+        '{"name": "zhipu-mcp", "description": "智谱连接器"}', encoding="utf-8")
+    (root / "zhipu" / ".mcp.json").write_text(
+        '{"mcpServers": {'
+        '"web-search-prime": {"type": "http",'
+        ' "url": "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp",'
+        ' "headers": {"Authorization": "Bearer ${ZHIPU_API_KEY}"}},'
+        '"web-reader": {"type": "http",'
+        ' "url": "https://open.bigmodel.cn/api/mcp/web_reader/mcp",'
+        ' "headers": {"Authorization": "Bearer ${ZHIPU_API_KEY}"}}}}',
+        encoding="utf-8")
+    d = read_pack_detail(root, "zhipu")
+    assert [c.name for c in d.connectors] == ["web-search-prime", "web-reader"]
+    desc = d.connectors[0].description
+    assert "open.bigmodel.cn/api/mcp/web_search_prime/mcp" in desc
+    assert "Bearer ${ZHIPU_API_KEY}" in desc  # 展开留给 CC,详情不泄明文

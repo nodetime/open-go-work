@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     # 可选:消息带图片/文件时切换的多模态模型(如 glm-5.3-flash);空=不路由
     vision_model: str = ""
 
+    # 智谱官方 MCP 连接器(web-search-prime/web-reader)的 API key;
+    # 仅注入 CC 子进程环境变量,插件 .mcp.json 以 ${ZHIPU_API_KEY} 引用——
+    # key 落 .env(git 外),packs 是 git 资产不存明文
+    zhipu_api_key: str = ""
+
     # LiteLLM 网关监听端口(仅本机 127.0.0.1);无启用模型条目时不启动
     gateway_port: int = 4600
 
