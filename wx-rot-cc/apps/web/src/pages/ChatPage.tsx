@@ -298,7 +298,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-8rem)] gap-6 lg:h-[calc(100dvh-4.5rem)]">
+    <div className="flex h-[calc(100dvh-8rem)] gap-4 lg:h-[calc(100dvh-4.5rem)]">
       {/* 会话树:项目分组 > 会话线,历史持久在服务端转录 */}
       <aside className="hidden w-52 shrink-0 flex-col border-r border-border pr-4 lg:flex">
         <div className="flex items-center justify-between px-2 pb-2">
@@ -408,18 +408,6 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             ))}
           </select>
         </label>
-        <button
-          title="项目工作区文件"
-          onClick={() => setFilesOpen((v) => !v)}
-          className={cn(
-            "rounded-md p-1.5 transition-colors",
-            filesOpen
-              ? "bg-primary/10 text-primary"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground"
-          )}
-        >
-          <PanelRight className="size-4" strokeWidth={1.75} />
-        </button>
         <span className="ml-auto hidden items-center gap-1.5 text-[11px] text-muted-foreground lg:flex">
           {project?.name} · {session?.title ?? "自动新线"} · 微信各走各线
           {session?.cc_session_id && (
@@ -435,6 +423,18 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             </span>
           )}
         </span>
+        <button
+          title="项目工作区文件"
+          onClick={() => setFilesOpen((v) => !v)}
+          className={cn(
+            "ml-1.5 shrink-0 rounded-md p-1.5 transition-colors",
+            filesOpen
+              ? "bg-primary/10 text-primary"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          <PanelRight className="size-4" strokeWidth={1.75} />
+        </button>
       </header>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5">
@@ -469,8 +469,6 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         <div ref={endRef} />
       </div>
 
-      {filesOpen && <FilePanel projectId={project?.id ?? null} />}
-
       <div className="border-t border-border pt-3">
         <div className="flex items-end gap-2 rounded-md border border-input bg-card p-2 focus-within:border-primary/50">
           <textarea
@@ -501,6 +499,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         </div>
       </div>
       </div>
+
+      {filesOpen && <FilePanel projectId={project?.id ?? null} />}
     </div>
   )
 }
