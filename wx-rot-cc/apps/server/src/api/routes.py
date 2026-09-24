@@ -226,6 +226,7 @@ def _session_item(s: ChatSession, cur: ChatSession | None) -> SessionItem:
         id=s.id,
         project_id=s.project_id,
         title=s.title,
+        cc_session_id=s.cc_session_id,
         has_history=s.cc_session_id is not None,
         model_alias=s.model_alias,
         is_current=cur is not None and s.id == cur.id,

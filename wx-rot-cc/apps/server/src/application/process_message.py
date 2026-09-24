@@ -59,6 +59,7 @@ class ProcessMessage:
         router: SkillRouter | None = None,
         env_default_model: str = "",
         env_vision_model: str = "",
+        reply_session_tag: bool = True,
     ) -> None:
         self._policy = policy
         self._claude = claude
@@ -68,6 +69,7 @@ class ProcessMessage:
         self._projects = projects
         self._sessions = sessions
         self._models = models
+        self._session_tag = reply_session_tag
         self._packs = packs
         self._plans = plans
         self._skill_router = router or SkillRouter()
@@ -139,6 +141,9 @@ class ProcessMessage:
             else:
                 url = await self._sharer.share(answer)
                 text = self._compose_share_text(answer, decision.head, url)
+            if self._session_tag and result.session_id:
+                # 会话锚点随回复露出:完整 id,微信里即可复制去终端 --resume 排查
+                text = f"{text}\n\n📎 {result.session_id}"
             await self._replier.reply(msg, text)
             self._ledger.record_outbound(
                 in_reply_to=in_id,

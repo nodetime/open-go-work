@@ -240,6 +240,14 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                         )}
                       />
                       {s.has_history ? "有历史" : "新"}
+                      {s.cc_session_id && (
+                        <span
+                          className="font-mono"
+                          title={s.cc_session_id} /* 悬停看原生会话 id 全量 */
+                        >
+                          {s.cc_session_id.slice(0, 8)}…
+                        </span>
+                      )}
                     </div>
                   </button>
                 ))}
@@ -296,8 +304,16 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             ))}
           </select>
         </label>
-        <span className="ml-auto hidden text-[11px] text-muted-foreground lg:block">
+        <span className="ml-auto hidden items-center gap-1.5 text-[11px] text-muted-foreground lg:flex">
           {project?.name} · {session?.title ?? "自动新线"} · 微信各走各线
+          {session?.cc_session_id && (
+            <span
+              className="font-mono"
+              title={session.cc_session_id} /* 原生 CC 会话锚点:悬停全量,可复制 resume */
+            >
+              · {session.cc_session_id.slice(0, 8)}…
+            </span>
+          )}
         </span>
       </header>
 

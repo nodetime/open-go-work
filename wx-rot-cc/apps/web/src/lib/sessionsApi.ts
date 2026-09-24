@@ -5,6 +5,7 @@ export interface ChatSession {
   id: number
   project_id: number
   title: string
+  cc_session_id?: string | null
   has_history: boolean
   model_alias: string | null
   is_current: boolean

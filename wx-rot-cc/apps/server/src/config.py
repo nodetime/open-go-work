@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # 队满回执文案({max} = 上限);空 = 不发(不建议:退回静默丢弃)
     lane_full_text: str = "⚠️ 排队已满({max} 条),这条没接住,等消化几条再发"
 
+    # CC 回复末尾附带原生会话锚点(📎 完整 id,可直接 --resume);关掉则不带
+    reply_session_tag: bool = True
+
     # 可选:指定模型(--model),留空用 claude 默认
     claude_model: str = ""
 

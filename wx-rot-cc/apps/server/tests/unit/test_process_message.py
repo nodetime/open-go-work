@@ -281,6 +281,7 @@ def make_use_case(
     projects: FakeProjects | None = None,
     plans: FakePlanStore | None = None,
     sessions: FakeSessions | None = None,
+    session_tag: bool = False,
     models: FakeModels | None = None,
     env_default_model: str = "",
     env_vision_model: str = "",
@@ -310,6 +311,7 @@ def make_use_case(
         env_default_model=env_default_model,
         env_vision_model=env_vision_model,
         plans=plans,
+        reply_session_tag=session_tag,
     )
     return uc, replier, claude, sharer, ledger, projects
 
@@ -814,3 +816,39 @@ async def test_直切后裸数字透传_不命中旧菜单():
     await uc.execute(make_msg("/会话 2"))  # 带参直切
     await uc.execute(make_msg("1"))  # 紧跟裸数字
     assert claude.prompts[-1] == "1"  # 旧 pending 已清,透传 CC 不劫持
+
+
+class NoSessionClaude(FakeClaude):
+    """CC 未回会话锚点(极端:输出解析失败)——标签不得凭空造。"""
+
+    async def run(self, prompt, session_id=None, **kw):
+        r = await super().run(prompt, session_id, **kw)
+        from application.ports import ClaudeResult
+        return ClaudeResult(text=r.text, session_id=None)
+
+
+async def test_回复带session标签_完整id可直接resume():
+    uc, replier, _c, _s, ledger, _p = make_use_case(session_tag=True)
+    assert await uc.execute(make_msg()) == "replied"
+    assert replier.replies[-1] == "答案\n\n📎 sess-1"
+    assert ledger.outbound[-1]["text"].endswith("📎 sess-1")  # 审计即所发
+
+
+async def test_长文走分享链接_标签附在末尾():
+    uc, replier, _c, _s, _l, _p = make_use_case(
+        policy=ReplyPolicy(max_chars=5, head_chars=2), session_tag=True)
+    await uc.execute(make_msg())
+    assert replier.replies[-1].endswith("\n\n📎 sess-1")
+
+
+async def test_无session锚点不带标签():
+    uc, replier, _c, _s, _l, _p = make_use_case(
+        session_tag=True, claude=NoSessionClaude())
+    await uc.execute(make_msg())
+    assert replier.replies[-1] == "答案"
+
+
+async def test_标签开关关_回复保持原样():
+    uc, replier, _c, _s, _l, _p = make_use_case(session_tag=False)
+    await uc.execute(make_msg())
+    assert replier.replies[-1] == "答案"

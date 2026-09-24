@@ -49,6 +49,7 @@ class SessionItem(BaseModel):
     id: int
     project_id: int
     title: str
+    cc_session_id: str | None
     has_history: bool
     model_alias: str | None
     is_current: bool

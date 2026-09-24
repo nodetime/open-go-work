@@ -235,3 +235,13 @@ def test_失效指针回退(env):
     assert fake.calls[0]["session_id"] is None
     new_cur = st.sessions.current_of(project.id)
     assert new_cur.cc_session_id == "cc-new-1" and new_cur.title == "重新开始"
+
+
+def test_会话项露出原生cc会话锚点(env):
+    client, st, _fake, project, _engine = env
+    cur = st.sessions.ensure_current(project.id, "锚点线")
+    st.sessions.save_cc_session(cur.id, "cc-anchor-9", title_hint="锚点线")
+    rows = client.get(f"/api/projects/{project.id}/sessions").json()
+    by_title = {r["title"]: r for r in rows}
+    assert by_title["锚点线"]["cc_session_id"] == "cc-anchor-9"  # 原生 id 露出
+    assert by_title["锚点线"]["has_history"] is True

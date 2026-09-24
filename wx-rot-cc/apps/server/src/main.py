@@ -69,6 +69,7 @@ async def lifespan(app: FastAPI):
         plans=plans,
         env_default_model=settings.claude_model,
         env_vision_model=settings.vision_model,
+        reply_session_tag=settings.reply_session_tag,
     )
     app.state.settings = settings
     app.state.bridge = bridge
