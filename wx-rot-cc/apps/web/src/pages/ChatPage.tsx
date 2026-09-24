@@ -10,8 +10,9 @@ import {
   type ChatSession,
 } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
+import { FilePanel } from "@/pages/FilePanel"
 import { cn } from "@/lib/utils"
-import { ArrowUp, Bot, CheckCircle2, Plus, User, XCircle } from "lucide-react"
+import { ArrowUp, Bot, CheckCircle2, FolderOpen, Plus, User, XCircle } from "lucide-react"
 import { formatFriendlyTime } from "@/lib/time"
 import {
   approvePlan,
@@ -40,6 +41,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
+  const [filesOpen, setFilesOpen] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<number | null>(null)
 
@@ -351,9 +353,23 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         </div>
       </aside>
 
+      {filesOpen && <FilePanel projectId={project?.id ?? null} />}
+
       <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
         <h1 className="text-xl font-semibold tracking-tight">对话</h1>
+        <button
+          title="项目工作区文件"
+          onClick={() => setFilesOpen((v) => !v)}
+          className={cn(
+            "rounded-md p-1.5 transition-colors",
+            filesOpen
+              ? "bg-primary/10 text-primary"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          <FolderOpen className="size-4" strokeWidth={1.75} />
+        </button>
         <select
           aria-label="会话模型"
           className="h-8 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40"
