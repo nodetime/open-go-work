@@ -31,6 +31,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [input, setInput] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<number | null>(null)
 
@@ -188,6 +189,28 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     setSessionId(target.id)
   }
 
+  /** 双击复制会话锚点:clipboard API 优先,非安全上下文(http)退 execCommand。 */
+  async function copyAnchor(id: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(id)
+      } else {
+        const ta = document.createElement("textarea")
+        ta.value = id
+        ta.style.position = "fixed"
+        ta.style.opacity = "0"
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand("copy")
+        ta.remove()
+      }
+      setCopiedAnchor(id)
+      setTimeout(() => setCopiedAnchor((c) => (c === id ? null : c)), 1200)
+    } catch {
+      /* 复制失败静默:悬停 title 仍有全量可手抄 */
+    }
+  }
+
   if (projects.length === 0) {
     return (
       <div className="rounded-md border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
@@ -242,10 +265,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                       {s.has_history ? "有历史" : "新"}
                       {s.cc_session_id && (
                         <span
-                          className="font-mono"
-                          title={s.cc_session_id} /* 悬停看原生会话 id 全量 */
+                          className="cursor-copy font-mono"
+                          title={`${s.cc_session_id}(双击复制)`}
+                          onDoubleClick={() => void copyAnchor(s.cc_session_id!)}
                         >
-                          {s.cc_session_id.slice(0, 8)}…
+                          {copiedAnchor === s.cc_session_id
+                            ? "✓ 已复制"
+                            : `${s.cc_session_id.slice(0, 8)}…`}
                         </span>
                       )}
                     </div>
@@ -308,10 +334,14 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           {project?.name} · {session?.title ?? "自动新线"} · 微信各走各线
           {session?.cc_session_id && (
             <span
-              className="font-mono"
-              title={session.cc_session_id} /* 原生 CC 会话锚点:悬停全量,可复制 resume */
+              className="cursor-copy font-mono"
+              title={`${session.cc_session_id}(双击复制)`}
+              onDoubleClick={() => void copyAnchor(session.cc_session_id!)}
             >
-              · {session.cc_session_id.slice(0, 8)}…
+              ·{" "}
+              {copiedAnchor === session.cc_session_id
+                ? "✓ 已复制"
+                : `${session.cc_session_id.slice(0, 8)}…`}
             </span>
           )}
         </span>
