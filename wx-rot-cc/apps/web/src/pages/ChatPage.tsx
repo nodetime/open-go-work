@@ -895,13 +895,22 @@ function TurnBubble({
   }
   if (user) {
     return (
-      <div className="flex justify-end">
+      <div className="flex flex-col items-end">
         <p
           className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
           title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
         >
           {turn.text}
         </p>
+        {/* Codex 式消息时间:每条都有,气泡下方右对齐小字 */}
+        {at && (
+          <span
+            className="mt-0.5 pr-0.5 text-[10px] tabular-nums text-muted-foreground/60"
+            title={at.toLocaleString("zh-CN", { hour12: false })}
+          >
+            {fmtMsgTime(at)}
+          </span>
+        )}
       </div>
     )
   }
