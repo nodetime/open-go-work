@@ -3,6 +3,18 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { renameContact, type MessageRecord } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
+/** 流水时间:手机窄屏友好——当天 HH:mm,跨天 M/d HH:mm,悬停看全量。 */
+function fmtFlowTime(iso: string): string {
+  const at = new Date(iso)
+  const now = new Date()
+  const sameDay =
+    at.getFullYear() === now.getFullYear() &&
+    at.getMonth() === now.getMonth() &&
+    at.getDate() === now.getDate()
+  const hm = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`
+  return sameDay ? hm : `${at.getMonth() + 1}/${at.getDate()} ${hm}`
+}
+
 /** 消息中心:双向流水的电报式呈现——入站/出站用左边线区分,不做聊天气泡。 */
 export function MessagesPage({
   records,
@@ -33,7 +45,7 @@ export function MessagesPage({
       </header>
 
       {list.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+        <div className="rounded-lg border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
           这个方向还没有消息
         </div>
       ) : (
@@ -72,7 +84,7 @@ function TelegraphRow({
         "border border-y-0 border-r-0 border-border",
         inbound ? "pl-4" : "pl-4 ml-6 sm:ml-10",
         inbound ? "border-l-primary/70" : failed ? "border-l-destructive/70" : "border-l-border",
-        "hover:bg-muted/50"
+        "hover:bg-muted/50 active:bg-muted"
       )}
       onClick={() => setOpen((v) => !v)}
     >
@@ -101,8 +113,11 @@ function TelegraphRow({
           </button>
         )}
         <span className="ml-auto flex items-center gap-2.5 tabular-nums">
-          {m.created_at &&
-            new Date(m.created_at).toLocaleString("zh-CN", { hour12: false })}
+          {m.created_at && (
+            <span title={new Date(m.created_at).toLocaleString("zh-CN", { hour12: false })}>
+              {fmtFlowTime(m.created_at)}
+            </span>
+          )}
           {m.duration_sec > 0 && <span>{m.duration_sec}s</span>}
           <span className={failed ? "text-destructive" : "text-primary/70"}>
             {m.status === "replied" ? "✓" : failed ? "✗" : m.status}

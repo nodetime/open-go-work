@@ -97,7 +97,7 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
           <div className="flex items-center gap-1 text-[13px]">
             <button
               className={cn(
-                "rounded-md px-2.5 py-1 transition-colors",
+                "rounded-lg px-2.5 py-1 transition-colors",
                 tab === "models"
                   ? "bg-primary/10 font-medium text-primary"
                   : "text-muted-foreground hover:text-foreground"
@@ -108,7 +108,7 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
             </button>
             <button
               className={cn(
-                "rounded-md px-2.5 py-1 transition-colors",
+                "rounded-lg px-2.5 py-1 transition-colors",
                 tab === "usage"
                   ? "bg-primary/10 font-medium text-primary"
                   : "text-muted-foreground hover:text-foreground"
@@ -152,7 +152,7 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
       )}
 
       {upstream && !formOpen && (
-        <section className="rounded-md border border-border bg-card p-4">
+        <section className="rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-medium">
               上游模型({upstream.models.length})
@@ -200,11 +200,11 @@ export function ModelsPage({ onChanged }: { onChanged?: () => void }) {
       )}
 
       {!data || data.models.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+        <div className="rounded-lg border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
           还没有模型条目;添加一条兼容 OpenAI 的端点,CC 即可经网关调用
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border bg-card">
+        <div className="overflow-x-auto rounded-lg border border-border bg-card">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border text-[11px] text-muted-foreground">
@@ -323,7 +323,7 @@ function UsageView() {
       </div>
 
       {/* 折线:30 天趋势 */}
-      <section className="rounded-md border border-border bg-card p-4">
+      <section className="rounded-lg border border-border bg-card p-4">
         <h3 className="mb-2 text-sm font-medium">每日消耗四维(近 30 天,北京时区)</h3>
         {daily.length > 1 ? (
           <LineChart
@@ -344,7 +344,7 @@ function UsageView() {
 
       <div className="grid gap-6 xl:grid-cols-2">
         {/* 条形:项目对比(点选下钻) */}
-        <section className="rounded-md border border-border bg-card p-4">
+        <section className="rounded-lg border border-border bg-card p-4">
           <h3 className="mb-3 text-sm font-medium">项目对比(点击下钻会话)</h3>
           {projects.length > 0 ? (
             <BarList
@@ -362,7 +362,7 @@ function UsageView() {
         </section>
 
         {/* 会话明细:选中项目的 sessions */}
-        <section className="rounded-md border border-border bg-card p-4">
+        <section className="rounded-lg border border-border bg-card p-4">
           <h3 className="mb-3 text-sm font-medium">
             会话明细{active ? ` · ${active.name}` : "(先在左边选项目)"}
           </h3>
@@ -405,7 +405,7 @@ function UsageView() {
       </div>
 
       {/* 热力:天 x 小时 */}
-      <section className="rounded-md border border-border bg-card p-4">
+      <section className="rounded-lg border border-border bg-card p-4">
         <h3 className="mb-3 text-sm font-medium">活跃热力(近 28 天 x 24 小时,北京时区)</h3>
         {(data?.heatmap ?? []).length > 0 ? (
           <Heatmap cells={data!.heatmap!} />
@@ -423,7 +423,7 @@ function UsageView() {
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-md border border-border bg-card px-4 py-3">
+    <div className="rounded-lg border border-border bg-card px-4 py-3">
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-xl font-semibold tabular-nums tracking-tight">{value}</div>
       {sub && <div className="mt-0.5 text-[10px] text-muted-foreground/70">{sub}</div>}
@@ -451,7 +451,7 @@ function GatewayBar({
   }[state] ?? { dot: "var(--muted-foreground)", text: state }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border bg-card px-4 py-2.5 text-[13px]">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-4 py-2.5 text-[13px]">
       <span
         className="inline-block size-1.5 shrink-0 rounded-full"
         style={{ background: cfg.dot }}
@@ -582,7 +582,7 @@ function ModelForm({
   }
 
   return (
-    <section className="rounded-md border border-border bg-card p-4">
+    <section className="rounded-lg border border-border bg-card p-4">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-medium">{editing ? `编辑 ${editing.alias}` : "添加模型"}</h2>
         <button

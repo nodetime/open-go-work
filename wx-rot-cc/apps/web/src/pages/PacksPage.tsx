@@ -94,7 +94,7 @@ export function PacksPage({
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             管理项目
             <select
-              className="h-8 rounded-md border border-input bg-card px-2 text-xs"
+              className="h-8 rounded-lg border border-input bg-card px-2 text-xs"
               value={projectId ?? ""}
               onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
             >
@@ -110,7 +110,7 @@ export function PacksPage({
       </header>
 
       {catalog.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+        <div className="rounded-lg border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
           目录为空;把包放进服务端 packs/ 目录即在「技能包」出现
         </div>
       ) : (
@@ -121,7 +121,7 @@ export function PacksPage({
               <div
                 key={p.name}
                 className={cn(
-                  "rounded-md border bg-card p-4 transition-colors",
+                  "rounded-lg border bg-card p-4 transition-colors",
                   on ? "border-primary/50" : "border-border"
                 )}
               >
@@ -245,7 +245,7 @@ function PackDetailView({
                 </span>
               </button>
               {expandable && openSkill === m.name && m.body && (
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed">
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed">
                   {m.body}
                 </pre>
               )}
@@ -256,7 +256,7 @@ function PackDetailView({
     </div>
   )
   return (
-    <div className="mt-3 space-y-3 rounded-md border border-border bg-muted/20 p-3">
+    <div className="mt-3 space-y-3 rounded-lg border border-border bg-muted/20 p-3">
       <div className="flex flex-wrap items-baseline gap-2 text-[11px] text-muted-foreground">
         <span className="font-mono">{detail.name}</span>
         {detail.version && <span>v{detail.version}</span>}

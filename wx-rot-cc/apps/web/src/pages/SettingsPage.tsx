@@ -33,7 +33,7 @@ export function SettingsPage({
         <p className="mt-0.5 text-[13px] text-muted-foreground">控制台账号与微信通道</p>
       </header>
 
-      <section className="rounded-md border border-border bg-card p-4">
+      <section className="rounded-lg border border-border bg-card p-4">
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">微信通道</div>
@@ -54,7 +54,7 @@ export function SettingsPage({
         )}
       </section>
 
-      <section className="rounded-md border border-border bg-card p-4">
+      <section className="rounded-lg border border-border bg-card p-4">
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium">控制台会话</div>

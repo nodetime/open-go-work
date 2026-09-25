@@ -44,6 +44,7 @@ export function ProjectsPage({
         <Button
           variant="outline"
           size="sm"
+          className="rounded-full"
           onClick={() => setCreating((v) => !v)}
         >
           <Plus className="size-3.5" /> 新建项目
@@ -61,24 +62,25 @@ export function ProjectsPage({
       )}
 
       <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
-        <nav className="space-y-1">
+        <nav className="space-y-0.5">
           {projects.map((p) => (
             <button
               key={p.id}
               onClick={() => onSelect(p.id)}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md border px-3 py-2.5 text-left text-sm transition-colors",
+                "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
                 selected === p.id
-                  ? "border-primary/40 bg-primary/5 font-medium"
-                  : "border-transparent hover:bg-muted"
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-foreground/75 hover:bg-muted/60 active:bg-muted"
               )}
             >
+              <span
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  p.current ? "bg-primary" : p.has_session ? "bg-primary/40" : "bg-border"
+                )}
+              />
               <span className="truncate">{p.name}</span>
-              {p.current && (
-                <span className="rounded-sm bg-primary/10 px-1.5 py-px text-[10px] text-primary">
-                  当前
-                </span>
-              )}
             </button>
           ))}
           {projects.length === 0 && (
@@ -91,7 +93,7 @@ export function ProjectsPage({
         {current ? (
           <ProjectDetail project={current} onChanged={onChanged} />
         ) : (
-          <div className="rounded-md border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+          <div className="rounded-lg border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
             选择左侧项目查看详情
           </div>
         )}
@@ -125,7 +127,7 @@ function NewProjectForm({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3">
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
       {senders.length > 1 || !senders[0] ? (
         <Input
           className="h-8 w-56 text-xs"
@@ -195,7 +197,7 @@ function ProjectDetail({
 
   return (
     <div className="space-y-6">
-      <section className="rounded-md border border-border bg-card p-4">
+      <section className="rounded-lg border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-lg font-semibold">{project.name}</h2>
           {project.current && (
@@ -253,11 +255,11 @@ function ProjectDetail({
           技能包 <span className="ml-1 text-[11px] font-normal">点击开关该项目挂载</span>
         </h3>
         {packs.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
+          <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
             尚未开通技能包,到「技能包」页浏览目录
           </p>
         ) : (
-          <div className="divide-y divide-border rounded-md border border-border bg-card">
+          <div className="divide-y divide-border rounded-lg border border-border bg-card">
             {packs.map((p) => (
               <div key={p.name} className="flex items-center gap-3 px-4 py-2.5">
                 <div className="min-w-0">
@@ -282,11 +284,11 @@ function ProjectDetail({
       <section>
         <h3 className="mb-2.5 text-sm font-medium text-muted-foreground">项目流水</h3>
         {records.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
+          <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
             该项目还没有消息
           </p>
         ) : (
-          <div className="divide-y divide-border rounded-md border border-border bg-card">
+          <div className="divide-y divide-border rounded-lg border border-border bg-card">
             {records.slice(0, 12).map((m) => (
               <div key={m.record_id} className="px-4 py-2.5">
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
