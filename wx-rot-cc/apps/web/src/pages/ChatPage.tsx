@@ -62,6 +62,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [cmdIdx, setCmdIdx] = useState(0)
   const [cmdClosed, setCmdClosed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
+  // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
+  const nearBottomRef = useRef(true)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  // 历史分页:默认最近 60 条,「加载更早」逐步翻
+  const [histLimit, setHistLimit] = useState(60)
   const [error, setError] = useState("")
   const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
   const [filesOpen, setFilesOpen] = useState(false)
@@ -144,7 +150,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
     let alive = true
     setTurns([])
-    fetchSessionHistory(sessionId)
+    setHistLimit(60)
+    fetchSessionHistory(sessionId, histLimit)
       .then((h) => {
         if (!alive) return
         setTurns(
@@ -159,11 +166,24 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     return () => {
       alive = false
     }
-  }, [sessionId])
+  }, [sessionId, histLimit])
 
+  // 执行计时:busy 期间每秒 +1,结束归零
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" })
+    if (!busy) return
+    setBusySec(0)
+    const t = setInterval(() => setBusySec((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [busy])
+
+  // 自动滚动:仅贴底时跟随(读历史不被拽走);历史恢复/切换后先贴底一次
+  useEffect(() => {
+    if (nearBottomRef.current) endRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [turns, busy])
+  useEffect(() => {
+    nearBottomRef.current = true
+    endRef.current?.scrollIntoView()
+  }, [sessionId])
 
 
   const project = projects.find((p) => p.id === projectId) ?? null
@@ -305,6 +325,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     setInput("")
     setError("")
     setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
+    nearBottomRef.current = true // 自己发的消息:无条件跟随到底
     setBusy(true)
     try {
       const res = await fetch("api/chat", {
@@ -326,6 +347,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
       void loadSessions(project.id)
     } catch (e) {
+      setInput(text) // 失败还原输入:长指令不许丢
       setError(e instanceof Error ? e.message : "发送失败")
     } finally {
       setBusy(false)
@@ -583,9 +605,24 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         </div>
       </header>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto py-5">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+        }}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto py-5"
+      >
         {/* 消息列限宽居中:长文档最佳行宽;移动端自然全宽 */}
         <div className="mx-auto w-full max-w-3xl space-y-6 px-1 pb-1 sm:px-2">
+        {turns.length >= histLimit && (
+          <button
+            onClick={() => setHistLimit((l) => l + 60)}
+            className="mx-auto block rounded-full border border-border px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+          >
+            加载更早
+          </button>
+        )}
         {turns.length === 0 && (
           <div className="py-16 text-center">
             {/* 工牌:数字员工的在场证明;示例指令即邀请行动 */}
@@ -622,7 +659,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               <Dot delay="160ms" />
               <Dot delay="320ms" />
             </span>
-            数字员工正在执行(长任务可能需要几分钟)
+            数字员工正在执行
+            <span className="tabular-nums">{busySec}s</span>
+            <span className="text-muted-foreground/60">(长任务可能需要几分钟)</span>
           </div>
         )}
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
@@ -834,6 +873,26 @@ function TurnBubble({
 }) {
   const user = turn.role === "user"
   const at = turn.at ? new Date(turn.at) : null
+  const [copied, setCopied] = useState(false)
+  async function copyText(text: string, set: (v: boolean) => void) {
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+      else {
+        const ta = document.createElement("textarea")
+        ta.value = text
+        ta.style.position = "fixed"
+        ta.style.opacity = "0"
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand("copy")
+        ta.remove()
+      }
+      set(true)
+      setTimeout(() => set(false), 1200)
+    } catch {
+      /* 复制失败静默 */
+    }
+  }
   if (user) {
     return (
       <div className="flex justify-end">
@@ -847,14 +906,28 @@ function TurnBubble({
     )
   }
   return (
-    <div className="min-w-0">
-      {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名,不抢内容 */}
+    <div className="group/msg min-w-0">
+      {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名;右侧复制交付物 */}
       <p className="mb-1.5 flex items-baseline gap-2 text-[11px] tabular-nums text-muted-foreground">
         <span className="font-medium text-primary/80">数字员工</span>
         {at && (
           <span title={at.toLocaleString("zh-CN", { hour12: false })}>{fmtMsgTime(at)}</span>
         )}
         {turn.duration != null && <span>{turn.duration}s</span>}
+        {!turn.plan && (
+          <button
+            title="复制全文"
+            onClick={() => void copyText(turn.text, setCopied)}
+            className={cn(
+              "ml-auto rounded px-1 py-0.5 text-[10px] transition-opacity",
+              copied
+                ? "text-primary opacity-100"
+                : "opacity-50 hover:text-primary md:opacity-0 md:group-hover/msg:opacity-100"
+            )}
+          >
+            {copied ? "已复制" : "复制"}
+          </button>
+        )}
       </p>
       {turn.plan ? (
         <PlanCard
