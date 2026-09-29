@@ -37,6 +37,16 @@ class ClaudeResult:
 
 
 class ClaudeRunner(Protocol):
+    """无头执行一次 claude CLI,拿回回复与新会话 id。
+
+    能力边界(调用方视角):
+    - 会话接续:传 session_id 则 --resume 续同一上下文,回复里带新 id 滚动前移;
+    - 技能包:packs 按 --plugin-dir 挂载,包名白名单校验,防路径穿越;
+    - 工作区:cwd 锚定项目目录,不传落到全局默认工作区;
+    - 模型路由:direct_model(env 直连)> model(网关别名)> 全局默认,互斥;
+    - 权限:permission_mode 控制 CC 的工具审批面,通常 plan/acceptEdits。
+    """
+
     async def run(
         self,
         prompt: str,
@@ -48,7 +58,18 @@ class ClaudeRunner(Protocol):
         permission_mode: str | None = None,
         direct_model: str | None = None,
     ) -> ClaudeResult:
-        """direct_model:env 直连模型,传 --model 但不绑网关(存量零变化路径)。"""
+        """执行并等待完成;失败语义由实现兜底,调用方不重试。
+
+        - prompt:完整提示词(附件路径等引导已在上游拼好);
+        - session_id:None=新会话;带 id 失败(过期/被清理)实现方自动降级
+          新会话重跑一次,语义对调用方透明;
+        - packs:技能包名(非路径),非法名抛 ClaudeExecutionError;
+        - model:网关别名,网关未运行时实现方记 ERROR 并降级默认模型;
+        - direct_model:env 直连模型值,只传 --model 不绑网关(存量零变化
+          路径),与 model 同传时以 direct_model 为准;
+        - permission_mode:透传 CC --permission-mode;
+        - 超时抛 ClaudeTimeoutError(等待即惩罚,不重试)。
+        """
         ...
 
 

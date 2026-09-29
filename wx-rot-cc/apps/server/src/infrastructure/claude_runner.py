@@ -3,7 +3,8 @@
 会话接续:--output-format json 从 stdout 拿 session_id,再次调用带 --resume。
 可靠性:带 session 的执行失败(会话过期/不存在)自动降级为新会话重跑一次;
 首次执行失败与超时不重试——重跑只会双倍耗时,不解决任何问题。
-模型路由分两通道:网关别名(model)传 --model 时 env 注入网关
+模型路由分两通道,最终只产出一个 --model,优先级 direct_model > model >
+全局默认:网关别名(model)传 --model 时 env 注入网关
 (ANTHROPIC_BASE_URL/API_KEY)指向 LiteLLM,网关未运行则记 ERROR 并降级为默认
 模型直连——CC 不认识别名,硬传必失败;env 直连模型(direct_model)只传
 --model 不绑网关,与网关状态无关(存量零变化路径)。
@@ -28,6 +29,12 @@ logger = logging.getLogger(__name__)
 
 
 class ClaudeCliRunner:
+    """ports.ClaudeRunner 的 subprocess 实现:每次调用起一个 claude -p 进程。
+
+    无常驻、无连接池——CC CLI 本身就是一次一进程的模型;这里只负责
+    参数组装、env 注入与失败分级,状态(会话 id)由调用方持久化。
+    """
+
     def __init__(self, settings: Settings, *, gateway: ModelGateway | None = None) -> None:
         self._s = settings
         self._gateway = gateway
@@ -43,6 +50,14 @@ class ClaudeCliRunner:
         permission_mode: str | None = None,
         direct_model: str | None = None,
     ) -> ClaudeResult:
+        """执行入口,唯一带重试语义的一层(参数契约见 ports.ClaudeRunner)。
+
+        失败分级:
+        - 超时:直接抛——同样的负载重跑只会再等一次 4h,不解决任何问题;
+        - 带会话失败:会话可能过期/被清理,与本次负载无关 → 降级新会话重跑
+          一次(丢失的是上下文连续性,保住的是这轮任务);
+        - 新会话失败:负载本身的问题,重试无意义,抛给上游走用户可见报错。
+        """
         try:
             return await self._exec(
                 prompt, session_id, packs, cwd, model, permission_mode, direct_model
@@ -78,6 +93,16 @@ class ClaudeCliRunner:
         permission_mode: str | None = None,
         direct_model: str | None = None,
     ) -> ClaudeResult:
+        """单次 subprocess 执行(无重试),干三件事:拼 argv、备 env、收结果。
+
+        argv:基础 -p+json,按需追加 --resume/--permission-mode/--model/--plugin-dir;
+        模型最终只有一个 --model,优先级 direct_model > model(网关别名)>
+        全局默认(claude_model),网关别名只在网关运行时放行,否则降级默认;
+        env:网关通道注 ANTHROPIC_BASE_URL/API_KEY(CC 经网关访问任意 provider),
+        ZHIPU_API_KEY 全通道随行(插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开);
+        结果:退出码非零抛 ClaudeExecutionError,超时 kill 后抛 ClaudeTimeoutError,
+        正常则 _parse 从 JSON 里取 result+session_id。
+        """
         args = ["claude", "-p", prompt, "--output-format", "json"]
         if session_id:
             args += ["--resume", session_id]
