@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>wx-cc 多租户隔离架构 v2 · 容器为必须项</title>
+<style>
+  :root { --ink:#1a1f2e; --sub:#5a6274; --accent:#1d5bbf; --line:#e5e8ef; --bg:#f7f8fb; --ok:#0a7d3f; --warn:#b3261e; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--bg); line-height:1.7; }
+  .page { max-width:860px; margin:0 auto; padding:44px 26px 60px; background:#fff; min-height:100vh; }
+  .kicker { font-size:13px; letter-spacing:2px; color:var(--accent); font-weight:600; }
+  h1 { font-size:26px; margin:6px 0 4px; }
+  .meta { color:var(--sub); font-size:13px; margin-bottom:24px; }
+  h2 { font-size:18px; margin:32px 0 12px; padding-left:12px; border-left:4px solid var(--accent); }
+  p { font-size:14px; margin:8px 0; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:13.5px; }
+  th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { background:#f2f5fa; font-weight:600; }
+  .ok { color:var(--ok); font-weight:600; } .warn { color:var(--warn); font-weight:600; }
+  .hl { background:#fff7e8; border-radius:8px; padding:14px 18px; font-size:14px; margin:14px 0; border:1px solid #f0e0c0; }
+  .fix { background:#fdf0ef; border-radius:8px; padding:14px 18px; font-size:14px; margin:14px 0; border:1px solid #ecc8c4; }
+  svg { display:block; margin:10px auto; max-width:100%; }
+  footer { margin-top:36px; font-size:12px; color:var(--sub); border-top:1px solid var(--line); padding-top:12px; }
+  .lbl { font-size:13px; fill:#1a1f2e; font-weight:600; }
+  .note { font-size:11px; fill:#5a6274; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="kicker">WX-CC · 多租户隔离架构 v2(定稿)</div>
+  <h1>容器是必须项 —— 修正版隔离方案</h1>
+  <div class="meta">2026-09-15 v2 · 推翻 v1 的「混合方案」:CC 第一天就是任意代码执行</div>
+
+  <div class="fix">🛑 <b>v1 错在哪</b>:我把「95% 小白请求=文案,不需要重隔离」当前提。错了——<code>claude -p</code> 一起就带 Bash/Write/网络全套工具,小白说「写个文案」它也可能 mkdir、写脚本、pip install;技能包(skill)的本质就是「写代码+执行」。执行面 = 任意代码,从第一天成立。<b>OS uid 只挡文件互读,挡不住:恶意出站(curl 拉木马)、资源耗尽(fork bomb)、内网扫描、进程信息泄露。</b>这四样只有容器(cgroup+网络策略)能挡。</div>
+
+  <h2>定稿架构:所有用户任务都进容器</h2>
+  <svg viewBox="0 0 820 330" width="820">
+    <rect class="box" x="10" y="16" width="120" height="46" rx="8"/><text class="lbl" x="70" y="36" text-anchor="middle">用户消息</text><text class="note" x="70" y="52" text-anchor="middle">#项目 任务</text>
+    <rect class="box" x="160" y="16" width="160" height="46" rx="8"/><text class="lbl" x="240" y="36" text-anchor="middle">租户/项目路由</text><text class="note" x="240" y="52" text-anchor="middle">user+project → 工作区</text>
+    <rect class="box" x="350" y="8" width="180" height="62" rx="8" style="fill:#eef7f0;stroke:#0a7d3f;stroke-width:2"/>
+    <text class="lbl" x="440" y="30" text-anchor="middle">DockerExecutor(唯一)</text>
+    <text class="note" x="440" y="46" text-anchor="middle">每任务一容器,--rm 用完即焚</text>
+    <text class="note" x="440" y="60">LocalExecutor 只留给系统内务(发通知/巡检)</text>
+    <rect class="box" x="560" y="8" width="250" height="62" rx="8" style="fill:#fdf6f5;stroke:#b3261e;stroke-width:1.5"/>
+    <text class="lbl" x="685" y="28" text-anchor="middle">容器内:claude -p --resume</text>
+    <text class="note" x="685" y="44">mem 512M · cpu 1.0 · pids 128(cgroup 限额)</text>
+    <text class="note" x="685" y="58">网络白名单:模型API · pypi/npm镜像 · OSS;内网全禁</text>
+    <line x1="130" y1="39" x2="156" y2="39" stroke="#1d5bbf" stroke-width="1.5"/><path d="M156,35 l8,4 -8,4 z" fill="#1d5bbf"/>
+    <line x1="320" y1="39" x2="346" y2="39" stroke="#1d5bbf" stroke-width="1.5"/><path d="M346,35 l8,4 -8,4 z" fill="#1d5bbf"/>
+    <line x1="530" y1="39" x2="556" y2="39" stroke="#0a7d3f" stroke-width="1.5"/><path d="M556,35 l8,4 -8,4 z" fill="#0a7d3f"/>
+
+    <rect class="box" x="560" y="100" width="250" height="96" rx="8"/>
+    <text class="lbl" x="685" y="122" text-anchor="middle">双卷持久(关键设计)</text>
+    <text class="note" x="685" y="142">/work ← /data/w/{uid}/{pid}(项目文件)</text>
+    <text class="note" x="685" y="160">/home ← /data/h/{uid}(CC 会话状态)</text>
+    <text class="note" x="685" y="178">→ 容器即焚但 session_id 活在卷里,</text>
+    <text class="note" x="685" y="192">--resume 跨容器无缝接续</text>
+    <line x1="685" y1="70" x2="685" y2="96" stroke="#5a6274" stroke-width="1.2"/><path d="M681,96 l4,8 4,-8 z" fill="#5a6274"/>
+
+    <rect class="box" x="10" y="100" width="500" height="96" rx="8"/>
+    <text class="lbl" x="260" y="122" text-anchor="middle">镜像分层(省磁盘省启动)</text>
+    <text class="note" x="260" y="142">L1 base:node + claude CLI + 常用 runtime(全局一份,~2G)</text>
+    <text class="note" x="260" y="160">L2 skill 层:playwright/pandas 等按技能预 bake(共享只读)</text>
+    <text class="note" x="260" y="178">L3 用户层:运行时装的杂依赖 → 落 /home 卷(持久,下次免装)</text>
+    <text class="note" x="260" y="192">冷启动 ~0.5s(微信场景用户无感)</text>
+
+    <rect class="box" x="10" y="226" width="800" height="84" rx="10" style="stroke-dasharray:6 4;stroke:#5a6274"/>
+    <text class="lbl" x="410" y="250" text-anchor="middle">容量修正(v2)</text>
+    <text class="note" x="410" y="270" text-anchor="middle">每并发 = claude 266MB + 容器 ~50MB + 装依赖尖峰余量 ≈ 400MB · 装依赖是真 CPU 活(不是等 API)</text>
+    <text class="note" x="410" y="288" text-anchor="middle">→ 推荐档改为 <b>8C/16G:25~30 并发 → 500~600 用户</b>(4C 会卡在技能装依赖的 CPU 尖峰)</text>
+    <text class="note" x="410" y="304" text-anchor="middle">磁盘:镜像层 ~4G 共享 + 用户卷(轻用户 <100MB/月) · B 端跑浏览器技能预留 1G/用户</text>
+  </svg>
+
+  <h2>资产隔离四条线(不变,容器只是让第一条更硬)</h2>
+  <table>
+    <tr><th>线</th><th>做法</th></tr>
+    <tr><td>📁 文件</td><td>双卷按 uid/pid 切,容器内只见自己;<b>卷配 quota</b>(xfs project quota 或定期巡检)</td></tr>
+    <tr><td>🔗 OSS 分享</td><td><code>share/{uid}/</code> 独立前缀,签名 URL 不可猜</td></tr>
+    <tr><td>🔐 凭证</td><td>MCP token 加密存库 → 注入容器 env(不落卷)→ 容器焚毁即消失</td></tr>
+    <tr><td>🧠 会话</td><td>session_id 按 project 隔离,状态在 /home 卷持久,跨容器 --resume</td></tr>
+  </table>
+
+  <div class="hl">✅ <b>附带收益</b>:容器化后「跑代码类技能」对所有档位开放(不再限高危档),技能包生态的商业想象空间反而更大;且 B 端可以拍胸脯说「独立沙箱」。容量结论基本不变(16G 仍 500+ 用户),只是 CPU 建议升到 8 核。</div>
+
+  <h2>落地顺序(修订)</h2>
+  <p>① 会员码/配额 → ② project 表 + per-project session → ③ <b>DockerExecutor:镜像 bake + 双卷 + cgroup/网络策略(3-5 天,核心)</b> → ④ OSS 前缀 + 凭证加密 → ⑤ 用量记账与告警。<b>不再有 LocalExecutor 用户路径。</b></p>
+
+  <footer>由 wx-rot-cc 会话生成 · 2026-09-15 v2 · 与《商业化容量方案 v2》配套,容量以本页修正为准(8C/16G)</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,139 @@
+"""定时任务用例:CRUD 即时生效(库为真源,APScheduler 跟随装卸)。
+
+执行语义:到点任务 = 给数字员工的一条指令,走 ClaudeRunner(可挂技能包);
+超长任务靠 runner 自身 4h 兜底,这里再叠调度侧 10 分钟硬帽——定时任务
+不该无限占用,超帽标 failed 并推微信告警。
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Protocol
+
+from application.ports import ClaudeRunner, ScheduleRunner, ScheduleStore
+from domain.schedule import CronJob, CronRun, describe_cron, validate_cron
+
+logger = logging.getLogger(__name__)
+HARD_CAP_SEC = 600  # 调度侧硬帽;早报类任务 2 分钟内完事
+
+
+class ScheduleAlerter(Protocol):
+    async def alert(self, text: str) -> None: ...
+
+
+class ScheduleService:
+    def __init__(
+        self,
+        store: ScheduleStore,
+        runner: ScheduleRunner,
+        *,
+        claude: ClaudeRunner,
+        alerter: ScheduleAlerter | None = None,
+    ) -> None:
+        self._store = store
+        self._runner = runner
+        self._claude = claude
+        self._alerter = alerter
+        self._bg: list[asyncio.Task] = []  # 手动触发的后台任务(强引用防 GC)
+        runner.bind(self._fire)
+
+    # ---- 生命周期 ----
+    def start(self) -> None:
+        self._runner.start()  # 调度器先起:add_job 在 STOPPED 态只挂 pending,拿不到 next_run_time
+        for job in self._store.list_jobs():
+            assert job.id is not None  # 库行必有主键
+            nxt = self._runner.install(job)
+            self._store.mark_next_run(job.id, nxt)
+
+    def shutdown(self) -> None:
+        for t in self._bg:
+            t.cancel()
+        self._runner.shutdown()
+
+    # ---- CRUD(变更即时反映到调度器) ----
+    def list_jobs(self) -> list[dict]:
+        return [self._job_view(j) for j in self._store.list_jobs()]
+
+    def create(self, name: str, cron: str, prompt: str, packs: list[str] | None = None) -> dict:
+        ok, err = validate_cron(cron)
+        if not ok:
+            raise ValueError(err)
+        job = self._store.create_job(name=name, cron=cron, prompt=prompt, packs=tuple(packs or ()))
+        assert job.id is not None  # 建库行即有主键
+        nxt = self._runner.install(job)
+        self._store.mark_next_run(job.id, nxt)
+        return self._job_view(self._store.get_job(job.id or 0) or job)
+
+    def get(self, job_id: int) -> dict | None:
+        job = self._store.get_job(job_id)
+        return self._job_view(job) if job else None
+
+    def set_enabled(self, job_id: int, enabled: bool) -> dict | None:
+        job = self._store.set_enabled(job_id, enabled)
+        if job is None:
+            return None
+        nxt = self._runner.install(job)
+        self._store.mark_next_run(job_id, nxt)
+        return self._job_view(self._store.get_job(job_id) or job)
+
+    def delete(self, job_id: int) -> bool:
+        if not self._store.delete_job(job_id):
+            return False
+        self._runner.remove(job_id)
+        return True
+
+    def runs(self, job_id: int, limit: int = 10) -> list[CronRun]:
+        return self._store.runs_of(job_id, limit)
+
+    def trigger(self, job_id: int) -> bool:
+        """手动触发一次(不等完成):与到点同链路,历史照落。"""
+        if self._store.get_job(job_id) is None:
+            return False
+        self._bg.append(asyncio.create_task(self._fire(job_id)))  # 存引用防 GC,也便于收尾
+        return True
+
+    # ---- 执行 ----
+    async def _fire(self, job_id: int) -> None:
+        job = self._store.get_job(job_id)
+        if job is None or not job.enabled:
+            return
+        run_id = self._store.start_run(job_id)
+        logger.info("定时任务触发 job=%s(%s)", job.name, job.cron)
+        try:
+            result = await asyncio.wait_for(
+                self._claude.run(job.prompt, packs=job.packs),
+                timeout=HARD_CAP_SEC,
+            )
+            text = getattr(result, "text", "") or ""
+            self._store.finish_run(run_id, status="ok", output=text)
+        except TimeoutError:
+            self._store.finish_run(run_id, status="failed", error=f"超过 {HARD_CAP_SEC}s 硬帽")
+            cap = HARD_CAP_SEC // 60
+            await self._notify(f"⏰ 定时任务「{job.name}」超时({cap} 分钟帽),已标记失败")
+        except Exception as e:
+            self._store.finish_run(run_id, status="failed", error=str(e)[:400])
+            await self._notify(f"⚠️ 定时任务「{job.name}」执行失败:{str(e)[:160]}")
+        finally:
+            self._store.mark_last_run(job_id, _now_local())
+
+    # ---- 视图 ----
+    def _job_view(self, j: CronJob) -> dict:
+        return {
+            "id": j.id, "name": j.name, "cron": j.cron, "cron_hint": describe_cron(j.cron),
+            "prompt": j.prompt, "packs": list(j.packs), "enabled": j.enabled,
+            "last_run_at": j.last_run_at, "next_run_at": j.next_run_at,
+        }
+
+    async def _notify(self, text: str) -> None:
+        if self._alerter is None:
+            return
+        try:
+            await self._alerter.alert(text)
+        except Exception:
+            logger.warning("定时任务告警推送失败", exc_info=True)
+
+
+def _now_local():
+    from datetime import datetime
+
+    return datetime.now()

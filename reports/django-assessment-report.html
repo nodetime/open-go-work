@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Django 技术调研:特点、优点与规模化陷阱</title>
+<meta name="description" content="Django 框架调研:全家桶机制、优势、日常坑与大规模开发的真实问题及对策,与 FastAPI 篇对照阅读">
+<style>
+:root{
+  --bg:#F6F8F7;
+  --surface:#FFFFFF;
+  --ink:#1B2E2A;
+  --ink-2:#5B6B67;
+  --ink-3:#84938F;
+  --accent:#0E7C6B;
+  --accent-ink:#0A5B4F;
+  --accent-soft:#E2EFEB;
+  --line:#DFE7E4;
+  --code-bg:#132522;
+  --code-ink:#D9E6E2;
+  --serious:#B3402F;
+  --warn:#9A7326;
+  --ok:#0E7C6B;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0D1514;
+    --surface:#14211F;
+    --ink:#E6EEEB;
+    --ink-2:#9DAFAA;
+    --ink-3:#6E7F7B;
+    --accent:#43C3AA;
+    --accent-ink:#6BD6C0;
+    --accent-soft:#1A2E2A;
+    --line:#253431;
+    --code-bg:#0A1312;
+    --code-ink:#CFE0DB;
+    --serious:#E5806F;
+    --warn:#D4B269;
+    --ok:#43C3AA;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif;
+  font-size:16px;line-height:1.8;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:680px;margin:0 auto;padding:0 20px}
+a{color:var(--accent-ink);text-decoration-thickness:1px;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+
+/* ---------- hero ---------- */
+.hero{padding:64px 0 40px;border-bottom:1px solid var(--line)}
+.glyph{margin-bottom:20px;width:54px;height:54px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:4px}
+.glyph i{display:block;border-radius:3px;background:var(--accent-soft);border:1.5px solid var(--accent)}
+.glyph i.f{background:var(--accent)}
+.glyph i.h{background:color-mix(in srgb,var(--accent) 45%,transparent)}
+.kicker{color:var(--ink-3);font-size:.9rem;letter-spacing:.02em}
+h1{font-size:1.85rem;line-height:1.32;font-weight:800;letter-spacing:-.01em;margin:6px 0 4px}
+.lede{font-size:1.05rem;color:var(--ink-2);margin:14px 0 0;max-width:36em}
+.thesis{
+  margin-top:18px;padding:14px 18px;border-left:3px solid var(--accent);
+  background:var(--accent-soft);border-radius:0 8px 8px 0;
+  font-size:.95rem;color:var(--ink);
+}
+.thesis em{font-style:normal;font-weight:700;color:var(--accent-ink)}
+.hero-meta{margin-top:22px;display:flex;flex-wrap:wrap;gap:8px 22px;font-size:.88rem;color:var(--ink-3)}
+.hero-meta b{color:var(--ink-2);font-weight:600}
+
+/* ---------- sections ---------- */
+section{padding:40px 0 8px}
+h2{font-size:1.32rem;font-weight:700;letter-spacing:-.005em;margin-bottom:6px}
+.sub{color:var(--ink-3);font-size:.9rem;margin-bottom:18px}
+p+p{margin-top:.9em}
+strong{font-weight:650}
+
+/* 结论速览 */
+.verdict{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:16px}
+.verdict .row{padding:12px 0;border-top:1px solid var(--line)}
+.verdict .row:first-of-type{border-top:0;padding-top:4px}
+.verdict .who{font-weight:650;margin-bottom:4px}
+.verdict .why{color:var(--ink-2);font-size:.93rem}
+
+/* 档案网格 */
+.facts{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:16px}
+.fact{background:var(--surface);padding:14px 16px}
+.fact .k{font-size:.8rem;color:var(--ink-3)}
+.fact .v{font-weight:650;font-size:1.02rem;font-variant-numeric:tabular-nums}
+.fact .v small{font-weight:400;color:var(--ink-2)}
+
+/* 卡片 deck */
+.deck{display:grid;gap:14px;margin-top:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.card h3{font-size:1.02rem;margin-bottom:6px}
+.card p{font-size:.94rem;color:var(--ink-2)}
+.card .no{display:inline-block;font-family:ui-monospace,Menlo,monospace;font-size:.8rem;color:var(--accent-ink);background:var(--accent-soft);border-radius:99px;padding:1px 11px;margin-bottom:10px;font-weight:600}
+
+/* 风险分级 */
+.risk{margin:14px 0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.risk-row{display:flex;gap:12px;background:var(--surface);padding:13px 16px;border-top:1px solid var(--line)}
+.risk-row:first-child{border-top:0}
+.risk-dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:8px}
+.risk-severe .risk-dot{background:var(--serious)}
+.risk-warn .risk-dot{background:var(--warn)}
+.risk-ok .risk-dot{background:var(--ok)}
+.risk-body b{display:block;font-size:.95rem}
+.risk-body span{font-size:.88rem;color:var(--ink-2)}
+.lv{font-weight:600;font-size:.78rem;margin-left:6px;color:var(--ink-3)}
+
+/* 对照行 */
+.vs{margin:16px 0}
+.vs-row{display:grid;grid-template-columns:6.8rem 1fr;gap:12px;padding:11px 0;border-top:1px solid var(--line);font-size:.93rem}
+.vs-row:first-child{border-top:0}
+.vs-row .n{font-weight:650}
+.vs-row .d{color:var(--ink-2)}
+
+/* 对策墙 */
+.wall{display:grid;gap:10px;margin:16px 0}
+.wall-row{display:grid;grid-template-columns:1fr;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:.92rem}
+.wall-row .w{font-weight:700;color:var(--accent-ink)}
+.wall-row .g{color:var(--ink-2)}
+
+/* 结论 */
+.final{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin:18px 0 0}
+.final .say{font-size:1.05rem;font-weight:700;color:var(--accent-ink)}
+
+footer{padding:36px 0 60px;color:var(--ink-3);font-size:.85rem}
+footer .src{margin-top:10px;display:grid;gap:4px}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="glyph" aria-hidden="true"><i></i><i class="f"></i><i></i><i></i><i class="h"></i><i class="f"></i><i></i><i class="f"></i><i class="h"></i></div>
+    <p class="kicker">框架技术调研 · 2026 年 9 月</p>
+    <h1>Django:特点、优点<br>与规模化陷阱</h1>
+    <p class="lede">Batteries-included 全家桶,Web 框架界的"完整发行版"。二十年打磨的稳定性与安全默认,换来的是你对它每一层约定的接受——以及异步时代的一些局促。</p>
+    <div class="thesis">一句话定位(对照 FastAPI 篇的"引擎论"):<em>Django 给你的不是引擎,是整辆车</em>——导航、保养手册、4S 店网络都配好了;想换发动机,才发现零件是焊死的。</div>
+    <div class="hero-meta">
+      <span>最新版本 <b>6.1(2026-08)</b></span>
+      <span>推荐稳定线 <b>5.2 LTS → 2028-04</b></span>
+      <span>发布节奏 <b>转年度周期(2028 起)</b></span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section id="verdict">
+    <h2>结论速览</h2>
+    <div class="verdict">
+      <div class="row">
+        <div class="who">✅ 适合:内部系统、管理后台、内容型站点、需要长期维护的企业业务</div>
+        <div class="why">Admin 免费送、ORM 迁移二十年打磨、安全默认极强、LTS 三年支持——交付速度与长期可维护性的平衡之王。</div>
+      </div>
+      <div class="row">
+        <div class="who">⚠️ 有条件适合:高并发 IO 密集 API、LLM 流式网关</div>
+        <div class="why">能做,但异步支持是渐进补上的(ORM 的 async 是同步包装),生态顺滑度不如 FastAPI;这类场景建议 FastAPI 或两者混用。</div>
+      </div>
+      <div class="row">
+        <div class="who">❌ 不适合:追求轻量自由、组件自选、前后端完全分离的小 API</div>
+        <div class="why">全家桶的税——模板、表单、Admin 你可能都用不上,却要接受它的世界秩序。</div>
+      </div>
+    </div>
+    <div class="facts">
+      <div class="fact"><div class="k">诞生</div><div class="v">2005 <small>· 二十年历史</small></div></div>
+      <div class="fact"><div class="k">版本线</div><div class="v">6.1 / 5.2 LTS</div></div>
+      <div class="fact"><div class="k">架构</div><div class="v">MTV 单体 <small>· App 模块化</small></div></div>
+      <div class="fact"><div class="k">支持周期</div><div class="v">LTS ~3 年</div></div>
+      <div class="fact"><div class="k">4.2 LTS</div><div class="v">2026-04 已 EOL <small>· 该升级了</small></div></div>
+      <div class="fact"><div class="k">发布计划</div><div class="v">年度周期 <small>· DEP 0020</small></div></div>
+    </div>
+  </section>
+
+  <section id="features">
+    <h2>核心机制(特点从哪来)</h2>
+    <p class="sub">六个机制决定了它的全部优缺点。</p>
+    <div class="deck">
+      <div class="card">
+        <span class="no">机制一</span>
+        <h3>MTV 全栈一条龙</h3>
+        <p>URLconf → View → Template → Model 一条链全包:请求进来就有路由、就有 ORM、就有模板渲染——不缺件,也不用选型。</p>
+      </div>
+      <div class="card">
+        <span class="no">机制二</span>
+        <h3>ORM + 迁移系统</h3>
+        <p>改模型一条命令生成迁移,数据库 schema 与代码同版本化。多人协作下 schema 演化不冲突——这是 Django 二十年最硬的护城河。</p>
+      </div>
+      <div class="card">
+        <span class="no">机制三</span>
+        <h3>Admin 后台</h3>
+        <p>注册模型即得增删改查界面:内部运营工具、数据修补入口、客户演示面板几乎免费——很多项目这 alone 就值回票价。</p>
+      </div>
+      <div class="card">
+        <span class="no">机制四</span>
+        <h3>Batteries 全家桶</h3>
+        <p>认证、会话、权限、表单校验、分页、i18n、缓存框架、静态文件、邮件——企业 Web 的公共需求默认在场,不用拼装。</p>
+      </div>
+      <div class="card">
+        <span class="no">机制五</span>
+        <h3>安全默认</h3>
+        <p>CSRF、XSS、SQL 注入、点击劫持、密码哈希默认就防;有专职安全团队和快速响应机制,历史 CVE 治理记录业界标杆。</p>
+      </div>
+      <div class="card">
+        <span class="no">机制六</span>
+        <h3>App 化组织与信号</h3>
+        <p>INSTALLED_APPS 定义模块边界,signals 提供解耦钩子;异步支持(ASGI、async 视图)是近几版渐进补上的——机制存在,生态未全转。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="pros">
+    <h2>优点</h2>
+    <div class="vs">
+      <div class="vs-row"><span class="n">交付速度</span><span class="d">内部系统/CRUD 后台之王:Admin + auth + ORM 迁移,一个下午能上线别家一周的原型。</span></div>
+      <div class="vs-row"><span class="n">长期稳定</span><span class="d">LTS 三年安全支持;向后兼容承诺极强,大版本升级路径清晰——生产系统的定心丸(对照 FastAPI 的 0.x)。</span></div>
+      <div class="vs-row"><span class="n">安全默认</span><span class="d">多数 Web 漏洞类别在框架层默认防住;安全响应快,历史记录好。</span></div>
+      <div class="vs-row"><span class="n">文档与人才</span><span class="d">二十年沉淀:文档教科书级,问题几乎都有前人答案,招聘池深。</span></div>
+      <div class="vs-row"><span class="n">生态深度</span><span class="d">DRF(API)、Celery(任务)、django-allauth(登录)、pytest-django(测试)——企业周边应有尽有。</span></div>
+      <div class="vs-row"><span class="n">发布演进</span><span class="d">2026-08 官宣转年度发布周期(DEP 0020),节奏更可预测,约每两年一个 LTS。</span></div>
+    </div>
+  </section>
+
+  <section id="pitfalls">
+    <h2>日常坑(小规模就会踩)</h2>
+    <p class="sub">按出现频率排列;前两条是所有 Django 团队的必修课。</p>
+    <div class="risk">
+      <div class="risk-row risk-severe">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>N+1 查询与 QuerySet 惰性<span class="lv">高频</span></b><span>ORM 默认懒加载,模板/序列化里循环访问外键就是一场 N+1 灾难;select_related / prefetch_related 要时刻记在心里,忘了没人提醒。</span></div>
+      </div>
+      <div class="risk-row risk-severe">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>胖 Model / 胖视图(没有分层约定)<span class="lv">高频</span></b><span>Django 教程的写法会把业务逻辑糊进 Model 或 View——给了结构,但那个结构不是分层。项目一大,Model 层变成千行巨石。(对照 FastAPI 的"零结构熵增",Django 是"错结构固化"。)</span></div>
+      </div>
+      <div class="risk-row risk-warn">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>Signals 魔法<span class="lv">中频</span></b><span>隐式执行流:pre_save/post_save 一挂,行为不再能从调用处读懂;滥用后调试成本陡增。新人接手先花一周找"这段逻辑是谁触发的"。</span></div>
+      </div>
+      <div class="risk-row risk-warn">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>settings 全局状态<span class="lv">中频</span></b><span>全局配置 + 全局连接:测试隔离要 override_settings,多租户要 django-tenants 这类侵入式方案,环境差异管理天生别扭。</span></div>
+      </div>
+      <div class="risk-row risk-warn">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>迁移冲突与历史模型<span class="lv">中频</span></b><span>多分支并行开发,migration 文件冲突是日常;迁移里的 historical model 与当前模型不一致是经典暗坑。</span></div>
+      </div>
+      <div class="risk-row risk-ok">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>异步半支持<span class="lv">渐进改善</span></b><span>async 视图可用,但 ORM 的 async 是同步代码的线程包装;同步/异步中间件混用要小心 async-safe 标记。能用,不等于顺。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="scale">
+    <h2>大规模开发的真实问题</h2>
+    <p class="sub">代码过 10 万行、团队过两个 pizza 之后开始兑现的账单。</p>
+    <div class="deck">
+      <div class="card">
+        <span class="no">问题一</span>
+        <h3>单体边界:App ≠ 部署单元</h3>
+        <p>Django 的 app 是代码组织单位,不是部署边界。monolith 长到多团队规模后,共享数据库模型的所有权冲突爆发;想拆服务,ORM 关系跨库即断——绞杀者迁移成本高,而且 ORM 的 ActiveRecord 模式与 DDD 的聚合思路相抵(把 Django 降级为 infrastructure 是出路,代价不小)。</p>
+      </div>
+      <div class="card">
+        <span class="no">问题二</span>
+        <h3>ORM 的天花板</h3>
+        <p>深层聚合、窗口函数、CTE 要写原生 SQL;读写分离有配置但分库分表要第三方或自研;超大规模数据量下 QuerySet 抽象开始碍事——"用 ORM 的 80% 方便,换 20% 场景的手脚被绑"。</p>
+      </div>
+      <div class="card">
+        <span class="no">问题三</span>
+        <h3>异步转型的历史债</h3>
+        <p>存量代码全是同步;async 视图里调同步 ORM 退回线程池(有线程开销),混合中间件的 async-safe 标记体系心智负担不小。真要 IO 密集高并发,生态顺滑度明显逊于 FastAPI——这是 2026 年新 API 项目默认选 FastAPI 的根本原因。</p>
+      </div>
+      <div class="card">
+        <span class="no">问题四</span>
+        <h3>DRF:API 时代的主力与瓶颈</h3>
+        <p>Serializer 性能一般(动态字段、深嵌套放大开销),DRF 自身演进缓慢,异步支持长期缺位;大流量 API 会在序列化层先撞墙。社区在向 ninja/Litestar 混合迁移,但那等于又引入了第二套框架。</p>
+      </div>
+      <div class="card">
+        <span class="no">问题五</span>
+        <h3>测试矩阵与全局态</h3>
+        <p>fixture 越滚越大、测试数据库重建变慢;settings/连接的全局单例让并行测试与多环境矩阵复杂化。pytest-django 能救,但纪律要求高。</p>
+      </div>
+      <div class="card">
+        <span class="no">问题六</span>
+        <h3>零停机迁移的编排</h3>
+        <p>规模化部署的真问题不是"会不会迁移",而是迁移与代码发布的先后编排:expand-contract 模式(先加列后删列、新旧双写)Django 不会替你做,要团队自己立协议。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="answers">
+    <h2>对策清单</h2>
+    <p class="sub">每个问题都有成熟解,前提是当作工程决策来做。</p>
+    <div class="wall">
+      <div class="wall-row"><span class="w">分层 → Service 层约定</span><span class="g">View 只做参数解析,业务进 service/,Model 收窄为数据 + 简单校验;或按限界上下文重组 app——本系列 DDD 报告的"把 Django 降级为 infrastructure"即完整方案。</span></div>
+      <div class="wall-row"><span class="w">N+1 → 纪律 + 工具</span><span class="g">查询评审常态化;nplusone / django-debug-toolbar 在开发期报警;复杂查询收口到 repository 层写显式 SQL。</span></div>
+      <div class="wall-row"><span class="w">Signals → 收敛使用</span><span class="g">仅用于"解耦第三方 app"场景,业务流转禁止走 signal;显式调用优先,隐式触发要文档化。</span></div>
+      <div class="wall-row"><span class="w">单体 → 模块化单体 + 绞杀者</span><span class="g">先按 app 边界严格隔离(跨 app 只走 service 接口,禁止互 import models),再按痛点逐个抽服务;数据库先行分库,再拆进程。</span></div>
+      <div class="wall-row"><span class="w">API → 双框架混用</span><span class="g">Django 管 admin/认证/业务内核,FastAPI 挂在旁边承接高并发对外 API 与 LLM 流式网关——共用数据库与内部 service,是当下常见且务实的架构。</span></div>
+      <div class="wall-row"><span class="w">迁移 → 发布协议</span><span class="g">expand-contract 立为团队铁律;CI 跑 makemigrations --check 防漂移;迁移冲突走 rebase 流程而非互相 merge。</span></div>
+    </div>
+  </section>
+
+  <section id="vs">
+    <h2>横向对比</h2>
+    <div class="vs">
+      <div class="vs-row"><span class="n">FastAPI</span><span class="d">引擎 vs 整车:类型契约、原生异步、API 优先;无迁移无 Admin,结构自理。本系列姊妹篇有完整对照。</span></div>
+      <div class="vs-row"><span class="n">Flask</span><span class="d">同为老牌,更轻更自由;无 ORM/迁移/Admin 官方位,生态靠拼装;新项目相比 Django 缺全家桶,相比 FastAPI 缺类型与异步——定位尴尬。</span></div>
+      <div class="vs-row"><span class="n">Rails</span><span class="d">精神同源(约定优于配置的 MVC 全家桶),Rails 生态更激进的演进;Django 的 Python 生态与 AI 栈亲和是当代差异点。</span></div>
+      <div class="vs-row"><span class="n">Spring</span><span class="d">企业级对照:类型更重、DI 完善、微服务全家桶;Django 的开发效率更高,Spring 的规模化治理工具更全。</span></div>
+    </div>
+  </section>
+
+  <section id="final">
+    <h2>最终结论</h2>
+    <div class="final">
+      <p class="say">要"完整的车型"选 Django,要"高性能引擎"选 FastAPI;两者混用不是妥协,是 2026 年 Python 后端的成熟常态。</p>
+      <p style="margin-top:10px;color:var(--ink-2);font-size:.95rem">内部系统与管理后台:Django 仍是效率之王。高并发 API 与 AI 网关:FastAPI。已有 Django 存量又要做新 API:同进程挂 ninja,或旁路 FastAPI 共享 service 层。Django 的大规模问题(单体边界、ORM 天花板、异步债)都有二十年沉淀的解法,关键是把它们当工程决策,而不是默认不存在——这个结论与 FastAPI 篇完全一致:框架给不了的那部分,永远要团队自己补。</p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>调研:2026-09 · 版本数据截至 2026-08(Django 6.1 / 5.2 LTS)</div>
+    <div class="src">
+      <a href="https://www.djangoproject.com/download/" rel="noopener">djangoproject.com · 版本下载与支持周期</a>
+      <a href="https://www.djangoproject.com/weblog/2026/aug/10/annual-release-cycle/" rel="noopener">Django 官宣年度发布周期(DEP 0020)</a>
+      <a href="https://docs.djangoproject.com/" rel="noopener">docs.djangoproject.com · 官方文档</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

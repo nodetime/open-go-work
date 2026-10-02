@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Python × FastAPI DDD 落地最佳实践</title>
+<meta name="description" content="AI 时代的工程护栏:Python + FastAPI 的 DDD 项目结构、域切分、导入契约、Diator 管道与五条深度实践">
+<style>
+:root{
+  --bg:#F6F8F7;
+  --surface:#FFFFFF;
+  --ink:#1B2E2A;
+  --ink-2:#5B6B67;
+  --ink-3:#84938F;
+  --accent:#0E7C6B;
+  --accent-ink:#0A5B4F;
+  --accent-soft:#E2EFEB;
+  --line:#DFE7E4;
+  --code-bg:#132522;
+  --code-ink:#D9E6E2;
+  --serious:#B3402F;
+  --warn:#9A7326;
+  --ok:#0E7C6B;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0D1514;
+    --surface:#14211F;
+    --ink:#E6EEEB;
+    --ink-2:#9DAFAA;
+    --ink-3:#6E7F7B;
+    --accent:#43C3AA;
+    --accent-ink:#6BD6C0;
+    --accent-soft:#1A2E2A;
+    --line:#253431;
+    --code-bg:#0A1312;
+    --code-ink:#CFE0DB;
+    --serious:#E5806F;
+    --warn:#D4B269;
+    --ok:#43C3AA;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif;
+  font-size:16px;line-height:1.8;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:680px;margin:0 auto;padding:0 20px}
+a{color:var(--accent-ink);text-decoration-thickness:1px;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+
+/* ---------- hero ---------- */
+.hero{padding:64px 0 40px;border-bottom:1px solid var(--line)}
+.glyph{margin-bottom:20px;width:56px;height:56px;position:relative}
+.glyph i{position:absolute;border-radius:6px;display:block}
+.glyph .g1{inset:0;background:var(--accent-soft);border:1.5px solid var(--accent)}
+.glyph .g2{inset:10px;background:color-mix(in srgb,var(--accent) 30%,transparent);border:1.5px solid var(--accent)}
+.glyph .g3{inset:20px;background:var(--accent)}
+.kicker{color:var(--ink-3);font-size:.9rem;letter-spacing:.02em}
+h1{font-size:1.85rem;line-height:1.32;font-weight:800;letter-spacing:-.01em;margin:6px 0 4px}
+.lede{font-size:1.05rem;color:var(--ink-2);margin:14px 0 0;max-width:36em}
+.thesis{
+  margin-top:18px;padding:14px 18px;border-left:3px solid var(--accent);
+  background:var(--accent-soft);border-radius:0 8px 8px 0;
+  font-size:.95rem;color:var(--ink);
+}
+.thesis em{font-style:normal;font-weight:700;color:var(--accent-ink)}
+.hero-meta{margin-top:22px;display:flex;flex-wrap:wrap;gap:8px 22px;font-size:.88rem;color:var(--ink-3)}
+.hero-meta b{color:var(--ink-2);font-weight:600}
+
+/* ---------- sections ---------- */
+section{padding:40px 0 8px}
+h2{font-size:1.32rem;font-weight:700;letter-spacing:-.005em;margin-bottom:6px}
+.sub{color:var(--ink-3);font-size:.9rem;margin-bottom:18px}
+p+p{margin-top:.9em}
+strong{font-weight:650}
+
+/* 原则卡 */
+.deck{display:grid;gap:14px;margin-top:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.card h3{font-size:1.02rem;margin-bottom:6px}
+.card p{font-size:.94rem;color:var(--ink-2)}
+.card .no{display:inline-block;font-family:ui-monospace,Menlo,monospace;font-size:.8rem;color:var(--accent-ink);background:var(--accent-soft);border-radius:99px;padding:1px 11px;margin-bottom:10px;font-weight:600}
+
+/* 代码块 */
+pre{
+  background:var(--code-bg);color:var(--code-ink);
+  border-radius:10px;padding:14px 16px;overflow-x:auto;
+  font-size:.78rem;line-height:1.62;
+  font-family:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  margin:14px 0;-webkit-overflow-scrolling:touch;
+}
+pre .c{color:#7A9993}
+pre .k{color:#7BD8C2}
+pre .d{color:#E0B072}
+code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em;background:var(--accent-soft);color:var(--accent-ink);border-radius:5px;padding:1px 6px}
+pre code{background:none;padding:0;color:inherit;font-size:inherit}
+
+/* LLM 退化对照 */
+.vs{margin:16px 0}
+.vs-row{display:grid;grid-template-columns:1fr;gap:2px;padding:13px 0;border-top:1px solid var(--line)}
+.vs-row:first-child{border-top:0}
+.vs-row .n{font-weight:650;font-size:.95rem}
+.vs-row .d{color:var(--ink-2);font-size:.9rem}
+.vs-row .fix{color:var(--accent-ink);font-size:.88rem;padding-left:14px;position:relative}
+.vs-row .fix::before{content:"↳";position:absolute;left:0;color:var(--ink-3)}
+
+/* 分层卡(架构) */
+.stack{margin:20px 0;display:grid;gap:0;justify-items:stretch}
+.layer{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:13px 18px}
+.layer .t{font-weight:700;font-size:.97rem}
+.layer .t small{font-weight:400;color:var(--ink-3);font-size:.8rem;margin-left:8px}
+.layer .d{font-size:.87rem;color:var(--ink-2);margin-top:2px}
+.layer.core{border-color:var(--accent);background:var(--accent-soft)}
+.layer.core .t{color:var(--accent-ink)}
+.flow{display:grid;justify-items:center;padding:5px 0;color:var(--ink-3);font-size:.76rem;user-select:none}
+
+/* 警示便签 */
+.pit{
+  margin:16px 0;padding:14px 18px;border-left:3px solid var(--serious);
+  background:color-mix(in srgb,var(--serious) 7%,var(--surface));
+  border-radius:0 8px 8px 0;
+}
+.pit b{color:var(--serious)}
+.pit p{font-size:.92rem;color:var(--ink-2)}
+
+/* 三级表 */
+.lvl{display:grid;gap:12px;margin:16px 0}
+.lvl .card h3 small{font-weight:400;color:var(--ink-3);font-size:.8rem;margin-left:6px}
+
+/* 护栏栈 */
+.wall{display:grid;gap:10px;margin:16px 0}
+.wall-row{display:grid;grid-template-columns:5.6rem 1fr;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:.9rem}
+.wall-row .w{font-weight:700;color:var(--accent-ink);font-size:.86rem}
+.wall-row .g{color:var(--ink-2)}
+
+/* Do/Don't */
+.dd{display:grid;gap:10px;margin:16px 0}
+.dd-row{display:flex;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 16px;font-size:.92rem;color:var(--ink-2)}
+.dd-ic{flex:none;font-weight:800;font-size:.95rem;width:1.2em}
+.dd-ok .dd-ic{color:var(--ok)}
+.dd-no .dd-ic{color:var(--serious)}
+
+/* 工作流 */
+.flowsteps{display:grid;gap:0;margin:16px 0}
+.fstep{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:13px 18px}
+.fstep .who{font-size:.78rem;font-weight:700;color:var(--accent-ink);letter-spacing:.03em}
+.fstep .what{font-size:.93rem;color:var(--ink-2);margin-top:2px}
+.fstep .what b{color:var(--ink);font-weight:650}
+
+/* 结论 */
+.final{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin:18px 0 0}
+.final .say{font-size:1.05rem;font-weight:700;color:var(--accent-ink)}
+
+footer{padding:36px 0 60px;color:var(--ink-3);font-size:.85rem}
+footer .src{margin-top:10px;display:grid;gap:4px}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="glyph" aria-hidden="true"><i class="g1"></i><i class="g2"></i><i class="g3"></i></div>
+    <p class="kicker">工程实践报告 · 2026 年 9 月</p>
+    <h1>Python × FastAPI<br>DDD 落地最佳实践</h1>
+    <p class="lede">项目结构、域的切法、导入契约、Diator 管道定位,以及五条决定项目生死的深度实践——面向资深工程师,不讲入门。</p>
+    <div class="thesis">核心命题:AI 时代,DDD 的角色从<em>"人的自律"</em>转变为<em>"机器可执行的护栏"</em>——因为 <em>Bounded Context ≈ Bounded Context Window</em>。LLM 同样是有限理性(上下文窗口 + 训练先验),为人脑有限理性发明的边界方案,恰好对 LLM 有效。</div>
+    <div class="hero-meta">
+      <span>载体 <b>FastAPI + SQLAlchemy 2.0</b></span>
+      <span>参考系 <b>Cosmic Python</b></span>
+      <span>关键词 <b>限界上下文 / 聚合 / 端口</b></span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section id="why">
+    <h2>为什么 AI 时代更需要这套约束</h2>
+    <p class="sub">LLM 写代码的三种系统性退化,以及各自的护栏。</p>
+    <div class="vs">
+      <div class="vs-row">
+        <div class="n">局部正确、全局熵增</div>
+        <div class="d">每个 PR 单看都行,三个月后同一逻辑五种实现,边界被悄悄打穿。</div>
+        <div class="fix">限界上下文 = 物理任务边界;端口接口 = 类型系统可校验的契约;import-linter CI 红线。</div>
+      </div>
+      <div class="vs-row">
+        <div class="n">上下文外信息丢失</div>
+        <div class="d">不知道别处已有抽象,倾向于重新发明;命名自由发挥。</div>
+        <div class="fix">统一语言词汇表 + 架构宪法写进 CLAUDE.md / AGENTS.md,AI 每次会话强制在既定词汇下工作。</div>
+      </div>
+      <div class="vs-row">
+        <div class="n">迎合性</div>
+        <div class="d">把测试改绿而不是把实现改对;测试偏向 happy path。</div>
+        <div class="fix">流程规则:AI 不得修改测试通过 CI;测试变更必须人工审;mutmut 变异测试抽查测试强度。</div>
+      </div>
+    </div>
+    <p>TDD 的工作流随之升级——从"红绿重构"变为<strong>"规格 → 实现 → 验证"</strong>:人定义聚合接口、端口与失败测试(这才是新的 review 界面),AI 填实现跑绿,人只审规格不审实现。经济基础:AI 把"写规格"的成本打下来了,人的精力从实现上移到规格。</p>
+  </section>
+
+  <section id="principles">
+    <h2>三条总原则</h2>
+    <p class="sub">所有目录与代码决策都从这三条推导。</p>
+    <div class="deck">
+      <div class="card">
+        <span class="no">原则一</span>
+        <h3>顶层按限界上下文分包</h3>
+        <p><code>orders/</code>、<code>billing/</code> 各自独立,而不是全局 <code>models/</code>、<code>services/</code>、<code>views/</code>。按业务切,不按技术层切。</p>
+      </div>
+      <div class="card">
+        <span class="no">原则二</span>
+        <h3>领域层是纯 Python</h3>
+        <p>domain/ 不 import 任何框架——FastAPI、SQLAlchemy、Pydantic 一概不许出现。领域逻辑可脱离一切基础设施做单元测试。</p>
+      </div>
+      <div class="card">
+        <span class="no">原则三</span>
+        <h3>依赖单向,靠倒置反转</h3>
+        <p>接口层 → 应用层 → 领域层;基础设施层实现领域层定义的端口。领域层不认识任何人,所有人都认识它。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="structure">
+    <h2>推荐项目结构</h2>
+    <p class="sub">每域内部四层;域间只见门面。</p>
+<pre><code>src/myapp/
+├── shared_kernel/          <span class="c"># 只放全域同构的极少量东西</span>
+│   └── domain/             <span class="c">#   事件基类 / UoW 端口</span>
+├── orders/                 <span class="c">─── 订单限界上下文 ───</span>
+│   ├── domain/             <span class="c">① 领域层(纯 Python,零依赖)</span>
+│   │   ├── order.py        <span class="c">   聚合根 + 实体</span>
+│   │   ├── value_objects.py<span class="c">   Money / Address</span>
+│   │   ├── events.py       <span class="c">   OrderPlaced 等领域事件</span>
+│   │   └── repository.py   <span class="c">   仓储端口(Protocol)</span>
+│   ├── application/        <span class="c">② 应用层(用例编排,薄)</span>
+│   │   ├── commands.py     <span class="c">   命令/查询对象</span>
+│   │   └── handlers.py     <span class="c">   一个用例一个 Handler</span>
+│   ├── infrastructure/     <span class="c">③ 基础设施(实现,可替换)</span>
+│   │   ├── orm.py          <span class="c">   表定义 + 映射</span>
+│   │   └── repository.py   <span class="c">   仓储实现</span>
+│   └── api/                <span class="c">④ 接口层(路由/序列化)</span>
+├── billing/                <span class="c">─── 内部结构同上 ───</span>
+└── main.py                 <span class="c">组装根:DI 接线</span>
+
+tests/
+├── unit/                   <span class="c"># 领域层:纯 pytest,无 DB 无框架</span>
+├── integration/            <span class="c"># 仓储实现 + 真 DB</span>
+└── e2e/
+importlinter.toml           <span class="c"># 关键!CI 强制依赖方向</span></code></pre>
+  </section>
+
+  <section id="layers">
+    <h2>四层职责与依赖方向</h2>
+    <p class="sub">箭头只允许向下;基础设施通过实现端口接入。</p>
+    <div class="stack">
+      <div class="layer">
+        <div class="t">api/ <small>接口层</small></div>
+        <div class="d">FastAPI 路由、Pydantic 请求/响应模型——只做协议转换</div>
+      </div>
+      <div class="flow" aria-hidden="true">↓ 只依赖下一层</div>
+      <div class="layer">
+        <div class="t">application/ <small>应用层</small></div>
+        <div class="d">用例编排:命令进、DTO 出;委托聚合根做业务,不自己写规则</div>
+      </div>
+      <div class="flow" aria-hidden="true">↓</div>
+      <div class="layer core">
+        <div class="t">domain/ <small>领域层 · 纯 Python</small></div>
+        <div class="d">聚合根守住不变式;仓储只有 Protocol 端口,不知道谁来实现</div>
+      </div>
+      <div class="flow" aria-hidden="true">↑ 实现领域端口(依赖倒置)</div>
+      <div class="layer">
+        <div class="t">infrastructure/ <small>基础设施层</small></div>
+        <div class="d">SQLAlchemy 表与映射、仓储实现、外部服务适配器(防腐层)</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="cut">
+    <h2>域的切法:最常见的翻车点</h2>
+    <p class="sub">按业务能力切,不按用户角色切。</p>
+    <div class="pit">
+      <p><b>user 域 / admin 域是错误切法。</b>"admin 看到的订单"和"user 看到的订单"是同一个 Order 聚合的两种视图,不是两个域。按角色切域 = 同一聚合两份模型、双写漂移、一致性边界被撕碎、每次给 admin 开入口都要跨域搬代码。</p>
+    </div>
+    <p>正确形态:域按业务概念走(<code>identity</code> 账号认证、<code>orders</code>、<code>billing</code>),角色只体现在 <strong>api 层的路由与权限</strong>上——admin 后台是所有域之上的一层带权限的读/写视图(CQRS 语言里的 back-office 读模型)。</p>
+    <p>唯一例外:后台真的演化出独立模型与生命周期时,才升格为独立上下文——而且到那一步模型先痛,目录后动。</p>
+  </section>
+
+  <section id="between">
+    <h2>域间标准接口的三个级别</h2>
+    <p class="sub">默认第一级,痛了再升;升级路径本身是平滑的。</p>
+    <div class="lvl">
+      <div class="card">
+        <h3>公开门面约定 <small>起步默认 · 单体 99% 场景</small></h3>
+        <p>每域只暴露一个门面(<code>orders/__init__.py</code> 导出 handler + DTO),其他域只能 import 门面,碰 <code>orders/domain</code> 直接 CI 红灯。</p>
+      </div>
+      <div class="card">
+        <h3>防腐层 ACL <small>隔离模型</small></h3>
+        <p>域 A 自定义所需端口(<code>OrderInfoProvider</code> Protocol),适配器去调域 B 门面。适用于对方是外部/遗留模型,不想被其概念污染。</p>
+      </div>
+      <div class="card">
+        <h3>进程外事件 / 消息 <small>最终一致</small></h3>
+        <p>域间只剩事件,无同步调用。真要独立部署/伸缩时才值得;从这级开始建是常见死法。</p>
+      </div>
+    </div>
+    <p>落地三道闸:① <code>importlinter.toml</code> 契约(下节);② 每域 <code>__init__.py</code> 显式导出公开面——Python 没有真私有,门面是唯一契约;③ <code>shared_kernel/</code> 严控准入,一旦变成"随手放的公共工具",它就是下一个大泥球的起点。</p>
+    <pre><code><span class="c"># importlinter.toml —— 分层违规直接 CI 红灯</span>
+[[importlinter.contracts]]
+name = <span class="d">"域之间只能走公开门面"</span>
+type = <span class="d">"forbidden"</span>
+source_modules = [<span class="d">"myapp.identity"</span>, <span class="d">"myapp.billing"</span>]
+forbidden_modules = [<span class="d">"myapp.orders.domain"</span>, <span class="d">"myapp.orders.infrastructure"</span>]
+
+[[importlinter.contracts]]
+name = <span class="d">"域内四层由外向内"</span>
+type = <span class="d">"layers"</span>
+layers = [<span class="d">"myapp.orders.api"</span>, <span class="d">"myapp.orders.application"</span>, <span class="d">"myapp.orders.domain"</span>]</code></pre>
+    <p>靠自觉维护分层必破——Python 没有编译期隔离,import-linter 就是那道补丁,比 code review 吼一百遍有用。</p>
+  </section>
+
+  <section id="workflow">
+    <h2>AI 时代的工作流</h2>
+    <p class="sub">规格 → 实现 → 验证,取代红 → 绿 → 重构。</p>
+    <div class="flowsteps">
+      <div class="fstep"><div class="who">人</div><div class="what">定义<b>聚合接口 + 端口 + 失败测试</b>——这是规格,也是新的 review 界面</div></div>
+      <div class="flow" aria-hidden="true">↓</div>
+      <div class="fstep"><div class="who">AI</div><div class="what">填实现,<b>跑测试到绿</b>;不得修改测试</div></div>
+      <div class="flow" aria-hidden="true">↓</div>
+      <div class="fstep"><div class="who">CI</div><div class="what">import-linter + mypy strict + ruff + 契约测试,<b>拦截一切越界</b></div></div>
+    </div>
+    <p>完整护栏栈,按拦截时机排列:</p>
+    <div class="wall">
+      <div class="wall-row"><span class="w">静态墙</span><span class="g">import-linter(方向契约)+ mypy --strict(domain 纯净)+ ruff</span></div>
+      <div class="wall-row"><span class="w">结构墙</span><span class="g">CI 架构 fitness function:域间禁止 import(防腐层除外)</span></div>
+      <div class="wall-row"><span class="w">行为墙</span><span class="g">domain 纯单测;application 用 fake 仓储;integration 用 testcontainers 真 DB</span></div>
+      <div class="wall-row"><span class="w">反迎合</span><span class="g">AI 生成的测试单独 review;mutmut 定期抽查测试强度</span></div>
+      <div class="wall-row"><span class="w">知识墙</span><span class="g">CLAUDE.md 写入分层规则 + 统一语言词汇表 + 禁止事项清单</span></div>
+    </div>
+  </section>
+
+  <section id="diator">
+    <h2>Diator:它接管的与它没接管的</h2>
+    <p class="sub">建模是你自己的事,Diator 只拿走应用层管道。</p>
+    <div class="stack">
+      <div class="layer core">
+        <div class="t">你手工负责 <small>建模</small></div>
+        <div class="d">聚合根 / 实体 / 值对象 / 领域事件定义 / 仓储端口</div>
+      </div>
+      <div class="flow" aria-hidden="true">↓ 事件与命令从聚合产生</div>
+      <div class="layer">
+        <div class="t">Diator 接管 <small>应用层管道</small></div>
+        <div class="d">Command → CommandBus → 唯一 Handler;Query → QueryBus → DTO;Event → EventBus → 0..N Handler;异步事件、Redis / Azure MQ 集成、DI 集成</div>
+      </div>
+    </div>
+    <p>与 FastAPI 的组装形态:路由只做 HTTP → Command → dispatch,命令与 handler 的绑定配置即路由。</p>
+    <p><strong>何时值得上</strong>:真的需要 (a) 命令/查询显式分轨 + (b) 领域事件发布订阅 + (c) 事件出进程到消息队列——三条占两条以上,手写 dispatch 的样板开始失控,才有正收益。</p>
+    <p><strong>何时是负资产</strong>:纯同步 CRUD 为主的系统,手写一个 <code>dict[Type, Handler]</code> 十行就是全部"框架"。CQRS 和事件驱动是复杂度的应对工具,不是 DDD 的必选项——DDD 的完整意义在建模(边界 + 统一语言),管道只是战术件。</p>
+  </section>
+
+  <section id="deep">
+    <h2>五条深度实践</h2>
+    <p class="sub">目录结构之外,决定项目生死的地方。</p>
+    <div class="deck">
+      <div class="card">
+        <span class="no">01</span>
+        <h3>聚合边界:按不变式分组,不按 ER 图</h3>
+        <p>正确问法:哪些数据必须在同一事务里保持一致?只有它们进同一个聚合。收货地址变了不需要和订单强一致 → 两个聚合,ID 引用 + 事件同步。聚合越小,并发越好,AI 的任务上下文也越小。</p>
+      </div>
+      <div class="card">
+        <span class="no">02</span>
+        <h3>聚合整进整出,lazy load 是隐形炸弹</h3>
+        <p>仓储 get() 必须返回完整加载的聚合。relationship 默认 lazy = 领域行为偷偷依赖 DB 会话生命周期,测试全绿、生产 detached instance 报错。锁死 <code>lazy="selectin"</code> 或显式 joinedload,并加一条测试:关闭 session 后调用所有行为方法不炸。</p>
+      </div>
+      <div class="card">
+        <span class="no">03</span>
+        <h3>并发:乐观锁版本号</h3>
+        <p>两个请求同时改同一聚合,后写覆盖先写。<code>version_id_col</code> + 聚合根带 version 字段,冲突抛异常由应用层决定重试或失败。没有这层,聚合的"一致性边界"只是纸面的。</p>
+      </div>
+      <div class="card">
+        <span class="no">04</span>
+        <h3>领域事件可靠性:进程内分发 ≠ 发生过</h3>
+        <p>UoW commit 后内存分发,进程崩了事件就丢。要"事件必达"上 Outbox 模式:事件和业务数据同事务写 outbox 表,后台 worker 轮询投递。Diator 的 MQ 集成解决"投递",不解决"与业务同事务"——Outbox 仍要自己搭,这是选型时最易误判的一格。</p>
+      </div>
+      <div class="card">
+        <span class="no">05</span>
+        <h3>Pydantic 的势力范围</h3>
+        <p>domain/ 用 frozen dataclass(无依赖、可 hash);api/ 用 Pydantic v2(DTO、校验、OpenAPI);边界处显式转换。让 Pydantic 进 domain,长期换来校验语义入侵领域层 + AI 拿 Pydantic 先验把领域模型写成 schema。</p>
+      </div>
+    </div>
+    <div class="dd">
+      <div class="dd-row dd-ok"><span class="dd-ic">✓</span><span>值对象 <code>@dataclass(frozen=True)</code>;业务不变式写在聚合根方法里</span></div>
+      <div class="dd-row dd-no"><span class="dd-ic">✗</span><span>贫血模型(实体只剩字段、逻辑全在 service)——Python 里最常见的退化,AI 尤其爱生成</span></div>
+      <div class="dd-row dd-no"><span class="dd-ic">✗</span><span>把 SQLAlchemy Model 直接当领域实体;一个事务里改多个聚合</span></div>
+      <div class="dd-row dd-no"><span class="dd-ic">✗</span><span>一个上帝 Service 类几千行;dict 在层间传业务数据</span></div>
+    </div>
+  </section>
+
+  <section id="django">
+    <h2>FastAPI vs Django 做载体</h2>
+    <div class="vs">
+      <div class="vs-row"><div class="n">FastAPI</div><div class="d">无胶水,Protocol + Depends 天然适合从零搭纯 DDD,async 生态顺畅——绿地项目首选。</div></div>
+      <div class="vs-row"><div class="n">Django</div><div class="d">ActiveRecord 胖模型惯例、全局 settings、Model 即一切的生态,与"domain 不 import 框架"相抵触。实践:把 Django 整体降级为 infrastructure / 交付机制,模型只做持久化映射——适合存量系统绞杀者式渐进改造。</div></div>
+    </div>
+  </section>
+
+  <section id="stack">
+    <h2>选型速查</h2>
+    <div class="vs">
+      <div class="vs-row"><div class="n">值对象 / 实体</div><div class="d">dataclasses(领域层)· Pydantic v2(仅 API 层 DTO)</div></div>
+      <div class="vs-row"><div class="n">仓储 / 端口</div><div class="d">typing.Protocol + 依赖注入(FastAPI Depends 或 dependency-injector)</div></div>
+      <div class="vs-row"><div class="n">持久化</div><div class="d">SQLAlchemy 2.0(async)+ imperative mapping;仓储实现放 infrastructure</div></div>
+      <div class="vs-row"><div class="n">CQRS / 事件</div><div class="d">起步手写(events 列表 + 分发器);重型需求再上 Diator / python-cqrs</div></div>
+      <div class="vs-row"><div class="n">分层守护</div><div class="d">import-linter(CI 强制依赖方向)</div></div>
+      <div class="vs-row"><div class="n">必读</div><div class="d">Architecture Patterns with Python(Cosmic Python,免费在线)</div></div>
+    </div>
+  </section>
+
+  <section id="final">
+    <h2>最后的实话</h2>
+    <div class="final">
+      <p class="say">DDD 的成本在建模,目录结构只是结果;AI 改变的是护栏的执行方式,不是边界本身的价值。</p>
+      <p style="margin-top:10px;color:var(--ink-2);font-size:.95rem">纯 CRUD / 后台管理 / 表单流转:这套四层是纯税,FastAPI + SQLAlchemy 裸写按功能分包就够。业务规则复杂且持续演化(订单、计费、库存、风控):值得上,前期投入换长期可维护性。甜点位:按上下文分包 + 领域层独立 + 跳过 CQRS / 事件溯源等重型武器,复杂度真到了再加。</p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>整理:2026-09 · 素材来自技术调研对话</div>
+    <div class="src">
+      <a href="https://www.cosmicpython.com/book/part1.html" rel="noopener">cosmicpython.com · Architecture Patterns with Python</a>
+      <a href="https://github.com/akhundMurad/diator" rel="noopener">github.com/akhundMurad/diator</a>
+      <a href="https://import-linter.readthedocs.io/" rel="noopener">import-linter.readthedocs.io</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

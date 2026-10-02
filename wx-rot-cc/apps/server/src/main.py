@@ -16,6 +16,7 @@ from application.aggregator import MessageAggregator
 from application.lanes import SenderLanes
 from application.plan_service import PlanService
 from application.process_message import ProcessMessage
+from application.schedule_service import ScheduleService
 from config import Settings
 from domain.reply_policy import ReplyPolicy
 from infrastructure.claude_runner import ClaudeCliRunner
@@ -34,6 +35,13 @@ from infrastructure.repositories import (
     SqliteProjectStore,
     SqliteSessionStore,
     SqliteSkillPackStore,
+)
+from infrastructure.schedule_store import (
+    SchedulerRunner,
+    SqliteScheduleStore,
+)
+from infrastructure.schedule_store import (
+    engine_for as schedule_engine,
 )
 from infrastructure.transcripts import read_history
 from infrastructure.usage import scan_usage
@@ -97,6 +105,31 @@ async def lifespan(app: FastAPI):
         settings.pack_root / name)  # 插件文件:全套浏览编辑(白名单在路由)
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
+
+    # 定时任务:库真源 + APScheduler 随服务起停;执行走同一 ClaudeRunner
+    schedule_store = SqliteScheduleStore(
+        schedule_engine(Path(settings.db_path).parent / "schedule.db")
+    )
+
+    class _WxAlerter:  # 失败告警发给绑定机主(首个联系人)
+        def __init__(self, b, cs) -> None:
+            self._b, self._cs = b, cs
+
+        async def alert(self, text: str) -> None:
+            if self._b.bot is None:
+                return
+            cs_all = self._cs.list_all()
+            if not cs_all:
+                return
+            to = getattr(cs_all[0], "sender", None) or getattr(cs_all[0], "wxid", None)
+            if to:
+                await asyncio.to_thread(self._b.send_text, to, text)
+
+    schedule = ScheduleService(
+        schedule_store, SchedulerRunner(),
+        claude=process_message._claude, alerter=_WxAlerter(bridge, contacts),
+    )
+    app.state.schedule = schedule
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
 
     async def worker() -> None:
@@ -133,12 +166,14 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(worker())
     await gateway.start()  # 无启用模型条目则零变化直落 off;bridge 起来前网关先就位
     bridge.boot()
+    schedule.start()  # 定时任务随服务常驻
     try:
         yield
     finally:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        schedule.shutdown()  # 调度器先于网关收尾
         await gateway.stop()
 
 

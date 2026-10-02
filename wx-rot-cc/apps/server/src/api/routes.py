@@ -23,6 +23,10 @@ from api.schemas import (
     ChatOut,
     CommandItem,
     ContactItem,
+    CronCreateIn,
+    CronJobItem,
+    CronRunItem,
+    CronToggleIn,
     DailyPoint,
     FileContentItem,
     FileEntryItem,
@@ -62,6 +66,7 @@ from application.ports import (
     ProjectStore,
     SessionStore,
 )
+from application.schedule_service import ScheduleService
 from domain.message_router import MessageRouter
 from domain.model_router import ModelEntry, resolve_model
 from domain.session import ChatSession
@@ -1026,3 +1031,72 @@ async def models_upstream(request: Request) -> UpstreamModelsResponse:
         base_url=entry.base_url,
         models=[UpstreamModelItem(id=i, in_catalog=i in catalog) for i in ids],
     )
+
+
+# ---------------------------------------------------------------- 定时任务
+@router.get("/api/schedule", response_model=list[CronJobItem])
+async def schedule_list(request: Request) -> list[CronJobItem]:
+    """任务列表:cron 人话 + 上次/下次运行,前端定时页直读。"""
+    _admin(request)
+    svc: ScheduleService = request.app.state.schedule
+    return [CronJobItem(**j) for j in svc.list_jobs()]
+
+
+@router.post("/api/schedule", response_model=CronJobItem)
+async def schedule_create(request: Request, body: CronCreateIn) -> CronJobItem:
+    """新建任务:五段 cron 校验,入库即装载,下次运行立刻可见。"""
+    _admin(request)
+    svc: ScheduleService = request.app.state.schedule
+    try:
+        j = svc.create(body.name.strip(), body.cron.strip(), body.prompt.strip(), body.packs)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return CronJobItem(**j)
+
+
+@router.post("/api/schedule/{job_id}/toggle", response_model=CronJobItem)
+async def schedule_toggle(request: Request, job_id: int, body: CronToggleIn) -> CronJobItem:
+    """启停:停=从调度器卸载(库留档),启=重装。"""
+    _admin(request)
+    svc: ScheduleService = request.app.state.schedule
+    j = svc.set_enabled(job_id, body.enabled)
+    if j is None:
+        raise HTTPException(404, f"任务 {job_id} 不存在")
+    return CronJobItem(**j)
+
+
+@router.post("/api/schedule/{job_id}/run")
+async def schedule_run_now(request: Request, job_id: int) -> dict:
+    """立即执行一次(后台跑,历史照落):给「装好了先试试」一个按钮。"""
+    _admin(request)
+    svc: ScheduleService = request.app.state.schedule
+    if not svc.trigger(job_id):
+        raise HTTPException(404, f"任务 {job_id} 不存在")
+    return {"ok": True, "msg": "已触发,结果看执行历史"}
+
+
+@router.delete("/api/schedule/{job_id}")
+async def schedule_delete(request: Request, job_id: int) -> dict:
+    """删除任务及其执行历史(不可逆)。"""
+    _admin(request)
+    svc: ScheduleService = request.app.state.schedule
+    if not svc.delete(job_id):
+        raise HTTPException(404, f"任务 {job_id} 不存在")
+    return {"ok": True}
+
+
+@router.get("/api/schedule/{job_id}/runs", response_model=list[CronRunItem])
+async def schedule_runs(request: Request, job_id: int) -> list[CronRunItem]:
+    """执行历史:最近 N 次,含产出摘要与失败原因。"""
+    _admin(request)
+    svc: ScheduleService = request.app.state.schedule
+    if svc.get(job_id) is None:
+        raise HTTPException(404, f"任务 {job_id} 不存在")
+    return [
+        CronRunItem(
+            id=r.id, job_id=r.job_id, status=r.status, started_at=r.started_at,
+            finished_at=r.finished_at, output=r.output, error=r.error,
+        )
+        for r in svc.runs(job_id)
+        if r.id is not None
+    ]

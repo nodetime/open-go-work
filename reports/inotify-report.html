@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>inotify 技术调研报告</title>
+<meta name="description" content="xpnas/inotify 消息推送系统技术调研:架构、亮点、风险与选型结论">
+<style>
+:root{
+  --bg:#F6F8F7;
+  --surface:#FFFFFF;
+  --ink:#1B2E2A;
+  --ink-2:#5B6B67;
+  --ink-3:#84938F;
+  --accent:#0E7C6B;
+  --accent-ink:#0A5B4F;
+  --accent-soft:#E2EFEB;
+  --line:#DFE7E4;
+  --code-bg:#132522;
+  --code-ink:#D9E6E2;
+  --serious:#B3402F;
+  --warn:#9A7326;
+  --ok:#0E7C6B;
+  --bar-1:#0E7C6B;--bar-2:#33917F;--bar-3:#68AFA0;--bar-4:#A3CCC0;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0D1514;
+    --surface:#14211F;
+    --ink:#E6EEEB;
+    --ink-2:#9DAFAA;
+    --ink-3:#6E7F7B;
+    --accent:#43C3AA;
+    --accent-ink:#6BD6C0;
+    --accent-soft:#1A2E2A;
+    --line:#253431;
+    --code-bg:#0A1312;
+    --code-ink:#CFE0DB;
+    --serious:#E5806F;
+    --warn:#D4B269;
+    --ok:#43C3AA;
+    --bar-1:#43C3AA;--bar-2:#2FA78D;--bar-3:#22826E;--bar-4:#1B6355;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif;
+  font-size:16px;line-height:1.8;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:680px;margin:0 auto;padding:0 20px}
+a{color:var(--accent-ink);text-decoration-thickness:1px;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+
+/* ---------- hero ---------- */
+.hero{padding:64px 0 40px;border-bottom:1px solid var(--line)}
+.beacon{
+  width:12px;height:12px;border-radius:50%;
+  background:var(--accent);margin-bottom:22px;
+  box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 45%,transparent);
+  animation:pulse 2.6s ease-out infinite;
+}
+@keyframes pulse{
+  0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 45%,transparent)}
+  70%{box-shadow:0 0 0 14px color-mix(in srgb,var(--accent) 0%,transparent)}
+  100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 0%,transparent)}
+}
+@media (prefers-reduced-motion:reduce){
+  .beacon{animation:none;box-shadow:none}
+}
+.kicker{color:var(--ink-3);font-size:.9rem;letter-spacing:.02em}
+h1{font-size:2rem;line-height:1.3;font-weight:800;letter-spacing:-.01em;margin:6px 0 4px}
+h1 .at{color:var(--ink-3);font-weight:400}
+.lede{font-size:1.05rem;color:var(--ink-2);margin:14px 0 0;max-width:36em}
+.hero-note{
+  margin-top:18px;padding:12px 16px;border-left:3px solid var(--accent);
+  background:var(--accent-soft);border-radius:0 8px 8px 0;
+  font-size:.92rem;color:var(--ink-2);
+}
+.hero-note strong{color:var(--ink)}
+.hero-meta{margin-top:22px;display:flex;flex-wrap:wrap;gap:8px 22px;font-size:.88rem;color:var(--ink-3)}
+.hero-meta b{color:var(--ink-2);font-weight:600}
+
+/* ---------- sections ---------- */
+section{padding:40px 0 8px}
+h2{font-size:1.32rem;font-weight:700;letter-spacing:-.005em;margin-bottom:6px}
+.sub{color:var(--ink-3);font-size:.9rem;margin-bottom:18px}
+p+p{margin-top:.9em}
+p{max-width:none}
+strong{font-weight:650}
+
+/* 结论速览 */
+.verdict{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:16px}
+.verdict h3{font-size:1rem;margin:0 0 8px}
+.verdict .row{padding:12px 0;border-top:1px solid var(--line)}
+.verdict .row:first-of-type{border-top:0;padding-top:4px}
+.verdict .who{font-weight:650;margin-bottom:4px}
+.verdict .why{color:var(--ink-2);font-size:.93rem}
+
+/* 档案网格 */
+.facts{display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:16px}
+.fact{background:var(--surface);padding:14px 16px}
+.fact .k{font-size:.8rem;color:var(--ink-3)}
+.fact .v{font-weight:650;font-size:1.02rem;font-variant-numeric:tabular-nums}
+.fact .v small{font-weight:400;color:var(--ink-2)}
+
+/* 语言构成条 */
+.langs{margin-top:20px}
+.lang-row{display:grid;grid-template-columns:9.5rem 1fr;align-items:center;gap:12px;padding:7px 0}
+.lang-name{font-size:.92rem;color:var(--ink-2);text-align:right}
+.lang-track{position:relative;height:18px}
+.lang-bar{position:absolute;inset:0 auto 0 0;border-radius:4px;min-width:6px}
+.lang-pct{position:absolute;top:50%;transform:translateY(-50%);font-size:.85rem;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+@media (max-width:420px){
+  .lang-row{grid-template-columns:6.2rem 1fr;gap:10px}
+}
+
+/* 架构分层 */
+.stack{margin:20px 0;display:grid;gap:0;justify-items:stretch}
+.layer{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 18px}
+.layer .t{font-weight:700;font-size:.98rem}
+.layer .d{font-size:.88rem;color:var(--ink-2);margin-top:2px}
+.layer.core{border-color:var(--accent);background:var(--accent-soft)}
+.layer.core .t{color:var(--accent-ink)}
+.flow{display:grid;justify-items:center;padding:6px 0;color:var(--ink-3);font-size:.78rem;user-select:none}
+
+/* 亮点卡片 */
+.deck{display:grid;gap:14px;margin-top:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.card h3{font-size:1.02rem;margin-bottom:6px}
+.card p{font-size:.94rem;color:var(--ink-2)}
+.card p+p{margin-top:.6em}
+.card .gist{display:inline-block;font-size:.8rem;color:var(--accent-ink);background:var(--accent-soft);border-radius:99px;padding:2px 12px;margin-bottom:10px;font-weight:600}
+
+/* 代码块 */
+pre{
+  background:var(--code-bg);color:var(--code-ink);
+  border-radius:10px;padding:14px 16px;overflow-x:auto;
+  font-size:.82rem;line-height:1.65;
+  font-family:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+  margin:14px 0;
+}
+pre .c{color:#7A9993}
+pre .k{color:#7BD8C2}
+code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em;background:var(--accent-soft);color:var(--accent-ink);border-radius:5px;padding:1px 6px}
+pre code{background:none;padding:0;color:inherit;font-size:inherit}
+
+/* 场景列表 */
+.scene-list{margin:14px 0 8px;padding:0;list-style:none}
+.scene-list li{
+  padding:11px 0 11px 34px;position:relative;
+  border-top:1px solid var(--line);color:var(--ink-2);font-size:.95rem;
+}
+.scene-list li:first-child{border-top:0}
+.scene-list li::before{
+  content:"";position:absolute;left:6px;top:19px;width:9px;height:9px;border-radius:50%;
+  background:var(--accent);
+}
+.scene-list b{color:var(--ink);font-weight:650}
+
+/* 风险分级 */
+.risk{margin:14px 0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.risk-row{display:flex;gap:12px;background:var(--surface);padding:13px 16px;border-top:1px solid var(--line)}
+.risk-row:first-child{border-top:0}
+.risk-dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:8px}
+.risk-severe .risk-dot{background:var(--serious)}
+.risk-warn .risk-dot{background:var(--warn)}
+.risk-ok .risk-dot{background:var(--ok)}
+.risk-body b{display:block;font-size:.95rem}
+.risk-body span{font-size:.88rem;color:var(--ink-2)}
+.lv{font-weight:600;font-size:.78rem;margin-left:6px;color:var(--ink-3)}
+
+/* 竞品 */
+.vs{margin:16px 0}
+.vs-row{display:grid;grid-template-columns:6.4rem 1fr;gap:12px;padding:11px 0;border-top:1px solid var(--line);font-size:.93rem}
+.vs-row:first-child{border-top:0}
+.vs-row .n{font-weight:650}
+.vs-row .d{color:var(--ink-2)}
+
+/* 结尾 */
+.final{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;margin:18px 0 0}
+.final .say{font-size:1rem;font-weight:650;color:var(--accent-ink)}
+
+footer{padding:36px 0 60px;color:var(--ink-3);font-size:.85rem}
+footer .src{margin-top:10px;display:grid;gap:4px}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="beacon" aria-hidden="true"></div>
+    <p class="kicker">技术调研报告 · 2026 年 9 月</p>
+    <h1><span class="at">xpnas /</span> inotify</h1>
+    <p class="lede">一个可私有部署的轻量消息推送系统(自托管版 Server酱):用一条 HTTP 接口,把告警、脚本结果、任务通知推送到企业微信、Telegram、邮件、Bark、钉钉、飞书等渠道。</p>
+    <div class="hero-note"><strong>命名澄清:</strong>它与 Linux 内核的 inotify(文件系统事件监控)毫无关系,纯属重名。作者 ID 为 xpnas,项目初衷偏 NAS / 服务器个人通知场景。</div>
+    <div class="hero-meta">
+      <span>协议 <b>MIT</b></span>
+      <span>主语言 <b>C#</b></span>
+      <span>Stars <b>305</b></span>
+      <span>Forks <b>74</b></span>
+      <span>维护状态 <b>停滞</b></span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section id="verdict">
+    <h2>结论速览</h2>
+    <p class="sub">先给判断,细节往下翻。</p>
+    <div class="verdict">
+      <div class="row">
+        <div class="who">✅ 适合:个人开发者 / NAS 玩家</div>
+        <div class="why">想自建推送中心、主力渠道是企业微信 / 钉钉 / 飞书 / Bark、有基本 Docker 能力、能接受"技术栈旧但能跑"。</div>
+      </div>
+      <div class="row">
+        <div class="who">❌ 不适合:企业级生产环境</div>
+        <div class="why">.NET Core 3.1 与 Vue 2 均已停止官方支持,项目 issue 无人处理,无安全更新,无高可用设计。</div>
+      </div>
+      <div class="row">
+        <div class="who">💡 学习价值大于使用价值</div>
+        <div class="why">它的"插件式通道架构 + 内置 Bark 服务端"设计值得借鉴;若重视隐私且主要用国内渠道,它仍是少有的自托管选择。</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="facts">
+    <h2>项目档案</h2>
+    <div class="facts">
+      <div class="fact"><div class="k">创建时间</div><div class="v">2021-03</div></div>
+      <div class="fact"><div class="k">最新 Release</div><div class="v">V2.4 <small>(2022-11)</small></div></div>
+      <div class="fact"><div class="k">最近代码提交</div><div class="v">2025-03</div></div>
+      <div class="fact"><div class="k">提交数 / 贡献者</div><div class="v">91 <small>/ 3 人</small></div></div>
+      <div class="fact"><div class="k">运行形态</div><div class="v">单 Docker 容器</div></div>
+      <div class="fact"><div class="k">数据存储</div><div class="v">SQLite <small>+ 数据卷</small></div></div>
+    </div>
+    <div class="langs" role="img" aria-label="语言构成:C# 占 57.7%,Vue 占 20.8%,JavaScript 占 18.6%,SCSS 占 2.4%">
+      <div class="lang-row"><span class="lang-name">C#</span><div class="lang-track"><div class="lang-bar" style="width:57.7%;background:var(--bar-1)"></div><span class="lang-pct" style="left:calc(57.7% + 8px)">57.7%</span></div></div>
+      <div class="lang-row"><span class="lang-name">Vue</span><div class="lang-track"><div class="lang-bar" style="width:20.8%;background:var(--bar-2)"></div><span class="lang-pct" style="left:calc(20.8% + 8px)">20.8%</span></div></div>
+      <div class="lang-row"><span class="lang-name">JavaScript</span><div class="lang-track"><div class="lang-bar" style="width:18.6%;background:var(--bar-3)"></div><span class="lang-pct" style="left:calc(18.6% + 8px)">18.6%</span></div></div>
+      <div class="lang-row"><span class="lang-name">SCSS</span><div class="lang-track"><div class="lang-bar" style="width:2.4%;background:var(--bar-4)"></div><span class="lang-pct" style="left:calc(2.4% + 8px)">2.4%</span></div></div>
+    </div>
+  </section>
+
+  <section id="problem">
+    <h2>它解决什么问题</h2>
+    <p class="sub">对标 Server酱 / PushPlus 这类 SaaS 推送服务的痛点。</p>
+    <p><strong>额度限制、依赖第三方服务器、隐私不可控</strong>——这是 SaaS 推送的三个先天问题。inotify 的解法:</p>
+    <p><strong>一个 API 打所有渠道。</strong>调用方不需要关心企业微信 token 怎么拿、Telegram 怎么发,<code>GET /api/send</code> 一个接口全部搞定。</p>
+    <p><strong>私有部署。</strong>消息数据不出自己的服务器,SQLite 本地存储。</p>
+    <p><strong>内置 Bark 服务端。</strong>Bark 官方服务器是公共的,本项目按 Bark-Server 接口规范自己实现了服务端——iOS Bark App 填自建地址即自动注册为推送通道,这是它最具差异化的亮点。</p>
+    <p><strong>多用户多通道。</strong>每个用户独立 token,可挂多个通道,支持 GitHub OAuth 登录。</p>
+  </section>
+
+  <section id="arch">
+    <h2>技术架构</h2>
+    <p class="sub">前后端分离的单体应用,单容器交付;数据全落在一个卷里。</p>
+    <div class="stack">
+      <div class="layer">
+        <div class="t">前端 Inotify.Vue</div>
+        <div class="d">Vue 2 + Element UI(基于 vue-element-admin),构建产物由后端静态托管</div>
+      </div>
+      <div class="flow" aria-hidden="true">↓ /api</div>
+      <div class="layer">
+        <div class="t">接口层 Controllers</div>
+        <div class="d">SendController(推送入口)· BarkControllor(内置 Bark Server)· OAuthController · Setting 系列</div>
+      </div>
+      <div class="flow" aria-hidden="true">↓</div>
+      <div class="layer core">
+        <div class="t">推送内核 Sends(全项目精华)</div>
+        <div class="d">SendTaskManager(反射注册通道 + 线程池队列)· SendTemplate&lt;T&gt;(通道抽象基类)· 7+ 通道插件</div>
+      </div>
+      <div class="flow" aria-hidden="true">↓</div>
+      <div class="layer">
+        <div class="t">数据层 Data</div>
+        <div class="d">SQLite + NPoco 微 ORM + 自动迁移;第三方 OAuth 框架 ThridOauth</div>
+      </div>
+      <div class="flow" aria-hidden="true">↓</div>
+      <div class="layer">
+        <div class="t">持久化卷 inotify_data</div>
+        <div class="d">data.db + jwt.json,容器重建不丢数据</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="design">
+    <h2>三个值得借鉴的设计</h2>
+    <p class="sub">这个项目最值钱的部分,不在功能在架构。</p>
+    <div class="deck">
+      <div class="card">
+        <span class="gist">反射 + 特性驱动的插件架构</span>
+        <h3>新增推送渠道 = 加一个文件</h3>
+        <p>每个通道是一个继承 <code>SendTemplate&lt;TAuth&gt;</code> 的类,类上标 <code>[SendMethodKey]</code>,凭证字段标 <code>[InputTypeAttribte]</code>。启动时反射扫描程序集自动注册;前端的"通道配置表单"由字段特性自动生成——新增通道前后端零改动。</p>
+      </div>
+      <div class="card">
+        <span class="gist">生产者-消费者解耦</span>
+        <h3>API 入队即返回,发送异步消费</h3>
+        <p>两级 <code>BlockingCollection</code> 队列:analyse 队列处理日志(最高优先级线程),send 队列由可配置线程数的线程池消费。队列超一万条直接拒绝,防止被打爆;API 永不阻塞在第三方接口上。</p>
+      </div>
+      <div class="card">
+        <span class="gist">协议兼容自建</span>
+        <h3>内置 Bark Server</h3>
+        <p>按 Bark App 的注册 / 推送协议实现服务端,手机填自建地址即注册为通道,摆脱对官方公共服务器的依赖——隐私与可达性双收。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="usage">
+    <h2>上手成本</h2>
+    <p class="sub">接口极简,部署一条命令。</p>
+    <p>调用方只需要这一个接口,任何语言、curl、cron 都能一行触发:</p>
+    <pre><code><span class="c"># title 标题,data 正文;token 为用户级 SendKey</span>
+GET /api/send?token=xxx&amp;title=备份完成&amp;data=耗时 3 分 12 秒</code></pre>
+    <p>部署(默认账号 <code>admin / 123456</code>,首次必须改):</p>
+    <pre><code>docker run --name=inotify -d -p 8000:80 \
+  -v inotify_data:/inotify_data \
+  --restart=always xpnas/inotify:latest</code></pre>
+    <p>GitHub OAuth 登录需要 Nginx 反代 + HTTPS,回调地址为 <code>/api/oauth/githubLogin</code>。</p>
+  </section>
+
+  <section id="scenes">
+    <h2>适用场景</h2>
+    <ul class="scene-list">
+      <li><b>服务器 / NAS 监控告警</b>——cron 脚本检测 CPU、磁盘、证书到期,推手机</li>
+      <li><b>定时任务结果通知</b>——备份成功 / 失败、批处理完成</li>
+      <li><b>爬虫与自动化脚本</b>——结果实时推送</li>
+      <li><b>CI/CD</b>——构建与部署结果通知</li>
+      <li><b>家庭自动化</b>——Home Assistant 等事件推送</li>
+      <li><b>多用户分发</b>——给家人 / 团队每人独立 token 与通道</li>
+    </ul>
+  </section>
+
+  <section id="risk">
+    <h2>风险与短板</h2>
+    <p class="sub">按严重程度排列;圆点颜色代表级别,均附文字说明。</p>
+    <div class="risk">
+      <div class="risk-row risk-severe">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>技术栈全线停止支持<span class="lv">高</span></b><span>.NET Core 3.1 于 2022 年底 EOL,Vue 2 于 2023 年底 EOL;基础镜像 aspnet:3.1-buster-slim 老旧,存在未修复的安全隐患。</span></div>
+      </div>
+      <div class="risk-row risk-severe">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>项目停滞,无安全更新<span class="lv">高</span></b><span>issue 无人处理,无社区活跃迹象;生产环境意味着漏洞自己扛。</span></div>
+      </div>
+      <div class="risk-row risk-warn">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>默认弱口令与 token 走 GET<span class="lv">中</span></b><span>默认 admin/123456;token 出现在 URL 中可能进入访问日志与浏览器历史。公网部署须立即改密并限制访问来源。</span></div>
+      </div>
+      <div class="risk-row risk-warn">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>单实例、无高可用<span class="lv">中</span></b><span>SQLite 单机存储,不适合大规模 / 高可用场景——个人定位使然,但需知晓边界。</span></div>
+      </div>
+      <div class="risk-row risk-ok">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>资源占用与部署体验<span class="lv">良</span></b><span>单容器 + SQLite,资源占用极小,数据卷持久化,重建容器不丢数据。</span></div>
+      </div>
+      <div class="risk-row risk-ok">
+        <span class="risk-dot" aria-hidden="true"></span>
+        <div class="risk-body"><b>架构可扩展性<span class="lv">良</span></b><span>通道插件化设计优雅,扩展一个渠道的成本是一个文件;支持 HTTP 代理(Telegram 必需)。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="vs">
+    <h2>竞品对照</h2>
+    <div class="vs">
+      <div class="vs-row"><span class="n">ntfy.sh</span><span class="d">Go 编写、活跃维护、协议更现代;但国内渠道支持弱。</span></div>
+      <div class="vs-row"><span class="n">Server酱 / PushPlus</span><span class="d">SaaS 免运维,但依赖第三方、有额度限制。</span></div>
+      <div class="vs-row"><span class="n">PushDeer</span><span class="d">开源自托管,渠道与生态不及前者。</span></div>
+      <div class="vs-row"><span class="n">inotify</span><span class="d">差异化卡位 = 国内渠道全覆盖 + 自托管 + 内置 Bark 服务端。</span></div>
+    </div>
+  </section>
+
+  <section id="final">
+    <h2>最终结论</h2>
+    <div class="final">
+      <p class="say">自用推荐、生产慎入、抄架构不亏。</p>
+      <p style="margin-top:10px;color:var(--ink-2);font-size:.95rem">若重视隐私、主力渠道为国内 IM,部署时建议限制在内网 / VPN 访问;若做企业级选型,请移步 ntfy 或商业方案。它的插件式通道与内置 Bark Server 的设计思路,比项目本身更值得带走。</p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>调研:2026-09 · 数据来源:GitHub API 与仓库实读源码</div>
+    <div class="src">
+      <a href="https://github.com/xpnas/inotify" rel="noopener">github.com/xpnas/inotify</a>
+      <a href="https://blog.csdn.net/u010451950/article/details/149888945" rel="noopener">CSDN · inotify 部署教程</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

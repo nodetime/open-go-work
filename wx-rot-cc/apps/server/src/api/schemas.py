@@ -315,3 +315,37 @@ class PackDetailItem(BaseModel):
     agents: list[PackMemberItem]
     connectors: list[PackMemberItem] = []
     has_hooks: bool = False
+
+
+# ---------------------------------------------------------------- 定时任务
+class CronJobItem(BaseModel):
+    id: int
+    name: str
+    cron: str
+    cron_hint: str
+    prompt: str
+    packs: list[str]
+    enabled: bool
+    last_run_at: str | None = None
+    next_run_at: str | None = None
+
+
+class CronCreateIn(BaseModel):
+    name: str
+    cron: str
+    prompt: str
+    packs: list[str] = []
+
+
+class CronToggleIn(BaseModel):
+    enabled: bool
+
+
+class CronRunItem(BaseModel):
+    id: int
+    job_id: int
+    status: str
+    started_at: str
+    finished_at: str | None = None
+    output: str = ""
+    error: str = ""

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微信 AI 管家 · 产品设计书(人人都看得懂版)</title>
+<style>
+  :root { --ink:#1a1f2e; --sub:#5a6274; --accent:#1d5bbf; --line:#e5e8ef; --bg:#f7f8fb; --ok:#0a7d3f; --warn:#b3261e; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--bg); line-height:1.9; }
+  .page { max-width:780px; margin:0 auto; padding:44px 26px 60px; background:#fff; min-height:100vh; }
+  .kicker { font-size:13px; letter-spacing:2px; color:var(--accent); font-weight:600; }
+  h1 { font-size:25px; margin:6px 0 4px; }
+  .meta { color:var(--sub); font-size:13px; margin-bottom:22px; }
+  h2 { font-size:19px; margin:34px 0 10px; padding-left:12px; border-left:4px solid var(--accent); }
+  p { font-size:15px; margin:9px 0; }
+  .story { background:#f2f7ff; border-radius:10px; padding:16px 20px; margin:14px 0; font-size:15px; border:1px solid #d7e5f7; }
+  .story b { color:var(--accent); }
+  .box { background:#fff7e8; border-radius:10px; padding:14px 18px; font-size:14.5px; margin:14px 0; border:1px solid #f0e0c0; }
+  .box b { color:#8a6d1a; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14px; }
+  th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:left; }
+  th { background:#f2f5fa; font-weight:600; }
+  svg { display:block; margin:12px auto; max-width:100%; }
+  footer { margin-top:36px; font-size:12px; color:var(--sub); border-top:1px solid var(--line); padding-top:12px; }
+  .lbl { font-size:14px; fill:#1a1f2e; font-weight:700; }
+  .note { font-size:11.5px; fill:#5a6274; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="kicker">产品设计书 · 人人都看得懂版</div>
+  <h1>「微信 AI 管家」是怎么造出来的</h1>
+  <div class="meta">2026-09-15 · 不用懂编程也能读完 · 所有比喻对应的真实架构均经过验证</div>
+
+  <h2>一、我们在做什么(一句话)</h2>
+  <p>让每个人<b>在微信里多一个聪明的管家</b>:加个好友,按住说话或打字,它就帮你写文案、做表格、查资料、哄娃写作业——像雇了一个不要工资的全能助理。</p>
+
+  <h2>二、先看一个真实的使用故事</h2>
+  <div class="story">
+    王阿姨开网店,卖保温杯。<br>
+    她打开微信,对管家说(语音):<b>「帮我想 3 个小红书标题」</b><br>
+    管家立刻回:「🤔 思考中…」<br>
+    一分钟后回复:<br>
+    1. 打工人必备!3 个保温杯挑选技巧让你告别喝凉水 ☕<br>
+    2. 劝你别入手保温杯,除非你能接受 12 小时还烫嘴 🔥<br>
+    3. 用了一个月才知道,这个保温杯竟然还能保冷 24 小时 ❄️<br>
+    王阿姨全程没装任何 App,没填任何表格。她只做了一件事:<b>加个微信好友</b>。
+  </div>
+
+  <h2>三、这台机器内部住着谁(全景图)</h2>
+  <p>把服务器(一台 24 小时不关机的电脑)想成一座小楼,楼里住着三位角色:</p>
+  <svg viewBox="0 0 760 300" width="760">
+    <rect x="15" y="20" width="150" height="90" rx="10" fill="#f2f5fa" stroke="#1d5bbf" stroke-width="2"/>
+    <text class="lbl" x="90" y="48" text-anchor="middle">① 接线员</text>
+    <text class="note" x="90" y="70" text-anchor="middle">一个专门的微信号</text>
+    <text class="note" x="90" y="88" text-anchor="middle">永远在线,收微信、发微信</text>
+    <rect x="225" y="20" width="160" height="90" rx="10" fill="#f2f5fa" stroke="#1d5bbf" stroke-width="2"/>
+    <text class="lbl" x="305" y="48" text-anchor="middle">② 派活台</text>
+    <text class="note" x="305" y="70" text-anchor="middle">认出是谁在说话</text>
+    <text class="note" x="305" y="88" text-anchor="middle">按顺序把活派给帮工</text>
+    <rect x="445" y="20" width="170" height="90" rx="10" fill="#eef7f0" stroke="#0a7d3f" stroke-width="2"/>
+    <text class="lbl" x="530" y="48" text-anchor="middle">③ AI 帮工</text>
+    <text class="note" x="530" y="70" text-anchor="middle">真正动脑子的</text>
+    <text class="note" x="530" y="88" text-anchor="middle">干完活就走,不占地方</text>
+    <rect x="645" y="20" width="100" height="90" rx="10" fill="#fdf6f5" stroke="#b3261e" stroke-width="1.5"/>
+    <text class="lbl" x="695" y="48" text-anchor="middle">④ 大脑</text>
+    <text class="note" x="695" y="70" text-anchor="middle">GLM 模型</text>
+    <text class="note" x="695" y="88" text-anchor="middle">(租的,很便宜)</text>
+    <line x1="165" y1="65" x2="221" y2="65" stroke="#1d5bbf" stroke-width="2"/><path d="M221,61 l9,4 -9,4 z" fill="#1d5bbf"/>
+    <line x1="385" y1="65" x2="441" y2="65" stroke="#1d5bbf" stroke-width="2"/><path d="M441,61 l9,4 -9,4 z" fill="#1d5bbf"/>
+    <line x1="615" y1="65" x2="641" y2="65" stroke="#0a7d3f" stroke-width="2"/><path d="M641,61 l9,4 -9,4 z" fill="#0a7d3f"/>
+    <rect x="15" y="150" width="730" height="70" rx="10" fill="#fafafa" stroke="#5a6274" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <text class="lbl" x="380" y="176" text-anchor="middle">⑤ 档案馆 + 仓库</text>
+    <text class="note" x="380" y="198" text-anchor="middle">记着每个人聊过什么(下次接着聊) · 存着帮工生成的文件 · 记着谁付了钱、能用什么</text>
+    <text class="note" x="90" y="135" text-anchor="middle">微信用户 ⇄ ①(隔着腾讯官方通道,合规不封号)</text>
+    <text class="note" x="530" y="135" text-anchor="middle">③每次干活新请一个,自带记忆档案,干完销号走人</text>
+  </svg>
+  <p><b>帮工是最妙的设计</b>:不是常年雇一个保姆(贵、会累、坏了影响所有人),而是<b>每来一个活,现请一个新帮工,把记忆档案塞给他,干完就走</b>。所以 100 个用户也只有「正在干活的那几个人」占地方,其他人不占。</p>
+
+  <h2>四、技能包:给帮工的武功秘籍(本次设计的核心)</h2>
+  <p>帮工很聪明,但不专业——你让他写小红书标题,他写得平平无奇。所以我们做了<b>技能包</b>:</p>
+  <div class="box"><b>技能包 = 一本秘籍</b>。里面写着:这类活怎么干、好例子长什么样、什么能写什么不能写。帮工上工时把书带上,照着书干活,立马专业十倍。</div>
+  <svg viewBox="0 0 760 250" width="760">
+    <rect x="15" y="20" width="220" height="100" rx="10" fill="#fff7e8" stroke="#8a6d1a" stroke-width="2"/>
+    <text class="lbl" x="125" y="46" text-anchor="middle">技能包(一个文件夹)</text>
+    <text class="note" x="125" y="68">📚 文案秘籍:小红书公式、朋友圈模板</text>
+    <text class="note" x="125" y="86">📚 打工人秘籍:周报、会议纪要套路</text>
+    <text class="note" x="125" y="104">📚 家长秘籍:讲题口吻、志愿填报</text>
+    <rect x="305" y="20" width="180" height="100" rx="10" fill="#eef7f0" stroke="#0a7d3f" stroke-width="2"/>
+    <text class="lbl" x="395" y="46" text-anchor="middle">上工时发给他</text>
+    <text class="note" x="395" y="70">谁买了什么书,谁的帮工</text>
+    <text class="note" x="395" y="88">带什么书——别人的帮工</text>
+    <text class="note" x="395" y="106">看不到这本书</text>
+    <rect x="555" y="20" width="190" height="100" rx="10" fill="#f2f5fa" stroke="#1d5bbf" stroke-width="2"/>
+    <text class="lbl" x="650" y="46" text-anchor="middle">下工时书带走</text>
+    <text class="note" x="650" y="70">帮工干完活就走</text>
+    <text class="note" x="650" y="88">书不留在别人家</text>
+    <text class="note" x="650" y="106">想再用?下次上工再发</text>
+    <line x1="235" y1="70" x2="301" y2="70" stroke="#8a6d1a" stroke-width="2"/><path d="M301,66 l9,4 -9,4 z" fill="#8a6d1a"/>
+    <line x1="485" y1="70" x2="551" y2="70" stroke="#0a7d3f" stroke-width="2"/><path d="M551,66 l9,4 -9,4 z" fill="#0a7d3f"/>
+    <rect x="15" y="160" width="730" height="70" rx="10" fill="#f2f7ff" stroke="#1d5bbf" stroke-width="1.5"/>
+    <text class="lbl" x="380" y="184" text-anchor="middle">这个机制是 Claude Code 官方自带的(已真机验证)</text>
+    <text class="note" x="380" y="206" text-anchor="middle">「发给帮工一本书」= 程序启动时加一个参数 --plugin-dir · 书用完即走,和「装进系统」完全两码事</text>
+  </svg>
+  <p>用户怎么用?三种姿势,从笨到巧:</p>
+  <table>
+    <tr><th>姿势</th><th>用户说什么</th><th>发生什么</th></tr>
+    <tr><td>直接说</td><td>「帮我写小红书标题」</td><td>系统认出「小红书」→ 自动发文案秘籍</td></tr>
+    <tr><td>点菜</td><td>「#文案 帮我写标题」</td><td>「#」后面就是菜名,直接上那本书</td></tr>
+    <tr><td>常驻</td><td>(买了包的用户什么都不用说)</td><td>他的帮工每次上工都自带这本书</td></tr>
+  </table>
+
+  <h2>五、为什么这样设计(三条命根子)</h2>
+  <p><b>1. 安全:帮工干活关在玻璃房里。</b>帮工其实会写代码、会删文件(他本来就什么都会)。所以每个帮工干活时被关进一个「玻璃房」(技术名:容器)——他只能看到<b>主人自己的抽屉</b>,碰不到别人家任何东西,也打不了歪主意。房子用完就拆。</p>
+  <p><b>2. 合规:走腾讯自家的门。</b>微信号通道用的是腾讯官方开放的机器人接口(名字叫 ClawBot),像走正门,不是翻墙——<b>不会被封号</b>。这是所有微信机器人方案里唯一合法的一条路,我们是早期入场者。</p>
+  <p><b>3. 便宜:大脑是租的。</b>聪明的那部分(GLM 模型)按次付费,一个轻度用户一个月成本约<b>几块钱</b>,定价 99 元/月,毛利 90% 以上。</p>
+
+  <h2>六、一台电脑能伺候多少人</h2>
+  <p>把内存想成<b>桌面大小</b>:每个正在干活的帮工要占一块桌面(约一张报纸的大小)。</p>
+  <table>
+    <tr><th>电脑</th><th>桌面能同时摊几份活</th><th>能服务多少人</th></th></tr>
+    <tr><td>现有这台(小桌)</td><td>约 12 份</td><td>200~250 人</td></tr>
+    <tr><td>中桌(推荐)</td><td>约 30 份</td><td>500~600 人</td></tr>
+    <tr><td>大桌</td><td>约 70 份</td><td>1200+ 人(再多就再买一台,分流)</td></tr>
+  </table>
+  <p>为什么 30 份桌面能服务 600 人?因为大家<b>不是同时发消息</b>——大多数人一天问两三句。100 个用户里,同一时刻正在干活的通常不超过 5 个。</p>
+
+  <h2>七、钱怎么赚</h2>
+  <table>
+    <tr><th>卖的什么</th><th>多少钱</th><th>用户得到什么</th></tr>
+    <tr><td>体验卡</td><td>9.9 元/周</td><td>加好友就能用 + 3 本基础秘籍</td></tr>
+    <tr><td>会员</td><td>99 元/月</td><td>全部秘籍 + 语音畅聊 + 定时推送</td></tr>
+    <tr><td>训练营</td><td>999 元</td><td>课 + 账号 + 社群陪跑(利润主力)</td></tr>
+    <tr><td>技能包单卖</td><td>19.9 元/本</td><td>按需购买,像买 App</td></tr>
+  </table>
+
+  <h2>八、分几步做(施工顺序)</h2>
+  <table>
+    <tr><th>步</th><th>干什么</th><th>要多久</th></tr>
+    <tr><td>①</td><td>给派活台加上「发书」能力(已验证的原型)</td><td>半天</td></tr>
+    <tr><td>②</td><td>记账本:谁买了哪本书(数据库)</td><td>半天</td></tr>
+    <tr><td>③</td><td>写好第一批 3 本秘籍的内容</td><td>一天</td></tr>
+    <tr><td>④</td><td>找 10 个朋友免费用,看他们问什么</td><td>本周</td></tr>
+    <tr><td>⑤</td><td>开始收第一笔 9.9</td><td>两周内</td></tr>
+    <tr><td>之后</td><td>玻璃房(容器)、更多机器人微信号、更多秘籍</td><td>有用户压力了再加</td></tr>
+  </table>
+  <div class="box"><b>已完成的家底(2026-09-15)</b>:接线员✓ 派活台✓ 帮工调度✓ 记忆档案✓ 长活心跳安抚✓ 语音听懂✓ 管理后台✓ 防封号官方通道✓ 发书机制验证✓。剩下的全是「往骨架上长肉」。</div>
+
+  <footer>本文档由 wx-rot-cc 会话生成并核验 · 2026-09-15 · 大白话与真实架构一一对应,给非技术读者</footer>
+</div>
+</body>
+</html>

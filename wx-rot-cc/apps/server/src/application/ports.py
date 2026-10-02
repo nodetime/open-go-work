@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from domain.files import FileContent, FileEntry
@@ -16,6 +17,7 @@ from domain.model_probe import ProbeResult
 from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
 from domain.project import Project
+from domain.schedule import CronJob, CronRun
 from domain.session import ChatSession
 from domain.skill_router import SkillPack
 
@@ -34,6 +36,33 @@ class ClaudeResult:
 
     text: str
     session_id: str | None = None
+
+
+class ScheduleStore(Protocol):
+    """定时任务真源:任务 CRUD 与执行历史;调度器不是真源,装卸跟随变更。"""
+
+    def list_jobs(self) -> list[CronJob]: ...
+    def get_job(self, job_id: int) -> CronJob | None: ...
+    def create_job(self, name: str, cron: str, prompt: str, packs: tuple[str, ...]) -> CronJob: ...
+    def set_enabled(self, job_id: int, enabled: bool) -> CronJob | None: ...
+    def delete_job(self, job_id: int) -> bool: ...
+    def mark_last_run(self, job_id: int, when: datetime) -> None: ...
+    def mark_next_run(self, job_id: int, when: datetime | None) -> None: ...
+    def start_run(self, job_id: int) -> int: ...
+    def finish_run(
+        self, run_id: int, *, status: str, output: str = "", error: str = ""
+    ) -> None: ...
+    def runs_of(self, job_id: int, limit: int = 10) -> list[CronRun]: ...
+
+
+class ScheduleRunner(Protocol):
+    """调度器:到点回调 fire(job_id);启停/装卸由装配根驱动。"""
+
+    def bind(self, fire) -> None: ...
+    def start(self) -> None: ...
+    def shutdown(self) -> None: ...
+    def install(self, job: CronJob) -> datetime | None: ...
+    def remove(self, job_id: int | None) -> None: ...
 
 
 class ClaudeRunner(Protocol):

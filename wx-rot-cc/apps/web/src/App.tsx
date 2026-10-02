@@ -6,6 +6,7 @@ import { ModelsPage } from "@/pages/ModelsPage"
 import { OverviewPage } from "@/pages/OverviewPage"
 import { PacksPage } from "@/pages/PacksPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
+import { SchedulesPage } from "@/pages/SchedulesPage"
 import { SettingsPage } from "@/pages/SettingsPage"
 import {
   fetchMessages,
@@ -27,6 +28,7 @@ import {
   Settings,
   Workflow,
   X,
+  Clock3,
 } from "lucide-react"
 
 declare const __BUILD_TIME__: string
@@ -38,6 +40,7 @@ type View =
   | "messages"
   | "packs"
   | "models"
+  | "schedules"
   | "settings"
 
 const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
@@ -47,12 +50,13 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "messages", label: "消息", icon: MessageSquareText },
   { key: "packs", label: "插件", icon: Package },
   { key: "models", label: "模型", icon: Cpu },
+  { key: "schedules", label: "定时", icon: Clock3 },
   { key: "settings", label: "设置", icon: Settings },
 ]
 
 /** 移动端底部 tab(拇指区,≤5 格规范):4 个高频直达 + 「更多」收低频。 */
 const TAB_BAR: View[] = ["chat", "projects", "messages", "packs"]
-const MORE_VIEWS: View[] = ["overview", "models", "settings"]
+const MORE_VIEWS: View[] = ["overview", "models", "schedules", "settings"]
 
 /** 重页面 memo:props 引用稳定后,App 轮询/切 tab 不再触发其重渲染。 */
 const MOverviewPage = memo(OverviewPage)
@@ -61,6 +65,7 @@ const MProjectsPage = memo(ProjectsPage)
 const MMessagesPage = memo(MessagesPage)
 const MPacksPage = memo(PacksPage)
 const MModelsPage = memo(ModelsPage)
+const MSchedulesPage = memo(SchedulesPage)
 const MSettingsPage = memo(SettingsPage)
 
 /** 内容相同不换引用:5s 轮询的 setState 不再连环触发全树重渲染。
@@ -230,6 +235,7 @@ export default function App() {
             {n.key === "packs" && <MPacksPage projects={projects} onChanged={load} />}
             {n.key === "models" && <MModelsPage onChanged={load} />}
             {n.key === "settings" && <MSettingsPage status={status} onChanged={load} />}
+            {n.key === "schedules" && <MSchedulesPage />}
           </div>
         ))}
       </main>

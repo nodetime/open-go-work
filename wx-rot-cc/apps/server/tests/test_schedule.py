@@ -1,0 +1,107 @@
+"""定时任务:域(cron 校验/人话)+ 服务(CRUD 即时装载/执行/失败告警)。"""
+from pathlib import Path
+
+import pytest
+
+from application.ports import ClaudeResult
+from application.schedule_service import ScheduleService
+from domain.schedule import describe_cron, validate_cron
+from infrastructure.schedule_store import SchedulerRunner, SqliteScheduleStore, engine_for
+
+
+class _FakeClaude:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[str, ...]]] = []
+
+    async def run(self, prompt, session_id=None, *, packs=(), **kw) -> ClaudeResult:
+        self.calls.append((prompt, tuple(packs)))
+        return ClaudeResult(text="早报已推送", session_id=None)
+
+
+class _FakeAlerter:
+    def __init__(self) -> None:
+        self.msgs: list[str] = []
+
+    async def alert(self, text: str) -> None:
+        self.msgs.append(text)
+
+
+class _BoomClaude(_FakeClaude):
+    async def run(self, prompt, session_id=None, *, packs=(), **kw) -> ClaudeResult:
+        raise RuntimeError("mcp 连不上")
+
+
+@pytest.fixture()
+async def svc(tmp_path: Path):
+    store = SqliteScheduleStore(engine_for(tmp_path / "schedule.db"))
+    claude, alerter = _FakeClaude(), _FakeAlerter()
+    s = ScheduleService(store, SchedulerRunner(), claude=claude, alerter=alerter)
+    s.start()
+    yield s, claude, alerter
+    s.shutdown()
+
+
+class TestCronDomain:
+    def test_校验_五段数字与通配(self):
+        assert validate_cron("30 8 * * *") == (True, "")
+        ok, err = validate_cron("30 8 * *")
+        assert not ok and "五段" in err
+
+    def test_人话_常用形态(self):
+        assert describe_cron("30 8 * * *") == "每天 08:30"
+        assert describe_cron("0 * * * *") == "每小时第 0 分"
+        assert describe_cron("0 9 * * 1") == "每周一 09:00"
+        assert describe_cron("0 9 1 * *") == "每月 1 日 09:00"
+        assert describe_cron("*/5 * * * *") == "每 5 分钟"
+        assert describe_cron("1,15 * * * *") == "1,15 * * * *"  # 不认识的形态原样
+
+
+class TestScheduleService:
+    async def test_建任务即装_禁用即卸(self, svc):
+        s, _, _ = svc
+        j = s.create("早报", "30 8 * * *", "跑 morning-brief", ["zhipu-mcp"])
+        assert j["cron_hint"] == "每天 08:30"
+        assert j["next_run_at"] is not None  # 已装载,下次运行可见
+        off = s.set_enabled(j["id"], False)
+        assert off["enabled"] is False
+        assert off["next_run_at"] is None  # 卸载后无下次
+
+    async def test_重启装载_调度器先起再装任务(self, tmp_path):
+        """回归:库中已有任务时,start() 先 install 后起调度器,
+        pending job 无 next_run_time,服务直接起不来。"""
+        store = SqliteScheduleStore(engine_for(tmp_path / "schedule.db"))
+        store.create_job(name="早报", cron="30 8 * * *", prompt="p", packs=())
+        s = ScheduleService(store, SchedulerRunner(), claude=_FakeClaude())
+        s.start()
+        assert s.list_jobs()[0]["next_run_at"] is not None
+        s.shutdown()
+
+    async def test_非法cron拒绝(self, svc):
+        s, _, _ = svc
+        with pytest.raises(ValueError, match="五段"):
+            s.create("x", "abc", "p")
+
+    async def test_到点执行_落历史与last_run(self, svc):
+        s, claude, _ = svc
+        j = s.create("早报", "30 8 * * *", "跑 morning-brief", ["zhipu-mcp"])
+        await s._fire(j["id"])
+        assert claude.calls == [("跑 morning-brief", ("zhipu-mcp",))]
+        runs = s.runs(j["id"])
+        assert runs[0].status == "ok" and "早报已推送" in runs[0].output
+        assert s.get(j["id"])["last_run_at"] is not None
+
+    async def test_执行失败_告警推微信(self, svc):
+        s, _, alerter = svc
+        j = s.create("坏任务", "30 8 * * *", "p")
+        s._claude = _BoomClaude()
+        await s._fire(j["id"])
+        runs = s.runs(j["id"])
+        assert runs[0].status == "failed" and "mcp 连不上" in runs[0].error
+        assert any("坏任务" in m for m in alerter.msgs)
+
+    async def test_删除清历史_404语义(self, svc):
+        s, _, _ = svc
+        j = s.create("t", "30 8 * * *", "p")
+        assert s.delete(j["id"]) is True
+        assert s.get(j["id"]) is None
+        assert s.delete(j["id"]) is False
