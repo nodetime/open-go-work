@@ -1,0 +1,5 @@
+{
+  "name": "web-search",
+  "description": "多引擎免 key 搜索(open-websearch 本地 daemon):百度/必应/DuckDuckGo/搜狗聚合,中文信息源第二通道",
+  "version": "1.0.0"
+}
