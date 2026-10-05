@@ -19,9 +19,13 @@ export function SettingsPage({
 
   async function rebind() {
     if (!confirm("解绑当前微信号并清空全部会话?解绑后需重新扫码登录。")) return
-    const r = await logout()
-    alert(r.msg + (r.ok ? "\n然后在下方扫码重新绑定。" : ""))
-    onChanged()
+    try {
+      const r = await logout()
+      alert(r.msg + (r.ok ? "\n然后在下方扫码重新绑定。" : ""))
+      onChanged()
+    } catch {
+      alert("解绑请求失败,请重试")
+    }
   }
 
   async function signOut() {
@@ -46,7 +50,7 @@ export function SettingsPage({
                 : "未绑定或已掉线,需要扫码重新登录"}
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={rebind} disabled={running === false && !status}>
+          <Button variant="outline" size="sm" onClick={rebind} disabled={!status}>
             解绑重登
           </Button>
         </div>

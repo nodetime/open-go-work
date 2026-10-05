@@ -140,7 +140,7 @@ export function OssCard() {
             </label>
           ))}
           <div className="flex gap-2">
-            <Button size="sm" disabled={Object.values(form).some((v) => !v)} onClick={save}>
+            <Button size="sm" disabled={busy || Object.values(form).some((v) => !v)} onClick={save}>
               保存并测试
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>取消</Button>
@@ -149,12 +149,12 @@ export function OssCard() {
       )}
 
       {!editing && !c?.configured && (
-        <Button variant="outline" size="sm" className="mt-2.5" onClick={() => setEditing(true)}>
+        <Button variant="outline" size="sm" className="mt-2.5" onClick={() => { if (c) setForm((f) => ({ ...f, bucket: c.bucket || f.bucket, endpoint: c.endpoint || f.endpoint })); setEditing(true) }}>
           填写配置
         </Button>
       )}
       {!editing && c?.configured && (
-        <button className="mt-1.5 text-[11px] text-muted-foreground underline-offset-2 hover:underline" onClick={() => setEditing(true)}>
+        <button className="mt-1.5 text-[11px] text-muted-foreground underline-offset-2 hover:underline" onClick={() => { if (c) setForm((f) => ({ ...f, bucket: c.bucket || f.bucket, endpoint: c.endpoint || f.endpoint })); setEditing(true) }}>
           修改配置
         </button>
       )}

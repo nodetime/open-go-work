@@ -64,8 +64,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const nearBottomRef = useRef(true)
   const [hasNew, setHasNew] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
-  // 历史分页:默认最近 60 条,「加载更早」逐步翻
+  // 历史分页:默认最近 60 条,「加载更早」逐步翻(仅 legacy 转录路径;
+  // 轮次路径一次取全量,before_seq 分页留待后续)
   const [histLimit, setHistLimit] = useState(60)
+  const [histMode, setHistMode] = useState<"turns" | "legacy">("legacy")
     const [error, setError] = useState("")
   const errTimerRef = useRef<number>(0) // 错误条自动消退计时器
 
@@ -148,14 +150,27 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
   }, [projectId])
 
-  // 模型下拉数据(一次取全,alias 只取 enabled 条目)
-  useEffect(() => {
+  // 模型下拉数据(一次取全,alias 只取 enabled 条目)。App 对已访问
+  // 视图保活不卸载:设置页改了模型目录,回对话页还是旧清单——下拉
+  // 聚焦时按节流重拉
+  const modelsFetchedAt = useRef(0)
+  const refreshModels = useCallback(() => {
+    if (Date.now() - modelsFetchedAt.current < 5000) return
+    modelsFetchedAt.current = Date.now()
     fetchModels()
       .then((r) => setModels(r.models))
       .catch(() => {})
   }, [])
+  useEffect(() => {
+    refreshModels()
+  }, [refreshModels])
 
-  // 历史恢复:选中会话变化即从服务端转录拉回;无选中清空
+  // 历史恢复:选中会话变化即从服务端转录拉回;无选中清空。
+  // 重置 histLimit 独立成 effect——放在加载 effect 里会自我重置:
+  // 点「加载更早」60→120 → effect 重跑置回 60 → 再重跑,翻页永不生效。
+  useEffect(() => {
+    setHistLimit(60)
+  }, [sessionId])
   useEffect(() => {
     if (sessionId == null) {
       setTurns([])
@@ -163,18 +178,18 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
     let alive = true
     setTurns([])
-    setHistLimit(60)
     // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
-    // 空则回退 CC 转录(legacy 会话)。轮次路径不随 histLimit 重载
-    // (它一次取全量,before_seq 分页留待后续),避免"加载更早"触发白闪。
+    // 空则回退 CC 转录(legacy 会话),转录路径支持 histLimit 翻页。
     fetchSessionTurns(sessionId)
       .then(async (res) => {
         if (!alive) return
         if (res.blocks.length > 0) {
+          setHistMode("turns")
           setTurns(turnsFromBlocks(res.blocks))
           fpRef.current = res.fingerprint
           return
         }
+        setHistMode("legacy")
         const h = await fetchSessionHistory(sessionId, histLimit)
         if (alive) setTurns(legacyTurns(h))
       })
@@ -191,10 +206,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   useEffect(() => {
     if (sessionId == null) return
     fpRef.current = null // 切会话重置指纹(首载 effect 会回填)
+    let alive = true
     const tick = () => {
       if (document.visibilityState !== "visible") return
       fetchSessionTurns(sessionId)
         .then((res) => {
+          // 切会话瞬间的在途响应不许落新视图(串台 + 指纹污染)
+          if (!alive || sessionIdRef.current !== sessionId) return
           if (res.blocks.length === 0) return
           if (fpRef.current !== null && res.fingerprint === fpRef.current) return
           fpRef.current = res.fingerprint
@@ -206,6 +224,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     const timer = window.setInterval(tick, 5000)
     document.addEventListener("visibilitychange", tick)
     return () => {
+      alive = false
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", tick)
     }
@@ -279,9 +298,14 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [pendingFiles, setPendingFiles] = useState<string[]>([]) // 待发附件(项目相对路径)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  // 切项目清附件:chips 挂的是旧项目的相对路径,带到新项目=读不到文件
+  useEffect(() => {
+    setPendingFiles([])
+  }, [projectId])
 
   async function uploadFiles(files: FileList | null) {
     if (!files?.length || !project) return
+    const failed: string[] = []
     for (const f of Array.from(files)) {
       const fd = new FormData()
       fd.append("file", f)
@@ -291,15 +315,18 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           headers: { "X-Admin-Key": getKey() },
           body: fd,
         })
+        if (res.status === 401) throw new NeedKeyError() // 与 send 一致:key 失效进 KeyGate
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const d = (await res.json()) as { path: string }
         setPendingFiles((prev) =>
           prev.includes(d.path) ? prev : [...prev, d.path]
         )
       } catch (e) {
-        flashMsg(errText(e, `上传 ${f.name} 失败`))
+        if (e instanceof NeedKeyError) throw e
+        failed.push(f.name) // 累积展示:多文件串行失败不再互相覆盖提示
       }
     }
+    if (failed.length) flashMsg(`上传失败:${failed.join("、")}`)
   }
 
   /** 急停:掐断本地请求 + 强杀服务端全部 claude 子进程。 */
@@ -310,9 +337,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         method: "POST",
         headers: { "X-Admin-Key": getKey() },
       })
+      if (res.status === 401) throw new NeedKeyError()
+      if (!res.ok) throw new Error(`HTTP ${res.status}`) // 失败响应无 killed 字段,别谎报"没有任务"
       const d = (await res.json()) as { killed: number }
       flashMsg(d.killed > 0 ? `已强制停止 ${d.killed} 个任务` : "没有进行中的任务")
-    } catch {
+    } catch (e) {
+      if (e instanceof NeedKeyError) throw e // 401 交给 KeyGate 流程
       flashMsg("停止请求失败")
     }
   }
@@ -441,7 +471,18 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       void loadSessions(project.id)
     } catch (e) {
       setInput(text) // 失败还原输入:长指令不许丢
-      flashMsg(errText(e, "发送失败"))
+      setPendingFiles(files) // 附件一并还原:文本可能引用该文件,静默丢失=错误交付
+      // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
+      setTurns((prev) => {
+        const i = prev.findIndex(
+          (t) => t.role === "user" && t.turnNo == null && t.text === text)
+        return i >= 0 ? prev.filter((_, j) => j !== i) : prev
+      })
+      if (e instanceof Error && e.name === "AbortError") {
+        flashMsg("已强制停止") // 急停触发的中断不是失败,不吓人
+      } else {
+        flashMsg(errText(e, "发送失败"))
+      }
     } finally {
       setBusy(false)
     }
@@ -629,6 +670,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             className="hidden h-7 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40 lg:block"
             value={session?.model_alias ?? ""}
             disabled={!session}
+            onFocus={refreshModels}
             onChange={(e) => void changeModel(e.target.value)}
           >
             <option value="">跟随默认</option>
@@ -686,6 +728,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             className="h-7 shrink-0 rounded-md border border-input bg-card px-1.5 text-xs disabled:opacity-40"
             value={session?.model_alias ?? ""}
             disabled={!session}
+            onFocus={refreshModels}
             onChange={(e) => void changeModel(e.target.value)}
           >
             <option value="">默认模型</option>
@@ -694,6 +737,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                 {m.alias}
               </option>
             ))}
+            {/* 兜底:别名被禁用/改名时,受控值无匹配项会显示错"默认" */}
+            {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
+              <option value={session.model_alias}>{session.model_alias}</option>
+            )}
           </select>
         </div>
       </header>
@@ -709,7 +756,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       >
         {/* 消息列限宽居中:长文档最佳行宽;移动端自然全宽 */}
         <div className="mx-auto w-full max-w-3xl space-y-6 px-1 pb-1 sm:px-2">
-        {turns.length >= histLimit && (
+        {histMode === "legacy" && turns.length >= histLimit && (
           <button
             onClick={() => setHistLimit((l) => l + 60)}
             className="mx-auto block rounded-full border border-border px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
@@ -786,14 +833,19 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             ))}
             <select
               aria-label="会话模型"
-              className="ml-auto h-6 shrink-0 rounded-full border border-input bg-card px-1.5 text-[11px] text-muted-foreground"
+              className="ml-auto h-6 shrink-0 rounded-full border border-input bg-card px-1.5 text-[11px] text-muted-foreground disabled:opacity-40"
               value={session?.model_alias ?? ""}
+              disabled={!session}
+              onFocus={refreshModels}
               onChange={(e) => void changeModel(e.target.value)}
             >
               <option value="">默认模型</option>
               {enabledModels.map((m) => (
                 <option key={m.id} value={m.alias}>{m.alias}</option>
               ))}
+              {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
+                <option value={session.model_alias}>{session.model_alias}</option>
+              )}
             </select>
           </div>
         )}
@@ -865,6 +917,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               setCmdClosed(false)
             }}
             onKeyDown={(e) => {
+              // 输入法组合期一律放行:组合中 Enter 是上屏不是发送,
+              // 方向键要留给候选窗翻页(手机+中文主场景)
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (cmdOpen && cmdSel) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault()
@@ -1195,7 +1250,7 @@ function TurnBubble({
           </span>
         )}
         {turn.duration != null && <span>{turn.duration}s</span>}
-        {!turn.plan && (
+        {!turn.plan && !turn.executing && (
           <button
             title="复制全文"
             onClick={() => void copyText(turn.text, setCopied)}
@@ -1217,6 +1272,12 @@ function TurnBubble({
           onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
           onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
         />
+      ) : turn.executing && !turn.text ? (
+        /* 微信端发起的执行轮:无"执行中"视觉会像坏了(空署名+空正文) */
+        <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
+          <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+          执行中,过程步骤见上方…
+        </div>
       ) : (
         <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
           <Markdown>{turn.text}</Markdown>

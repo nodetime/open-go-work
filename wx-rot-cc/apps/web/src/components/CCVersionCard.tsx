@@ -104,7 +104,8 @@ export function CCVersionCard() {
         <History className="size-3.5 shrink-0 text-muted-foreground" />
         <select
           value={pick}
-          onClick={openVersions}
+          onPointerDown={openVersions}
+          onFocus={openVersions}
           onChange={(e) => setPick(e.target.value)}
           className="min-w-0 flex-1 rounded-md bg-background px-2.5 py-1.5 font-mono text-xs outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
         >
