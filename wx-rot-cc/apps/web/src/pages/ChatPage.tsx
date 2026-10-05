@@ -68,6 +68,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   // 轮次路径一次取全量,before_seq 分页留待后续)
   const [histLimit, setHistLimit] = useState(60)
   const [histMode, setHistMode] = useState<"turns" | "legacy">("legacy")
+  // 轮次路径的「加载更早」翻页游标(legacy 走 histLimit 重拉,两套不混)
+  const [turnsMore, setTurnsMore] = useState<{ oldest: number | null; more: boolean }>({
+    oldest: null,
+    more: false,
+  })
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
     const [error, setError] = useState("")
   const errTimerRef = useRef<number>(0) // 错误条自动消退计时器
 
@@ -186,6 +192,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         if (res.blocks.length > 0) {
           setHistMode("turns")
           setTurns(turnsFromBlocks(res.blocks))
+          setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
           fpRef.current = res.fingerprint
           return
         }
@@ -281,6 +288,25 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       alive = false
     }
   }, [cc, turns.length])
+
+  /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插。 */
+  async function loadEarlierTurns() {
+    if (sessionId == null || loadingEarlier || turnsMore.oldest == null) return
+    setLoadingEarlier(true)
+    try {
+      const res = await fetchSessionTurns(sessionId, 200, turnsMore.oldest)
+      if (res.blocks.length > 0) {
+        setTurns((prev) => [...turnsFromBlocks(res.blocks), ...prev])
+        setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
+      } else {
+        setTurnsMore({ oldest: turnsMore.oldest, more: false })
+      }
+    } catch {
+      flashMsg("加载更早失败,请重试")
+    } finally {
+      setLoadingEarlier(false)
+    }
+  }
 
   /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。 */
   async function newSession() {
@@ -762,6 +788,15 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             className="mx-auto block rounded-full border border-border px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
           >
             加载更早
+          </button>
+        )}
+        {histMode === "turns" && turnsMore.more && (
+          <button
+            onClick={() => void loadEarlierTurns()}
+            disabled={loadingEarlier}
+            className="mx-auto block rounded-full border border-border px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
+          >
+            {loadingEarlier ? "加载中…" : "加载更早"}
           </button>
         )}
         {turns.length === 0 && (

@@ -918,17 +918,19 @@ async def session_history(
 
 @router.get("/api/sessions/{session_id}/turns", response_model=TurnsResponse)
 async def session_turns(
-    request: Request, session_id: int, limit: int = Query(200, ge=1, le=500)
+    request: Request, session_id: int, limit: int = Query(200, ge=1, le=500),
+    before_seq: int | None = Query(None),
 ) -> TurnsResponse:
     """轮次视图(ADR-001 刀二):事件流组装 prompt/步骤/回复,外键取回执。
 
     会话尚无事件(legacy)返回 []——前端回退 /history 转录路径。
+    before_seq 取更早一页(长会话向上翻);has_more 标识还有更早。
     """
     _admin(request)
     store = request.app.state.turn_events
     if store is None:
         return TurnsResponse(fingerprint=0, blocks=[])
-    evs = store.events_of(session_id, limit=limit)
+    evs = store.events_of(session_id, before_seq=before_seq, limit=limit)
     if not evs:
         return TurnsResponse(fingerprint=0, blocks=[])
     ledger: MessageLedger = request.app.state.ledger
@@ -971,7 +973,10 @@ async def session_turns(
                 max(0.0, (group[-1].created_at - t0).total_seconds()), 1
             )
         blocks.append(b)
-    return TurnsResponse(fingerprint=evs[-1].seq, blocks=blocks)
+    return TurnsResponse(
+        fingerprint=evs[-1].seq, blocks=blocks,
+        oldest_seq=evs[0].seq, has_more=len(evs) >= limit,
+    )
 
 
 def _delivery_items(deliveries) -> list[DeliveryItem]:

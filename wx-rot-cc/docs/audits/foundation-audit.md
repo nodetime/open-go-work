@@ -34,8 +34,6 @@ Web 播种(cab9b05)、前端 15 项 D 系列(49cb573)、安全加固 F 系列
 web 12(timeline 合并 5 例),tsc/vite build 全过。
 
 ### 设计级待办(不修理由:语义/架构决策,非缺陷修复)
-- D7 超 200 事件旧轮消失:before_seq 分页是功能开发(后端分页 +
-  前端前插),记 ADR 待立项
 - F1 余项:AGENTS.md 哈希基线(每轮执行前校验变更)、oss-share pub
   限 deliver/ 内路径(需改 skill 侧 CLI);本批已落附件"数据非指令"
   隔离提示
@@ -65,3 +63,10 @@ web 12(timeline 合并 5 例),tsc/vite build 全过。
   (7e1d2d7/3de67e4);经核对带走的是完整终版,双端门禁在库状态重跑全绿,
   dcbac5c 补齐 tests/turns.test.ts。教训:并行会话共用一个仓库时,
   提交前先 git status 认领工作区,或分 worktree
+
+## 追加(2026-10-06 用户实报)
+
+- D7 回马枪:用户手机端向上拉看不到历史——轮次路径按钮被 D3 修复
+  隐藏后无翻页入口。已修:/turns 暴露 before_seq + oldest_seq/has_more,
+  前端轮次路径「加载更早」前插,mergeTurns 保留前缀旧轮不被轮询顶掉
+  (含 1 例协议测试),349 绿。

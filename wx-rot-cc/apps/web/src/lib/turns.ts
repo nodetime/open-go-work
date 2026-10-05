@@ -67,17 +67,24 @@ export function mergeTurns(prev: Turn[], next: Turn[]): Turn[] {
     const ps = pMap.get(ns.turnNo)
     return ps && _sameSeg(ps, ns) ? ps.turns : ns.turns
   })
+  // 分页前插的更早轮:turnNo 小于服务端窗口最小轮——轮询窗口只含最新,
+  // 不保留前缀的话每拍都会把翻页翻出来的旧轮顶掉
+  const minNext = nSegs.length ? Math.min(...nSegs.map((s) => s.turnNo)) : Infinity
+  const prefix = pSegs
+    .filter((ps) => ps.turnNo >= 0 && ps.turnNo < minNext)
+    .flatMap((ps) => ps.turns)
   const shownByServer = (t: Turn) => nSegs.some((ns) => ns.turns[0]?.text === t.text)
+  const tail: Turn[] = []
   for (const ps of pSegs) {
-    if (ps.turnNo >= 0) continue // 带轮号的段由服务端接管,无需兜底
-    if (!shownByServer(ps.turns[0])) out.push(...ps.turns)
+    if (ps.turnNo >= 0) continue // 窗口内的段由服务端接管,无需兜底
+    if (!shownByServer(ps.turns[0])) tail.push(...ps.turns)
   }
   let i = prev.length
   while (i > 0 && prev[i - 1].role === "user") i--
   for (const t of prev.slice(i)) {
-    if (!shownByServer(t)) out.push(t)
+    if (!shownByServer(t)) tail.push(t)
   }
-  return out
+  return [...prefix, ...out, ...tail]
 }
 
 /** 服务端接管:相邻同文本 user 只留服务端份;plan 卡片重挂。

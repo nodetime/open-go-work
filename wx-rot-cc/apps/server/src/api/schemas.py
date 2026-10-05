@@ -346,10 +346,16 @@ class OssConfigIn(BaseModel):
 
 
 class TurnsResponse(BaseModel):
-    """轮次视图 + 变更指纹(seq 单调递增,前端轮询比对用)。"""
+    """轮次视图 + 变更指纹(seq 单调递增,前端轮询比对用)。
+
+    oldest_seq/has_more 服务「加载更早」分页:长会话超事件窗口时,
+    前端按 before_seq=oldest_seq 取更早一页前插。
+    """
 
     fingerprint: int
     blocks: list[TurnBlockItem]
+    oldest_seq: int | None = None
+    has_more: bool = False
 
 
 class CCInstallIn(BaseModel):

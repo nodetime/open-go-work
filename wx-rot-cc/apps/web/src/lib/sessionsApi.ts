@@ -101,8 +101,13 @@ export interface TurnBlock {
 export interface TurnsResponse {
   fingerprint: number // max(seq):单调递增,轮询比对用
   blocks: TurnBlock[]
+  oldest_seq?: number | null // 本页最旧事件 seq(「加载更早」的翻页游标)
+  has_more?: boolean // 还有更早的轮
 }
 
-export function fetchSessionTurns(sessionId: number, limit = 200) {
-  return getJson<TurnsResponse>(`api/sessions/${sessionId}/turns?limit=${limit}`)
+export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: number) {
+  const q = beforeSeq != null
+    ? `limit=${limit}&before_seq=${beforeSeq}`
+    : `limit=${limit}`
+  return getJson<TurnsResponse>(`api/sessions/${sessionId}/turns?${q}`)
 }

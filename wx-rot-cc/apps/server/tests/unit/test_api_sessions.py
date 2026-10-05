@@ -404,6 +404,32 @@ def test_QR端点要鉴权(env):
     assert r.status_code == 200 and b"<svg" in r.content
 
 
+def test_turns分页_before_seq取更早轮(env):
+    """D7:超 200 事件的长会话,旧轮要有翻页入口。"""
+    client, st, _fake, project, _engine = env
+    s = st.sessions.ensure_current(project.id, "长线")
+    rec = st.turn_events.recorder_for(s.id)
+    for i in range(5):
+        rec.begin()
+        rec.append(kind="prompt", text=f"问{i}")
+        rec.append(kind="text", text=f"答{i}")
+
+    r1 = client.get(f"/api/sessions/{s.id}/turns", params={"limit": 4}).json()
+    assert r1["has_more"] is True and len(r1["blocks"]) == 2
+    assert r1["blocks"][0]["prompt"] == "问3"  # 最新窗口
+    assert r1["oldest_seq"] == 7
+
+    r2 = client.get(f"/api/sessions/{s.id}/turns",
+                    params={"limit": 4, "before_seq": r1["oldest_seq"]}).json()
+    assert r2["blocks"][0]["prompt"] == "问1"  # 更早一页
+    assert r2["has_more"] is True
+
+    r3 = client.get(f"/api/sessions/{s.id}/turns",
+                    params={"limit": 4, "before_seq": r2["oldest_seq"]}).json()
+    assert r3["blocks"][0]["prompt"] == "问0"
+    assert r3["has_more"] is False  # 到底了
+
+
 def test_grant语义拆分_包不存在404_已开通409(env):
     """已开通是状态冲突不是找不到,两种语义拆开,前端才好提示。"""
     client, st, _fake, project, _engine = env

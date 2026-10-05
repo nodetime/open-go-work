@@ -44,3 +44,12 @@ test("相邻同文本 user 去重:留服务端份", () => {
   const out = adoptServerTurns(prev, next)
   assert.deepEqual(out.map((t) => t.text), ["早", "好"])
 })
+
+test("分页前插的旧轮不被后续轮询顶掉", () => {
+  // 已加载轮 1(分页前插)+ 轮 5(服务端最新窗口);下一拍轮询只带回轮 5
+  const prev = [u("旧问"), a("旧答", { turnNo: 1, at: "T0" }),
+                u("问"), a("答", { turnNo: 5, at: "T1" })]
+  const next = [u("问"), a("答", { turnNo: 5, at: "T1" })]
+  const out = mergeTurns(prev, next)
+  assert.deepEqual(out.map((t) => t.text), ["旧问", "旧答", "问", "答"])
+})
