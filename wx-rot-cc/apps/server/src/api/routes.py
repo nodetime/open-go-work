@@ -871,7 +871,8 @@ async def session_turns(
                 b.prompt = e.text
             elif e.kind == "text":
                 b.reply = e.text  # 轮内最后一个 text 胜出=最终回复
-                b.reply_at = to_display(e.created_at, "%m-%d %H:%M")
+                # ISO 带偏移:前端 new Date 可靠解析(iOS 对非 ISO 格式月日会错乱)
+                b.reply_at = to_display(e.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
                 if e.outbound_id:
                     b.deliveries.extend(_delivery_items(ds.get(e.outbound_id, [])))
             elif e.kind == "result":
