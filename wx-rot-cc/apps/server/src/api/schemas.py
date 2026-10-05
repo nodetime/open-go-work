@@ -344,6 +344,13 @@ class OssConfigIn(BaseModel):
     endpoint: str  # 形如 oss-cn-hongkong.aliyuncs.com
 
 
+class TurnsResponse(BaseModel):
+    """轮次视图 + 变更指纹(seq 单调递增,前端轮询比对用)。"""
+
+    fingerprint: int
+    blocks: list[TurnBlockItem]
+
+
 class CCInstallIn(BaseModel):
     version: str | None = None  # 空 = 最新版;指定即升级/回退目标
 

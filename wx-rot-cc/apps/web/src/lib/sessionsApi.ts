@@ -98,6 +98,11 @@ export interface TurnBlock {
   deliveries: { channel: string; status: string; delivered_at?: string | null }[]
 }
 
+export interface TurnsResponse {
+  fingerprint: number // max(seq):单调递增,轮询比对用
+  blocks: TurnBlock[]
+}
+
 export function fetchSessionTurns(sessionId: number, limit = 200) {
-  return getJson<TurnBlock[]>(`api/sessions/${sessionId}/turns?limit=${limit}`)
+  return getJson<TurnsResponse>(`api/sessions/${sessionId}/turns?limit=${limit}`)
 }

@@ -336,7 +336,9 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
 
     r = client.get(f"/api/sessions/{cur.id}/turns")
     assert r.status_code == 200
-    blocks = r.json()
+    data = r.json()
+    assert data["fingerprint"] > 0
+    blocks = data["blocks"]
     assert len(blocks) == 1
     b = blocks[0]
     assert b["prompt"] == "查个东西"
@@ -348,4 +350,4 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     # 无事件会话 → [](legacy 回退信号);ensure_current 返回指针线,故另起项目
     p2 = st.projects.create("wxid_t", "空项目")
     empty = st.sessions.ensure_current(p2.id, "空线")
-    assert client.get(f"/api/sessions/{empty.id}/turns").json() == []
+    assert client.get(f"/api/sessions/{empty.id}/turns").json()["blocks"] == []

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Markdown from "react-markdown"
 import { getKey, NeedKeyError } from "@/lib/api"
 import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
@@ -6,6 +6,7 @@ import {
   createSession,
   fetchSessionHistory,
   fetchSessionTurns,
+  type TurnBlock,
   type TurnStep,
   fetchSessions,
   patchSession,
@@ -51,6 +52,7 @@ interface Turn {
   plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
   deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
   steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
+  turnNo?: number // 轮号(事件流会话):增量合并的对齐键
 }
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
@@ -69,6 +71,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
+  const [hasNew, setHasNew] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   // 历史分页:默认最近 60 条,「加载更早」逐步翻
   const [histLimit, setHistLimit] = useState(60)
@@ -159,10 +162,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     // 空则回退 CC 转录(legacy 会话)。轮次路径不随 histLimit 重载
     // (它一次取全量,before_seq 分页留待后续),避免"加载更早"触发白闪。
     fetchSessionTurns(sessionId)
-      .then(async (blocks) => {
+      .then(async (res) => {
         if (!alive) return
-        if (blocks.length > 0) {
-          setTurns(turnsFromBlocks(blocks))
+        if (res.blocks.length > 0) {
+          setTurns(turnsFromBlocks(res.blocks))
+          fpRef.current = res.fingerprint
           return
         }
         const h = await fetchSessionHistory(sessionId, histLimit)
@@ -173,6 +177,35 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       alive = false
     }
   }, [sessionId, histLimit])
+
+  // 自动同步(chat-sync v1):页面可见且空闲时 5s 探测,fingerprint 变了
+  // 才拉取;引用稳定合并 → 未变轮零重绘(memo 边界在 TurnBubble)。
+  const fpRef = useRef<number | null>(null)
+  const busyRef = useRef(false)
+  busyRef.current = busy
+  useEffect(() => {
+    if (sessionId == null) return
+    fpRef.current = null // 切会话重置指纹(首载 effect 会回填)
+    const tick = () => {
+      if (document.visibilityState !== "visible") return
+      if (busyRef.current) return
+      fetchSessionTurns(sessionId)
+        .then((res) => {
+          if (res.blocks.length === 0) return
+          if (fpRef.current !== null && res.fingerprint === fpRef.current) return
+          fpRef.current = res.fingerprint
+          setTurns((prev) => mergeTurns(prev, turnsFromBlocks(res.blocks)))
+          if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
+        })
+        .catch(() => {})
+    }
+    const timer = window.setInterval(tick, 5000)
+    document.addEventListener("visibilitychange", tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", tick)
+    }
+  }, [sessionId])
 
   // 执行计时:busy 期间每秒 +1,结束归零
   useEffect(() => {
@@ -278,13 +311,16 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   }
 
   /** 方案按钮动作:失败落页面提示(卡片态由成功响应更新)。 */
-  async function planAction(pid: number, action: "approve" | "cancel") {
+  const planAction = useCallback(
+    async (pid: number, action: "approve" | "cancel") => {
     try {
       patchPlan(pid, action === "approve" ? await approvePlan(pid) : await cancelPlan(pid))
     } catch (e) {
       setError(e instanceof Error ? e.message : "操作失败")
     }
-  }
+    },
+    [],
+  )
 
   // 指令清单:项目挂载包的指令(全名 包:指令)+ 内置 /plan;面板按前缀过滤
   useEffect(() => {
@@ -616,6 +652,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         onScroll={(e) => {
           const el = e.currentTarget
           nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+          if (nearBottomRef.current) setHasNew(false)
         }}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto py-5"
       >
@@ -656,7 +693,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           </div>
         )}
         {turns.map((t, i) => (
-          <TurnBubble key={i} turn={t} onPlanAction={planAction} />
+          <MTurnBubble key={t.turnNo ?? i} turn={t} onPlanAction={planAction} />
         ))}
         {busy && (
           <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -672,6 +709,17 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         )}
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
         <div ref={endRef} />
+        {hasNew && (
+          <button
+            onClick={() => {
+              setHasNew(false)
+              endRef.current?.scrollIntoView({ behavior: "smooth" })
+            }}
+            className="sticky bottom-2 mx-auto mt-2 flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-lg active:scale-95"
+          >
+            ↓ 有新对话
+          </button>
+        )}
         </div>
       </div>
 
@@ -864,7 +912,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 ]
 
 /** 轮次块 → 渲染 Turn[](纯函数,可单测)。 */
-function turnsFromBlocks(blocks: Awaited<ReturnType<typeof fetchSessionTurns>>): Turn[] {
+function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
   const out: Turn[] = []
   for (const b of blocks) {
     if (b.prompt) out.push({ role: "user", text: b.prompt })
@@ -873,9 +921,52 @@ function turnsFromBlocks(blocks: Awaited<ReturnType<typeof fetchSessionTurns>>):
       deliveries: b.deliveries.length ? b.deliveries : undefined,
       steps: b.steps.length ? b.steps : undefined,
       duration: b.duration_sec || undefined,
+      turnNo: b.turn_no,
     })
   }
   return out
+}
+
+/** 段:一个轮次(user? + assistant),按 assistant.turnNo 对齐。 */
+interface _Seg {
+  turnNo: number
+  turns: Turn[]
+}
+
+function _segments(arr: Turn[]): _Seg[] {
+  const segs: _Seg[] = []
+  let pending: Turn[] = []
+  for (const t of arr) {
+    if (t.role === "assistant") {
+      segs.push({ turnNo: t.turnNo ?? -segs.length - 1, turns: [...pending, t] })
+      pending = []
+    } else {
+      pending.push(t)
+    }
+  }
+  return segs
+}
+
+function _sameSeg(a: _Seg, b: _Seg): boolean {
+  const [ua, aa] = [a.turns[0], a.turns[a.turns.length - 1]]
+  const [ub, ab] = [b.turns[0], b.turns[b.turns.length - 1]]
+  return (
+    ua?.text === ub?.text &&
+    aa.text === ab.text &&
+    aa.at === ab.at &&
+    (aa.steps?.length ?? 0) === (ab.steps?.length ?? 0) &&
+    (aa.deliveries?.length ?? 0) === (ab.deliveries?.length ?? 0)
+  )
+}
+
+/** 引用稳定合并:未变轮保留旧 Turn 引用 → memo 边界跳过重绘。 */
+function mergeTurns(prev: Turn[], next: Turn[]): Turn[] {
+  if (prev.length === 0) return next
+  const pMap = new Map(_segments(prev).map((sg) => [sg.turnNo, sg]))
+  return _segments(next).flatMap((ns) => {
+    const ps = pMap.get(ns.turnNo)
+    return ps && _sameSeg(ps, ns) ? ps.turns : ns.turns
+  })
 }
 
 /** legacy 转录 → 渲染 Turn[](无步骤/无外键回执,时间对齐注入)。 */
@@ -922,6 +1013,8 @@ function StepsDisclosure({ steps, duration }: { steps: TurnStep[]; duration?: nu
     </div>
   )
 }
+
+const MTurnBubble = memo(TurnBubble)
 
 /** 单个步骤行:点击展开详情(思考全文/命令入参/工具输出)。 */
 function StepRow({ step, icon: ic }: { step: TurnStep; icon: string }) {

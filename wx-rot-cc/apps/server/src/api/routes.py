@@ -58,6 +58,7 @@ from api.schemas import (
     SkillPackItem,
     StatusResponse,
     TurnBlockItem,
+    TurnsResponse,
     TurnStepItem,
     UpstreamModelItem,
     UpstreamModelsResponse,
@@ -836,10 +837,10 @@ async def session_history(
     return _attach_im_deliveries(request, hist, session_id)
 
 
-@router.get("/api/sessions/{session_id}/turns", response_model=list[TurnBlockItem])
+@router.get("/api/sessions/{session_id}/turns", response_model=TurnsResponse)
 async def session_turns(
     request: Request, session_id: int, limit: int = 200
-) -> list[TurnBlockItem]:
+) -> TurnsResponse:
     """轮次视图(ADR-001 刀二):事件流组装 prompt/步骤/回复,外键取回执。
 
     会话尚无事件(legacy)返回 []——前端回退 /history 转录路径。
@@ -847,10 +848,10 @@ async def session_turns(
     _admin(request)
     store = request.app.state.turn_events
     if store is None:
-        return []
+        return TurnsResponse(fingerprint=0, blocks=[])
     evs = store.events_of(session_id, limit=limit)
     if not evs:
-        return []
+        return TurnsResponse(fingerprint=0, blocks=[])
     ledger: MessageLedger = request.app.state.ledger
     ds = ledger.deliveries_of([e.outbound_id for e in evs if e.outbound_id])
     # 先按轮分组再组装:嵌套压平,首末时刻单遍可得(轮耗时)
@@ -882,7 +883,7 @@ async def session_turns(
                 max(0.0, (group[-1].created_at - t0).total_seconds()), 1
             )
         blocks.append(b)
-    return blocks
+    return TurnsResponse(fingerprint=evs[-1].seq, blocks=blocks)
 
 
 def _delivery_items(deliveries) -> list[DeliveryItem]:
