@@ -527,10 +527,20 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       if (res.status === 401) throw new NeedKeyError()
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = (await res.json()) as { reply: string; duration_sec: number }
-      setTurns((t) => [
-        ...t,
-        { role: "assistant", text: data.reply, duration: data.duration_sec, at: new Date().toISOString() },
-      ])
+      setTurns((t) => {
+        // 竞态守卫:轮询可能已把本轮接回(executing 半轮)——回复落进
+        // 该轮,不再叠一条(叠了就是孤儿段,时间线双份)
+        const last = t[t.length - 1]
+        if (last?.role === "assistant" && last.turnNo != null && last.executing) {
+          return t.map((x) => (x === last
+            ? { ...x, text: data.reply, duration: data.duration_sec, executing: false }
+            : x))
+        }
+        return [...t, {
+          role: "assistant", text: data.reply, duration: data.duration_sec,
+          at: new Date().toISOString(),
+        }]
+      })
       // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
       void loadSessions(project.id)
     } catch (e) {
@@ -563,10 +573,16 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     ])
     try {
       const plan = await createPlan({ project_id: projectId, session_id: sessionId, text: task })
-      setTurns((t) => [
-        ...t,
-        { role: "assistant" as const, text: "", plan, at: new Date().toISOString() },
-      ])
+      setTurns((t) => {
+        // 竞态守卫:轮询已接回 plan 半轮(executing)时,卡片挂进该轮
+        const last = t[t.length - 1]
+        if (last?.role === "assistant" && last.turnNo != null && last.executing) {
+          return t.map((x) => (x === last ? { ...x, plan } : x))
+        }
+        return [...t, {
+          role: "assistant" as const, text: "", plan, at: new Date().toISOString(),
+        }]
+      })
       void loadSessions(projectId) // 新线/锚点可能刚建,刷新左侧树
     } catch (e) {
       flashMsg(errText(e, "出方案失败"))

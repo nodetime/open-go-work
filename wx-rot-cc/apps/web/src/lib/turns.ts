@@ -77,7 +77,15 @@ export function mergeTurns(prev: Turn[], next: Turn[]): Turn[] {
   const tail: Turn[] = []
   for (const ps of pSegs) {
     if (ps.turnNo >= 0) continue // 窗口内的段由服务端接管,无需兜底
-    if (!shownByServer(ps.turns[0])) tail.push(...ps.turns)
+    const head = ps.turns[0]
+    if (head?.role === "assistant" && head.text) {
+      // 孤立乐观 assistant(chat 完成时轮询已先接管半轮的竞态产物):
+      // 服务端已有同文本终态 → 本地份是冗余,吸收不双份
+      const dup = nSegs.some(
+        (ns) => ns.turns[ns.turns.length - 1]?.text === head.text)
+      if (dup) continue
+    }
+    if (!shownByServer(head)) tail.push(...ps.turns)
   }
   let i = prev.length
   while (i > 0 && prev[i - 1].role === "user") i--

@@ -53,3 +53,13 @@ test("分页前插的旧轮不被后续轮询顶掉", () => {
   const out = mergeTurns(prev, next)
   assert.deepEqual(out.map((t) => t.text), ["旧问", "旧答", "问", "答"])
 })
+
+test("竞态孤儿 assistant 在服务端终态后吸收不双份", () => {
+  // chat 完成时轮询已先接回半轮,本地追加的回复成孤儿段(无 user 配对);
+  // 服务端终态与之同文本 → 必须吸收,否则时间线出现两条一样的消息
+  const prev = [u("问"), a("答", { turnNo: 3, executing: true }), a("答")]
+  const next = [u("问"), a("答", { turnNo: 3, at: "T1" })]
+  const out = adoptServerTurns(prev, next)
+  assert.deepEqual(out.map((t) => t.text), ["问", "答"])
+  assert.equal(out.filter((t) => t.text === "答").length, 1)
+})
