@@ -486,7 +486,7 @@ class SqliteMessageLedger:
     def record_outbound(
         self,
         *,
-        in_reply_to: int,
+        in_reply_to: int | None,
         sender: str,
         text: str,
         status: str,

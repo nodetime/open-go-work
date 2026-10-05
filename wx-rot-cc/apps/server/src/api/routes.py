@@ -237,15 +237,21 @@ async def send(request: Request, to: str, text: str) -> object:
     ledger: MessageLedger = request.app.state.ledger
     if bridge.bot is None:
         raise HTTPException(409, "bot 未启动")
+    # 第二发送出口收编:推送也占流水行(sending)→ 发送 → 回执强关联 → 终态,
+    # 与主回复同构;界面徽标因此可见,孤儿交付仅剩 ack 类轻量出站。
+    out_id = ledger.record_outbound(
+        in_reply_to=None, sender=to, text=text, status="sending"
+    )
     try:
         await asyncio.to_thread(bridge.send_text, to, text)
-        # 第二发送出口收编:定时推送/告警也留交付事实(孤儿交付,无父流水)
-        ledger.add_delivery(None, channel="ilink", status="sent",
-                            detail=f"to={to} chars={len(text)}", source="api_push")
+        ledger.add_delivery(out_id, channel="ilink", status="sent",
+                            detail=f"chars={len(text)}", source="api_push")
+        ledger.finish_outbound(out_id, status="replied")
         return {"ok": True}
     except Exception as e:
-        ledger.add_delivery(None, channel="ilink", status="failed",
-                            detail=f"to={to}: {str(e)[:160]}", source="api_push")
+        ledger.add_delivery(out_id, channel="ilink", status="failed",
+                            detail=f"{str(e)[:180]}", source="api_push")
+        ledger.finish_outbound(out_id, status="failed")
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
 
 
