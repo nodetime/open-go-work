@@ -1,0 +1,123 @@
+"""OSS 能力管理:设置页的检测/配置/测通路闭环(SaaS 化基建)。
+
+配置真源:~/.config/oss-share/env(AK/SK/bucket/endpoint 四变量,600 权限)。
+Sharer 调 oss-share 时显式传 OSS_SHARE_ENV 指向它——优先级确定,
+不被 skill 目录内嵌 .env 掩盖;接管前若 skill 侧已有配置,status
+如实显示来源,首次保存即完成接管。
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+_KEYS = ("OSS_ACCESS_KEY_ID", "OSS_SECRET_ACCESS_KEY", "OSS_BUCKET", "OSS_ENDPOINT")
+
+
+class OssAdmin:
+    def __init__(self, managed_env: Path | None = None, cli: str = "oss-share") -> None:
+        self._managed = managed_env or (
+            Path.home() / ".config" / "oss-share" / "env"
+        )
+        self._cli = cli
+        self.last_test: dict | None = None
+
+    # ---- 检测 ----
+    def status(self) -> dict:
+        cfg = self._read_effective()
+        return {
+            "deps": {"cli": self._cli_ok()},
+            "config": {
+                "configured": all(cfg.get(k) for k in _KEYS),
+                "key_id": _mask(cfg.get("OSS_ACCESS_KEY_ID", "")),
+                "bucket": cfg.get("OSS_BUCKET", ""),
+                "endpoint": cfg.get("OSS_ENDPOINT", ""),
+                "managed": self._managed.exists(),
+            },
+            "last_test": self.last_test,
+        }
+
+    # ---- 配置 ----
+    def save(self, access_key_id: str, secret: str, bucket: str, endpoint: str) -> None:
+        if not all((access_key_id, secret, bucket, endpoint)):
+            raise ValueError("四项配置(access key/secret/bucket/endpoint)都必填")
+        self._managed.parent.mkdir(parents=True, exist_ok=True)
+        body = "\n".join([
+            f"OSS_ACCESS_KEY_ID={access_key_id}", f"OSS_SECRET_ACCESS_KEY={secret}",
+            f"OSS_BUCKET={bucket}", f"OSS_ENDPOINT={endpoint}", "",
+        ])
+        self._managed.write_text(body, encoding="utf-8")
+        self._managed.chmod(0o600)  # 密钥文件:仅属主可读
+
+    # ---- 测通路 ----
+    async def test(self) -> dict:
+        """check 连通 + 上传小文本拿公开可点链接,全程结果落 last_test。"""
+        try:
+            chk = await self._run("check")
+            if "连通" not in chk or "OK" not in chk:
+                raise RuntimeError(chk.strip()[:200] or "check 无输出")
+            stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+            p = self._managed.parent / "probe.txt"
+            p.write_text(f"wx-rot-cc OSS 通路测试\n{stamp}\n", encoding="utf-8")
+            pub = await self._run("pub", str(p), "--name", "wxrot-probe", "--ttl", "3600")
+            url = next((ln.strip() for ln in pub.splitlines()
+                        if ln.strip().startswith("https://")), "")
+            if not url:
+                raise RuntimeError(pub.strip()[:200] or "上传成功但未解析到链接")
+            self.last_test = {"ok": True, "url": url, "at": stamp, "detail": chk.strip()[:200]}
+            return self.last_test
+        except Exception as e:
+            self.last_test = {"ok": False, "url": "", "at": _now(), "detail": str(e)[:300]}
+            return self.last_test
+
+    # ---- 内部 ----
+    def _cli_ok(self) -> bool:
+        try:
+            return subprocess.run(
+                ["which", self._cli], capture_output=True, timeout=5
+            ).returncode == 0
+        except (TimeoutError, FileNotFoundError):
+            return False
+
+    def _read_effective(self) -> dict:
+        """与 oss-share 同优先级:管理文件 → skill 内嵌 → 全局兜底。"""
+        skill_env = Path.home() / ".claude" / "skills" / "oss-share" / "scripts" / ".env"
+        for p in (self._managed, skill_env):
+            if p.exists():
+                return _parse_env(p)
+        return {}
+
+    async def _run(self, *args: str) -> str:
+        env_add = {}
+        if self._managed.exists():
+            env_add["OSS_SHARE_ENV"] = str(self._managed)  # 显式指路,优先级确定
+        import os
+        proc = await asyncio.create_subprocess_exec(
+            self._cli, *args,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, **env_add},
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
+        text = out.decode(errors="replace")
+        if proc.returncode != 0:
+            raise RuntimeError(text.strip()[:300] or f"退出码 {proc.returncode}")
+        return text
+
+
+def _parse_env(p: Path) -> dict:
+    out: dict[str, str] = {}
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.match(r"^([A-Z_]+)=(.*)$", ln.strip())
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def _mask(v: str) -> str:
+    return f"{v[:6]}***{v[-4:]}" if len(v) > 12 else (v[:3] + "***" if v else "")
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")

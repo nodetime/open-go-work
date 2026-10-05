@@ -337,6 +337,13 @@ class ScriptItem(BaseModel):
     doc: str = ""
 
 
+class OssConfigIn(BaseModel):
+    access_key_id: str
+    secret: str  # 只进不回:保存后界面只见掩码
+    bucket: str
+    endpoint: str  # 形如 oss-cn-hongkong.aliyuncs.com
+
+
 class CCInstallIn(BaseModel):
     version: str | None = None  # 空 = 最新版;指定即升级/回退目标
 

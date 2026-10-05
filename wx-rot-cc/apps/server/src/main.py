@@ -30,6 +30,7 @@ from infrastructure.files import SafeFileBrowser
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
+from infrastructure.oss_admin import OssAdmin
 from infrastructure.oss_share import OssShareSharer
 from infrastructure.packs import read_dir_commands, read_pack_detail
 from infrastructure.repositories import (
@@ -148,6 +149,7 @@ async def lifespan(app: FastAPI):
     app.state.turn_events = process_message._turn_events
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
     app.state.build_info = read_git_info(str(Path(__file__).resolve().parents[3]))
+    app.state.oss = OssAdmin()
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
 
     async def worker() -> None:

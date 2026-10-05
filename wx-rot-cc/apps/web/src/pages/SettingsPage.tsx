@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
+import { OssCard } from "@/components/OssCard"
 import { fetchBuildInfo, logout, type BuildInfo, type StatusResponse } from "@/lib/api"
 
 /** 设置:账号会话 + 微信绑定。 */
@@ -71,6 +72,8 @@ export function SettingsPage({
       </section>
 
       <CCVersionCard />
+
+      <OssCard />
 
       <BuildCard />
 

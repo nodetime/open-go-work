@@ -43,6 +43,7 @@ from api.schemas import (
     ModelItem,
     ModelPatchIn,
     ModelsResponse,
+    OssConfigIn,
     PackDetailItem,
     PackMemberItem,
     PlanCreateIn,
@@ -1246,6 +1247,35 @@ async def schedule_scripts(request: Request) -> list[ScriptItem]:
 
 
 # ---------------------------------------------------------------- CC 运行时版本
+# ---------------------------------------------------------------- OSS 能力
+@router.get("/api/oss/status")
+async def oss_status(request: Request) -> dict:
+    """检测:依赖(CLI)/配置(掩码)/上次测通路结果。"""
+    _admin(request)
+    return request.app.state.oss.status()
+
+
+@router.post("/api/oss/config")
+async def oss_config(request: Request, body: OssConfigIn) -> dict:
+    """保存配置:写入托管 env(600 权限);AK/SK 只进不回。"""
+    _admin(request)
+    try:
+        request.app.state.oss.save(
+            body.access_key_id.strip(), body.secret.strip(),
+            body.bucket.strip(), body.endpoint.strip(),
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"ok": True, "msg": "已保存,建议立即测试通路"}
+
+
+@router.post("/api/oss/test")
+async def oss_test(request: Request) -> dict:
+    """测通路:check 连通 + 上传探针文件,返回可点开的测试链接。"""
+    _admin(request)
+    return await request.app.state.oss.test()
+
+
 @router.get("/api/cc/version", response_model=CCVersionStatus)
 async def cc_version_status(request: Request) -> CCVersionStatus:
     """当前/最新/操作状态;探测失败的字段为空串(不炸状态端点)。"""
