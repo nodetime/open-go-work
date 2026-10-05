@@ -84,6 +84,13 @@ def test_建方案也落事件流_混合会话时间线不缺plan轮(env):
     assert any(e.kind == "prompt" and "重构登录" in e.text for e in evs)
 
 
+def test_任务描述恰含plan字符集_不误422(env):
+    """lstrip("/plan") 是字符集语义:"nap" 会被剥空;改 removeprefix 只剥前缀。"""
+    client, _st, _fake, project = env
+    r = client.post("/api/plans", json={"project_id": project.id, "text": "nap"})
+    assert r.status_code == 200  # 不是 422("nap" 是合法任务描述)
+
+
 def test_批准后可轮询至终态(env):
     client, _st, _fake, project = env
     pid = client.post("/api/plans",

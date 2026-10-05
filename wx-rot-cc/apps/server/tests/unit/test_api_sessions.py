@@ -124,6 +124,8 @@ def test_会话CRUD与指针(env):
     assert by_id[cur.id]["is_current"] is True and by_id[new["id"]]["is_current"] is False
     assert by_id[cur.id]["has_history"] is True
     assert all(s["updated_at"] for s in rows)
+    # 时区纪律:updated_at 出 ISO 带偏移(曾为 str(naive UTC) 脏值)
+    assert all(s["updated_at"].endswith("+08:00") for s in rows)
 
     # select 移动指针;越界/跨项目 404
     assert (
@@ -223,6 +225,11 @@ def test_messages按session过滤(env):
     rows = client.get("/api/messages", params={"session_id": s1.id}).json()
     assert [m["text"] for m in rows] == ["甲线回复"]
     assert len(client.get("/api/messages").json()) == 2  # 不带参数不过滤
+    # 时区纪律:出界面 ISO 带偏移,前端 new Date 可靠(iOS 不误解析)
+    assert rows[0]["created_at"].endswith("+08:00")
+    # limit 上下界:负数不再直透 SQL LIMIT 等于无限制
+    assert client.get("/api/messages", params={"limit": -1}).status_code == 422
+    assert client.get("/api/messages", params={"limit": 99999}).status_code == 422
 
 
 def test_失效指针回退(env):
@@ -357,6 +364,32 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     p2 = st.projects.create("wxid_t", "空项目")
     empty = st.sessions.ensure_current(p2.id, "空线")
     assert client.get(f"/api/sessions/{empty.id}/turns").json()["blocks"] == []
+
+
+def test_grant语义拆分_包不存在404_已开通409(env):
+    """已开通是状态冲突不是找不到,两种语义拆开,前端才好提示。"""
+    client, st, _fake, project, _engine = env
+    st.skill_packs.upsert_pack("deep-research", "深度调研")
+    base = f"/api/projects/{project.id}/packs"
+    assert client.post(base, params={"pack": "nope"}).status_code == 404
+    assert client.post(base, params={"pack": "deep-research"}).status_code == 200
+    assert client.post(base, params={"pack": "deep-research"}).status_code == 409
+
+
+def test_chat带附件_切视觉模型(env):
+    """附件安全网对 Web 生效:有附件时不再落非视觉模型(图片读不到)。"""
+    client, st, fake, project, _engine = env
+    st.models.create(ModelEntry(alias="glm", litellm_model="zhipu/glm-4.7",
+                                is_default=True))
+    st.models.create(ModelEntry(alias="vlm", litellm_model="zhipu/vlm",
+                                is_vision=True))
+    r = client.post(
+        "/api/chat",
+        json={"project_id": project.id, "text": "看图",
+              "attachments": ["uploads/ghost.png"]},
+    )
+    assert r.status_code == 200
+    assert fake.calls[0]["model"] == "vlm"  # 有附件 → 视觉模型,与微信链同语义
 
 
 def test_chat执行失败_502可读并留痕_而非裸500(env):

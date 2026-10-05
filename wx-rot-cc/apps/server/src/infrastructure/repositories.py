@@ -21,6 +21,7 @@ from domain.message import InboundMessage
 from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
 from domain.project import Project
+from domain.timeutil import to_display
 from domain.session import ChatSession
 from domain.skill_router import SkillPack
 from domain.turn_event import TurnEvent
@@ -327,7 +328,8 @@ class SqliteSessionStore:
         return ChatSession(
             id=r.id, project_id=r.project_id, title=r.title,
             cc_session_id=r.cc_session_id, model_alias=r.model_alias,
-            updated_at=str(r.updated_at),
+            # 时区纪律:出界面 ISO 带偏移(曾为 str(naive UTC) 脏值)
+            updated_at=to_display(r.updated_at, "%Y-%m-%dT%H:%M:%S+08:00") or "",
         )
 
 

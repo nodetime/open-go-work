@@ -16,7 +16,7 @@ from typing import Annotated
 
 import qrcode
 import qrcode.image.svg
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from httpx import HTTPError as HttpxHTTPError
 
@@ -93,7 +93,7 @@ _skill_router = SkillRouter()  # 点名 > 关键词 > 常驻,零状态
 
 
 def _chat_context(
-    request: Request, project, text: str
+    request: Request, project, text: str, *, has_attachments: bool = False
 ) -> tuple[str, tuple[str, ...], str | None, str | None]:
     """Web 链路共享前置:井号 tags 解析(剔除项目名,项目由左侧树选)+
     技能点名 + 斜杠指令点名 + 会话模型解析。返回 (prompt, packs, model, direct_model)。"""
@@ -112,7 +112,7 @@ def _chat_context(
     choice = resolve_model(
         models.list_all(),
         session_alias=None,  # 会话级覆盖由调用方先行套用(见 chat 端点)
-        has_attachments=False,  # Web 端暂无附件通道
+        has_attachments=has_attachments,  # 附件安全网:图片附件切视觉模型(与微信链同语义)
         env_default=settings.claude_model,
         env_vision=settings.vision_model,
     )
@@ -147,7 +147,7 @@ async def status(request: Request) -> StatusResponse:
 @router.get("/api/messages", response_model=list[MessageRecordItem])
 async def messages(
     request: Request,
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=500),
     direction: str | None = None,
     project_id: int | None = None,
     session_id: int | None = None,
@@ -172,7 +172,8 @@ async def messages(
                 duration_sec=r.duration_sec,
                 detail=r.detail,
                 in_reply_to=r.in_reply_to,
-                created_at=r.created_at,
+                # 时区纪律:ISO 带偏移——前端 new Date 可靠(iOS 对裸 UTC 慢 8h)
+                created_at=to_display(r.created_at, "%Y-%m-%dT%H:%M:%S+08:00"),
                 deliveries=[
                     DeliveryItem(
                         channel=d.channel, status=d.status, detail=d.detail,
@@ -302,7 +303,8 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
     else:
         session = sessions_store.ensure_current(project.id, body.text)
-    prompt, packs, model, direct = _chat_context(request, project, body.text)
+    prompt, packs, model, direct = _chat_context(
+        request, project, body.text, has_attachments=bool(body.attachments))
     # 附件(项目内相对路径,防穿越校验):与微信链同语义拼进 prompt
     paths: list[str] = []
     for rel in body.attachments:
@@ -369,7 +371,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
     """Web 版 /plan:同步出方案(只读 plan 模式)存待审;按钮审批走独立端点。"""
     _admin(request)
     text = body.text.strip()
-    if not text.lstrip("/plan").strip():
+    if not text.removeprefix("/plan").strip():  # 只剥前缀:lstrip 是字符集语义,"nap" 会被误剥空
         raise HTTPException(422, "任务描述不能为空")
     projects: ProjectStore = request.app.state.projects
     project = next(
@@ -585,8 +587,6 @@ async def usage(request: Request) -> UsageResponse:
     数据源 CC jsonl(含降级直连);时区按北京时间(+8)折算展示。
     """
     _admin(request)
-    from datetime import datetime
-
     from domain.usage import (
         UsageTotal,
         aggregate_by_project,
@@ -596,7 +596,9 @@ async def usage(request: Request) -> UsageResponse:
     )
 
     tz = 8
-    today = str(datetime.now())[:10]
+    # 日序列终点与序列同一基准(+8):服务器为 UTC 时,北京 0-8 点的"今天"
+    # 不能落在昨天
+    today = to_display(now_utc(), "%Y-%m-%d")
     records = request.app.state.scan_usage()
     projects_store: ProjectStore = request.app.state.projects
     by_dir = {p.cwd.rstrip("/").rsplit("/work/", 1)[-1]: p  # work/pN → 项目
@@ -877,7 +879,7 @@ async def sessions_select(
 
 @router.get("/api/sessions/{session_id}/history")
 async def session_history(
-    request: Request, session_id: int, limit: int = 60
+    request: Request, session_id: int, limit: int = Query(60, ge=1, le=500)
 ) -> list[dict[str, object]]:  # object:条目含 deliveries 列表,不能窄化为 str
     """会话历史:读该线 cc_session_id 的 CC 转录(微信+网页同一线,历史统一)。
 
@@ -895,7 +897,7 @@ async def session_history(
 
 @router.get("/api/sessions/{session_id}/turns", response_model=TurnsResponse)
 async def session_turns(
-    request: Request, session_id: int, limit: int = 200
+    request: Request, session_id: int, limit: int = Query(200, ge=1, le=500)
 ) -> TurnsResponse:
     """轮次视图(ADR-001 刀二):事件流组装 prompt/步骤/回复,外键取回执。
 
@@ -1088,7 +1090,11 @@ async def project_packs_grant(request: Request, project_id: int, pack: str,
                               always_on: bool = False) -> object:
     _admin(request)
     if not request.app.state.skill_packs.grant(project_id, pack, always_on=always_on):
-        raise HTTPException(404, "包不存在或已开通")
+        # 两种失败语义拆开:包不在目录=404,已开通=状态冲突 409(前端才好提示)
+        known = {p.name for p in request.app.state.skill_packs.list_packs()}
+        if pack in known:
+            raise HTTPException(409, f"包 {pack} 已开通")
+        raise HTTPException(404, f"包 {pack} 不存在")
     return {"ok": True}
 
 
