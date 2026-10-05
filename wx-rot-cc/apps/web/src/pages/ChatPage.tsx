@@ -907,15 +907,37 @@ function StepsDisclosure({ steps }: { steps: TurnStep[] }) {
       {open && (
         <ol className="mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
           {steps.map((st, i) => (
-            <li key={st.seq ?? i} className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-muted-foreground">
-              <span className="shrink-0">{icon(st.kind, st.tool)}</span>
-              <span className="shrink-0 font-medium">{st.tool || (st.kind === "thinking" ? "思考" : "结果")}</span>
-              <span className="truncate" title={st.text}>{st.text || "…"}</span>
-            </li>
+            <StepRow key={st.seq ?? i} step={st} icon={icon(st.kind, st.tool)} />
           ))}
         </ol>
       )}
     </div>
+  )
+}
+
+;/** 单个步骤行:点击展开详情(思考全文/命令入参/工具输出)。 */
+function StepRow({ step, icon: ic }: { step: TurnStep; icon: string }) {
+  const [open, setOpen] = useState(false)
+  const label = step.tool || (step.kind === "thinking" ? "思考" : "结果")
+  const detail = step.payload || step.text
+  return (
+    <li className="min-w-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full min-w-0 items-baseline gap-1.5 rounded px-1 py-0.5 text-left text-[11px] text-muted-foreground transition-colors hover:bg-muted/50 active:bg-muted"
+        title="点击查看详情"
+      >
+        <span className="shrink-0">{ic}</span>
+        <span className="shrink-0 font-medium">{label}</span>
+        <span className="truncate">{step.text || "…"}</span>
+        {detail && <span className="ml-auto shrink-0 opacity-60">{open ? "收起" : "详情"}</span>}
+      </button>
+      {open && detail && (
+        <pre className="mt-0.5 mb-1 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2 font-mono text-[10.5px] leading-relaxed text-foreground/80">
+          {detail}
+        </pre>
+      )}
+    </li>
   )
 }
 

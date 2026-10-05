@@ -84,6 +84,7 @@ export interface TurnStep {
   kind: "thinking" | "tool_use" | "tool_result" | string
   tool: string
   text: string
+  payload: string
   at: string | null
 }
 

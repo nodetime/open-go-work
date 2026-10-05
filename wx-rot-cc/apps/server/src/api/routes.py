@@ -874,9 +874,24 @@ async def session_turns(
             continue
         else:
             cur.steps.append(TurnStepItem(
-                seq=e.seq, kind=e.kind, tool=e.tool, text=e.text, at=at
+                seq=e.seq, kind=e.kind, tool=e.tool, text=e.text, at=at,
+                payload=_step_detail(e),
             ))
     return blocks
+
+
+def _step_detail(e) -> str:
+    """步骤详情:tool_use 美化入参,thinking/tool_result 给原文;截 6k。"""
+    import json as _json
+    body = e.payload or ""
+    if e.kind == "tool_use" and body:
+        try:
+            obj = _json.loads(body)
+            inp = obj.get("input") or {}
+            body = _json.dumps(inp, ensure_ascii=False, indent=1)
+        except (_json.JSONDecodeError, AttributeError):
+            pass
+    return body[:6000]
 
 
 def _attach_im_deliveries(

@@ -353,6 +353,7 @@ class TurnStepItem(BaseModel):
     kind: str  # prompt/text/thinking/tool_use/tool_result
     tool: str = ""
     text: str = ""
+    payload: str = ""  # 原始事件详情(截断):点击步骤展开看全文
     at: str | None = None
 
 
