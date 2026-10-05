@@ -124,6 +124,25 @@ function TelegraphRow({
           </span>
         </span>
       </div>
+      {!inbound && m.deliveries.length > 0 && (
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+          {m.deliveries.map((d, i) => (
+            <span
+              key={i}
+              title={`${d.source === "api_push" ? "API 推送" : d.source === "ack" ? "回执" : "回复"} · ${d.delivered_at ?? ""}${d.detail ? ` · ${d.detail}` : ""}`}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium",
+                d.status === "sent"
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "bg-destructive/10 text-destructive",
+              )}
+            >
+              {d.channel === "ilink" ? "💬" : d.channel === "feishu" ? "🔵" : d.channel === "wecom" ? "🟢" : "📩"}
+              {d.status === "sent" ? "已送达" : "投递失败"}
+            </span>
+          ))}
+        </div>
+      )}
       <p
         className={cn(
           "mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed",

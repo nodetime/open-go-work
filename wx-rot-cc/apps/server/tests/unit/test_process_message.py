@@ -257,6 +257,8 @@ class FakeLedger:
         self.inbound: list[InboundMessage] = []
         self.outbound: list[dict] = []
         self.annotations: list[tuple[int, int, int]] = []
+        self._seq = 0
+        self.finished: list[tuple[int, str, float]] = []
 
     def record_inbound(self, msg: InboundMessage) -> int:
         self.inbound.append(msg)
@@ -267,8 +269,13 @@ class FakeLedger:
     ) -> None:
         self.annotations.append((record_id, project_id, session_id))
 
-    def record_outbound(self, **kwargs: object) -> None:
+    def record_outbound(self, **kwargs: object) -> int:
         self.outbound.append(kwargs)
+        self._seq += 1
+        return self._seq
+
+    def finish_outbound(self, record_id: int, *, status: str, duration_sec: float = 0.0) -> None:
+        self.finished.append((record_id, status, duration_sec))
 
     def list_recent(self, limit: int = 20, direction: str | None = None) -> list[dict]:
         return []
@@ -333,7 +340,8 @@ async def test_正常短答案_先回思考中再回正文_并记双向流水():
     assert len(ledger.inbound) == 1 and ledger.inbound[0].sender == "wxid_test"
     assert ledger.annotations == [(1, 1, 1)]  # 入站回填:项目 1 的会话 1
     out = ledger.outbound[0]
-    assert out["in_reply_to"] == 1 and out["status"] == "replied"
+    assert out["in_reply_to"] == 1 and out["status"] == "sending"  # 占位,终态在 finish
+    assert ledger.finished[-1][1] == "replied"  # 两段式:发送成功补 replied
     assert out["text"] == "答案"
     assert out["project_id"] == 1 and out["session_id"] == 1  # 出站维度落库
 

@@ -36,6 +36,8 @@ STATE_ERROR = "error"
 class IlinkReplier:
     """Replier 端口实现:经当前 bot 实例回复(bot 未上线时抛错,由用例归为 failed)。"""
 
+    channel = "ilink"  # 渠道身份:交付回执按此落账(未来飞书/企微同类自报)
+
     def __init__(self, bridge: Bridge) -> None:
         self._bridge = bridge
 

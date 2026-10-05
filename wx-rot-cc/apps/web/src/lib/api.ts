@@ -11,6 +11,14 @@ export interface StatusResponse {
   uptime_sec: number
 }
 
+export interface Delivery {
+  channel: string // ilink / feishu / wecom / dingtalk
+  status: string // sent / failed
+  detail: string
+  source: string // reply | ack | api_push
+  delivered_at: string | null
+}
+
 export interface MessageRecord {
   record_id: number
   direction: "in" | "out"
@@ -22,6 +30,7 @@ export interface MessageRecord {
   detail: string
   in_reply_to: number | null
   created_at: string | null
+  deliveries: Delivery[] // 出站的 IM 投递回执;空 = 没走 IM(如纯 Web 回复)
 }
 
 export class NeedKeyError extends Error {

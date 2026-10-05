@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import time
 
+from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
 from application.ports import (
     ClaudeExecutionError,
@@ -144,16 +145,31 @@ class ProcessMessage:
             if self._session_tag and result.session_id:
                 # 会话锚点随回复露出:完整 id,微信里即可复制去终端 --resume 排查
                 text = f"{text}\n\n📎 {result.session_id}"
-            await self._replier.reply(msg, text)
-            self._ledger.record_outbound(
+            # 两段式落账:先占位拿 id(耗时此刻未知),发送出口的
+            # LedgeredReplier 经 contextvars 读到 id 落交付回执,终态随后补。
+            out_id = self._ledger.record_outbound(
                 in_reply_to=in_id,
                 sender=msg.sender,
                 text=text,
-                status="replied",
+                status="sending",
                 sender_name=msg.sender_name,
-                duration_sec=round(time.monotonic() - start, 2),
                 project_id=project.id,
                 session_id=session.id,
+            )
+            token = current_outbound_id.set(out_id)
+            try:
+                await self._replier.reply(msg, text)
+            except Exception:
+                self._ledger.finish_outbound(
+                    out_id, status="failed",
+                    duration_sec=round(time.monotonic() - start, 2),
+                )
+                raise
+            finally:
+                current_outbound_id.reset(token)
+            self._ledger.finish_outbound(
+                out_id, status="replied",
+                duration_sec=round(time.monotonic() - start, 2),
             )
             return "replied"
         except ClaudeExecutionError as e:

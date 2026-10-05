@@ -22,3 +22,23 @@ class MessageRecord:
 
     def __post_init__(self) -> None:
         assert self.direction in ("in", "out"), f"未知方向: {self.direction}"
+
+
+@dataclass(frozen=True, slots=True)
+class MessageDelivery:
+    """一次 IM 投递的回执:哪个渠道、结果、何时。纯事实,由发送出口程序落账。
+
+    模型(AI)永远不产生这个对象——它在 claude 调用链之外,物理隔离。
+    """
+
+    channel: str  # "ilink" | "feishu" | "wecom" | "dingtalk"
+    status: str  # "sent" | "failed"
+    record_id: int | None = None  # 关联出站流水;api_push 类孤儿交付为空
+    detail: str = ""  # 渠道回执摘要 / 错误(截 200)
+    source: str = "reply"  # reply | api_push:排查时定位触发来源
+    delivered_at: datetime | None = None
+    id: int | None = None  # 仓储填充
+
+    def __post_init__(self) -> None:
+        assert self.channel, "channel 不能为空"
+        assert self.status in ("sent", "failed"), f"未知交付状态: {self.status}"

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 from domain.files import FileContent, FileEntry
-from domain.ledger import MessageRecord
+from domain.ledger import MessageDelivery, MessageRecord
 from domain.message import InboundMessage
 from domain.model_probe import ProbeResult
 from domain.model_router import ModelEntry
@@ -260,7 +260,11 @@ class SkillPackStore(Protocol):
 
 
 class MessageLedger(Protocol):
-    """消息流水:入站发号、出站关联、供管理界面读取。"""
+    """消息流水:入站发号、出站关联、交付回执、供管理界面读取。
+
+    交付(delivery)语义:record_outbound 先占位(sending)拿 id,
+    发送出口回填 add_delivery,终态由 finish_outbound 补——两段式。
+    """
 
     def record_inbound(self, msg: InboundMessage) -> int: ...
     def annotate_inbound(
@@ -280,7 +284,30 @@ class MessageLedger(Protocol):
         detail: str = "",
         project_id: int | None = None,
         session_id: int | None = None,
-    ) -> None: ...
+    ) -> int:
+        """出站落账,返回新行 id(sending 占位 → 发送 → finish)。"""
+        ...
+    def finish_outbound(
+        self, record_id: int, *, status: str, duration_sec: float = 0.0
+    ) -> None:
+        """补出站终态(replied/failed)与耗时(占位时未知)。"""
+        ...
+    def add_delivery(
+        self,
+        record_id: int | None,
+        *,
+        channel: str,
+        status: str,
+        detail: str = "",
+        source: str = "reply",
+    ) -> None:
+        """IM 投递回执:发送出口程序调用(成功/失败各一行);孤儿交付 record_id 为空。"""
+        ...
+    def deliveries_of(
+        self, record_ids: list[int]
+    ) -> dict[int, list[MessageDelivery]]:
+        """批量取交付回执(一条 IN 查询,消息列表聚合防 N+1)。"""
+        ...
     def list_recent(
         self,
         limit: int = 50,

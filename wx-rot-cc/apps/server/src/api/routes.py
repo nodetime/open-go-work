@@ -30,6 +30,7 @@ from api.schemas import (
     CronRunItem,
     CronToggleIn,
     DailyPoint,
+    DeliveryItem,
     FileContentItem,
     FileEntryItem,
     FileSaveIn,
@@ -138,23 +139,37 @@ async def messages(
 ) -> list[MessageRecordItem]:
     _admin(request)
     ledger: MessageLedger = request.app.state.ledger
-    return [
-        MessageRecordItem(
-            record_id=r.record_id or 0,
-            direction=r.direction,
-            sender=r.sender,
-            sender_name=r.sender_name,
-            text=r.text,
-            status=r.status,
-            duration_sec=r.duration_sec,
-            detail=r.detail,
-            in_reply_to=r.in_reply_to,
-            created_at=r.created_at,
+    records = ledger.list_recent(
+        limit=limit, direction=direction, project_id=project_id, session_id=session_id
+    )
+    by_id = ledger.deliveries_of([r.record_id or 0 for r in records if r.record_id])
+    out: list[MessageRecordItem] = []
+    for r in records:
+        ds = by_id.get(r.record_id or 0, [])
+        out.append(
+            MessageRecordItem(
+                record_id=r.record_id or 0,
+                direction=r.direction,
+                sender=r.sender,
+                sender_name=r.sender_name,
+                text=r.text,
+                status=r.status,
+                duration_sec=r.duration_sec,
+                detail=r.detail,
+                in_reply_to=r.in_reply_to,
+                created_at=r.created_at,
+                deliveries=[
+                    DeliveryItem(
+                        channel=d.channel, status=d.status, detail=d.detail,
+                        source=d.source,
+                        delivered_at=d.delivered_at.strftime("%m-%d %H:%M:%S")
+                        if d.delivered_at else None,
+                    )
+                    for d in ds
+                ],
+            )
         )
-        for r in ledger.list_recent(
-            limit=limit, direction=direction, project_id=project_id, session_id=session_id
-        )
-    ]
+    return out
 
 
 @router.get("/api/contacts", response_model=list[ContactItem])
@@ -219,12 +234,18 @@ async def login_qrcode_svg(request: Request) -> Response:
 async def send(request: Request, to: str, text: str) -> object:
     _admin(request)
     bridge = request.app.state.bridge
+    ledger: MessageLedger = request.app.state.ledger
     if bridge.bot is None:
         raise HTTPException(409, "bot 未启动")
     try:
         await asyncio.to_thread(bridge.send_text, to, text)
+        # 第二发送出口收编:定时推送/告警也留交付事实(孤儿交付,无父流水)
+        ledger.add_delivery(None, channel="ilink", status="sent",
+                            detail=f"to={to} chars={len(text)}", source="api_push")
         return {"ok": True}
     except Exception as e:
+        ledger.add_delivery(None, channel="ilink", status="failed",
+                            detail=f"to={to}: {str(e)[:160]}", source="api_push")
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
 
 

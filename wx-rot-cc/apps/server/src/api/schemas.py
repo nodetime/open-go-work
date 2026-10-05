@@ -17,6 +17,7 @@ class MessageRecordItem(BaseModel):
     detail: str
     in_reply_to: int | None
     created_at: datetime | None
+    deliveries: list[DeliveryItem] = []  # IM 投递回执(出站才有;无 = 没走 IM)
 
 
 class ContactItem(BaseModel):
@@ -345,6 +346,14 @@ class CCVersionStatus(BaseModel):
     latest: str
     busy: bool
     last: dict | None = None
+
+
+class DeliveryItem(BaseModel):
+    channel: str  # ilink / feishu / wecom / dingtalk
+    status: str  # sent / failed
+    detail: str = ""
+    source: str = "reply"
+    delivered_at: str | None = None
 
 
 class CronCreateIn(BaseModel):

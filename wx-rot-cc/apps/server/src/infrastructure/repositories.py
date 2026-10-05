@@ -13,7 +13,7 @@ from sqlalchemy import Engine, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from application.ports import Contact
-from domain.ledger import MessageRecord
+from domain.ledger import MessageDelivery, MessageRecord
 from domain.message import InboundMessage
 from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
@@ -418,6 +418,19 @@ class SqliteModelStore:
         )
 
 
+class MessageDeliveryRow(Base):
+    """IM 投递回执:发送出口自动落账,模型链路物理隔离(不产生此表数据)。"""
+
+    __tablename__ = "message_delivery"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    record_id: Mapped[int | None] = mapped_column(default=None, index=True)
+    channel: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(8), index=True)
+    detail: Mapped[str] = mapped_column(String(256), default="")
+    source: Mapped[str] = mapped_column(String(16), default="reply")
+    delivered_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
 class MessageRecordRow(Base):
     __tablename__ = "message_record"
     __table_args__ = (Index("ix_message_record_created", "created_at"),)
@@ -482,23 +495,83 @@ class SqliteMessageLedger:
         detail: str = "",
         project_id: int | None = None,
         session_id: int | None = None,
+    ) -> int:
+        """出站落账,返回行 id:发送前以 sending 占位,终态由 finish_outbound 补。"""
+        with Session(self._engine) as session:
+            row = MessageRecordRow(
+                direction="out",
+                sender=sender,
+                text=text,
+                status=status,
+                sender_name=sender_name,
+                duration_sec=duration_sec,
+                detail=detail,
+                in_reply_to=in_reply_to,
+                project_id=project_id,
+                session_id=session_id,
+            )
+            session.add(row)
+            session.commit()
+            return row.id or 0
+
+    def finish_outbound(
+        self, record_id: int, *, status: str, duration_sec: float = 0.0
     ) -> None:
+        """补出站终态与耗时(占位时未知;幂等,终态可覆写 failed)。"""
+        with Session(self._engine) as session:
+            row = session.get(MessageRecordRow, record_id)
+            if row:
+                row.status = status
+                row.duration_sec = duration_sec
+                session.commit()
+
+    def add_delivery(
+        self,
+        record_id: int | None,
+        *,
+        channel: str,
+        status: str,
+        detail: str = "",
+        source: str = "reply",
+    ) -> None:
+        """IM 投递回执:发送出口程序调用;api_push 类孤儿交付 record_id 为空。"""
         with Session(self._engine) as session:
             session.add(
-                MessageRecordRow(
-                    direction="out",
-                    sender=sender,
-                    text=text,
-                    status=status,
-                    sender_name=sender_name,
-                    duration_sec=duration_sec,
-                    detail=detail,
-                    in_reply_to=in_reply_to,
-                    project_id=project_id,
-                    session_id=session_id,
+                MessageDeliveryRow(
+                    record_id=record_id, channel=channel, status=status,
+                    detail=detail[:256], source=source,
+                    delivered_at=datetime.now(UTC),
                 )
             )
             session.commit()
+
+    def deliveries_of(
+        self, record_ids: list[int]
+    ) -> dict[int, list[MessageDelivery]]:
+        """批量取交付回执:一条 IN 查询,消息列表聚合防 N+1。"""
+        if not record_ids:
+            return {}
+        with Session(self._engine) as session:
+            rows = (
+                session.scalars(
+                    select(MessageDeliveryRow)
+                    .where(MessageDeliveryRow.record_id.in_(record_ids))
+                    .order_by(MessageDeliveryRow.id)
+                )
+                .all()
+            )
+            out: dict[int, list[MessageDelivery]] = {}
+            for r in rows:
+                if r.record_id is None:
+                    continue
+                out.setdefault(r.record_id, []).append(
+                    MessageDelivery(
+                        id=r.id, record_id=r.record_id, channel=r.channel,
+                        status=r.status, detail=r.detail, source=r.source,
+                        delivered_at=r.delivered_at,
+                    )
+                )
+            return out
 
     def list_recent(
         self,

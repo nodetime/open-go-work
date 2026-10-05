@@ -16,6 +16,7 @@ from api.routes import router
 from application.aggregator import MessageAggregator
 from application.cc_version_service import CCVersionService
 from application.lanes import SenderLanes
+from application.ledgered_replier import LedgeredReplier
 from application.plan_service import PlanService
 from application.process_message import ProcessMessage
 from application.schedule_service import ScheduleService
@@ -70,7 +71,7 @@ async def lifespan(app: FastAPI):
     skill_packs = SqliteSkillPackStore(engine)
     plans = SqlitePlanStore(engine)
     bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
-    replier = IlinkReplier(bridge)
+    replier = LedgeredReplier(IlinkReplier(bridge), ledger)  # 发送出口自动落交付回执
     gateway = LitellmGateway(settings, models)
     process_message = ProcessMessage(
         policy=ReplyPolicy(
