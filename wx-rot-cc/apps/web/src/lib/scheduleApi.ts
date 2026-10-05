@@ -8,6 +8,7 @@ export interface CronJobItem {
   cron_hint: string
   prompt: string
   packs: string[]
+  kind: string // prompt=数字员工指令 / script=受控脚本(prompt 为脚本名)
   enabled: boolean
   last_run_at: string | null
   next_run_at: string | null
@@ -28,6 +29,12 @@ export interface CronCreateBody {
   cron: string
   prompt: string
   packs?: string[]
+  kind?: string // 缺省 prompt;script 时 prompt 填脚本名
+}
+
+export interface ScriptItem {
+  name: string
+  doc: string
 }
 
 async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -48,6 +55,9 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 export const listJobs = () => send<CronJobItem[]>("GET", "api/schedule")
+
+/** 可绑定的受控脚本(登记脚本任务时的下拉源)。 */
+export const listScripts = () => send<ScriptItem[]>("GET", "api/schedule/scripts")
 
 export const createJob = (body: CronCreateBody) =>
   send<CronJobItem>("POST", "api/schedule", body)

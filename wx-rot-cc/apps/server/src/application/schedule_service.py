@@ -11,8 +11,13 @@ import logging
 from datetime import UTC, datetime
 from typing import Protocol
 
-from application.ports import ClaudeRunner, ScheduleRunner, ScheduleStore
-from domain.schedule import CronJob, CronRun, describe_cron, validate_cron
+from application.ports import (
+    ClaudeRunner,
+    ScheduleRunner,
+    ScheduleStore,
+    ScriptRunner,
+)
+from domain.schedule import CronJob, CronRun, describe_cron, validate_cron, validate_job_kind
 
 logger = logging.getLogger(__name__)
 HARD_CAP_SEC = 600  # 调度侧硬帽;早报类任务 2 分钟内完事
@@ -30,11 +35,13 @@ class ScheduleService:
         *,
         claude: ClaudeRunner,
         alerter: ScheduleAlerter | None = None,
+        scripts: ScriptRunner | None = None,
     ) -> None:
         self._store = store
         self._runner = runner
         self._claude = claude
         self._alerter = alerter
+        self._scripts = scripts
         self._bg: list[asyncio.Task] = []  # 手动触发的后台任务(强引用防 GC)
         runner.bind(self._fire)
 
@@ -55,11 +62,27 @@ class ScheduleService:
     def list_jobs(self) -> list[dict]:
         return [self._job_view(j) for j in self._store.list_jobs()]
 
-    def create(self, name: str, cron: str, prompt: str, packs: list[str] | None = None) -> dict:
+    def create(
+        self,
+        name: str,
+        cron: str,
+        prompt: str,
+        packs: list[str] | None = None,
+        kind: str = "prompt",
+    ) -> dict:
         ok, err = validate_cron(cron)
         if not ok:
             raise ValueError(err)
-        job = self._store.create_job(name=name, cron=cron, prompt=prompt, packs=tuple(packs or ()))
+        ok, err = validate_job_kind(kind)
+        if not ok:
+            raise ValueError(err)
+        if kind == "script":
+            if self._scripts is None:
+                raise ValueError("未装配脚本执行器,无法登记脚本任务")
+            self._scripts.resolve(prompt)  # 登记期即校验:脚本必须存在且受控
+        job = self._store.create_job(
+            name=name, cron=cron, prompt=prompt, packs=tuple(packs or ()), kind=kind
+        )
         assert job.id is not None  # 建库行即有主键
         nxt = self._runner.install(job)
         self._store.mark_next_run(job.id, nxt)
@@ -99,13 +122,20 @@ class ScheduleService:
         if job is None or not job.enabled:
             return
         run_id = self._store.start_run(job_id)
-        logger.info("定时任务触发 job=%s(%s)", job.name, job.cron)
+        logger.info("定时任务触发 job=%s(%s kind=%s)", job.name, job.cron, job.kind)
         try:
-            result = await asyncio.wait_for(
-                self._claude.run(job.prompt, packs=job.packs),
-                timeout=HARD_CAP_SEC,
-            )
-            text = getattr(result, "text", "") or ""
+            if job.kind == "script":
+                if self._scripts is None:
+                    raise ValueError("未装配脚本执行器,无法运行脚本任务")
+                text = await asyncio.wait_for(
+                    self._scripts.run(job.prompt), timeout=HARD_CAP_SEC
+                )
+            else:
+                result = await asyncio.wait_for(
+                    self._claude.run(job.prompt, packs=job.packs),
+                    timeout=HARD_CAP_SEC,
+                )
+                text = getattr(result, "text", "") or ""
             self._store.finish_run(run_id, status="ok", output=text)
         except TimeoutError:
             self._store.finish_run(run_id, status="failed", error=f"超过 {HARD_CAP_SEC}s 硬帽")
@@ -124,7 +154,7 @@ class ScheduleService:
     def _job_view(self, j: CronJob) -> dict:
         return {
             "id": j.id, "name": j.name, "cron": j.cron, "cron_hint": describe_cron(j.cron),
-            "prompt": j.prompt, "packs": list(j.packs), "enabled": j.enabled,
+            "prompt": j.prompt, "packs": list(j.packs), "kind": j.kind, "enabled": j.enabled,
             "last_run_at": j.last_run_at, "next_run_at": j.next_run_at,
         }
 

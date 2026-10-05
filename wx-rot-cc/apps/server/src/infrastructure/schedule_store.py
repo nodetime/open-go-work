@@ -29,8 +29,9 @@ class CronJobRow(_Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(64))
     cron: Mapped[str] = mapped_column(String(64))
-    prompt: Mapped[str] = mapped_column(Text)
+    prompt: Mapped[str] = mapped_column(Text)  # 指令任务=指令文本;脚本任务=脚本名
     packs: Mapped[str] = mapped_column(String(256), default="")  # 逗号分隔
+    kind: Mapped[str] = mapped_column(String(16), default="prompt")  # prompt / script
     enabled: Mapped[bool] = mapped_column(default=True)
     last_run_at: Mapped[str | None] = mapped_column(String(32), default=None)
     next_run_at: Mapped[str | None] = mapped_column(String(32), default=None)
@@ -63,6 +64,13 @@ def _iso(dt: datetime | None) -> str | None:
 class SqliteScheduleStore:
     def __init__(self, engine: Engine) -> None:
         _Base.metadata.create_all(engine)
+        # create_all 只建新表不改旧表:老库补 kind 列(幂等)
+        with engine.begin() as conn:
+            cols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(schedule_job)")]
+            if "kind" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE schedule_job ADD COLUMN kind VARCHAR(16) DEFAULT 'prompt' NOT NULL"
+                )
         self._engine = engine
 
     # ---- 任务 CRUD ----
@@ -76,10 +84,12 @@ class SqliteScheduleStore:
             r = s.get(CronJobRow, job_id)
             return self._to_domain(r) if r else None
 
-    def create_job(self, name: str, cron: str, prompt: str, packs: tuple[str, ...]) -> CronJob:
+    def create_job(
+        self, name: str, cron: str, prompt: str, packs: tuple[str, ...], kind: str = "prompt"
+    ) -> CronJob:
         with Session(self._engine) as s:
             r = CronJobRow(name=name, cron=cron, prompt=prompt, packs=",".join(packs),
-                           created_at=datetime.now(UTC))
+                           kind=kind, created_at=datetime.now(UTC))
             s.add(r)
             s.commit()
             return self._to_domain(r)
@@ -161,7 +171,8 @@ class SqliteScheduleStore:
         return CronJob(
             id=r.id, name=r.name, cron=r.cron, prompt=r.prompt,
             packs=tuple(p for p in (r.packs or "").split(",") if p),
-            enabled=r.enabled, last_run_at=r.last_run_at, next_run_at=r.next_run_at,
+            kind=r.kind or "prompt", enabled=r.enabled,
+            last_run_at=r.last_run_at, next_run_at=r.next_run_at,
         )
 
 

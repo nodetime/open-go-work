@@ -4,22 +4,31 @@ import {
   deleteJob,
   listJobs,
   listRuns,
+  listScripts,
   runNow,
   toggleJob,
   type CronJobItem,
   type CronRunItem,
+  type ScriptItem,
 } from "@/lib/scheduleApi"
 import { cn } from "@/lib/utils"
-import { ChevronDown, Clock3, Play, Plus, Trash2, Zap } from "lucide-react"
+import { ChevronDown, Clock3, FileCode2, Play, Plus, Trash2, Zap } from "lucide-react"
 
-/** 定时任务:任务 = 周期性交给数字员工的指令;开关即时生效,历史可追。 */
+/** 定时任务:两种形态——指令(交给数字员工,花 token)与脚本(受控直跑,零开销)。 */
 export function SchedulesPage() {
   const [jobs, setJobs] = useState<CronJobItem[]>([])
   const [err, setErr] = useState("")
   const [openId, setOpenId] = useState<number | null>(null)
   const [runs, setRuns] = useState<CronRunItem[]>([])
   const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({ name: "", cron: "30 8 * * *", prompt: "", packs: "" })
+  const [scripts, setScripts] = useState<ScriptItem[]>([])
+  const [form, setForm] = useState({
+    name: "",
+    cron: "30 8 * * *",
+    prompt: "",
+    packs: "",
+    kind: "prompt" as "prompt" | "script",
+  })
 
   const reload = useCallback(() => {
     listJobs()
@@ -62,13 +71,23 @@ export function SchedulesPage() {
       cron: form.cron.trim(),
       prompt: form.prompt.trim(),
       packs: form.packs.split(/[,，\s]+/).filter(Boolean),
+      kind: form.kind,
     })
       .then(() => {
         setAdding(false)
-        setForm({ name: "", cron: "30 8 * * *", prompt: "", packs: "" })
+        setForm({ name: "", cron: "30 8 * * *", prompt: "", packs: "", kind: "prompt" })
         reload()
       })
       .catch((e: Error) => setErr(e.message))
+  }
+
+  const onAddOpen = (open: boolean) => {
+    setAdding(open)
+    if (open && scripts.length === 0) {
+      listScripts()
+        .then(setScripts)
+        .catch(() => setScripts([]))
+    }
   }
 
   return (
@@ -81,7 +100,7 @@ export function SchedulesPage() {
           </p>
         </div>
         <button
-          onClick={() => setAdding((v) => !v)}
+          onClick={() => onAddOpen(!adding)}
           className="flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground active:scale-95"
         >
           <Plus className="size-3.5" /> 新建
@@ -94,6 +113,27 @@ export function SchedulesPage() {
 
       {adding && (
         <div className="space-y-2.5 rounded-lg border bg-card p-3.5">
+          <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-1 text-xs font-medium">
+            {(
+              [
+                ["prompt", "📝 指令 · 数字员工"],
+                ["script", "⚙️ 脚本 · 零开销"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                onClick={() => setForm({ ...form, kind: k, prompt: "" })}
+                className={cn(
+                  "rounded-full px-2 py-1.5 transition-colors",
+                  form.kind === k
+                    ? "bg-background shadow-sm"
+                    : "text-muted-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <input
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -106,19 +146,37 @@ export function SchedulesPage() {
             placeholder="cron 五段:分 时 日 月 周(如 30 8 * * *)"
             className="w-full rounded-md bg-background px-3 py-2 font-mono text-sm outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
           />
-          <textarea
-            value={form.prompt}
-            onChange={(e) => setForm({ ...form, prompt: e.target.value })}
-            placeholder="到点交给数字员工的指令(如:执行 morning-brief 出早报并推送)"
-            rows={3}
-            className="w-full resize-none rounded-md bg-background px-3 py-2 text-sm outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
-          />
-          <input
-            value={form.packs}
-            onChange={(e) => setForm({ ...form, packs: e.target.value })}
-            placeholder="随行技能包,逗号分隔(可空,如 zhipu-mcp)"
-            className="w-full rounded-md bg-background px-3 py-2 text-sm outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
-          />
+          {form.kind === "script" ? (
+            <select
+              value={form.prompt}
+              onChange={(e) => setForm({ ...form, prompt: e.target.value })}
+              className="w-full rounded-md bg-background px-3 py-2 font-mono text-sm outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
+            >
+              <option value="">选择脚本…</option>
+              {scripts.map((s) => (
+                <option key={s.name} value={s.name}>
+                  {s.name}
+                  {s.doc ? ` · ${s.doc}` : ""}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <>
+              <textarea
+                value={form.prompt}
+                onChange={(e) => setForm({ ...form, prompt: e.target.value })}
+                placeholder="到点交给数字员工的指令(如:执行 morning-brief 出早报并推送)"
+                rows={3}
+                className="w-full resize-none rounded-md bg-background px-3 py-2 text-sm outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
+              />
+              <input
+                value={form.packs}
+                onChange={(e) => setForm({ ...form, packs: e.target.value })}
+                placeholder="随行技能包,逗号分隔(可空,如 zhipu-mcp)"
+                className="w-full rounded-md bg-background px-3 py-2 text-sm outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
+              />
+            </>
+          )}
           <button
             onClick={onCreate}
             disabled={!form.name.trim() || !form.prompt.trim()}
@@ -150,6 +208,11 @@ export function SchedulesPage() {
             >
               <div className="flex items-baseline gap-2">
                 <span className="truncate text-sm font-medium">{job.name}</span>
+                {job.kind === "script" ? (
+                  <span className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    <FileCode2 className="size-2.5" /> 脚本
+                  </span>
+                ) : null}
                 <span className="shrink-0 text-xs text-muted-foreground">{job.cron_hint}</span>
               </div>
               <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">
@@ -159,7 +222,9 @@ export function SchedulesPage() {
                   {job.enabled ? `下次 ${job.next_run_at ?? "—"}` : "已停用"}
                 </span>
                 {job.last_run_at && <span>上次 {job.last_run_at}</span>}
-                {job.packs.length > 0 && <span>包:{job.packs.join("、")}</span>}
+                {job.kind === "prompt" && job.packs.length > 0 && (
+                  <span>包:{job.packs.join("、")}</span>
+                )}
               </div>
             </button>
             <button
@@ -210,10 +275,10 @@ export function SchedulesPage() {
             <div className="space-y-3 border-t bg-muted/30 px-3.5 py-3">
               <div>
                 <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                  任务指令
+                  {job.kind === "script" ? "绑定脚本(服务端受控目录直跑,零模型开销)" : "任务指令"}
                 </p>
                 <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2.5 font-mono text-xs leading-relaxed text-foreground/85">
-                  {job.prompt}
+                  {job.kind === "script" ? `⚙️ ${job.prompt}` : job.prompt}
                 </pre>
               </div>
               <div>

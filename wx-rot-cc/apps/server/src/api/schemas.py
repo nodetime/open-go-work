@@ -325,9 +325,15 @@ class CronJobItem(BaseModel):
     cron_hint: str
     prompt: str
     packs: list[str]
+    kind: str = "prompt"
     enabled: bool
     last_run_at: str | None = None
     next_run_at: str | None = None
+
+
+class ScriptItem(BaseModel):
+    name: str
+    doc: str = ""
 
 
 class CronCreateIn(BaseModel):
@@ -335,6 +341,7 @@ class CronCreateIn(BaseModel):
     cron: str
     prompt: str
     packs: list[str] = []
+    kind: str = "prompt"  # prompt=数字员工指令 / script=受控脚本(此时 prompt 为脚本名)
 
 
 class CronToggleIn(BaseModel):

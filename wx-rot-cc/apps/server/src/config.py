@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     # 技能包根目录(--plugin-dir 白名单的锚点);包是产品资产,进 git
     pack_root: Path = Path("packs")
 
+    # 定时脚本任务的白名单根目录(只按名引用,禁路径穿越)
+    scripts_root: Path = Path("scripts")
+
     # claude -p 单次任务超时(秒);4h:长任务放宽,期间由心跳推送安抚
     claude_timeout: int = 14400
 

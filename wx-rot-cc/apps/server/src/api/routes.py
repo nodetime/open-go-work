@@ -45,6 +45,7 @@ from api.schemas import (
     PlanItem,
     ProbeResultOut,
     ProjectItem,
+    ScriptItem,
     SessionItem,
     SessionPatchIn,
     SessionUsage,
@@ -64,6 +65,7 @@ from application.ports import (
     ModelProber,
     ModelStore,
     ProjectStore,
+    ScriptRunner,
     SessionStore,
 )
 from application.schedule_service import ScheduleService
@@ -1044,14 +1046,29 @@ async def schedule_list(request: Request) -> list[CronJobItem]:
 
 @router.post("/api/schedule", response_model=CronJobItem)
 async def schedule_create(request: Request, body: CronCreateIn) -> CronJobItem:
-    """新建任务:五段 cron 校验,入库即装载,下次运行立刻可见。"""
+    """新建任务:五段 cron 校验,入库即装载,下次运行立刻可见。
+
+    kind=script 时 prompt 为受控脚本名(登记期即校验存在),
+    执行零模型开销——运维类周期活不为确定性步骤花 token。
+    """
     _admin(request)
     svc: ScheduleService = request.app.state.schedule
     try:
-        j = svc.create(body.name.strip(), body.cron.strip(), body.prompt.strip(), body.packs)
+        j = svc.create(
+            body.name.strip(), body.cron.strip(), body.prompt.strip(),
+            body.packs, kind=body.kind,
+        )
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     return CronJobItem(**j)
+
+
+@router.get("/api/schedule/scripts", response_model=list[ScriptItem])
+async def schedule_scripts(request: Request) -> list[ScriptItem]:
+    """可绑定的受控脚本清单:控制台登记脚本任务时的下拉源。"""
+    _admin(request)
+    runner: ScriptRunner = request.app.state.scripts
+    return [ScriptItem(**s) for s in runner.list()]
 
 
 @router.post("/api/schedule/{job_id}/toggle", response_model=CronJobItem)

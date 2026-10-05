@@ -44,6 +44,7 @@ from infrastructure.schedule_store import (
 from infrastructure.schedule_store import (
     engine_for as schedule_engine,
 )
+from infrastructure.script_runner import SubprocessScriptRunner
 from infrastructure.transcripts import read_history
 from infrastructure.usage import scan_usage
 
@@ -130,11 +131,14 @@ async def lifespan(app: FastAPI):
             if to:
                 await asyncio.to_thread(self._b.send_text, to, text)
 
+    scripts = SubprocessScriptRunner(settings.scripts_root)
     schedule = ScheduleService(
         schedule_store, SchedulerRunner(),
         claude=process_message._claude, alerter=_WxAlerter(bridge, contacts),
+        scripts=scripts,
     )
     app.state.schedule = schedule
+    app.state.scripts = scripts
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
 
     async def worker() -> None:

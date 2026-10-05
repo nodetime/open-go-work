@@ -1,7 +1,9 @@
-"""定时任务域:一条任务 = 一条给数字员工的周期性指令。
+"""定时任务域:一条任务 = 数字员工的周期性指令,或一个受控脚本。
 
-cron 为标准五段表达式;执行即 ClaudeRunner(可挂技能包),产出摘要与
-状态落执行历史。域只管规则(表达式校验/人话描述),不管调度器。
+cron 为标准五段表达式。指令任务(kind=prompt)执行即 ClaudeRunner
+(可挂技能包);脚本任务(kind=script)零模型开销,直接跑服务端
+scripts 目录下的白名单脚本(如运维日报)。域只管规则(表达式/
+类型校验、人话描述),不管调度器。
 """
 from __future__ import annotations
 
@@ -10,14 +12,17 @@ from dataclasses import dataclass
 _MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 _WEEK_ZH = "一二三四五六日"
 
+JOB_KINDS = ("prompt", "script")  # prompt=数字员工指令 / script=受控脚本
+
 
 @dataclass(frozen=True, slots=True)
 class CronJob:
     id: int | None
     name: str
     cron: str  # 五段:分 时 日 月 周
-    prompt: str  # 到点交给数字员工的指令
-    packs: tuple[str, ...] = ()  # 随行技能包(如 zhipu-mcp)
+    prompt: str  # 指令任务=给数字员工的指令;脚本任务=脚本名(如 daily_report.py)
+    packs: tuple[str, ...] = ()  # 随行技能包(如 zhipu-mcp),仅指令任务有意义
+    kind: str = "prompt"
     enabled: bool = True
     last_run_at: str | None = None  # ISO 文本,展示用
     next_run_at: str | None = None
@@ -45,6 +50,12 @@ def validate_cron(expr: str) -> tuple[bool, str]:
         ok = all(c.isdigit() or c in "*/,-?" for c in p)
         if not ok:
             return False, f"非法字符: {p}"
+    return True, ""
+
+
+def validate_job_kind(kind: str) -> tuple[bool, str]:
+    if kind not in JOB_KINDS:
+        return False, f"任务类型需为 {' 或 '.join(JOB_KINDS)}"
     return True, ""
 
 

@@ -32,6 +32,28 @@ class _BoomClaude(_FakeClaude):
         raise RuntimeError("mcp 连不上")
 
 
+class _FakeScripts:
+    """受控脚本桩:只认 daily_report.py,成败可配。"""
+
+    def __init__(self, ok: bool = True) -> None:
+        self.ran: list[str] = []
+        self.ok = ok
+
+    def list(self) -> list[dict[str, str]]:
+        return [{"name": "daily_report.py", "doc": "每日晨报"}]
+
+    def resolve(self, name: str) -> Path:
+        if name != "daily_report.py":
+            raise ValueError(f"脚本不存在: {name}")
+        return Path("/scripts") / name
+
+    async def run(self, name: str) -> str:
+        self.ran.append(name)
+        if not self.ok:
+            raise RuntimeError("脚本退出码 1")
+        return "运维晨报已推送"
+
+
 @pytest.fixture()
 async def svc(tmp_path: Path):
     store = SqliteScheduleStore(engine_for(tmp_path / "schedule.db"))
@@ -43,6 +65,13 @@ async def svc(tmp_path: Path):
 
 
 class TestCronDomain:
+    def test_任务类型_只认指令或脚本(self):
+        from domain.schedule import validate_job_kind
+        assert validate_job_kind("prompt") == (True, "")
+        assert validate_job_kind("script") == (True, "")
+        ok, err = validate_job_kind("shell")
+        assert not ok and "任务类型" in err
+
     def test_校验_五段数字与通配(self):
         assert validate_cron("30 8 * * *") == (True, "")
         ok, err = validate_cron("30 8 * *")
@@ -122,3 +151,36 @@ class TestScheduleService:
         assert s.delete(j["id"]) is True
         assert s.get(j["id"]) is None
         assert s.delete(j["id"]) is False
+
+    async def test_脚本任务_不走CC直跑脚本(self, svc):
+        """脚本形态:零模型开销——claude 一次都不被调,产出直落历史。"""
+        s, claude, _ = svc
+        scripts = _FakeScripts()
+        s._scripts = scripts
+        j = s.create("运维晨报", "0 9 * * *", "daily_report.py", kind="script")
+        assert j["kind"] == "script"
+        await s._fire(j["id"])
+        assert claude.calls == []  # CC 未被调度
+        assert scripts.ran == ["daily_report.py"]
+        runs = s.runs(j["id"])
+        assert runs[0].status == "ok" and "运维晨报已推送" in runs[0].output
+
+    async def test_脚本任务_失败同样告警(self, svc):
+        s, _, alerter = svc
+        s._scripts = _FakeScripts(ok=False)
+        j = s.create("坏脚本", "0 9 * * *", "daily_report.py", kind="script")
+        await s._fire(j["id"])
+        runs = s.runs(j["id"])
+        assert runs[0].status == "failed" and "脚本退出码 1" in runs[0].error
+        assert any("坏脚本" in m for m in alerter.msgs)
+
+    async def test_登记脚本任务_不存在的脚本当场拒绝(self, svc):
+        s, _, _ = svc
+        s._scripts = _FakeScripts()
+        with pytest.raises(ValueError, match="脚本不存在"):
+            s.create("x", "0 9 * * *", "nosuch.py", kind="script")
+
+    async def test_非法任务类型拒绝(self, svc):
+        s, _, _ = svc
+        with pytest.raises(ValueError, match="任务类型"):
+            s.create("x", "0 9 * * *", "p", kind="shell")
