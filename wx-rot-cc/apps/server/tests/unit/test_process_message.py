@@ -863,3 +863,32 @@ async def test_标签开关关_回复保持原样():
     uc, replier, _c, _s, _l, _p = make_use_case(session_tag=False)
     await uc.execute(make_msg())
     assert replier.replies[-1] == "答案"
+
+
+async def test_点名技能_回复带技能播报_常驻不带():
+    """WorkBuddy 式技能播报:主动点名的包在回复尾行露出;常驻包不播(噪音)。"""
+    uc, replier, claude, _s, _l, _p = make_use_case()
+    from domain.skill_router import SkillPack
+
+    for always, expect in ((False, "🧩 技能:pptx"), (True, None)):
+        packs = FakeSkillPacks(SkillPack(name="pptx", title="PPT",
+                                         alias="ppt", always_on=always))
+        uc2 = ProcessMessage(
+            policy=uc._policy, claude=claude, replier=replier,
+            sharer=FakeSharer(), ledger=FakeLedger(),
+            projects=FakeProjects(), sessions=FakeSessions(), packs=packs,
+        )
+        await uc2.execute(make_msg("#ppt 做个西游介绍"))
+        last = replier.replies[-1]
+        if expect:
+            assert expect in last, f"常驻={always} 应播报"
+        else:
+            assert "🧩" not in last, f"常驻={always} 不应播报"
+
+
+class FakeSkillPacks:
+    def __init__(self, *packs) -> None:
+        self._packs = list(packs)
+
+    def packs_of(self, project_id: int) -> list:
+        return self._packs

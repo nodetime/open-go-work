@@ -22,10 +22,15 @@ class SkillPack:
 
 @dataclass(frozen=True, slots=True)
 class SkillSelection:
-    """选择结果:要挂载的包 + 送进模型的正文。"""
+    """选择结果:要挂载的包 + 送进模型的正文。
+
+    named 是本次主动命中(点名/关键词)的包,不含常驻——对外播报
+    用(「🧩 技能:pptx」,WorkBuddy 式):常驻每次都在,播了是噪音。
+    """
 
     packs: tuple[str, ...] = ()
     prompt: str = ""
+    named: tuple[str, ...] = ()
 
 
 class SkillRouter:
@@ -35,7 +40,8 @@ class SkillRouter:
         always = self._always_on(owned)
         if tags:
             hit = {p.name for t in tags for p in owned if t in (p.name, p.alias)}
-            return SkillSelection(packs=tuple(sorted(always | hit)), prompt=text)
+            return SkillSelection(packs=tuple(sorted(always | hit)), prompt=text,
+                                  named=tuple(sorted(hit - always)))
 
         packs = set(always)
         stripped = text.strip()

@@ -165,6 +165,9 @@ class ProcessMessage:
         else:
             url = await self._sharer.share(result.text)
             text = self._compose_share_text(result.text, decision.head, url)
+        if selection.named:
+            # 技能播报(WorkBuddy 式):让用户感知"它正在用什么专业工具"
+            text = f"{text}\n\n🧩 技能:{'、'.join(selection.named)}"
         if self._session_tag and result.session_id:
             # 会话锚点随回复露出:完整 id,微信里即可复制去终端 --resume 排查
             text = f"{text}\n\n📎 {result.session_id}"
