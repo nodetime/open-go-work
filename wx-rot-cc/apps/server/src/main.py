@@ -33,6 +33,7 @@ from infrastructure.model_probe import HttpProber
 from infrastructure.oss_admin import OssAdmin
 from infrastructure.oss_share import OssShareSharer
 from infrastructure.packs import read_dir_commands, read_pack_detail
+from infrastructure.project_layout import ProjectAssetManager
 from infrastructure.repositories import (
     SqliteContactStore,
     SqliteMessageLedger,
@@ -95,6 +96,7 @@ async def lifespan(app: FastAPI):
         env_vision_model=settings.vision_model,
         reply_session_tag=settings.reply_session_tag,
         turn_events=SqliteTurnEventStore(engine),
+        assets=ProjectAssetManager(settings.upload_root),
     )
     app.state.settings = settings
     app.state.bridge = bridge

@@ -504,6 +504,10 @@ async def file_upload(
     name = Path(file.filename or "upload.bin").name  # basename 化,不带分隔符
     stamp = to_display(now_utc(), "%Y%m%d%H%M%S")
     dest = f"uploads/{stamp}_{name}"
+    seq = 0
+    while _browser_of(request, project).exists(dest):  # 同秒同名:序号防覆盖
+        seq += 1
+        dest = f"uploads/{stamp}_{seq}_{name}"
     try:
         _browser_of(request, project).save_bytes(dest, data)
     except (PermissionError, FileNotFoundError) as e:

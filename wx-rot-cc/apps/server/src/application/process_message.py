@@ -22,6 +22,7 @@ from application.ports import (
     MessageLedger,
     ModelStore,
     PlanStore,
+    ProjectAssets,
     ProjectStore,
     Replier,
     SessionStore,
@@ -63,10 +64,12 @@ class ProcessMessage:
         env_vision_model: str = "",
         reply_session_tag: bool = True,
         turn_events: TurnEventStore | None = None,
+        assets: ProjectAssets | None = None,
     ) -> None:
         self._policy = policy
         self._claude = claude
         self._turn_events = turn_events
+        self._assets = assets  # 项目三流(布局播种+附件归一)
         self._replier = replier
         self._sharer = sharer
         self._ledger = ledger
@@ -130,14 +133,20 @@ class ProcessMessage:
     ) -> str:
         """主路径:项目/技能/模型路由 → CC 执行(事件流落账)→ 两段式回复。"""
         project, rest_tags = self._resolve_project(msg.sender, parsed.tags)
+        if self._assets:
+            self._assets.seed_layout(project.cwd, project.name)  # 一级布局(幂等)
+        attachments = (
+            tuple(self._assets.adopt_uploads(project.cwd, msg.attachments))
+            if self._assets else msg.attachments
+        )
         owned = self._packs.packs_of(project.id) if self._packs else []
         selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
-        prompt = self._compose_prompt(selection.prompt, msg.attachments)
+        prompt = self._compose_prompt(selection.prompt, attachments)
         session = self._sessions.ensure_current(project.id, parsed.prompt)
         choice = resolve_model(
             self._models.list_all() if self._models else [],
             session_alias=session.model_alias,
-            has_attachments=bool(msg.attachments),
+            has_attachments=bool(attachments),
             env_default=self._env_default_model,
             env_vision=self._env_vision_model,
         )

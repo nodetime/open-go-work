@@ -84,6 +84,9 @@ class SafeFileBrowser:
     def mkdir(self, rel: str) -> None:
         self._resolve(rel).mkdir(parents=True, exist_ok=True)
 
+    def exists(self, rel: str) -> bool:
+        return self._resolve(rel).is_file()
+
     def delete(self, rel: str) -> None:
         import shutil
 
