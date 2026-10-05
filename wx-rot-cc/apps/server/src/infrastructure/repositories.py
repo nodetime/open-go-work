@@ -534,6 +534,22 @@ class SqliteMessageLedger:
                 row.duration_sec = duration_sec
                 session.commit()
 
+    def fail_stale_sending(self, detail: str = "服务重启,发送中断") -> int:
+        """启动清扫:上次进程中途崩溃/被杀留下的 sending 占位行终态化。
+
+        两段式落账(sending → 发送 → 终态)的中途死亡没有善后窗口,
+       不清扫则流水页永远显示"发送中"。返回清扫行数。
+        """
+        with Session(self._engine) as session:
+            r = session.execute(
+                sa_update(MessageRecordRow)
+                .where(MessageRecordRow.direction == "out",
+                       MessageRecordRow.status == "sending")
+                .values(status="failed", detail=detail)
+            )
+            session.commit()
+            return r.rowcount or 0
+
     def add_delivery(
         self,
         record_id: int | None,

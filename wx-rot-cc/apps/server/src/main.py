@@ -65,6 +65,12 @@ async def lifespan(app: FastAPI):
     settings = Settings()
     engine = make_engine(f"sqlite:///{settings.db_path}")
     ledger = SqliteMessageLedger(engine)
+    # 启动清扫:上次进程中途崩溃/被杀留下的 sending 占位行终态化,
+    # 不清扫则流水页永远显示"发送中"(两段式落账无中途善后窗口)
+    stale = ledger.fail_stale_sending()
+    if stale:
+        logging.getLogger(__name__).warning(
+            "启动清扫 %d 条悬挂 sending 出站行(已标 failed)", stale)
     contacts = SqliteContactStore(engine)
     projects = SqliteProjectStore(
         engine,

@@ -279,6 +279,13 @@ async def send(request: Request, to: str, text: str) -> object:
                             detail=f"chars={len(text)}", source="api_push")
         ledger.finish_outbound(out_id, status="replied")
         return {"ok": True}
+    except asyncio.CancelledError:
+        # 关停取消穿透 except Exception(BaseException 系):不接住会留
+        # 永久 sending 行;终态化后必须继续传播,否则破坏优雅关停
+        ledger.add_delivery(out_id, channel="ilink", status="failed",
+                            detail="请求被取消(服务关停)", source="api_push")
+        ledger.finish_outbound(out_id, status="failed")
+        raise
     except Exception as e:
         ledger.add_delivery(out_id, channel="ilink", status="failed",
                             detail=f"{str(e)[:180]}", source="api_push")
@@ -934,6 +941,7 @@ async def session_turns(
     for turn_no, group in turns.items():
         b = TurnBlockItem(turn_no=turn_no)
         t0 = group[0].created_at
+        seen_ob: set[int] = set()  # 轮内多条 text 共用同一 outbound:回执只展一份
         for e in group:
             if e.kind == "prompt":
                 b.prompt = e.text
@@ -941,7 +949,8 @@ async def session_turns(
                 b.reply = e.text  # 轮内最后一个 text 胜出=最终回复
                 # ISO 带偏移:前端 new Date 可靠解析(iOS 对非 ISO 格式月日会错乱)
                 b.reply_at = to_display(e.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
-                if e.outbound_id:
+                if e.outbound_id and e.outbound_id not in seen_ob:
+                    seen_ob.add(e.outbound_id)
                     b.deliveries.extend(_delivery_items(ds.get(e.outbound_id, [])))
             elif e.kind == "result":
                 # 终态全文:payload 是原始 result 行(text 列只有 4000 截断摘要),

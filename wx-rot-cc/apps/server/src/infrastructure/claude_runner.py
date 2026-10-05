@@ -317,6 +317,8 @@ class ClaudeCliRunner:
         try:
             ev = json.loads(raw)
         except json.JSONDecodeError:
+            # 宁缺毋假,但不零日志:线上丢事件时要有定位线索(账本 H3)
+            logger.warning("stream-json 坏行已跳过: %r", raw[:120])
             return None
         etype = ev.get("type")
         if etype == "result":
@@ -340,8 +342,9 @@ class ClaudeCliRunner:
             btype = b.get("type")
             if btype == "tool_use":
                 inp = b.get("input") or {}
-                # 摘要取首个非空入参值(路径/命令等,列表 UI 直接可读)
-                head = next((str(v) for v in inp.values() if v), "")
+                # 摘要只认字符串入参(路径/命令等):Edit 的 edits 是
+                # list,str() 会产 "[{...}]" Python repr 污染列表 UI
+                head = next((v for v in inp.values() if isinstance(v, str) and v), "")
                 recorder.append(kind="tool_use", tool=str(b.get("name") or "")[:64],
                                 text=_redact(head)[:60],
                                 payload=_cap_payload(_redact(json.dumps(b, ensure_ascii=False))))

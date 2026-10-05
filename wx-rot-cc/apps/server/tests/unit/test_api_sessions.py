@@ -344,6 +344,7 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     out_id = led.record_outbound(in_reply_to=1, sender="s", text="结论:ok",
                                  status="sending")
     rec.append(kind="text", text="结论:ok")
+    rec.append(kind="text", text="补充一句")  # 轮内多条 text:共用同一 outbound
     rec.bind_outbound(out_id)
     led.add_delivery(out_id, channel="ilink", status="sent")
 
@@ -357,7 +358,9 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     assert b["prompt"] == "查个东西"
     assert [(s["kind"], s["tool"]) for s in b["steps"]] == [
         ("thinking", ""), ("tool_use", "Read"), ("tool_result", "")]
-    assert b["reply"] == "结论:ok"
+    assert b["reply"] == "补充一句"  # 轮内最后一个 text 胜出
+    # H8:多条 text 事件同一 outbound,回执只展示一份(不重复累加)
+    assert len(b["deliveries"]) == 1
     assert b["deliveries"][0]["channel"] == "ilink" and b["deliveries"][0]["status"] == "sent"
 
     # 无事件会话 → [](legacy 回退信号);ensure_current 返回指针线,故另起项目

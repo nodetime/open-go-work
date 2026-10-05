@@ -392,12 +392,31 @@ async def test_无recorder_事件流照常解析零影响(monkeypatch):
     assert result.text == "答案"
 
 
-async def test_坏行静默跳过_不影响终态(monkeypatch):
+async def test_坏行静默跳过_不影响终态(monkeypatch, caplog):
+    """跳过不炸流,但不能零日志:线上丢事件时要能定位(账本 H3)。"""
     stream = "not-json\n" + OK_JSON
     make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
     r = ClaudeCliRunner(settings())
-    result = await r.run("问题", recorder=_Rec())
+    with caplog.at_level(logging.WARNING):
+        result = await r.run("问题", recorder=_Rec())
     assert result.text == "答案"
+    assert any("坏行" in rec.getMessage() for rec in caplog.records)
+
+
+async def test_tool_use摘要只认字符串入参_非字符串不产repr(monkeypatch):
+    """H4:Edit 的 edits 是 list,str(v) 会产 "[{...}]" Python repr。"""
+    stream = (
+        '{"type":"assistant","message":{"content":[{"type":"tool_use",'
+        '"name":"Edit","input":{"edits":[{"old":"a"}],'
+        '"file_path":"/x/b.py"}}]}}\n' + OK_JSON
+    )
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
+    r = ClaudeCliRunner(settings())
+    await r.run("改", recorder=rec)
+    tu = [e for e in rec.events if e["kind"] == "tool_use"][0]
+    assert tu["text"] == "/x/b.py"  # 取首个字符串入参,不是 "[{...}]"
 
 
 async def test_result终态落账_全文进payload不受4000截断(monkeypatch):

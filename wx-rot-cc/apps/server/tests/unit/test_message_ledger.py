@@ -29,3 +29,17 @@ def test_旧调用不传新参_不炸():
     rid = led.record_inbound(InboundMessage(sender="u1", text="hi", context_token="t"))
     led.record_outbound(in_reply_to=rid, sender="u1", text="ok", status="replied")
     assert len(led.list_recent(limit=10)) == 2
+
+
+def test_启动清扫悬挂sending_终态化留痕():
+    """H5:进程崩溃/被杀留下的 sending 占位行,重启后必须终态化。"""
+    led = make_ledger()
+    led.record_outbound(in_reply_to=None, sender="u1", text="甲", status="sending")
+    b = led.record_outbound(in_reply_to=None, sender="u2", text="乙", status="sending")
+    led.finish_outbound(b, status="replied")  # 正常终态的不受影响
+    n = led.fail_stale_sending("服务重启,发送中断")
+    assert n == 1  # 只清扫仍处于 sending 的
+    rows = led.list_recent(limit=10)
+    by_text = {r.text: r for r in rows}
+    assert by_text["甲"].status == "failed"
+    assert by_text["乙"].status == "replied"
