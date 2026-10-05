@@ -23,12 +23,13 @@ class OssAdmin:
         )
         self._cli = cli
         self.last_test: dict | None = None
+        self._deps: dict | None = None  # 探测缓存(路径/版本不变进程生命周期)
 
     # ---- 检测 ----
     def status(self) -> dict:
         cfg = self._read_effective()
         return {
-            "deps": {"cli": self._cli_ok()},
+            "deps": self._probe_deps(),
             "config": {
                 "configured": all(cfg.get(k) for k in _KEYS),
                 "key_id": _mask(cfg.get("OSS_ACCESS_KEY_ID", "")),
@@ -91,8 +92,19 @@ class OssAdmin:
         except (TimeoutError, FileNotFoundError):
             return None
 
-    def _cli_ok(self) -> bool:
-        return self._resolve_cli() is not None
+    def _probe_deps(self) -> dict:
+        """依赖指纹:CLI 绝对路径 + oss2 库版本(文件系统探测,零子进程)。"""
+        if self._deps is None:
+            import re as _re
+            cli = self._resolve_cli()
+            oss2 = ""
+            site = Path.home() / ".local" / "lib" / "python3.12" / "site-packages"
+            for d in site.glob("oss2-*.dist-info"):
+                m = _re.search(r"oss2-(.+)\.dist-info", d.name)
+                if m:
+                    oss2 = m.group(1)
+            self._deps = {"cli": bool(cli), "cli_path": cli or "", "oss2": oss2}
+        return self._deps
 
     def _read_effective(self) -> dict:
         """与 oss-share 同优先级:管理文件 → skill 内嵌 → 全局兜底。"""

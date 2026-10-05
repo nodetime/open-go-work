@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils"
 import { CloudUpload, RefreshCw } from "lucide-react"
 
 interface OssStatus {
-  deps: { cli: boolean }
+  deps: { cli: boolean; cli_path: string; oss2: string }
   config: {
     configured: boolean
     key_id: string
@@ -98,6 +98,10 @@ export function OssCard() {
           <span className={c.configured ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
             {c.configured ? "已配置" : "未配置(分享能力降级为截断)"} · CLI {st.deps.cli ? "✓" : "缺失"}
           </span>
+          <span>CLI 位置</span>
+          <span className="break-all font-mono text-[11px] text-foreground/80">{st.deps.cli_path || "—"}</span>
+          <span>oss2 版本</span>
+          <span className="font-mono text-foreground/80">{st.deps.oss2 || "—"}</span>
           <span>AccessKey</span><span className="font-mono text-foreground/80">{c.key_id || "—"}</span>
           <span>Bucket</span><span className="font-mono text-foreground/80">{c.bucket || "—"}</span>
           <span>Endpoint</span><span className="font-mono text-foreground/80">{c.endpoint || "—"}</span>
