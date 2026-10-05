@@ -2,6 +2,9 @@
 
 - 日期:2026-10-05
 - 状态:已实施(同日落地;历史数据已迁移)
+- 永久分享:https://nodetimetop.oss-cn-hongkong.aliyuncs.com/share/20261005/adr-002
+  (HTML 版经本项目三流产出:源文件在 p1/deliver/,oss-share 从 deliver/ 取料——
+  本决策的第一次正式实践)
 - 范围:apps/server(资产路由)+ 项目工作区结构(全部存量与新建项目)
 - 关联:ADR-001(事件表)、`infrastructure/project_layout.py`
 - 参照:腾讯 CodeBuddy 沙箱目录架构(用户提供的对照样本)
