@@ -83,7 +83,7 @@ from domain.message_router import MessageRouter
 from domain.model_router import ModelEntry, resolve_model
 from domain.session import ChatSession
 from domain.skill_router import SkillPack, SkillRouter
-from domain.timeutil import to_display
+from domain.timeutil import now_utc, to_display
 
 router = APIRouter()
 
@@ -485,9 +485,14 @@ async def file_save(request: Request, project_id: int, body: FileSaveIn) -> dict
 async def file_upload(
     request: Request, project_id: int,
     file: Annotated[UploadFile, File()],
-    path: str = Form(""),
+    path: str = Form(""),  # 兼容旧调用方:已失效,上传固定落项目级 uploads/
 ) -> dict:
-    """上传:multipart 落到 path 目录(根目录传空),同名覆盖;20MB 上限。"""
+    """上传(项目级决策):一切上传文件落项目顶级 uploads/ 一级目录,
+    时间戳前缀命名(yyyymmddhhmmss_原名,北京时间)——防同名覆盖、
+    天然按时间排序可溯。20MB 上限。
+
+    返回 path 为项目相对路径,调用方(对话附件/文件面板)直接引用。
+    """
     _admin(request)
     projects: ProjectStore = request.app.state.projects
     project = next((p for p in projects.list_all() if p.id == project_id), None)
@@ -497,12 +502,13 @@ async def file_upload(
     if len(data) > 20 * 1024 * 1024:
         raise HTTPException(413, "文件超过 20MB 上限")
     name = Path(file.filename or "upload.bin").name  # basename 化,不带分隔符
-    dest = f"{path}/{name}" if path else name
+    stamp = to_display(now_utc(), "%Y%m%d%H%M%S")
+    dest = f"uploads/{stamp}_{name}"
     try:
         _browser_of(request, project).save_bytes(dest, data)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
-    return {"ok": True, "name": name}
+    return {"ok": True, "path": dest}
 
 
 @router.post("/api/projects/{project_id}/mkdir")

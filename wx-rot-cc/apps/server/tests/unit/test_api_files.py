@@ -55,13 +55,23 @@ def test_编辑保存读回_自动建父目录(env):
                       params={"path": "docs/new.txt"}).json()["content"] == "改过"
 
 
-def test_上传multipart落到指定目录(env):
+def test_上传固定顶级uploads_时间戳前缀命名(env):
+    """项目级决策:一切上传落 uploads/ 一级目录,yyyymmddhhmmss_原名,
+    path 参数失效(兼容旧调用方);同名连发不覆盖。"""
     client, project, sample = env
-    r = client.post(f"/api/projects/{project.id}/upload",
-                    data={"path": "sub"},
-                    files={"file": ("图.png", b"\x89PNG fake", "image/png")})
-    assert r.status_code == 200 and r.json()["ok"] is True
-    assert (sample / "sub" / "图.png").read_bytes() == b"\x89PNG fake"
+    r1 = client.post(f"/api/projects/{project.id}/upload",
+                     data={"path": "sub"},  # 旧参数:应被忽略
+                     files={"file": ("图.png", b"\x89PNG fake", "image/png")})
+    assert r1.status_code == 200
+    p1 = r1.json()["path"]
+    assert p1.startswith("uploads/") and p1.endswith("_图.png")
+    assert len(p1.split("/")[1].split("_")[0]) == 14  # 时间戳到秒
+    assert (sample / p1).read_bytes() == b"\x89PNG fake"
+    # 同名再传:时间戳不同 → 新文件,不覆盖
+    r2 = client.post(f"/api/projects/{project.id}/upload",
+                     files={"file": ("图.png", b"\x89PNG fake2", "image/png")})
+    p2 = r2.json()["path"]
+    assert p2 != p1 and (sample / p2).read_bytes() == b"\x89PNG fake2"
 
 
 def test_mkdir与删除_目录递归(env):

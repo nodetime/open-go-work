@@ -281,7 +281,6 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     for (const f of Array.from(files)) {
       const fd = new FormData()
       fd.append("file", f)
-      fd.append("path", "uploads")
       try {
         const res = await fetch(`api/projects/${project.id}/upload`, {
           method: "POST",
@@ -289,8 +288,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           body: fd,
         })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const d = (await res.json()) as { path: string }
         setPendingFiles((prev) =>
-          prev.includes(`uploads/${f.name}`) ? prev : [...prev, `uploads/${f.name}`]
+          prev.includes(d.path) ? prev : [...prev, d.path]
         )
       } catch (e) {
         setError(e instanceof Error ? e.message : `上传 ${f.name} 失败`)
