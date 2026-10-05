@@ -191,7 +191,10 @@ class SqliteProjectStore:
             cwd = str(self._work_root / f"p{pid}")
             row.cwd = cwd
             session.commit()
-        (self._work_root / f"p{pid}").mkdir(parents=True, exist_ok=True)
+        # 建项目即播种三流(ADR-002):入口收敛在 store 层,Web/微信/
+        # API 任何创建路径都拿到带 AGENTS.md 的标准布局
+        from infrastructure.project_layout import seed_project_layout
+        seed_project_layout(self._work_root / f"p{pid}", name)
         return Project(id=pid, sender=sender, name=name, cwd=cwd)
 
     def find_by_name(self, sender: str, name: str) -> Project | None:

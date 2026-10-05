@@ -366,6 +366,18 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     assert client.get(f"/api/sessions/{empty.id}/turns").json()["blocks"] == []
 
 
+def test_web建项目即播种三流(env):
+    """G2:播种只在 IM 链,Web-only 项目 AGENTS.md/三流目录永不建。"""
+    client, st, _fake, _project, _engine = env
+    r = client.post("/api/projects", params={"sender": "wxid_t", "name": "新项目"})
+    assert r.status_code == 200
+    pid = r.json()["project"]["id"]
+    proj = next(p for p in st.projects.list_all() if p.id == pid)
+    for d in ("uploads", "deliver", "tmp", "repos"):
+        assert (Path(proj.cwd) / d).is_dir()
+    assert "三流约定" in (Path(proj.cwd) / "AGENTS.md").read_text(encoding="utf-8")
+
+
 def test_grant语义拆分_包不存在404_已开通409(env):
     """已开通是状态冲突不是找不到,两种语义拆开,前端才好提示。"""
     client, st, _fake, project, _engine = env

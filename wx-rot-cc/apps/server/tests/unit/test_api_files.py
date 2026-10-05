@@ -40,7 +40,11 @@ def env(tmp_path: Path):
 def test_列表与读文本(env):
     client, project, _sample = env
     rows = client.get(f"/api/projects/{project.id}/files").json()
-    assert [r["name"] for r in rows] == ["sub", "hello.txt"]  # 目录在前
+    names = [r["name"] for r in rows]
+    # 建项目即播种三流(ADR-002):目录里必有 uploads/deliver/tmp/repos + AGENTS.md
+    assert set(names) == {
+        "sub", "hello.txt", "uploads", "deliver", "tmp", "repos", "AGENTS.md"}
+    assert names.index("sub") < names.index("hello.txt")  # 目录在前
     body = client.get(f"/api/projects/{project.id}/file", params={"path": "hello.txt"}).json()
     assert body["encoding"] == "text" and body["content"] == "你好"
 

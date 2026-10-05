@@ -381,7 +381,13 @@ class ProcessMessage:
         project, rest_tags = self._resolve_project(msg.sender, inner.tags)
         owned = self._packs.packs_of(project.id) if self._packs else []
         selection = self._skill_router.select(inner.prompt, owned, rest_tags)
-        prompt = self._compose_prompt(selection.prompt, msg.attachments)
+        # 与主轮同构:附件先进项目 uploads/(ADR-002 唯一流入口)——
+        # plan 批准窗口 24h,暂存区先被清理的话执行轮 Read 直接失败
+        attachments = msg.attachments
+        if self._assets:
+            attachments = tuple(
+                self._assets.adopt_uploads(project.cwd, msg.attachments))
+        prompt = self._compose_prompt(selection.prompt, attachments)
         result = await self._run_with_heartbeat(
             msg, None, prompt, selection.packs, project.cwd,
             model=None, permission_mode="plan",

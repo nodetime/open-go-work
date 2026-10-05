@@ -11,6 +11,8 @@ seed 幂等:目录已存在不报错,AGENTS.md 已存在不覆盖。
 """
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
 from domain.timeutil import now_utc, to_display
@@ -43,7 +45,10 @@ def seed_project_layout(root: Path, name: str = "") -> None:
         (root / d).mkdir(exist_ok=True)
     am = root / "AGENTS.md"
     if not am.exists():
-        am.write_text(_AGENTS_TEMPLATE.format(name=name or root.name),
+        # 项目名压成单行:多行名可向项目契约注入伪造段落(AGENTS.md 是
+        # CC 的指令上下文,注入面必须封死)
+        safe_name = " ".join((name or root.name).split())
+        am.write_text(_AGENTS_TEMPLATE.format(name=safe_name),
                       encoding="utf-8")
 
 
@@ -57,25 +62,40 @@ class ProjectAssetManager:
         seed_project_layout(Path(cwd), name)
 
     def adopt_uploads(self, cwd: str, paths) -> tuple[str, ...]:
-        """暂存区路径搬入项目 uploads/(秒级时间戳_原名,移动语义)。"""
+        """暂存区路径搬入项目 uploads/(秒级时间戳_原名,移动语义)。
+
+        防线三条:归属校验(resolve 后必须在暂存区内);符号链接与
+        不存在的源拒搬(搬链接本体=清理后悬空);目标名 O_EXCL 原子
+        占位——同秒并发的 check-then-act 竞态不再静默覆盖先落盘者。
+        shutil.move 兜底跨设备(暂存区挂独立卷时 rename 抛 EXDEV)。
+        """
         if not paths or not self._upload_root:
             return tuple(paths)
         up = Path(cwd) / "uploads"
         up.mkdir(parents=True, exist_ok=True)
         stamp = to_display(now_utc(), "%Y%m%d%H%M%S")
+        root = Path(self._upload_root).resolve()
         out: list[str] = []
         for i, raw in enumerate(paths):
             src = Path(raw)
-            root = Path(self._upload_root).resolve()
+            if src.is_symlink() or not src.is_file():
+                out.append(raw)  # 链接本体/幽灵路径:原样透传,不动
+                continue
             if root not in src.resolve().parents:
                 out.append(raw)  # 非暂存区:不动
                 continue
             origin = src.name.split("_", 1)[-1] if "_" in src.name else src.name
-            stem = f"{stamp}_{i}_{origin}" if len(paths) > 1 else f"{stamp}_{origin}"
-            dest = up / stem
+            dest = up / f"{stamp}_{i}_{origin}"
             seq = 0
-            while dest.exists():  # 同秒同名:序号防覆盖
-                seq += 1
-                dest = up / f"{stamp}_{i}_{seq}_{origin}"
-            out.append(str(src.rename(dest)))
+            while True:
+                try:  # 原子占位:并发双方必有一方先占到这个名字
+                    fd = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+                except FileExistsError:
+                    seq += 1
+                    dest = up / f"{stamp}_{i}_{seq}_{origin}"
+                    continue
+                os.close(fd)
+                break
+            shutil.move(str(src), str(dest))  # move 覆盖占位;跨设备自动降级 copy
+            out.append(str(dest))
         return tuple(out)

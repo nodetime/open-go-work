@@ -1061,7 +1061,7 @@ async def projects_create(request: Request, sender: str, name: str) -> object:
     store: ProjectStore = request.app.state.projects
     if store.find_by_name(sender, name.strip()[:32]):
         raise HTTPException(409, "同名项目已存在")
-    p = store.create(sender, name.strip()[:32])
+    p = store.create(sender, name.strip()[:32])  # create 内播种三流(ADR-002)
     return {"ok": True, "project": {"id": p.id, "name": p.name, "cwd": p.cwd}}
 
 
