@@ -293,6 +293,10 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     else:
         session = sessions_store.ensure_current(project.id, body.text)
     prompt, packs, model, direct = _chat_context(request, project, body.text)
+    if not prompt.strip():
+        # 纯井号/斜杠输入剥完为空:微信链有 slash 分流兜底,web 必须在此拦下,
+        # 否则空 prompt 撞 CLI(Input must be provided,2.1.289 实测)
+        raise HTTPException(422, "指令解析后为空:请输入要交给数字员工的内容")
     # 会话级模型覆盖:目录内别名才生效(与微信 resolve 语义一致)
     models: ModelStore = request.app.state.models
     if session.model_alias:

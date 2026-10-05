@@ -128,6 +128,8 @@ class ClaudeCliRunner:
         结果:退出码非零抛 ClaudeExecutionError,超时 kill 后抛 ClaudeTimeoutError,
         正常则 _parse 从 JSON 里取 result+session_id。
         """
+        if not (prompt or "").strip():
+            raise ClaudeExecutionError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
         args = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
         if session_id:
             args += ["--resume", session_id]
