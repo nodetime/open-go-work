@@ -336,6 +336,17 @@ class ScriptItem(BaseModel):
     doc: str = ""
 
 
+class CCInstallIn(BaseModel):
+    version: str | None = None  # 空 = 最新版;指定即升级/回退目标
+
+
+class CCVersionStatus(BaseModel):
+    current: str
+    latest: str
+    busy: bool
+    last: dict | None = None
+
+
 class CronCreateIn(BaseModel):
     name: str
     cron: str

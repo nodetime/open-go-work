@@ -106,3 +106,48 @@ export async function startLogin(): Promise<{ ok: boolean; msg: string }> {
   if (res.status === 401) throw new NeedKeyError()
   return (await res.json()) as { ok: boolean; msg: string }
 }
+
+// ---------------------------------------------------------------- CC 运行时版本
+export interface CCVersionStatus {
+  current: string
+  latest: string
+  busy: boolean
+  last: {
+    action: string
+    from: string
+    to: string
+    result: string // ok / failed / skipped
+    error: string
+    at: string
+    rollback?: { result: string; to: string; error: string }
+  } | null
+}
+
+/** 当前/最新版本与操作状态;探测失败的字段为空串。 */
+export async function ccVersionStatus(): Promise<CCVersionStatus> {
+  const res = await fetch("api/cc/version", { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as CCVersionStatus
+}
+
+/** 可安装版本(新 → 旧):升级/回退下拉源。 */
+export async function ccVersions(): Promise<string[]> {
+  const res = await fetch("api/cc/versions", { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return ((await res.json()) as { versions: string[] }).versions
+}
+
+/** 后台安装指定版本(空 = 最新);装→验→败则自动回退。 */
+export async function ccInstall(version?: string): Promise<{ ok: boolean; msg: string }> {
+  const res = await fetch("api/cc/install", {
+    method: "POST",
+    headers: { "X-Admin-Key": getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({ version: version ?? null }),
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  const d = (await res.json().catch(() => null)) as { msg?: string } | null
+  if (!res.ok) throw new Error(d?.msg ?? `HTTP ${res.status}`)
+  return d as { ok: boolean; msg: string }
+}

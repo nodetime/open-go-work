@@ -19,6 +19,8 @@ from fastapi.responses import JSONResponse
 from httpx import HTTPError as HttpxHTTPError
 
 from api.schemas import (
+    CCInstallIn,
+    CCVersionStatus,
     ChatIn,
     ChatOut,
     CommandItem,
@@ -57,6 +59,7 @@ from api.schemas import (
     UsageResponse,
     UsageRow,
 )
+from application.cc_version_service import CCVersionService
 from application.plan_service import PlanService
 from application.ports import (
     ContactStore,
@@ -1069,6 +1072,34 @@ async def schedule_scripts(request: Request) -> list[ScriptItem]:
     _admin(request)
     runner: ScriptRunner = request.app.state.scripts
     return [ScriptItem(**s) for s in runner.list()]
+
+
+# ---------------------------------------------------------------- CC 运行时版本
+@router.get("/api/cc/version", response_model=CCVersionStatus)
+async def cc_version_status(request: Request) -> CCVersionStatus:
+    """当前/最新/操作状态;探测失败的字段为空串(不炸状态端点)。"""
+    _admin(request)
+    svc: CCVersionService = request.app.state.cc_version
+    return CCVersionStatus(**svc.status())
+
+
+@router.get("/api/cc/versions")
+async def cc_version_list(request: Request) -> dict:
+    """可安装的版本(新 → 旧,近 30 个):升级/回退下拉源。"""
+    _admin(request)
+    svc: CCVersionService = request.app.state.cc_version
+    return {"versions": svc.versions()}
+
+
+@router.post("/api/cc/install")
+async def cc_install(request: Request, body: CCInstallIn) -> dict:
+    """后台安装指定版本(空=最新):装→验→败则自动回退;busy 拒并发。"""
+    _admin(request)
+    svc: CCVersionService = request.app.state.cc_version
+    ok, msg = svc.install(body.version)
+    if not ok:
+        raise HTTPException(409 if "进行中" in msg else 422, msg)
+    return {"ok": True, "msg": f"开始安装 {msg},状态轮询 /api/cc/version"}
 
 
 @router.post("/api/schedule/{job_id}/toggle", response_model=CronJobItem)

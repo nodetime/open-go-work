@@ -2,6 +2,7 @@ declare const __BUILD_TIME__: string
 
 import { Button } from "@/components/ui/button"
 import { BindCard } from "@/components/BindCard"
+import { CCVersionCard } from "@/components/CCVersionCard"
 import { logout, type StatusResponse } from "@/lib/api"
 
 /** 设置:账号会话 + 微信绑定。 */
@@ -67,6 +68,8 @@ export function SettingsPage({
           </Button>
         </div>
       </section>
+
+      <CCVersionCard />
 
       <p className="text-center text-[11px] text-muted-foreground/60">
         wx-rot-cc · 微信个人号的 Claude Code 数字员工 · iLink 官方通道

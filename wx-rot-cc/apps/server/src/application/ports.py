@@ -81,6 +81,19 @@ class ScheduleRunner(Protocol):
     def next_run_of(self, job_id: int) -> datetime | None: ...
 
 
+class CCVersionManager(Protocol):
+    """运行时 claude CLI 的版本管理原语(npm 全局包)。
+
+    npm 换的是磁盘文件,不影响在跑进程:升级零扰动、不重启服务,
+    新版本自下一个 CC 子进程生效——失败回退因此总是可行。
+    """
+
+    def current(self) -> str: ...
+    def latest(self) -> str: ...
+    def versions(self, limit: int = 30) -> list[str]: ...
+    def install(self, version: str) -> None: ...  # 失败抛异常
+
+
 class ClaudeRunner(Protocol):
     """无头执行一次 claude CLI,拿回回复与新会话 id。
 

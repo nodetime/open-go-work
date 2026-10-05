@@ -14,12 +14,14 @@ from fastapi import FastAPI
 
 from api.routes import router
 from application.aggregator import MessageAggregator
+from application.cc_version_service import CCVersionService
 from application.lanes import SenderLanes
 from application.plan_service import PlanService
 from application.process_message import ProcessMessage
 from application.schedule_service import ScheduleService
 from config import Settings
 from domain.reply_policy import ReplyPolicy
+from infrastructure.cc_version import NpmCCVersionManager
 from infrastructure.claude_runner import ClaudeCliRunner
 from infrastructure.db import make_engine
 from infrastructure.files import SafeFileBrowser
@@ -139,6 +141,7 @@ async def lifespan(app: FastAPI):
     )
     app.state.schedule = schedule
     app.state.scripts = scripts
+    app.state.cc_version = CCVersionService(NpmCCVersionManager())
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
 
     async def worker() -> None:
