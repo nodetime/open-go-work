@@ -81,7 +81,8 @@ def test_建方案也落事件流_混合会话时间线不缺plan轮(env):
     assert fake.calls[0]["recorder"] is not None  # 与 chat 同构:plan 轮落 turn_event
     cur = st.sessions.ensure_current(project.id)
     evs = st.turn_events.events_of(cur.id)
-    assert any(e.kind == "prompt" and "重构登录" in e.text for e in evs)
+    # prompt 带 /plan 前缀:与前端乐观气泡同文本,接管无跳变
+    assert any(e.kind == "prompt" and e.text == "/plan 重构登录" for e in evs)
 
 
 def test_任务描述恰含plan字符集_不误422(env):

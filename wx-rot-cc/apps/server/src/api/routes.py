@@ -393,7 +393,9 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
     recorder = turn_events.recorder_for(session.id) if turn_events else None
     if recorder:
         recorder.begin()
-        recorder.append(kind="prompt", text=text, payload=text)
+        # prompt 落账带 /plan 前缀:与前端乐观气泡同文本——轮询接管时
+        # 文本不跳变,plan 卡片靠它匹配重挂(adoptServerTurns)
+        recorder.append(kind="prompt", text=f"/plan {text}", payload=text)
     svc: PlanService = request.app.state.plan_service
     plan = await svc.create(
         sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
