@@ -1171,8 +1171,13 @@ function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[]
 }
 
 /** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
-function StepsDisclosure({ steps, duration }: { steps: TurnStep[]; duration?: number }) {
-  const [open, setOpen] = useState(false)
+function StepsDisclosure({ steps, duration, live }: {
+  steps: TurnStep[]; duration?: number; live?: boolean
+}) {
+  const [open, setOpen] = useState(!!live)
+  useEffect(() => {
+    if (live) setOpen(true) // 执行中实时展开:AI 干活的过程直接铺在人消息下面
+  }, [live])
   if (steps.length === 0) return null
   const icon = (k: string, tool: string): string => {
     if (k === "thinking") return "🧠"
@@ -1347,7 +1352,9 @@ function TurnBubble({
           </button>
         )}
       </p>
-      {turn.steps && <StepsDisclosure steps={turn.steps} duration={turn.duration} />}
+      {turn.steps && (
+        <StepsDisclosure steps={turn.steps} duration={turn.duration} live={turn.executing} />
+      )}
       {turn.plan ? (
         <PlanCard
           plan={turn.plan}
@@ -1355,10 +1362,11 @@ function TurnBubble({
           onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
         />
       ) : turn.executing && !turn.text ? (
-        /* 微信端发起的执行轮:无"执行中"视觉会像坏了(空署名+空正文) */
-        <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
-          <span className="size-1.5 animate-pulse rounded-full bg-primary" />
-          执行中,过程步骤见上方…
+        /* 进行中:typing 点(步骤在上方实时展开,这里只做活性指示) */
+        <div className="flex items-center gap-1 py-1" aria-label="执行中">
+          <span className="size-1.5 animate-pulse rounded-full bg-primary/70" />
+          <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:150ms]" />
+          <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:300ms]" />
         </div>
       ) : (
         <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
