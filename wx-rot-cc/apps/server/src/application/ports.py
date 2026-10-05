@@ -31,6 +31,14 @@ class ClaudeTimeoutError(ClaudeExecutionError):
     """执行超时:重跑只会双倍耗时,调用方不应重试。"""
 
 
+class ClaudeFatalError(ClaudeExecutionError):
+    """确定性失败(空 prompt/命令缺失/行缓冲超限):与负载绑定,重试必然复现。
+
+    与"会话过期"类失败相对——后者降级新会话重跑有意义;本类错误在
+    run() 的重试分层里必须直抛,不给整轮重跑的机会。
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class ClaudeResult:
     """一次 claude 执行的产出:回复文本 + 会话 id(用于后续 --resume 接续)。"""

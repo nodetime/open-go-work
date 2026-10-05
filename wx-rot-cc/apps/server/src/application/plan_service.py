@@ -38,10 +38,12 @@ class PlanService:
         model: str | None = None,
         direct_model: str | None = None,
         session_id: str | None = None,
+        recorder=None,
     ) -> PlanRequest:
         result = await self._claude.run(
             prompt, session_id=session_id, packs=tuple(packs), cwd=cwd,
             model=model, direct_model=direct_model, permission_mode="plan",
+            recorder=recorder,
         )
         pid = self._plans.create_pending(sender, result.text, result.session_id, cwd)
         plan = self._plans.get(pid)

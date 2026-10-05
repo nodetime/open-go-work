@@ -921,8 +921,17 @@ class _BoundRecorder:
         self._turn = 0
 
     def begin(self) -> int:
-        """开轮(recorder 已绑定会话,无参);返回轮号。"""
-        self._turn = self._store.begin_turn(self._session)
+        """开轮(recorder 已绑定会话,无参);失败安全,返回轮号(失败为 0)。
+
+        与 append/bind_outbound 的契约一致(落账失败不炸主流程):开不了轮
+        就整轮不落账——_turn 归零后 append 全部跳过,宁缺毋假,也绝不混入旧轮。
+        """
+        try:
+            self._turn = self._store.begin_turn(self._session)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "turn_event begin failed", exc_info=True)
+            self._turn = 0
         return self._turn
 
     def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:

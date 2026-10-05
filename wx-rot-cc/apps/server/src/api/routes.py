@@ -69,6 +69,7 @@ from api.schemas import (
 from application.cc_version_service import CCVersionService
 from application.plan_service import PlanService
 from application.ports import (
+    ClaudeExecutionError,
     ContactStore,
     FileBrowser,
     MessageLedger,
@@ -329,17 +330,23 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     recorder = turn_events.recorder_for(session.id) if turn_events else None
     if recorder:
         recorder.begin()
-        recorder.append(kind="prompt", text=body.text)
+        recorder.append(kind="prompt", text=body.text, payload=body.text)
     start = time.monotonic()
-    result = await claude.run(
-        prompt,
-        session_id=session.cc_session_id,
-        packs=packs,
-        cwd=project.cwd,
-        model=model,
-        direct_model=direct,
-        recorder=recorder,
-    )
+    try:
+        result = await claude.run(
+            prompt,
+            session_id=session.cc_session_id,
+            packs=packs,
+            cwd=project.cwd,
+            model=model,
+            direct_model=direct,
+            recorder=recorder,
+        )
+    except ClaudeExecutionError as e:
+        # 与 IM 链同语义:失败对用户可读,web 不再裸 500 Internal Server Error
+        if recorder:
+            recorder.append(kind="error", text=str(e)[:4000])
+        raise HTTPException(502, f"claude 执行失败:{e}") from e
     if result.session_id:
         sessions_store.save_cc_session(session.id, result.session_id, body.text[:20])
     return ChatOut(
@@ -378,10 +385,18 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
     else:
         session = sessions_store.ensure_current(project.id, text[:20])
     prompt, packs, model, direct = _chat_context(request, project, text)
+    # 事件流与 chat 同构:plan 轮也落 turn_event——否则混合会话里 plan 问答
+    # 在 /turns 时间线上消失(前端 turns 非空即不再回退转录)
+    turn_events = getattr(request.app.state, "turn_events", None)
+    recorder = turn_events.recorder_for(session.id) if turn_events else None
+    if recorder:
+        recorder.begin()
+        recorder.append(kind="prompt", text=text, payload=text)
     svc: PlanService = request.app.state.plan_service
     plan = await svc.create(
         sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
         model=model, direct_model=direct, session_id=session.cc_session_id,
+        recorder=recorder,
     )
     if session.cc_session_id is None and plan.session_id:
         sessions_store.save_cc_session(session.id, plan.session_id, text[:20])
@@ -913,7 +928,13 @@ async def session_turns(
                 if e.outbound_id:
                     b.deliveries.extend(_delivery_items(ds.get(e.outbound_id, [])))
             elif e.kind == "result":
-                continue
+                # 终态全文:payload 是原始 result 行(text 列只有 4000 截断摘要),
+                # 超长回复刷新后以它为准,不吃截尾
+                try:
+                    b.reply = str((json.loads(e.payload) or {}).get("result") or "")
+                except (json.JSONDecodeError, AttributeError, TypeError):
+                    b.reply = e.text
+                b.reply_at = to_display(e.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
             else:
                 b.steps.append(TurnStepItem(
                     seq=e.seq, kind=e.kind, tool=e.tool, text=e.text,

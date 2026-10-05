@@ -19,7 +19,7 @@ from typing import cast
 
 import pytest
 
-from application.ports import ClaudeExecutionError
+from application.ports import ClaudeExecutionError, ClaudeFatalError
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
 
@@ -100,6 +100,21 @@ class TimeoutProc(FakeProc):
         self.stdout.stalled = False  # kill 后 read 收敛,err drain 任务能结束
 
 
+class _OverflowReader(_FakeReader):
+    """行缓冲超限 reader:readline 抛 ValueError(单行事件超 limit 的 asyncio 行为)。"""
+
+    async def readline(self) -> bytes:
+        raise ValueError("Separator is not found")
+
+
+class OverflowProc(FakeProc):
+    """模拟 stream-json 单行事件超 16MB:readline 即抛 ValueError。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stdout = _OverflowReader(b"")
+
+
 def make_runner(
     monkeypatch, procs: list[FakeProc]
 ) -> tuple[list[list[str]], list[dict[str, str] | None]]:
@@ -157,6 +172,31 @@ async def test_降级重跑也失败_最终抛错(monkeypatch):
     with pytest.raises(ClaudeExecutionError):
         await r.run("问题", session_id="s-expired")
     assert len(calls) == 2
+
+
+async def test_行缓冲超限_确定性失败_带会话也不重试(monkeypatch):
+    """16MB 上限撞的是本次负载,不是会话状态:降级重跑必然二次撞墙。"""
+    calls, _ = make_runner(monkeypatch, [OverflowProc()])
+    r = ClaudeCliRunner(settings())
+    with pytest.raises(ClaudeFatalError, match="行缓冲"):
+        await r.run("读大文件", session_id="s-1")
+    assert len(calls) == 1  # 不重试
+
+
+async def test_降级重跑_新轮重锚prompt事件(monkeypatch):
+    """调用方只在首轮锚 prompt;降级轮的提问气泡由 run 补(实际重发的 prompt)。"""
+    calls, _ = make_runner(
+        monkeypatch, [FakeProc(1, stderr="No conversation found"), FakeProc(0, stdout=OK_JSON)]
+    )
+    r = ClaudeCliRunner(settings())
+    rec = _Rec()
+    rec.begin()  # 模拟调用方首轮锚定(routes/process_message 的职责)
+    await r.run("问题", session_id="s-expired", recorder=rec)
+    assert len(calls) == 2 and "--resume" not in calls[1]
+    assert rec.begins == [1, 2]  # 降级分支重开了轮
+    prompts = [e for e in rec.events if e["kind"] == "prompt"]
+    assert len(prompts) == 1 and prompts[0]["text"] == "问题"
+    assert prompts[0]["payload"] == "问题"  # 全量保真,不吃 4000 截断
 
 
 def make_pack(tmp_path: Path, name: str) -> Path:
@@ -302,16 +342,19 @@ async def test_全局默认模型_网关没跑_降级不传model(monkeypatch, ca
 
 
 class _Rec:
-    """recorder 桩:记录 append 调用序列。"""
+    """recorder 桩:记录 append 调用序列与 begin 开轮次数。"""
 
     def __init__(self) -> None:
         self.events: list[dict] = []
+        self.begins: list[int] = []
 
     def begin(self) -> int:
-        return 1
+        n = len(self.begins) + 1
+        self.begins.append(n)
+        return n
 
     def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
-        self.events.append(dict(kind=kind, tool=tool, text=text))
+        self.events.append(dict(kind=kind, tool=tool, text=text, payload=payload))
 
     def bind_outbound(self, outbound_id: int) -> None:
         pass
@@ -336,7 +379,7 @@ async def test_事件流_逐块拆分落账_recorder收到工具与文本(monkey
     kinds = [(e["kind"], e["tool"]) for e in rec.events]
     assert kinds == [
         ("thinking", ""), ("text", ""), ("tool_use", "Read"),
-        ("tool_result", ""), ("text", ""),
+        ("tool_result", ""), ("text", ""), ("result", ""),
     ]
     tu = rec.events[2]
     assert "b.py" in tu["text"]  # tool_use 摘要取首个入参值
@@ -355,3 +398,22 @@ async def test_坏行静默跳过_不影响终态(monkeypatch):
     r = ClaudeCliRunner(settings())
     result = await r.run("问题", recorder=_Rec())
     assert result.text == "答案"
+
+
+async def test_result终态落账_全文进payload不受4000截断(monkeypatch):
+    """超长回复刷新后不再永久截尾:text 列截断摘要,payload 全量保真。"""
+    long_reply = "字" * 5000
+    stream = (
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"部分"}]}}\n'
+        f'{{"type":"result","result":"{long_reply}","session_id":"s-new"}}\n'
+    )
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
+    r = ClaudeCliRunner(settings())
+    result = await r.run("问题", recorder=rec)
+    assert result.text == long_reply
+    finals = [e for e in rec.events if e["kind"] == "result"]
+    assert len(finals) == 1
+    assert finals[0]["text"] == long_reply[:4000]  # 摘要列截断
+    assert long_reply in finals[0]["payload"]  # payload 全文

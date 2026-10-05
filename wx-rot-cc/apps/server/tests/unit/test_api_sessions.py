@@ -5,6 +5,7 @@ always_on 包 + resolve_model)、messages 按 session 过滤、失效指针回�
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from api.routes import router
-from application.ports import ClaudeResult
+from application.ports import ClaudeExecutionError, ClaudeResult
 from config import Settings
 from domain.model_router import ModelEntry
 from infrastructure.db import make_engine
@@ -29,10 +30,11 @@ from infrastructure.repositories import (
 
 
 class FakeClaude:
-    """ClaudeRunner fake:记录调用参数,回固定文案 + 新 cc 锚点。"""
+    """ClaudeRunner fake:记录调用参数,回固定文案 + 新 cc 锚点;error 注入失败。"""
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
+        self.error: Exception | None = None
 
     async def run(
         self,
@@ -55,8 +57,11 @@ class FakeClaude:
                 "model": model,
                 "permission_mode": permission_mode,
                 "direct_model": direct_model,
+                "recorder": recorder,
             }
         )
+        if self.error is not None:
+            raise self.error
         return ClaudeResult(text=f"好的:{prompt}", session_id=f"cc-new-{len(self.calls)}")
 
 
@@ -352,3 +357,32 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     p2 = st.projects.create("wxid_t", "空项目")
     empty = st.sessions.ensure_current(p2.id, "空线")
     assert client.get(f"/api/sessions/{empty.id}/turns").json()["blocks"] == []
+
+
+def test_chat执行失败_502可读并留痕_而非裸500(env):
+    client, st, fake, project, _engine = env
+    fake.error = ClaudeExecutionError("claude 退出码 1: boom")
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "干活"})
+    assert r.status_code == 502
+    assert "退出码" in r.json()["detail"]  # 可诊断信息,而非 Internal Server Error
+    # 失败也落账:时间线出现 error 步骤,断头轮可追因
+    cur = st.sessions.current_of(project.id)
+    evs = st.turn_events.events_of(cur.id)
+    assert any(e.kind == "error" and "退出码" in e.text for e in evs)
+
+
+def test_turns视图_result终态取全文_超4000不截尾(env):
+    client, st, _fake, project, _engine = env
+    long_reply = "答" * 5000
+    s = st.sessions.ensure_current(project.id, "长文线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="长问题", payload="长问题")
+    rec.append(kind="text", text=long_reply[:4000], payload="{}")
+    rec.append(kind="result", text=long_reply[:4000],
+               payload=json.dumps({"type": "result", "result": long_reply},
+                                  ensure_ascii=False))
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    assert len(blocks) == 1
+    assert blocks[0]["reply"] == long_reply  # 全文,不吃 4000 截断
+    assert blocks[0]["prompt"] == "长问题"

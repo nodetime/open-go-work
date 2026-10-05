@@ -28,6 +28,21 @@ def test_绑定记录器_begin后自动带上下文():
     assert len(evs) == 2 and all(e.session_id == 7 and e.turn_no == 1 for e in evs)
 
 
+def test_begin失败安全_不炸主流程_整轮不落账(monkeypatch):
+    """开不了轮就整轮放弃:与 append/bind_outbound 的失败安全契约一致。"""
+    st = make_store()
+    rec = st.recorder_for(7)
+
+    def boom(session_id: int) -> int:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(st, "begin_turn", boom)
+    assert rec.begin() == 0  # 失败归零,不抛
+    rec.append(kind="text", text="hi", payload="{}")  # _turn=0:静默跳过
+    rec.bind_outbound(42)
+    assert st.events_of(7) == []
+
+
 def test_外键回填_该轮全挂outbound():
     st = make_store()
     rec = st.recorder_for(7)

@@ -22,10 +22,12 @@ class FakeClaude:
         self.calls: list[dict] = []
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None,
-                  model=None, permission_mode=None, direct_model=None):
+                  model=None, permission_mode=None, direct_model=None,
+                  recorder=None):
         self.calls.append({
             "prompt": prompt, "session_id": session_id, "packs": packs,
             "cwd": cwd, "model": model, "mode": permission_mode,
+            "recorder": recorder,
         })
         n = len(self.calls)
         if permission_mode == "plan":

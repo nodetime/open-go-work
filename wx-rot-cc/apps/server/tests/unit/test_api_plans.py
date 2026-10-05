@@ -22,6 +22,7 @@ from infrastructure.repositories import (
     SqliteProjectStore,
     SqliteSessionStore,
     SqliteSkillPackStore,
+    SqliteTurnEventStore,
 )
 
 
@@ -30,9 +31,11 @@ class FakeClaude:
         self.calls: list[dict] = []
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None,
-                  model=None, permission_mode=None, direct_model=None):
+                  model=None, permission_mode=None, direct_model=None,
+                  recorder=None):
         self.calls.append({"prompt": prompt, "packs": tuple(packs), "cwd": cwd,
-                           "mode": permission_mode, "model": model})
+                           "mode": permission_mode, "model": model,
+                           "recorder": recorder})
         n = len(self.calls)
         if permission_mode == "plan":
             return ClaudeResult(text=f"方案:{prompt}", session_id=f"cc-p{n}")
@@ -52,6 +55,7 @@ def env(tmp_path: Path):
     app.state.sessions = SqliteSessionStore(engine)
     app.state.models = SqliteModelStore(engine)
     app.state.skill_packs = SqliteSkillPackStore(engine)
+    app.state.turn_events = SqliteTurnEventStore(engine)
     app.state.plan_service = PlanService(claude=fake, plans=SqlitePlanStore(engine))
     client = TestClient(app, headers={"x-admin-key": "k"})
     return client, app.state, fake, project
@@ -68,6 +72,16 @@ def test_创建方案_plan模式_锚点回填(env):
     # 无锚点会话首用即回填,后续对话可续
     cur = st.sessions.ensure_current(project.id)
     assert cur.cc_session_id == body["session_id"]
+
+
+def test_建方案也落事件流_混合会话时间线不缺plan轮(env):
+    client, st, fake, project = env
+    r = client.post("/api/plans", json={"project_id": project.id, "text": "重构登录"})
+    assert r.status_code == 200
+    assert fake.calls[0]["recorder"] is not None  # 与 chat 同构:plan 轮落 turn_event
+    cur = st.sessions.ensure_current(project.id)
+    evs = st.turn_events.events_of(cur.id)
+    assert any(e.kind == "prompt" and "重构登录" in e.text for e in evs)
 
 
 def test_批准后可轮询至终态(env):

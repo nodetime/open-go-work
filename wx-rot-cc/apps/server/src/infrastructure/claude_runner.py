@@ -20,6 +20,7 @@ from collections.abc import Sequence
 
 from application.ports import (
     ClaudeExecutionError,
+    ClaudeFatalError,
     ClaudeResult,
     ClaudeTimeoutError,
     ModelGateway,
@@ -80,13 +81,18 @@ class ClaudeCliRunner:
             return await self._exec(prompt, session_id, **kw)
         except ClaudeTimeoutError:
             raise  # 超时重跑只会双倍耗时,不重试
+        except ClaudeFatalError:
+            raise  # 确定性失败(行缓冲超限/空 prompt):重跑必然二次撞墙
         except ClaudeExecutionError:
             if not session_id:
                 raise  # 首次执行就失败:与会话无关,不重试
             # 会话可能已过期/被清理:降级为新会话重跑一次。
-            # recorder 重开一轮:旧轮留作失败尝试的过程账,不与新流混叠。
-            if recorder is not None and hasattr(recorder, "begin"):
+            # recorder 重开一轮:旧轮留作失败尝试的过程账,不与新流混叠;
+            # 新轮重锚 prompt——调用方只在首轮锚一次,降级轮的提问气泡
+            # 由这里补(记录的是实际重发的完整 prompt)。
+            if recorder is not None:
                 recorder.begin()
+                recorder.append(kind="prompt", text=prompt[:4000], payload=prompt)
             return await self._exec(prompt, None, **kw)
 
     def _model_args(
@@ -145,7 +151,7 @@ class ClaudeCliRunner:
         正常则 _parse 从 JSON 里取 result+session_id。
         """
         if not (prompt or "").strip():
-            raise ClaudeExecutionError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
+            raise ClaudeFatalError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
         args = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
         if session_id:
             args += ["--resume", session_id]
@@ -171,7 +177,7 @@ class ClaudeCliRunner:
             )
             self._active[id(proc)] = proc
         except FileNotFoundError as e:
-            raise ClaudeExecutionError("找不到 claude 命令,请确认已安装并位于 PATH") from e
+            raise ClaudeFatalError("找不到 claude 命令,请确认已安装并位于 PATH") from e
 
         # stream-json:逐行事件流(ADR-001)。整体 deadline 保持原超时语义;
         # 每行即刻消费——recorder 在手时逐事件落库,写入时刻上下文最全。
@@ -199,9 +205,10 @@ class ClaudeCliRunner:
                         proc.stdout.readline(), timeout=remain
                     )
                 except ValueError as e:
-                    # 单行事件超 16MB 行缓冲:明确失败而非裸异常穿透挂死
+                    # 单行事件超 16MB 行缓冲:确定性失败(重跑必然复现),
+                    # kill 进程后直抛,不进会话降级重试分支
                     proc.kill()
-                    raise ClaudeExecutionError(
+                    raise ClaudeFatalError(
                         f"stream-json 单行事件超行缓冲上限(16MB): {e}"
                     ) from e
                 if not line:
@@ -248,7 +255,15 @@ class ClaudeCliRunner:
             return None
         etype = ev.get("type")
         if etype == "result":
-            return ev  # 终态由 ClaudeResult 承载,不落事件表
+            # 终态也落账:text 列是 4000 截断摘要,payload 全量保真——
+            # 轮次视图以它取全文回复,超长回复刷新后不再永久截尾
+            if recorder is not None:
+                recorder.append(
+                    kind="result",
+                    text=str(ev.get("result") or "")[:4000],
+                    payload=json.dumps(ev, ensure_ascii=False),
+                )
+            return ev
         if etype not in ("assistant", "user") or recorder is None:
             return None
         blocks = (ev.get("message") or {}).get("content") or []
