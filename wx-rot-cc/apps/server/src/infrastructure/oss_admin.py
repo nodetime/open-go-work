@@ -73,13 +73,26 @@ class OssAdmin:
             return self.last_test
 
     # ---- 内部 ----
-    def _cli_ok(self) -> bool:
+    def _resolve_cli(self) -> str | None:
+        """CLI 绝对路径:服务进程 PATH 不含 ~/.local/bin(systemd 注入的
+        PATH 很短),裸名必炸——按常见落点显式解析。"""
+        candidates = [
+            Path.home() / ".local" / "bin" / self._cli,
+            Path("/usr/local/bin") / self._cli,
+            Path("/usr/bin") / self._cli,
+        ]
+        for c in candidates:
+            if c.is_file():
+                return str(c)
         try:
-            return subprocess.run(
-                ["which", self._cli], capture_output=True, timeout=5
-            ).returncode == 0
+            r = subprocess.run(["which", self._cli], capture_output=True,
+                               text=True, timeout=5)
+            return r.stdout.strip() or None
         except (TimeoutError, FileNotFoundError):
-            return False
+            return None
+
+    def _cli_ok(self) -> bool:
+        return self._resolve_cli() is not None
 
     def _read_effective(self) -> dict:
         """与 oss-share 同优先级:管理文件 → skill 内嵌 → 全局兜底。"""
@@ -90,12 +103,21 @@ class OssAdmin:
         return {}
 
     async def _run(self, *args: str) -> str:
-        env_add = {}
+        import os
+        cli = self._resolve_cli()
+        if not cli:
+            raise RuntimeError(f"找不到 {self._cli} CLI(已按 ~/.local/bin 等落点解析)")
+        env_add: dict[str, str] = {}
         if self._managed.exists():
             env_add["OSS_SHARE_ENV"] = str(self._managed)  # 显式指路,优先级确定
-        import os
+        # 系统 python 默认不认 ~/.local/lib(用户站点被禁):oss2 依赖必须显式注入
+        user_site = Path.home() / ".local" / "lib" / "python3.12" / "site-packages"
+        if user_site.is_dir():
+            env_add["PYTHONPATH"] = (
+                f"{user_site}:{os.environ.get('PYTHONPATH', '')}".rstrip(":")
+            )
         proc = await asyncio.create_subprocess_exec(
-            self._cli, *args,
+            cli, *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             env={**os.environ, **env_add},
         )
