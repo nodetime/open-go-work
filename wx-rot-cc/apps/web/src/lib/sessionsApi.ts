@@ -76,3 +76,26 @@ export function fetchSessionHistory(sessionId: number, limit = 60) {
     `api/sessions/${sessionId}/history?limit=${limit}`
   )
 }
+
+/** 轮次视图(ADR-001 刀二):事件流组装——prompt 气泡/折叠步骤/回复+回执。
+ *  返回 [] = legacy 会话(无事件),调用方回退转录路径。 */
+export interface TurnStep {
+  seq: number
+  kind: "thinking" | "tool_use" | "tool_result" | string
+  tool: string
+  text: string
+  at: string | null
+}
+
+export interface TurnBlock {
+  turn_no: number
+  prompt: string
+  steps: TurnStep[]
+  reply: string
+  reply_at: string | null
+  deliveries: { channel: string; status: string; delivered_at?: string | null }[]
+}
+
+export function fetchSessionTurns(sessionId: number, limit = 200) {
+  return getJson<TurnBlock[]>(`api/sessions/${sessionId}/turns?limit=${limit}`)
+}

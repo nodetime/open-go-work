@@ -5,6 +5,8 @@ import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
 import {
   createSession,
   fetchSessionHistory,
+  fetchSessionTurns,
+  type TurnStep,
   fetchSessions,
   patchSession,
   type ChatSession,
@@ -48,6 +50,7 @@ interface Turn {
   at?: string // 发生时刻(ISO):署名行显示;历史带转录 ts,本地发送取本机
   plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
   deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
+  steps?: TurnStep[] // 中间过程(事件流):折叠条展开
 }
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
@@ -152,8 +155,27 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     let alive = true
     setTurns([])
     setHistLimit(60)
-    fetchSessionHistory(sessionId, histLimit)
-      .then((h) => {
+    // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
+    // 空则回退 CC 转录(legacy 会话)。
+    const load = async () => {
+      try {
+        const blocks = await fetchSessionTurns(sessionId)
+        if (!alive) return
+        if (blocks.length > 0) {
+          const out: Turn[] = []
+          for (const b of blocks) {
+            if (b.prompt) out.push({ role: "user", text: b.prompt })
+            out.push({
+              role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
+              deliveries: b.deliveries.length ? b.deliveries : undefined,
+              steps: b.steps.length ? b.steps : undefined,
+            })
+          }
+          setTurns(out)
+          return
+        }
+        // legacy:无事件流的会话回退 CC 转录
+        const h = await fetchSessionHistory(sessionId, histLimit)
         if (!alive) return
         setTurns(
           h.map((m) => ({
@@ -163,8 +185,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             deliveries: m.deliveries,
           }))
         )
-      })
-      .catch(() => {})
+      } catch {
+        /* 加载失败保持空会话渲染 */
+      }
+    }
+    void load()
     return () => {
       alive = false
     }
@@ -854,6 +879,46 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   )
 }
 
+;/** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
+function StepsDisclosure({ steps }: { steps: TurnStep[] }) {
+  const [open, setOpen] = useState(false)
+  if (steps.length === 0) return null
+  const icon = (k: string, tool: string) => {
+    if (k === "thinking") return "🧠"
+    if (k === "tool_use") {
+      const t = tool.toLowerCase()
+      if (t.startsWith("read")) return "🔍"
+      if (t.startsWith("edit") || t.startsWith("write")) return "🖊"
+      if (t.startsWith("bash")) return "💻"
+      if (t.startsWith("web")) return "🌐"
+      return "⚙️"
+    }
+    return "📄"
+  }
+  return (
+    <div className="mb-1.5">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80"
+      >
+        <span className={cn("transition-transform", open && "rotate-90")}>▸</span>
+        ⚙️ {steps.length} 个步骤
+      </button>
+      {open && (
+        <ol className="mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
+          {steps.map((st, i) => (
+            <li key={st.seq ?? i} className="flex min-w-0 items-baseline gap-1.5 text-[11px] text-muted-foreground">
+              <span className="shrink-0">{icon(st.kind, st.tool)}</span>
+              <span className="shrink-0 font-medium">{st.tool || (st.kind === "thinking" ? "思考" : "结果")}</span>
+              <span className="truncate" title={st.text}>{st.text || "…"}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}
+
 /** 消息时间 IM 语感:当天只显 HH:mm,跨天补 M/d;悬停 title 看全量。 */
 function fmtMsgTime(at: Date): string {
   const now = new Date()
@@ -958,6 +1023,7 @@ function TurnBubble({
           </button>
         )}
       </p>
+      {turn.steps && <StepsDisclosure steps={turn.steps} />}
       {turn.plan ? (
         <PlanCard
           plan={turn.plan}

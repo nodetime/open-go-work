@@ -55,6 +55,8 @@ from api.schemas import (
     SessionUsage,
     SkillPackItem,
     StatusResponse,
+    TurnBlockItem,
+    TurnStepItem,
     UpstreamModelItem,
     UpstreamModelsResponse,
     UsageContextResponse,
@@ -825,6 +827,56 @@ async def session_history(
         return []
     hist = request.app.state.read_history(cc, limit)
     return _attach_im_deliveries(request, hist, session_id)
+
+
+@router.get("/api/sessions/{session_id}/turns", response_model=list[TurnBlockItem])
+async def session_turns(
+    request: Request, session_id: int, limit: int = 200
+) -> list[TurnBlockItem]:
+    """轮次视图(ADR-001 刀二):事件流组装 prompt/步骤/回复,外键取回执。
+
+    会话尚无事件(legacy)返回 []——前端回退 /history 转录路径。
+    """
+    _admin(request)
+    store = request.app.state.turn_events
+    if store is None:
+        return []
+    evs = store.events_of(session_id, limit=limit)
+    if not evs:
+        return []
+    ledger: MessageLedger = request.app.state.ledger
+    ds = ledger.deliveries_of([e.outbound_id for e in evs if e.outbound_id])
+    blocks: list[TurnBlockItem] = []
+    cur: TurnBlockItem | None = None
+    for e in evs:
+        if cur is None or e.turn_no != cur.turn_no:
+            cur = TurnBlockItem(turn_no=e.turn_no)
+            blocks.append(cur)
+            if e.kind == "prompt":
+                cur.prompt = e.text
+                continue
+        if e.kind == "prompt":
+            continue
+        at = e.created_at.strftime("%m-%d %H:%M") if e.created_at else None
+        if e.kind == "text":
+            cur.reply = e.text  # 轮内最后一个 text 胜出=最终回复
+            cur.reply_at = at
+            if e.outbound_id:
+                for d in ds.get(e.outbound_id, []):
+                    cur.deliveries.append(DeliveryItem(
+                        channel=d.channel, status=d.status, detail=d.detail,
+                        source=d.source,
+                        delivered_at=d.delivered_at.replace(tzinfo=UTC)
+                        .astimezone(timezone(timedelta(hours=8)))
+                        .strftime("%H:%M:%S") if d.delivered_at else None,
+                    ))
+        elif e.kind == "result":
+            continue
+        else:
+            cur.steps.append(TurnStepItem(
+                seq=e.seq, kind=e.kind, tool=e.tool, text=e.text, at=at
+            ))
+    return blocks
 
 
 def _attach_im_deliveries(

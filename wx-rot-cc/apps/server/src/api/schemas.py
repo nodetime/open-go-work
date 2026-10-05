@@ -348,6 +348,25 @@ class CCVersionStatus(BaseModel):
     last: dict | None = None
 
 
+class TurnStepItem(BaseModel):
+    seq: int
+    kind: str  # prompt/text/thinking/tool_use/tool_result
+    tool: str = ""
+    text: str = ""
+    at: str | None = None
+
+
+class TurnBlockItem(BaseModel):
+    """一轮 = user 气泡(prompt)+ 折叠步骤 + 最终回复(带 IM 回执)。"""
+
+    turn_no: int
+    prompt: str = ""
+    steps: list[TurnStepItem] = []  # 中间过程(thinking/工具往返;首末 text 除外)
+    reply: str = ""  # 最终 assistant 文本(轮末 text)
+    reply_at: str | None = None
+    deliveries: list[DeliveryItem] = []  # 外键闭环的 IM 回执
+
+
 class DeliveryItem(BaseModel):
     channel: str  # ilink / feishu / wecom / dingtalk
     status: str  # sent / failed

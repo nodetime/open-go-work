@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-TURN_KINDS = ("text", "thinking", "tool_use", "tool_result", "result")
+TURN_KINDS = ("prompt", "text", "thinking", "tool_use", "tool_result", "result")
 
 
 @dataclass(frozen=True, slots=True)

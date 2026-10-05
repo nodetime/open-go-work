@@ -136,6 +136,7 @@ class ProcessMessage:
             )
             if recorder:
                 recorder.begin(session.id)  # 开轮:事件流与外键链的锚点
+                recorder.append(kind="prompt", text=prompt)  # user 气泡数据源
             result = await self._run_with_heartbeat(
                 msg, session.cc_session_id, prompt, selection.packs, project.cwd,
                 model=model, direct_model=direct, recorder=recorder,

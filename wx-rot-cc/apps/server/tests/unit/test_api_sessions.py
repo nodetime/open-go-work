@@ -24,6 +24,7 @@ from infrastructure.repositories import (
     SqliteProjectStore,
     SqliteSessionStore,
     SqliteSkillPackStore,
+    SqliteTurnEventStore,
 )
 
 
@@ -88,6 +89,7 @@ def env(tmp_path: Path):
     app.state.models = SqliteModelStore(engine)
     app.state.skill_packs = SqliteSkillPackStore(engine)
     app.state.ledger = SqliteMessageLedger(engine)
+    app.state.turn_events = SqliteTurnEventStore(engine)
     app.state.claude = fake
     app.state.read_history = _make_read_history(seen)
     app.state.history_reads = seen  # 测试断言用:history 端点读过哪些 cc 锚点
@@ -309,3 +311,41 @@ def test_历史条目带deliveries列表_响应不因窄化类型炸(env):
     assert body[0]["role"] == "user"
     # assistant 条目即使无对齐流水也有 deliveries 键(空列表),前端统一消费
     assert isinstance(body[1].get("deliveries", []), list)
+
+
+def test_轮次视图_组装气泡步骤回复与回执(env):
+    """ADR-001 刀二:events 服务端组装——prompt 气泡/折叠步骤/最终回复
+    (带外键回执);无事件的会话返回 [](前端回退转录路径)。"""
+    client, st, _fake, project, engine = env
+    cur = st.sessions.ensure_current(project.id, "事件线")
+    st.sessions.save_cc_session(cur.id, "cc-turns", title_hint="事件线")
+    te = SqliteTurnEventStore(engine)
+    led = st.ledger
+
+    rec = te.recorder_for(cur.id)
+    rec.begin(cur.id)
+    rec.append(kind="prompt", text="查个东西")
+    rec.append(kind="thinking", text="先看文件")
+    rec.append(kind="tool_use", tool="Read", text="a.py")
+    rec.append(kind="tool_result", text="40 lines")
+    out_id = led.record_outbound(in_reply_to=1, sender="s", text="结论:ok",
+                                 status="sending")
+    rec.append(kind="text", text="结论:ok")
+    rec.bind_outbound(out_id)
+    led.add_delivery(out_id, channel="ilink", status="sent")
+
+    r = client.get(f"/api/sessions/{cur.id}/turns")
+    assert r.status_code == 200
+    blocks = r.json()
+    assert len(blocks) == 1
+    b = blocks[0]
+    assert b["prompt"] == "查个东西"
+    assert [(s["kind"], s["tool"]) for s in b["steps"]] == [
+        ("thinking", ""), ("tool_use", "Read"), ("tool_result", "")]
+    assert b["reply"] == "结论:ok"
+    assert b["deliveries"][0]["channel"] == "ilink" and b["deliveries"][0]["status"] == "sent"
+
+    # 无事件会话 → [](legacy 回退信号);ensure_current 返回指针线,故另起项目
+    p2 = st.projects.create("wxid_t", "空项目")
+    empty = st.sessions.ensure_current(p2.id, "空线")
+    assert client.get(f"/api/sessions/{empty.id}/turns").json() == []
