@@ -47,6 +47,7 @@ interface Turn {
   duration?: number
   at?: string // 发生时刻(ISO):署名行显示;历史带转录 ts,本地发送取本机
   plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
+  deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
 }
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
@@ -159,6 +160,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             role: m.role as "user" | "assistant",
             text: m.text,
             at: m.ts ?? undefined,
+            deliveries: m.deliveries,
           }))
         )
       })
@@ -921,6 +923,24 @@ function TurnBubble({
         <span className="font-medium text-primary/80">数字员工</span>
         {at && (
           <span title={at.toLocaleString("zh-CN", { hour12: false })}>{fmtMsgTime(at)}</span>
+        )}
+        {turn.deliveries && turn.deliveries.length > 0 && (
+          <span
+            title={
+              "IM 送达:" +
+              turn.deliveries
+                .map((d) => `${d.channel} ${d.status}${d.delivered_at ? ` · ${d.delivered_at}` : ""}`)
+                .join("; ")
+            }
+            className={cn(
+              "inline-flex items-center gap-0.5 rounded-full px-1.5 font-medium",
+              turn.deliveries.every((d) => d.status === "sent")
+                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "bg-destructive/10 text-destructive",
+            )}
+          >
+            {turn.deliveries.every((d) => d.status === "sent") ? "💬已送达" : "💬投递失败"}
+          </span>
         )}
         {turn.duration != null && <span>{turn.duration}s</span>}
         {!turn.plan && (

@@ -823,7 +823,60 @@ async def session_history(
     cc = session.cc_session_id if session else None
     if not cc:
         return []
-    return request.app.state.read_history(cc, limit)
+    hist = request.app.state.read_history(cc, limit)
+    return _attach_im_deliveries(request, hist, session_id)
+
+
+def _attach_im_deliveries(
+    request: Request, hist: list[dict], session_id: int
+) -> list[dict]:
+    """给 assistant 转录条目注入 IM 送达回执:按时间就近对齐出站流水。
+
+    转录(CC jsonl)与消息流水是两本账,无外键;微信回复两本都有记录,
+    时间差在秒级——就近 ±180s 窗口取交付回执。网页回复流水无 ilink
+    回执,注入空列表(前端不显示标记),语义恰好是「没走 IM」。
+    """
+    ledger: MessageLedger = request.app.state.ledger
+    outs = [
+        r for r in ledger.list_recent(limit=300, session_id=session_id)
+        if r.direction == "out" and r.created_at is not None
+    ]
+    if not outs:
+        return hist
+    ds = ledger.deliveries_of([r.record_id or 0 for r in outs])
+
+    def _epoch(iso_or_dt) -> float:
+        from datetime import datetime
+        try:
+            if isinstance(iso_or_dt, datetime):
+                return iso_or_dt.replace(tzinfo=UTC).timestamp()
+            return datetime.fromisoformat(
+                str(iso_or_dt).replace("Z", "+00:00")
+            ).timestamp()
+        except ValueError:
+            return 0.0
+
+    marks = [(_epoch(r.created_at), ds.get(r.record_id or 0, [])) for r in outs]
+    for h in hist:
+        if h.get("role") != "assistant":
+            continue
+        t = _epoch(h.get("ts", ""))
+        if not t:
+            continue
+        near = [m for ts, m in marks if abs(ts - t) <= 180]
+        h["deliveries"] = [
+            {
+                "channel": d.channel,
+                "status": d.status,
+                "delivered_at": d.delivered_at.replace(tzinfo=UTC)
+                .astimezone(timezone(timedelta(hours=8)))
+                .strftime("%H:%M:%S")
+                if d.delivered_at else None,
+            }
+            for m in near
+            for d in m
+        ]
+    return hist
 
 
 @router.get("/api/projects", response_model=list[ProjectItem])

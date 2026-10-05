@@ -61,9 +61,18 @@ export async function selectSession(projectId: number, sessionId: number): Promi
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
-/** 会话历史:读该线 CC 转录,无锚点/空历史返回 [];created_at 供 hover 时间。 */
+/** 会话历史:读该线 CC 转录,无锚点/空历史返回 [];created_at 供 hover 时间。
+ *  assistant 条目带 deliveries(IM 送达回执,时间就近对齐):有=走了微信,
+ *  空=纯 Web 回复。 */
+export interface HistoryMsg {
+  role: string
+  text: string
+  ts?: string | null
+  deliveries?: { channel: string; status: string; delivered_at?: string | null }[]
+}
+
 export function fetchSessionHistory(sessionId: number, limit = 60) {
-  return getJson<{ role: string; text: string; ts?: string | null }[]>(
+  return getJson<HistoryMsg[]>(
     `api/sessions/${sessionId}/history?limit=${limit}`
   )
 }
