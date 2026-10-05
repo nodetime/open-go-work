@@ -812,7 +812,7 @@ async def sessions_select(
 @router.get("/api/sessions/{session_id}/history")
 async def session_history(
     request: Request, session_id: int, limit: int = 60
-) -> list[dict[str, str]]:
+) -> list[dict[str, object]]:  # object:条目含 deliveries 列表,不能窄化为 str
     """会话历史:读该线 cc_session_id 的 CC 转录(微信+网页同一线,历史统一)。
 
     会话不存在或尚无转录锚点返回 [](前端按空会话渲染)。

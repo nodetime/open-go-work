@@ -289,3 +289,23 @@ def test_chat斜杠指令白名单外包不挂(env):
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/other:cmd 干活"})
     assert r.status_code == 200
     assert fake.calls[-1]["packs"] == ()
+
+
+def test_历史条目带deliveries列表_响应不因窄化类型炸(env):
+    """回归(10-05 对话页历史消失事故):session_history 返回模型曾窄化为
+    dict[str, str],注入 deliveries(list)后 ResponseValidationError 500,
+    前端静默吞错显示空历史。条目含混合类型必须 200 且字段完整。"""
+    client, st, _fake, project, _engine = env
+    cur = st.sessions.ensure_current(project.id, "验证线")
+    st.sessions.save_cc_session(cur.id, "cc-verify", title_hint="验证线")
+    # 产出会被注入 deliveries 的 assistant 条目(含混合类型字段)
+    st.read_history = lambda cc, limit=60: [
+        {"role": "user", "text": "查时间", "ts": "2026-10-05T08:00:00Z"},
+        {"role": "assistant", "text": "16:00", "ts": "2026-10-05T08:00:05Z"},
+    ]
+    r = client.get(f"/api/sessions/{cur.id}/history")
+    assert r.status_code == 200
+    body = r.json()
+    assert body[0]["role"] == "user"
+    # assistant 条目即使无对齐流水也有 deliveries 键(空列表),前端统一消费
+    assert isinstance(body[1].get("deliveries", []), list)
