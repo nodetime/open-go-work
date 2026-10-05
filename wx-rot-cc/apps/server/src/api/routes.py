@@ -9,6 +9,7 @@ import io
 import re
 import time
 from dataclasses import asdict
+from datetime import UTC, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
 
@@ -162,7 +163,9 @@ async def messages(
                     DeliveryItem(
                         channel=d.channel, status=d.status, detail=d.detail,
                         source=d.source,
-                        delivered_at=d.delivered_at.strftime("%m-%d %H:%M:%S")
+                        delivered_at=d.delivered_at.replace(tzinfo=UTC)
+                        .astimezone(timezone(timedelta(hours=8)))
+                        .strftime("%m-%d %H:%M:%S")
                         if d.delivered_at else None,
                     )
                     for d in ds
