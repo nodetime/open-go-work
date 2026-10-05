@@ -16,6 +16,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Sequence
 
@@ -49,6 +50,26 @@ def _cap_payload(s: str) -> str:
     if len(s) <= PAYLOAD_CAP:
         return s
     return s[:PAYLOAD_CAP] + f"…(payload 超限截断,原文 {len(s)} 字符)"
+
+
+# 密钥模式:CC 排查问题时会 cat 配置文件,工具输出/回复原文回显的
+# 密钥若明文落库就是永久泄露面(turn_event 无保留期,前端可查)
+_SECRET_PATTERNS = (
+    re.compile(r"(OSS_SECRET_ACCESS_KEY=)[^\s\"']+"),
+    re.compile(r"(OSS_ACCESS_KEY_ID=)[^\s\"']+"),
+    re.compile(r"(ANTHROPIC_API_KEY=)[^\s\"']+"),
+    re.compile(r"(ZHIPU_API_KEY=)[^\s\"']+"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"(Bearer\s+)[A-Za-z0-9._-]{16,}"),
+)
+
+
+def _redact(s: str) -> str:
+    """落账前脱敏:已知密钥模式替换为 REDACTED。"""
+    for pat in _SECRET_PATTERNS:
+        s = pat.sub(
+            lambda m: (m.group(1) if m.groups() else "") + "***REDACTED***", s)
+    return s
 
 
 class ClaudeCliRunner:
@@ -304,8 +325,8 @@ class ClaudeCliRunner:
             if recorder is not None:
                 recorder.append(
                     kind="result",
-                    text=str(ev.get("result") or "")[:4000],
-                    payload=json.dumps(ev, ensure_ascii=False),
+                    text=_redact(str(ev.get("result") or ""))[:4000],
+                    payload=_redact(json.dumps(ev, ensure_ascii=False)),
                 )
             return ev
         if etype not in ("assistant", "user") or recorder is None:
@@ -322,14 +343,14 @@ class ClaudeCliRunner:
                 # 摘要取首个非空入参值(路径/命令等,列表 UI 直接可读)
                 head = next((str(v) for v in inp.values() if v), "")
                 recorder.append(kind="tool_use", tool=str(b.get("name") or "")[:64],
-                                text=head[:60],
-                                payload=_cap_payload(json.dumps(b, ensure_ascii=False)))
+                                text=_redact(head)[:60],
+                                payload=_cap_payload(_redact(json.dumps(b, ensure_ascii=False))))
             elif btype == "tool_result":
                 c = b.get("content")
                 body = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
-                recorder.append(kind="tool_result", text=body[:4000],
-                                payload=_cap_payload(json.dumps(b, ensure_ascii=False)))
+                recorder.append(kind="tool_result", text=_redact(body)[:4000],
+                                payload=_cap_payload(_redact(json.dumps(b, ensure_ascii=False))))
             elif btype in ("text", "thinking"):
-                recorder.append(kind=btype, text=str(b.get("text") or "")[:4000],
-                                payload=_cap_payload(json.dumps(b, ensure_ascii=False)))
+                recorder.append(kind=btype, text=_redact(str(b.get("text") or ""))[:4000],
+                                payload=_cap_payload(_redact(json.dumps(b, ensure_ascii=False))))
         return None

@@ -378,6 +378,29 @@ def test_web建项目即播种三流(env):
     assert "三流约定" in (Path(proj.cwd) / "AGENTS.md").read_text(encoding="utf-8")
 
 
+def test_admin空key仅回环放行(env):
+    """公网管理台裸奔的最后防线:未设 admin_key 时只认本机回环。"""
+    client, st, _fake, project, _engine = env
+    st.settings.admin_key = ""
+    # TestClient 的 client.host 是 "testclient"(非回环)→ 拒绝
+    assert client.get("/api/messages").status_code == 401
+
+
+def test_QR端点要鉴权(env):
+    """登录二维码无凭据可拉=微信登录链路裸露。"""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient as _TC
+
+    client, st, _fake, _project, _engine = env
+    anon = _TC(client.app)  # 不带默认 key 头
+    assert anon.get("/api/login/qrcode.svg").status_code == 401  # 无 key
+    client.app.state.bridge = SimpleNamespace(
+        status=lambda: {"qrcode_url": "https://login.example.com/x"})
+    r = client.get("/api/login/qrcode.svg")  # 带 fixture 默认 key 头
+    assert r.status_code == 200 and b"<svg" in r.content
+
+
 def test_grant语义拆分_包不存在404_已开通409(env):
     """已开通是状态冲突不是找不到,两种语义拆开,前端才好提示。"""
     client, st, _fake, project, _engine = env

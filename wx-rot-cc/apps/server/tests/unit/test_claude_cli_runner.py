@@ -499,3 +499,22 @@ async def test_网关降级ERROR节流_窗口内只打一条(monkeypatch, caplog
         await r.run("二", model="glm")
     errs = [rec for rec in caplog.records if "网关" in rec.getMessage()]
     assert len(errs) == 1
+
+
+async def test_密钥模式落账前脱敏(monkeypatch):
+    """CC 排查问题时会 cat 配置文件:密钥明文落库=永久泄露面。"""
+    secret_line = (
+        '{"type":"user","message":{"content":[{"type":"tool_result",'
+        '"content":"OSS_SECRET_ACCESS_KEY=abc123def456ghi789xyz\\n'
+        'key sk-abcdefghijklmnop1234 ok"}]}}\n'
+    )
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=secret_line + OK_JSON)])
+    r = ClaudeCliRunner(settings())
+    await r.run("排查", recorder=rec)
+    tr = [e for e in rec.events if e["kind"] == "tool_result"][0]
+    blob = tr["text"] + tr["payload"]
+    assert "abc123def456ghi789xyz" not in blob  # 原钥绝不落库
+    assert "sk-abcdefghijklmnop1234" not in blob
+    assert "REDACTED" in blob
