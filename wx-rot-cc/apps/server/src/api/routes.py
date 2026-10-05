@@ -122,6 +122,13 @@ def _admin(request: Request) -> None:
         raise HTTPException(401, "无效的 X-Admin-Key")
 
 
+@router.get("/api/build")
+async def build_info(request: Request) -> dict:
+    """构建指纹(commit/branch/时间):SaaS 化交付定位「跑的是哪一版」。"""
+    _admin(request)
+    return request.app.state.build_info
+
+
 @router.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -848,10 +855,12 @@ async def session_turns(
     ds = ledger.deliveries_of([e.outbound_id for e in evs if e.outbound_id])
     blocks: list[TurnBlockItem] = []
     cur: TurnBlockItem | None = None
+    starts: dict[int, object] = {}  # turn_no -> 首事件时刻
     for e in evs:
         if cur is None or e.turn_no != cur.turn_no:
             cur = TurnBlockItem(turn_no=e.turn_no)
             blocks.append(cur)
+            starts[e.turn_no] = e.created_at
             if e.kind == "prompt":
                 cur.prompt = e.text
                 continue
@@ -877,6 +886,13 @@ async def session_turns(
                 seq=e.seq, kind=e.kind, tool=e.tool, text=e.text, at=at,
                 payload=_step_detail(e),
             ))
+    for b in blocks:  # 轮耗时:首末事件时刻差(秒)
+        t0, t1 = starts.get(b.turn_no), None
+        for e in evs:
+            if e.turn_no == b.turn_no:
+                t1 = e.created_at
+        if t0 and t1:
+            b.duration_sec = round(max(0.0, (t1 - t0).total_seconds()), 1)
     return blocks
 
 
@@ -930,7 +946,12 @@ def _attach_im_deliveries(
         t = _epoch(h.get("ts", ""))
         if not t:
             continue
-        near = [m for ts, m in marks if abs(ts - t) <= 180]
+        # legacy 专属路径(刀三收敛):窗口内多条流水时只取时刻最近一条,
+        # 修复一次回复对齐到 2 条 deliveries 的重叠
+        near = sorted(
+            ((abs(ts - t), m) for ts, m in marks if abs(ts - t) <= 180),
+            key=lambda x: x[0],
+        )[:1]
         h["deliveries"] = [
             {
                 "channel": d.channel,
@@ -940,7 +961,7 @@ def _attach_im_deliveries(
                 .strftime("%H:%M:%S")
                 if d.delivered_at else None,
             }
-            for m in near
+            for _d, m in near
             for d in m
         ]
     return hist

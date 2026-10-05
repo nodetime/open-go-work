@@ -160,3 +160,19 @@ export async function ccInstall(version?: string): Promise<{ ok: boolean; msg: s
   if (!res.ok) throw new Error(d?.msg ?? `HTTP ${res.status}`)
   return d as { ok: boolean; msg: string }
 }
+
+// ---------------------------------------------------------------- 构建指纹
+export interface BuildInfo {
+  commit: string
+  branch: string
+  committed_at: string
+  dirty: string
+}
+
+/** 后端 git 指纹(commit/分支/时间):定位「跑的是哪一版」。 */
+export async function fetchBuildInfo(): Promise<BuildInfo> {
+  const res = await fetch("api/build", { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as BuildInfo
+}

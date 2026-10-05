@@ -365,6 +365,7 @@ class TurnBlockItem(BaseModel):
     steps: list[TurnStepItem] = []  # 中间过程(thinking/工具往返;首末 text 除外)
     reply: str = ""  # 最终 assistant 文本(轮末 text)
     reply_at: str | None = None
+    duration_sec: float = 0.0  # 轮耗时:首末事件时刻差(进行中=到目前)
     deliveries: list[DeliveryItem] = []  # 外键闭环的 IM 回执
 
 

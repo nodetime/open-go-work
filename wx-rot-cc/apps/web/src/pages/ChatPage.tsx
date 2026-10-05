@@ -50,7 +50,7 @@ interface Turn {
   at?: string // 发生时刻(ISO):署名行显示;历史带转录 ts,本地发送取本机
   plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
   deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
-  steps?: TurnStep[] // 中间过程(事件流):折叠条展开
+  steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
 }
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
@@ -169,6 +169,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
               deliveries: b.deliveries.length ? b.deliveries : undefined,
               steps: b.steps.length ? b.steps : undefined,
+              duration: b.duration_sec || undefined,
             })
           }
           setTurns(out)
@@ -880,7 +881,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 }
 
 ;/** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
-function StepsDisclosure({ steps }: { steps: TurnStep[] }) {
+function StepsDisclosure({ steps, duration }: { steps: TurnStep[]; duration?: number }) {
   const [open, setOpen] = useState(false)
   if (steps.length === 0) return null
   const icon = (k: string, tool: string) => {
@@ -903,6 +904,9 @@ function StepsDisclosure({ steps }: { steps: TurnStep[] }) {
       >
         <span className={cn("transition-transform", open && "rotate-90")}>▸</span>
         ⚙️ {steps.length} 个步骤
+        {duration != null && duration > 0 && (
+          <span className="tabular-nums opacity-70">· {duration >= 60 ? `${Math.floor(duration / 60)}m${Math.round(duration % 60)}s` : `${Math.round(duration)}s`}</span>
+        )}
       </button>
       {open && (
         <ol className="mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
@@ -1045,7 +1049,7 @@ function TurnBubble({
           </button>
         )}
       </p>
-      {turn.steps && <StepsDisclosure steps={turn.steps} />}
+      {turn.steps && <StepsDisclosure steps={turn.steps} duration={turn.duration} />}
       {turn.plan ? (
         <PlanCard
           plan={turn.plan}

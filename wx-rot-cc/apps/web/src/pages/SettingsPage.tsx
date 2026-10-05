@@ -1,9 +1,10 @@
 declare const __BUILD_TIME__: string
 
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
-import { logout, type StatusResponse } from "@/lib/api"
+import { fetchBuildInfo, logout, type BuildInfo, type StatusResponse } from "@/lib/api"
 
 /** 设置:账号会话 + 微信绑定。 */
 export function SettingsPage({
@@ -71,10 +72,40 @@ export function SettingsPage({
 
       <CCVersionCard />
 
+      <BuildCard />
+
       <p className="text-center text-[11px] text-muted-foreground/60">
         wx-rot-cc · 微信个人号的 Claude Code 数字员工 · iLink 官方通道
         <br />build {__BUILD_TIME__}
       </p>
     </div>
+  )
+}
+
+/** 构建指纹:后端 git commit/分支/时间——SaaS 化交付定位「跑的是哪一版」。 */
+function BuildCard() {
+  const [info, setInfo] = useState<BuildInfo | null>(null)
+  useEffect(() => {
+    fetchBuildInfo().then(setInfo).catch(() => setInfo(null))
+  }, [])
+  return (
+    <section className="rounded-lg border border-border bg-card p-4">
+      <div className="text-sm font-medium">构建信息</div>
+      <div className="mt-1.5 grid grid-cols-[64px_1fr] gap-y-1 text-xs text-muted-foreground">
+        <span>commit</span>
+        <span className="font-mono text-foreground/80">{info?.commit ?? "…"}</span>
+        <span>分支</span>
+        <span className="font-mono text-foreground/80">{info?.branch ?? "…"}</span>
+        <span>提交于</span>
+        <span className="tabular-nums text-foreground/80">{info?.committed_at ?? "…"}</span>
+        <span>工作区</span>
+        <span className={info?.dirty === "干净" ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+          {info?.dirty ?? "…"}
+        </span>
+      </div>
+      <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground/80">
+        报障时附上 commit 值即可精确定位版本
+      </p>
+    </section>
   )
 }

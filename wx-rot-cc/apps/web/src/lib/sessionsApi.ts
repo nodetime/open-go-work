@@ -94,6 +94,7 @@ export interface TurnBlock {
   steps: TurnStep[]
   reply: string
   reply_at: string | null
+  duration_sec: number
   deliveries: { channel: string; status: string; delivered_at?: string | null }[]
 }
 

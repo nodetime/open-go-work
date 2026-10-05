@@ -1,7 +1,7 @@
 # ADR-001:全量消息事件表 turn_event——中间过程落库与回执外键闭环
 
 - 日期:2026-10-05
-- 状态:已批准(用户拍板),待实施
+- 状态:已实施(同日三刀完成;时间对齐退役为 legacy 专属)
 - 范围:apps/server(runner/仓储/API)+ apps/web(对话页)
 - 关联:`delivery-v2` 方案(交付回执,已上线)、本文取代其时间对齐机制
 - 前置调研:Codex 桌面端交互、HumanLayer 2026-09 发布说明、SQLite json1 文档

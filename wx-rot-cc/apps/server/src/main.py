@@ -22,6 +22,7 @@ from application.process_message import ProcessMessage
 from application.schedule_service import ScheduleService
 from config import Settings
 from domain.reply_policy import ReplyPolicy
+from infrastructure.build_info import read_git_info
 from infrastructure.cc_version import NpmCCVersionManager
 from infrastructure.claude_runner import ClaudeCliRunner
 from infrastructure.db import make_engine
@@ -146,6 +147,7 @@ async def lifespan(app: FastAPI):
     app.state.scripts = scripts
     app.state.turn_events = process_message._turn_events
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
+    app.state.build_info = read_git_info(str(Path(__file__).resolve().parents[3]))
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
 
     async def worker() -> None:
