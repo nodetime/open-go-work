@@ -44,18 +44,7 @@ import {
   getPlan,
   type PlanItem,
 } from "@/lib/plansApi"
-
-interface Turn {
-  role: "user" | "assistant"
-  text: string
-  duration?: number
-  at?: string // 发生时刻(ISO):署名行显示;历史带转录 ts,本地发送取本机
-  plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
-  deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
-  steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
-  turnNo?: number // 轮号(事件流会话):增量合并的对齐键
-  executing?: boolean // 进行中轮(事件流已有步骤、回复未落):渲染执行区
-}
+import { adoptServerTurns, type Turn } from "@/lib/turns"
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
 export function ChatPage({ projects }: { projects: Project[] }) {
@@ -77,7 +66,22 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   // 历史分页:默认最近 60 条,「加载更早」逐步翻
   const [histLimit, setHistLimit] = useState(60)
-  const [error, setError] = useState("")
+    const [error, setError] = useState("")
+  const errTimerRef = useRef<number>(0) // 错误条自动消退计时器
+
+  /** 失败/提示消息:8s 自动消失——瞬时网络错误不许粘屏(手机端 "Load failed" 实报)。 */
+  function flashMsg(msg: string) {
+    setError(msg)
+    window.clearTimeout(errTimerRef.current)
+    errTimerRef.current = window.setTimeout(() => setError(""), 8000)
+  }
+  useEffect(() => () => window.clearTimeout(errTimerRef.current), [])
+
+  /** 异常文案:fetch 网络失败在 iOS Safari 是 TypeError "Load failed",翻成人话。 */
+  function errText(e: unknown, fallback: string): string {
+    if (e instanceof TypeError) return "网络波动,请重试"
+    return e instanceof Error && e.message ? e.message : fallback
+  }
   const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
   const [filesOpen, setFilesOpen] = useState(false)
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>(() => {
@@ -194,7 +198,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           if (res.blocks.length === 0) return
           if (fpRef.current !== null && res.fingerprint === fpRef.current) return
           fpRef.current = res.fingerprint
-          setTurns((prev) => _adoptServerTurn(prev, turnsFromBlocks(res.blocks)))
+          setTurns((prev) => adoptServerTurns(prev, turnsFromBlocks(res.blocks)))
           if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
         })
         .catch(() => {})
@@ -267,7 +271,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       await loadSessions(projectId)
       setSessionId(created.id)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "新建会话失败")
+      flashMsg(errText(e, "新建会话失败"))
     }
   }
 
@@ -293,7 +297,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           prev.includes(d.path) ? prev : [...prev, d.path]
         )
       } catch (e) {
-        setError(e instanceof Error ? e.message : `上传 ${f.name} 失败`)
+        flashMsg(errText(e, `上传 ${f.name} 失败`))
       }
     }
   }
@@ -307,9 +311,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         headers: { "X-Admin-Key": getKey() },
       })
       const d = (await res.json()) as { killed: number }
-      setError(d.killed > 0 ? `已强制停止 ${d.killed} 个任务` : "没有进行中的任务")
+      flashMsg(d.killed > 0 ? `已强制停止 ${d.killed} 个任务` : "没有进行中的任务")
     } catch {
-      setError("停止请求失败")
+      flashMsg("停止请求失败")
     }
   }
 
@@ -325,7 +329,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         ),
       }))
     } catch (e) {
-      setError(e instanceof Error ? e.message : "切换模型失败")
+      flashMsg(errText(e, "切换模型失败"))
     }
   }
 
@@ -358,7 +362,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     try {
       patchPlan(pid, action === "approve" ? await approvePlan(pid) : await cancelPlan(pid))
     } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败")
+      flashMsg(errText(e, "操作失败"))
     }
     },
     [],
@@ -437,7 +441,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       void loadSessions(project.id)
     } catch (e) {
       setInput(text) // 失败还原输入:长指令不许丢
-      setError(e instanceof Error ? e.message : "发送失败")
+      flashMsg(errText(e, "发送失败"))
     } finally {
       setBusy(false)
     }
@@ -460,7 +464,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       ])
       void loadSessions(projectId) // 新线/锚点可能刚建,刷新左侧树
     } catch (e) {
-      setError(e instanceof Error ? e.message : "出方案失败")
+      flashMsg(errText(e, "出方案失败"))
     } finally {
       setBusy(false)
     }
@@ -1026,62 +1030,8 @@ function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
   return out
 }
 
-/** 段:一个轮次(user? + assistant),按 assistant.turnNo 对齐。 */
-interface _Seg {
-  turnNo: number
-  turns: Turn[]
-}
-
-function _segments(arr: Turn[]): _Seg[] {
-  const segs: _Seg[] = []
-  let pending: Turn[] = []
-  for (const t of arr) {
-    if (t.role === "assistant") {
-      segs.push({ turnNo: t.turnNo ?? -segs.length - 1, turns: [...pending, t] })
-      pending = []
-    } else {
-      pending.push(t)
-    }
-  }
-  return segs
-}
-
-function _sameSeg(a: _Seg, b: _Seg): boolean {
-  const [ua, aa] = [a.turns[0], a.turns[a.turns.length - 1]]
-  const [ub, ab] = [b.turns[0], b.turns[b.turns.length - 1]]
-  return (
-    ua?.text === ub?.text &&
-    aa.text === ab.text &&
-    aa.at === ab.at &&
-    (aa.steps?.length ?? 0) === (ab.steps?.length ?? 0) &&
-    (aa.deliveries?.length ?? 0) === (ab.deliveries?.length ?? 0)
-  )
-}
-
-/** 服务端接管去重:本地乐观 user 与服务端回显的 user 相邻且同文本
- *  时,只留服务端那份(它带完整轮次上下文);再走引用稳定合并。 */
-function _adoptServerTurn(prev: Turn[], next: Turn[]): Turn[] {
-  const merged = mergeTurns(prev, next)
-  const out: Turn[] = []
-  for (const t of merged) {
-    const last = out[out.length - 1]
-    if (t.role === "user" && last?.role === "user" && last.text === t.text) {
-      continue // 相邻重复 user:留后(服务端)份
-    }
-    out.push(t)
-  }
-  return out
-}
-
-/** 引用稳定合并:未变轮保留旧 Turn 引用 → memo 边界跳过重绘。 */
-function mergeTurns(prev: Turn[], next: Turn[]): Turn[] {
-  if (prev.length === 0) return next
-  const pMap = new Map(_segments(prev).map((sg) => [sg.turnNo, sg]))
-  return _segments(next).flatMap((ns) => {
-    const ps = pMap.get(ns.turnNo)
-    return ps && _sameSeg(ps, ns) ? ps.turns : ns.turns
-  })
-}
+/** 段:一个轮次(user? + assistant),按 assistant.turnNo 对齐。
+ *  合并/接管协议(引用稳定、乐观保护、plan 重挂)在 lib/turns.ts,带单测。 */
 
 /** legacy 转录 → 渲染 Turn[](无步骤/无外键回执,时间对齐注入)。 */
 function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[] {
