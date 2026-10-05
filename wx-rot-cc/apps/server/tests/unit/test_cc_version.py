@@ -88,8 +88,8 @@ class _FakeMgr:
 async def test_升级成功_装后即新版本():
     m = _FakeMgr()
     s = CCVersionService(m)
-    ok, target = s.install("2.1.289")
-    assert ok and target == "2.1.289"
+    ok, code, target = s.install("2.1.289")
+    assert ok and code == "started" and target == "2.1.289"
     await s._bg[-1]
     assert m.now == "2.1.289" and m.installs == ["2.1.289"]
     assert s.status()["last"]["result"] == "ok"
@@ -100,7 +100,7 @@ async def test_升级失败_自动回退到原版本():
     m = _FakeMgr(start="2.1.263")
     m.fail_install.add("2.1.289")
     s = CCVersionService(m)
-    _ok, _ = s.install("2.1.289")
+    s.install("2.1.289")
     await s._bg[-1]
     assert m.installs == ["2.1.289", "2.1.263"]  # 失败后装回原版
     assert m.now == "2.1.263"  # 回到起点
@@ -123,9 +123,9 @@ async def test_并发防抖_忙时拒绝():
     import asyncio
     m = _FakeMgr()
     s = CCVersionService(m)
-    _ok, _ = s.install(None)  # latest = 2.1.289
-    ok2, msg = s.install("2.1.288")
-    assert ok2 is False and "进行中" in msg
+    s.install(None)  # latest = 2.1.289
+    ok2, code, msg = s.install("2.1.288")
+    assert ok2 is False and code == "busy" and "进行中" in msg
     await asyncio.sleep(0.05)
     await s._bg[-1]
     assert m.now == "2.1.289"  # 第二次被拒,没有干扰第一次
@@ -134,7 +134,7 @@ async def test_并发防抖_忙时拒绝():
 async def test_指定回退到旧版():
     m = _FakeMgr(start="2.1.289")
     s = CCVersionService(m)
-    ok, target = s.install("2.1.263")
+    ok, _code, target = s.install("2.1.263")
     assert ok and target == "2.1.263"
     await s._bg[-1]
     assert m.now == "2.1.263"  # 回退即安装指定版,同一原语

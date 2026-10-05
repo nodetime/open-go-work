@@ -307,7 +307,7 @@ class _Rec:
     def __init__(self) -> None:
         self.events: list[dict] = []
 
-    def begin(self, session_id: int) -> int:
+    def begin(self) -> int:
         return 1
 
     def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:

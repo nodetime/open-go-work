@@ -21,7 +21,7 @@ def test_seq自动递增_跨轮连续():
 def test_绑定记录器_begin后自动带上下文():
     st = make_store()
     rec = st.recorder_for(7)
-    assert rec.begin(7) == 1
+    assert rec.begin() == 1
     rec.append(kind="text", text="hi", payload="{}")
     rec.append(kind="tool_use", tool="Bash", text="pytest", payload="{}")
     evs = st.events_of(7)
@@ -31,7 +31,7 @@ def test_绑定记录器_begin后自动带上下文():
 def test_外键回填_该轮全挂outbound():
     st = make_store()
     rec = st.recorder_for(7)
-    rec.begin(7)
+    rec.begin()
     rec.append(kind="text", text="a", payload="{}")
     rec.append(kind="tool_result", text="ok", payload="{}")
     rec.bind_outbound(42)
@@ -42,11 +42,11 @@ def test_外键回填_该轮全挂outbound():
 def test_回填只影响当轮_下一轮不沾():
     st = make_store()
     r1 = st.recorder_for(7)
-    r1.begin(7)
+    r1.begin()
     r1.append(kind="text", text="t1", payload="{}")
     r1.bind_outbound(10)
     r2 = st.recorder_for(7)
-    assert r2.begin(7) == 2  # 轮号递增
+    assert r2.begin() == 2  # 轮号递增
     r2.append(kind="text", text="t2", payload="{}")
     by_turn = {e.turn_no: e for e in st.events_of(7)}
     assert by_turn[1].outbound_id == 10 and by_turn[2].outbound_id is None
@@ -65,7 +65,7 @@ def test_before_seq倒序分页():
 def test_记录器落账失败不炸主流程():
     st = make_store()
     bad = st.recorder_for(9)
-    bad.begin(9)
+    bad.begin()
     bad._store = None  # 破坏内部依赖,模拟库故障
     bad.append(kind="text", text="x", payload="{}")  # 不得抛
     bad.bind_outbound(1)  # 不得抛

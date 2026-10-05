@@ -85,7 +85,11 @@ class ProcessMessage:
         self._env_vision_model = env_vision_model
 
     async def execute(self, msg: InboundMessage) -> str:
-        """处理一条消息,返回终态:"replied" | "failed" | "skipped"。"""
+        """处理一条消息,返回终态:"replied" | "failed" | "skipped"。
+
+        分发顺序:过滤 → 受理回执 → Plan 审批劫持 → 回数字消费 →
+        斜杠命令 → 主路径(_run_turn);异常统一翻译成用户可见回复。
+        """
         if not self._policy.should_process(msg.text):
             return "skipped"
         in_id = self._ledger.record_inbound(msg)
@@ -111,79 +115,7 @@ class ProcessMessage:
             if parsed.slash:  # 控制命令不走 Claude
                 await self._handle_command(msg, in_id, parsed)
                 return "replied"
-
-            project, rest_tags = self._resolve_project(msg.sender, parsed.tags)
-            owned = self._packs.packs_of(project.id) if self._packs else []
-            selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
-            prompt = self._compose_prompt(selection.prompt, msg.attachments)
-            session = self._sessions.ensure_current(project.id, parsed.prompt)
-            choice = resolve_model(
-                self._models.list_all() if self._models else [],
-                session_alias=session.model_alias,
-                has_attachments=bool(msg.attachments),
-                env_default=self._env_default_model,
-                env_vision=self._env_vision_model,
-            )
-            # 通道拆分:目录别名走网关(model),env 值直连(direct_model)
-            model = choice.alias if choice.via_gateway else None
-            direct = None if choice.via_gateway else choice.alias
-            self._ledger.annotate_inbound(
-                in_id, project_id=project.id, session_id=session.id
-            )
-            recorder = (
-                self._turn_events.recorder_for(session.id)
-                if self._turn_events else None
-            )
-            if recorder:
-                recorder.begin(session.id)  # 开轮:事件流与外键链的锚点
-                recorder.append(kind="prompt", text=prompt)  # user 气泡数据源
-            result = await self._run_with_heartbeat(
-                msg, session.cc_session_id, prompt, selection.packs, project.cwd,
-                model=model, direct_model=direct, recorder=recorder,
-            )
-            if result.session_id:
-                self._sessions.save_cc_session(
-                    session.id, result.session_id, title_hint=parsed.prompt
-                )
-            answer = result.text
-            decision = self._policy.decide(answer)
-            if decision.kind == "direct":
-                text = decision.content
-            else:
-                url = await self._sharer.share(answer)
-                text = self._compose_share_text(answer, decision.head, url)
-            if self._session_tag and result.session_id:
-                # 会话锚点随回复露出:完整 id,微信里即可复制去终端 --resume 排查
-                text = f"{text}\n\n📎 {result.session_id}"
-            # 两段式落账:先占位拿 id(耗时此刻未知),发送出口的
-            # LedgeredReplier 经 contextvars 读到 id 落交付回执,终态随后补。
-            out_id = self._ledger.record_outbound(
-                in_reply_to=in_id,
-                sender=msg.sender,
-                text=text,
-                status="sending",
-                sender_name=msg.sender_name,
-                project_id=project.id,
-                session_id=session.id,
-            )
-            if recorder:
-                recorder.bind_outbound(out_id)  # 外键闭环:该轮事件挂上流水行
-            token = current_outbound_id.set(out_id)
-            try:
-                await self._replier.reply(msg, text)
-            except Exception:
-                self._ledger.finish_outbound(
-                    out_id, status="failed",
-                    duration_sec=round(time.monotonic() - start, 2),
-                )
-                raise
-            finally:
-                current_outbound_id.reset(token)
-            self._ledger.finish_outbound(
-                out_id, status="replied",
-                duration_sec=round(time.monotonic() - start, 2),
-            )
-            return "replied"
+            return await self._run_turn(msg, in_id, start, parsed)
         except ClaudeExecutionError as e:
             await self._reply_quietly(msg, f"❌ {e}")
             self._record_failure(in_id, msg, start, str(e))
@@ -192,6 +124,95 @@ class ProcessMessage:
             await self._reply_quietly(msg, f"❌ 处理失败: {e}")
             self._record_failure(in_id, msg, start, str(e))
             return "failed"
+
+    async def _run_turn(
+        self, msg: InboundMessage, in_id: int, start: float, parsed: Parsed
+    ) -> str:
+        """主路径:项目/技能/模型路由 → CC 执行(事件流落账)→ 两段式回复。"""
+        project, rest_tags = self._resolve_project(msg.sender, parsed.tags)
+        owned = self._packs.packs_of(project.id) if self._packs else []
+        selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
+        prompt = self._compose_prompt(selection.prompt, msg.attachments)
+        session = self._sessions.ensure_current(project.id, parsed.prompt)
+        choice = resolve_model(
+            self._models.list_all() if self._models else [],
+            session_alias=session.model_alias,
+            has_attachments=bool(msg.attachments),
+            env_default=self._env_default_model,
+            env_vision=self._env_vision_model,
+        )
+        # 通道拆分:目录别名走网关(model),env 值直连(direct_model)
+        model = choice.alias if choice.via_gateway else None
+        direct = None if choice.via_gateway else choice.alias
+        self._ledger.annotate_inbound(in_id, project_id=project.id, session_id=session.id)
+        recorder = (
+            self._turn_events.recorder_for(session.id) if self._turn_events else None
+        )
+        if recorder:
+            recorder.begin()  # 开轮:事件流与外键链的锚点(recorder 已绑定会话)
+            recorder.append(kind="prompt", text=prompt)  # user 气泡数据源
+        result = await self._run_with_heartbeat(
+            msg, session.cc_session_id, prompt, selection.packs, project.cwd,
+            model=model, direct_model=direct, recorder=recorder,
+        )
+        if result.session_id:
+            self._sessions.save_cc_session(
+                session.id, result.session_id, title_hint=parsed.prompt
+            )
+        decision = self._policy.decide(result.text)
+        if decision.kind == "direct":
+            text = decision.content
+        else:
+            url = await self._sharer.share(result.text)
+            text = self._compose_share_text(result.text, decision.head, url)
+        if self._session_tag and result.session_id:
+            # 会话锚点随回复露出:完整 id,微信里即可复制去终端 --resume 排查
+            text = f"{text}\n\n📎 {result.session_id}"
+        await self._send_and_record(
+            msg, in_id, text, start, project_id=project.id, session_id=session.id,
+            recorder=recorder,
+        )
+        return "replied"
+
+    async def _send_and_record(
+        self,
+        msg: InboundMessage,
+        in_id: int,
+        text: str,
+        start: float,
+        *,
+        project_id: int | None = None,
+        session_id: int | None = None,
+        recorder=None,
+    ) -> int:
+        """发送 + 两段式落账(reply+record 连招的唯一样板)。
+
+        先占位拿 id(耗时此刻未知),发送出口的 LedgeredReplier 经
+        contextvars 读到 id 落交付回执,终态随后补。
+        """
+        out_id = self._ledger.record_outbound(
+            in_reply_to=in_id, sender=msg.sender, text=text,
+            status="sending", sender_name=msg.sender_name,
+            project_id=project_id, session_id=session_id,
+        )
+        if recorder:
+            recorder.bind_outbound(out_id)  # 外键闭环:该轮事件挂上流水行
+        token = current_outbound_id.set(out_id)
+        try:
+            await self._replier.reply(msg, text)
+        except Exception:
+            self._ledger.finish_outbound(
+                out_id, status="failed",
+                duration_sec=round(time.monotonic() - start, 2),
+            )
+            raise
+        finally:
+            current_outbound_id.reset(token)
+        self._ledger.finish_outbound(
+            out_id, status="replied",
+            duration_sec=round(time.monotonic() - start, 2),
+        )
+        return out_id
 
     # -- 项目与命令 --------------------------------------------------------
     def _resolve_project(

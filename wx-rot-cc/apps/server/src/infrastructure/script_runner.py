@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
 import re
@@ -72,21 +73,15 @@ class SubprocessScriptRunner:
 
 
 def _doc_of(f: Path) -> str:
-    """取脚本 docstring 首行当说明;没有就空。"""
+    """脚本说明:.py 取 docstring 首行(ast 解析),.sh 取首行 # 注释。"""
     try:
-        head = f.read_text(encoding="utf-8", errors="replace").split("\n", 40)
+        text = f.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
-    for i, ln in enumerate(head):
-        t = ln.strip()
-        if not (t.startswith(('"""', "'''"))):
-            continue
-        inner = t[3:]
-        if inner.endswith(('"""', "'''")):  # 单行 docstring,就地闭合
-            inner = inner[:-3]
-        inner = inner.strip()
-        if inner:
-            return inner
-        nxt = head[i + 1].strip() if i + 1 < len(head) else ""  # 多行,取首行正文
-        return nxt.split('"""')[0].split("'''")[0].strip()
-    return ""
+    if f.suffix == ".py":
+        try:
+            return (ast.get_docstring(ast.parse(text)) or "").split("\n")[0]
+        except SyntaxError:
+            return ""
+    m = re.match(r"^#!.*\n#\s*(.+)", text)
+    return m.group(1).strip() if m else ""

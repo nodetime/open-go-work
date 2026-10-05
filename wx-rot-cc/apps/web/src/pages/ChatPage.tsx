@@ -156,41 +156,19 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     setTurns([])
     setHistLimit(60)
     // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
-    // 空则回退 CC 转录(legacy 会话)。
-    const load = async () => {
-      try {
-        const blocks = await fetchSessionTurns(sessionId)
+    // 空则回退 CC 转录(legacy 会话)。轮次路径不随 histLimit 重载
+    // (它一次取全量,before_seq 分页留待后续),避免"加载更早"触发白闪。
+    fetchSessionTurns(sessionId)
+      .then(async (blocks) => {
         if (!alive) return
         if (blocks.length > 0) {
-          const out: Turn[] = []
-          for (const b of blocks) {
-            if (b.prompt) out.push({ role: "user", text: b.prompt })
-            out.push({
-              role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
-              deliveries: b.deliveries.length ? b.deliveries : undefined,
-              steps: b.steps.length ? b.steps : undefined,
-              duration: b.duration_sec || undefined,
-            })
-          }
-          setTurns(out)
+          setTurns(turnsFromBlocks(blocks))
           return
         }
-        // legacy:无事件流的会话回退 CC 转录
         const h = await fetchSessionHistory(sessionId, histLimit)
-        if (!alive) return
-        setTurns(
-          h.map((m) => ({
-            role: m.role as "user" | "assistant",
-            text: m.text,
-            at: m.ts ?? undefined,
-            deliveries: m.deliveries,
-          }))
-        )
-      } catch {
-        /* 加载失败保持空会话渲染 */
-      }
-    }
-    void load()
+        if (alive) setTurns(legacyTurns(h))
+      })
+      .catch(() => {})
     return () => {
       alive = false
     }
@@ -880,19 +858,45 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   )
 }
 
-;/** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
+;const TOOL_ICONS: Array<[string, string]> = [
+  ["read", "🔍"], ["edit", "🖊"], ["write", "🖊"],
+  ["bash", "💻"], ["web", "🌐"],
+]
+
+/** 轮次块 → 渲染 Turn[](纯函数,可单测)。 */
+function turnsFromBlocks(blocks: Awaited<ReturnType<typeof fetchSessionTurns>>): Turn[] {
+  const out: Turn[] = []
+  for (const b of blocks) {
+    if (b.prompt) out.push({ role: "user", text: b.prompt })
+    out.push({
+      role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
+      deliveries: b.deliveries.length ? b.deliveries : undefined,
+      steps: b.steps.length ? b.steps : undefined,
+      duration: b.duration_sec || undefined,
+    })
+  }
+  return out
+}
+
+/** legacy 转录 → 渲染 Turn[](无步骤/无外键回执,时间对齐注入)。 */
+function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[] {
+  return h.map((m) => ({
+    role: m.role as "user" | "assistant",
+    text: m.text,
+    at: m.ts ?? undefined,
+    deliveries: m.deliveries,
+  }))
+}
+
+/** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
 function StepsDisclosure({ steps, duration }: { steps: TurnStep[]; duration?: number }) {
   const [open, setOpen] = useState(false)
   if (steps.length === 0) return null
-  const icon = (k: string, tool: string) => {
+  const icon = (k: string, tool: string): string => {
     if (k === "thinking") return "🧠"
     if (k === "tool_use") {
-      const t = tool.toLowerCase()
-      if (t.startsWith("read")) return "🔍"
-      if (t.startsWith("edit") || t.startsWith("write")) return "🖊"
-      if (t.startsWith("bash")) return "💻"
-      if (t.startsWith("web")) return "🌐"
-      return "⚙️"
+      const hit = TOOL_ICONS.find(([prefix]) => tool.toLowerCase().startsWith(prefix))
+      return hit ? hit[1] : "⚙️"
     }
     return "📄"
   }
@@ -919,7 +923,7 @@ function StepsDisclosure({ steps, duration }: { steps: TurnStep[]; duration?: nu
   )
 }
 
-;/** 单个步骤行:点击展开详情(思考全文/命令入参/工具输出)。 */
+/** 单个步骤行:点击展开详情(思考全文/命令入参/工具输出)。 */
 function StepRow({ step, icon: ic }: { step: TurnStep; icon: string }) {
   const [open, setOpen] = useState(false)
   const label = step.tool || (step.kind === "thinking" ? "思考" : "结果")

@@ -9,12 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
-from datetime import UTC, datetime, timedelta, timezone
 
 from application.ports import CCVersionManager
-
-_CN = timezone(timedelta(hours=8))
+from domain.timeutil import now_utc, to_display
+from domain.validators import valid_version
 
 logger = logging.getLogger(__name__)
 
@@ -36,40 +34,37 @@ class CCVersionService:
         return self._mgr.versions()
 
     # ---- 操作 ----
-    def install(self, version: str | None) -> tuple[bool, str]:
-        """启动后台安装(None=最新版);busy 或版本非法时拒绝。"""
+    def install(self, version: str | None) -> tuple[bool, str, str]:
+        """启动后台安装(None=最新版);返回 (ok, code, msg)。
+
+        code: busy(并发拒)/ bad_version(版本非法)/ started(已启动)。
+        """
         if self._busy:
-            return False, "已有版本操作在进行中"
+            return False, "busy", "已有版本操作在进行中"
         target = version or _safe(self._mgr.latest)
-        if not target or not _ok_version(target):
-            return False, f"版本号非法或缺 latest: {target!r}"
+        if not target or not valid_version(target):
+            return False, "bad_version", f"版本号非法或缺 latest: {target!r}"
         self._busy = True
-        t = asyncio.create_task(self._do(target))
-        self._bg.append(t)
-        return True, target
+        self._bg.append(asyncio.create_task(self._do(target)))
+        return True, "started", target
 
     async def _do(self, target: str) -> None:
         frm = _safe(self._mgr.current)
+        base = {"action": "install", "from": frm, "to": target,
+                "at": to_display(now_utc())}
         try:
             await asyncio.to_thread(self._mgr.install, target)
             got = await asyncio.to_thread(self._mgr.current)
             if got != target:
                 raise RuntimeError(f"装后版本 {got} ≠ 目标 {target}")
-            self._last = {
-                "action": "install", "from": frm, "to": target,
-                "result": "ok", "error": "", "at": _now(),
-            }
+            self._last = {**base, "result": "ok", "error": ""}
             logger.info("cc-version install ok: %s -> %s", frm, target)
         except Exception as e:
-            err = str(e)[:300]
             rolled = self._rollback(frm, target)
-            self._last = {
-                "action": "install", "from": frm, "to": target,
-                "result": rolled["result"], "error": err, "at": _now(),
-                "rollback": rolled,
-            }
+            self._last = {**base, "result": rolled["result"],
+                          "error": str(e)[:300], "rollback": rolled}
             logger.error("cc-version install failed: %s -> %s (%s) rollback=%s",
-                         frm, target, err, rolled["result"])
+                         frm, target, e, rolled["result"])
         finally:
             self._busy = False
 
@@ -93,10 +88,3 @@ def _safe(fn) -> str:
     except Exception:
         return ""
 
-
-def _ok_version(v: str) -> bool:
-    return bool(re.fullmatch(r"\d+\.\d+\.\d+", v))
-
-
-def _now() -> str:
-    return datetime.now(UTC).astimezone(_CN).strftime("%Y-%m-%d %H:%M:%S")

@@ -1,59 +1,41 @@
-"""Sharer 端口实现:长文走本机 oss-share CLI 生成签名链接。"""
+"""Sharer 端口实现:长文走本机 oss-share CLI 生成签名链接。
+
+CLI 解析与用户站点环境与 oss_admin 同源(单处维护);
+失败/超时一律返回 None,由用例归为截断降级。
+"""
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 from pathlib import Path
 
-
-def _resolve_cli() -> str | None:
-    """CLI 绝对路径:服务进程 PATH 短(systemd 注入),~/.local/bin 需显式解析。"""
-    for c in (
-        Path.home() / ".local" / "bin" / "oss-share",
-        Path("/usr/local/bin") / "oss-share",
-        Path("/usr/bin") / "oss-share",
-    ):
-        if c.is_file():
-            return str(c)
-    return None
-
-
-def _site_env() -> dict[str, str]:
-    """oss2 依赖在用户站点目录(系统 python 默认不认),显式注入 PYTHONPATH。"""
-    site = Path.home() / ".local" / "lib" / "python3.12" / "site-packages"
-    return {"PYTHONPATH": str(site)} if site.is_dir() else {}
+from infrastructure.oss_admin import USER_SITE, OssAdmin
 
 
 class OssShareSharer:
     async def share(self, text: str) -> str | None:
+        cli = OssAdmin().resolve_cli()
+        if not cli:
+            return None
+        env = {**os.environ, "PYTHONPATH": str(USER_SITE)} if USER_SITE.is_dir() else None
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".md", prefix="wxrot_", delete=False, encoding="utf-8"
         ) as f:
             f.write(text)
             path = f.name
         try:
-            try:
-                import os
-                cli = _resolve_cli()
-                if not cli:
-                    return None
-                env_add = _site_env()
-                proc = await asyncio.create_subprocess_exec(
-                    cli,
-                    "pub",
-                    path,
-                    "--render",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    env={**os.environ, **env_add} if env_add else None,
-                )
-            except FileNotFoundError:
-                return None
+            proc = await asyncio.create_subprocess_exec(
+                cli, "pub", path, "--render",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                env=env,
+            )
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
-            for line in out.decode(errors="replace").splitlines():
-                if line.strip().startswith("https://"):
-                    return line.strip()
-            return None
+            return next(
+                (ln.strip() for ln in out.decode(errors="replace").splitlines()
+                 if ln.strip().startswith("https://")),
+                None,
+            )
         except TimeoutError:
             return None
         finally:

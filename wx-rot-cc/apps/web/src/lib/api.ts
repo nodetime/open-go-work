@@ -170,9 +170,56 @@ export interface BuildInfo {
 }
 
 /** 后端 git 指纹(commit/分支/时间):定位「跑的是哪一版」。 */
+/** 通用请求助手:带 key/JSON 体/401 语义(各端点包装函数的底座)。 */
+export async function req<T>(
+  method: string,
+  url: string,
+  body?: unknown,
+): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: {
+      "X-Admin-Key": getKey(),
+      ...(body != null ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body != null ? JSON.stringify(body) : undefined,
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  const d = (await res.json().catch(() => null)) as (T & { msg?: string }) | null
+  if (!res.ok) throw new Error(d?.msg ?? `HTTP ${res.status}`)
+  return d as T
+}
+
 export async function fetchBuildInfo(): Promise<BuildInfo> {
   const res = await fetch("api/build", { headers: { "X-Admin-Key": getKey() } })
   if (res.status === 401) throw new NeedKeyError()
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return (await res.json()) as BuildInfo
 }
+
+// ---------------------------------------------------------------- OSS 能力
+export interface OssStatus {
+  deps: { cli: boolean; cli_path: string; oss2: string }
+  config: {
+    configured: boolean
+    key_id: string
+    bucket: string
+    endpoint: string
+    managed: boolean
+  }
+  installing: boolean
+  last_test: { ok: boolean; url: string; at: string; detail: string } | null
+  last_install: { ok: boolean; at: string; detail: string } | null
+}
+
+export interface OssConfig {
+  access_key_id: string
+  secret: string
+  bucket: string
+  endpoint: string
+}
+
+export const ossStatus = () => req<OssStatus>("GET", "api/oss/status")
+export const ossSave = (body: OssConfig) => req<{ ok: boolean }>("POST", "api/oss/config", body)
+export const ossInstall = () => req<{ ok: boolean; msg: string }>("POST", "api/oss/install")
+export const ossTest = () => req<{ ok: boolean; url: string; detail: string }>("POST", "api/oss/test")

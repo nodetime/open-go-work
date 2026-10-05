@@ -323,7 +323,7 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     led = st.ledger
 
     rec = te.recorder_for(cur.id)
-    rec.begin(cur.id)
+    rec.begin()
     rec.append(kind="prompt", text="查个东西")
     rec.append(kind="thinking", text="先看文件")
     rec.append(kind="tool_use", tool="Read", text="a.py")

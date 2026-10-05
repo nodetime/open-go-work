@@ -60,20 +60,41 @@ class ClaudeCliRunner:
           一次(丢失的是上下文连续性,保住的是这轮任务);
         - 新会话失败:负载本身的问题,重试无意义,抛给上游走用户可见报错。
         """
+        kw = dict(packs=packs, cwd=cwd, model=model,
+                  permission_mode=permission_mode,
+                  direct_model=direct_model, recorder=recorder)
         try:
-            return await self._exec(
-                prompt, session_id, packs, cwd, model, permission_mode,
-                direct_model, recorder,
-            )
+            return await self._exec(prompt, session_id, **kw)
         except ClaudeTimeoutError:
             raise  # 超时重跑只会双倍耗时,不重试
         except ClaudeExecutionError:
             if not session_id:
                 raise  # 首次执行就失败:与会话无关,不重试
             # 会话可能已过期/被清理:降级为新会话重跑一次
-            return await self._exec(
-                prompt, None, packs, cwd, model, permission_mode, direct_model, recorder
-            )
+            return await self._exec(prompt, None, **kw)
+
+    def _model_args(
+        self, model: str | None, direct_model: str | None
+    ) -> tuple[list[str], dict[str, str] | None]:
+        """模型路由:优先级 direct_model(env 直连)> 别名(网关)> 全局默认。
+
+        别名(单次路由或全局默认)只有网关认识:网关运行才放行,env 指向
+        网关让 CC 经它访问任意 provider;否则降级默认直连(全局默认同样
+        走网关——10-05 事故:此前只传 --model 不注 env,CLI 报
+        unrecognized_model)。
+        """
+        if direct_model:  # env 直连(存量零变化路径):不绑网关
+            return ["--model", direct_model], None
+        final_model = model or self._s.claude_model  # 单次路由优先于全局默认
+        if not final_model:
+            return [], None
+        if self._gateway is not None and self._gateway.is_running():
+            return ["--model", final_model], {
+                "ANTHROPIC_BASE_URL": self._gateway.base_url(),
+                "ANTHROPIC_API_KEY": self._gateway.api_key(),
+            }
+        logger.error("模型 %s 需走网关但网关未运行,本次降级为默认模型直连", final_model)
+        return [], None
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
         """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。"""
@@ -112,26 +133,8 @@ class ClaudeCliRunner:
             args += ["--resume", session_id]
         if permission_mode:
             args += ["--permission-mode", permission_mode]
-        env: dict[str, str] | None = None
-        if direct_model:  # env 直连(存量零变化路径):不绑网关
-            args += ["--model", direct_model]
-        else:
-            # 别名(单次路由或全局默认)只有网关认识:网关运行才放行,
-            # env 指向网关,CC 经它访问任意 provider;否则降级默认直连。
-            # 全局默认同样走网关(10-05 事故:此前只传 --model 不注 env,
-            # CLI 直连对别名报 unrecognized_model)。
-            final_model = model or self._s.claude_model  # 单次路由优先于全局默认
-            if final_model:
-                if self._gateway is not None and self._gateway.is_running():
-                    args += ["--model", final_model]
-                    env = {
-                        "ANTHROPIC_BASE_URL": self._gateway.base_url(),
-                        "ANTHROPIC_API_KEY": self._gateway.api_key(),
-                    }
-                else:
-                    logger.error(
-                        "模型 %s 需走网关但网关未运行,本次降级为默认模型直连", final_model
-                    )
+        model_argv, env = self._model_args(model, direct_model)
+        args += model_argv
         if self._s.zhipu_api_key:
             # 连接器 key 随行所有通道:插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开
             env = {**(env or {}), "ZHIPU_API_KEY": self._s.zhipu_api_key}
@@ -225,7 +228,8 @@ class ClaudeCliRunner:
             btype = b.get("type")
             if btype == "tool_use":
                 inp = b.get("input") or {}
-                head = next((f"{v}" for v in inp.values() if v), "")
+                # 摘要取首个非空入参值(路径/命令等,列表 UI 直接可读)
+                head = next((str(v) for v in inp.values() if v), "")
                 recorder.append(kind="tool_use", tool=str(b.get("name") or "")[:64],
                                 text=head[:60],
                                 payload=json.dumps(b, ensure_ascii=False))

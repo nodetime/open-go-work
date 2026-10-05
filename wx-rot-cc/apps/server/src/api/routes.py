@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import re
 import time
 from dataclasses import asdict
-from datetime import UTC, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -81,6 +82,7 @@ from domain.message_router import MessageRouter
 from domain.model_router import ModelEntry, resolve_model
 from domain.session import ChatSession
 from domain.skill_router import SkillPack, SkillRouter
+from domain.timeutil import to_display
 
 router = APIRouter()
 
@@ -173,10 +175,7 @@ async def messages(
                     DeliveryItem(
                         channel=d.channel, status=d.status, detail=d.detail,
                         source=d.source,
-                        delivered_at=d.delivered_at.replace(tzinfo=UTC)
-                        .astimezone(timezone(timedelta(hours=8)))
-                        .strftime("%m-%d %H:%M:%S")
-                        if d.delivered_at else None,
+                        delivered_at=to_display(d.delivered_at, "%m-%d %H:%M:%S"),
                     )
                     for d in ds
                 ],
@@ -854,59 +853,57 @@ async def session_turns(
         return []
     ledger: MessageLedger = request.app.state.ledger
     ds = ledger.deliveries_of([e.outbound_id for e in evs if e.outbound_id])
-    blocks: list[TurnBlockItem] = []
-    cur: TurnBlockItem | None = None
-    starts: dict[int, object] = {}  # turn_no -> 首事件时刻
+    # 先按轮分组再组装:嵌套压平,首末时刻单遍可得(轮耗时)
+    turns: dict[int, list] = {}
     for e in evs:
-        if cur is None or e.turn_no != cur.turn_no:
-            cur = TurnBlockItem(turn_no=e.turn_no)
-            blocks.append(cur)
-            starts[e.turn_no] = e.created_at
+        turns.setdefault(e.turn_no, []).append(e)
+    blocks: list[TurnBlockItem] = []
+    for turn_no, group in turns.items():
+        b = TurnBlockItem(turn_no=turn_no)
+        t0 = group[0].created_at
+        for e in group:
             if e.kind == "prompt":
-                cur.prompt = e.text
+                b.prompt = e.text
+            elif e.kind == "text":
+                b.reply = e.text  # 轮内最后一个 text 胜出=最终回复
+                b.reply_at = to_display(e.created_at, "%m-%d %H:%M")
+                if e.outbound_id:
+                    b.deliveries.extend(_delivery_items(ds.get(e.outbound_id, [])))
+            elif e.kind == "result":
                 continue
-        if e.kind == "prompt":
-            continue
-        at = e.created_at.strftime("%m-%d %H:%M") if e.created_at else None
-        if e.kind == "text":
-            cur.reply = e.text  # 轮内最后一个 text 胜出=最终回复
-            cur.reply_at = at
-            if e.outbound_id:
-                for d in ds.get(e.outbound_id, []):
-                    cur.deliveries.append(DeliveryItem(
-                        channel=d.channel, status=d.status, detail=d.detail,
-                        source=d.source,
-                        delivered_at=d.delivered_at.replace(tzinfo=UTC)
-                        .astimezone(timezone(timedelta(hours=8)))
-                        .strftime("%H:%M:%S") if d.delivered_at else None,
-                    ))
-        elif e.kind == "result":
-            continue
-        else:
-            cur.steps.append(TurnStepItem(
-                seq=e.seq, kind=e.kind, tool=e.tool, text=e.text, at=at,
-                payload=_step_detail(e),
-            ))
-    for b in blocks:  # 轮耗时:首末事件时刻差(秒)
-        t0, t1 = starts.get(b.turn_no), None
-        for e in evs:
-            if e.turn_no == b.turn_no:
-                t1 = e.created_at
-        if t0 and t1:
-            b.duration_sec = round(max(0.0, (t1 - t0).total_seconds()), 1)
+            else:
+                b.steps.append(TurnStepItem(
+                    seq=e.seq, kind=e.kind, tool=e.tool, text=e.text,
+                    at=to_display(e.created_at, "%m-%d %H:%M"),
+                    payload=_step_detail(e),
+                ))
+        if t0 and group[-1].created_at:
+            b.duration_sec = round(
+                max(0.0, (group[-1].created_at - t0).total_seconds()), 1
+            )
+        blocks.append(b)
     return blocks
+
+
+def _delivery_items(deliveries) -> list[DeliveryItem]:
+    """回执条目:时间统一走展示时区(naive UTC → +8)。"""
+    return [
+        DeliveryItem(
+            channel=d.channel, status=d.status, detail=d.detail, source=d.source,
+            delivered_at=to_display(d.delivered_at, "%H:%M:%S"),
+        )
+        for d in deliveries
+    ]
 
 
 def _step_detail(e) -> str:
     """步骤详情:tool_use 美化入参,thinking/tool_result 给原文;截 6k。"""
-    import json as _json
     body = e.payload or ""
     if e.kind == "tool_use" and body:
         try:
-            obj = _json.loads(body)
-            inp = obj.get("input") or {}
-            body = _json.dumps(inp, ensure_ascii=False, indent=1)
-        except (_json.JSONDecodeError, AttributeError):
+            obj = json.loads(body)
+            body = json.dumps(obj.get("input") or {}, ensure_ascii=False, indent=1)
+        except (json.JSONDecodeError, AttributeError):
             pass
     return body[:6000]
 
@@ -930,7 +927,6 @@ def _attach_im_deliveries(
     ds = ledger.deliveries_of([r.record_id or 0 for r in outs])
 
     def _epoch(iso_or_dt) -> float:
-        from datetime import datetime
         try:
             if isinstance(iso_or_dt, datetime):
                 return iso_or_dt.replace(tzinfo=UTC).timestamp()
@@ -947,20 +943,20 @@ def _attach_im_deliveries(
         t = _epoch(h.get("ts", ""))
         if not t:
             continue
-        # legacy 专属路径(刀三收敛):窗口内多条流水时只取时刻最近一条,
-        # 修复一次回复对齐到 2 条 deliveries 的重叠
-        near = sorted(
+        # legacy 专属路径(刀三收敛):窗口内取时刻最近一条,修复
+        # 一次回复对齐到 2 条 deliveries 的重叠
+        near = []
+        best = min(
             ((abs(ts - t), m) for ts, m in marks if abs(ts - t) <= 180),
-            key=lambda x: x[0],
-        )[:1]
+            key=lambda x: x[0], default=None,
+        )
+        if best is not None:
+            near = [best]
         h["deliveries"] = [
             {
                 "channel": d.channel,
                 "status": d.status,
-                "delivered_at": d.delivered_at.replace(tzinfo=UTC)
-                .astimezone(timezone(timedelta(hours=8)))
-                .strftime("%H:%M:%S")
-                if d.delivered_at else None,
+                "delivered_at": to_display(d.delivered_at, "%H:%M:%S"),
             }
             for _d, m in near
             for d in m
@@ -1286,6 +1282,7 @@ async def oss_test(request: Request) -> dict:
     return await request.app.state.oss.test()
 
 
+# ---------------------------------------------------------------- CC 运行时版本
 @router.get("/api/cc/version", response_model=CCVersionStatus)
 async def cc_version_status(request: Request) -> CCVersionStatus:
     """当前/最新/操作状态;探测失败的字段为空串(不炸状态端点)。"""
@@ -1307,9 +1304,9 @@ async def cc_install(request: Request, body: CCInstallIn) -> dict:
     """后台安装指定版本(空=最新):装→验→败则自动回退;busy 拒并发。"""
     _admin(request)
     svc: CCVersionService = request.app.state.cc_version
-    ok, msg = svc.install(body.version)
+    ok, code, msg = svc.install(body.version)
     if not ok:
-        raise HTTPException(409 if "进行中" in msg else 422, msg)
+        raise HTTPException(409 if code == "busy" else 422, msg)
     return {"ok": True, "msg": f"开始安装 {msg},状态轮询 /api/cc/version"}
 
 

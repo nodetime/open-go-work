@@ -1,37 +1,8 @@
-import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { getKey, NeedKeyError } from "@/lib/api"
+import { ossInstall, ossSave, ossStatus, ossTest, type OssStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { CloudUpload, RefreshCw } from "lucide-react"
-
-interface OssStatus {
-  deps: { cli: boolean; cli_path: string; oss2: string }
-  installing: boolean
-  last_install: { ok: boolean; at: string; detail: string } | null
-  config: {
-    configured: boolean
-    key_id: string
-    bucket: string
-    endpoint: string
-    managed: boolean
-  }
-  last_test: { ok: boolean; url: string; at: string; detail: string } | null
-}
-
-async function j<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method,
-    headers: {
-      "X-Admin-Key": getKey(),
-      ...(body != null ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body != null ? JSON.stringify(body) : undefined,
-  })
-  if (res.status === 401) throw new NeedKeyError()
-  const d = (await res.json().catch(() => null)) as (T & { msg?: string }) | null
-  if (!res.ok) throw new Error(d?.msg ?? `HTTP ${res.status}`)
-  return d as T
-}
+import { useCallback, useEffect, useRef, useState } from "react"
 
 /** 设置页:OSS 能力闭环——检测/配置/测通路/测试链接(SaaS 化基建)。 */
 export function OssCard() {
@@ -41,12 +12,14 @@ export function OssCard() {
   const [busy, setBusy] = useState(false)
   const [form, setForm] = useState({ key: "", secret: "", bucket: "", endpoint: "" })
 
-  const load = () => j<OssStatus>("GET", "api/oss/status").then(setSt).catch((e: Error) => setMsg(e.message))
-  useEffect(() => { load() }, [])
+  const load = useCallback(
+    () => ossStatus().then(setSt).catch((e: Error) => setMsg(e.message)), []
+  )
+  useEffect(() => { load() }, [load])
 
   const save = () => {
     setMsg("")
-    j("POST", "api/oss/config", {
+    ossSave({
       access_key_id: form.key, secret: form.secret,
       bucket: form.bucket, endpoint: form.endpoint,
     })
@@ -54,33 +27,35 @@ export function OssCard() {
         setEditing(false)
         setMsg("已保存,正在测试通路…")
         setBusy(true)
-        return j<OssStatus & { ok: boolean; url: string }>("POST", "api/oss/test")
+        return ossTest()
       })
       .then(() => load())
       .catch((e: Error) => setMsg(e.message))
       .finally(() => setBusy(false))
   }
 
+  const timer = useRef<number | null>(null)
+  useEffect(() => () => { if (timer.current) window.clearInterval(timer.current) }, [])
   const install = () => {
     setMsg("")
-    j<{ msg: string }>("POST", "api/oss/install")
-      .then((r) => setMsg(r.msg))
-      .catch((e: Error) => setMsg(e.message))
-    const timer = window.setInterval(() => {
-      j<OssStatus>("GET", "api/oss/status").then((cur) => {
-        setSt(cur)
-        if (!cur.installing) {
-          window.clearInterval(timer)
-          load()
-        }
-      }).catch(() => {})
-    }, 3000)
+    ossInstall().then((r) => setMsg(r.msg)).catch((e: Error) => setMsg(e.message))
+    if (!timer.current) {
+      timer.current = window.setInterval(() => {
+        ossStatus().then((cur) => {
+          setSt(cur)
+          if (!cur.installing && timer.current) {
+            window.clearInterval(timer.current)
+            timer.current = null
+          }
+        }).catch(() => {})
+      }, 3000)
+    }
   }
 
   const test = () => {
     setMsg("")
     setBusy(true)
-    j<{ ok: boolean; url: string; detail: string }>("POST", "api/oss/test")
+    ossTest()
       .then((r) => setMsg(r.ok ? "通路正常" : `测试失败:${r.detail}`))
       .catch((e: Error) => setMsg(e.message))
       .finally(() => { setBusy(false); load() })
@@ -153,7 +128,7 @@ export function OssCard() {
             </label>
           ))}
           <div className="flex gap-2">
-            <Button size="sm" disabled={!form.key || !form.secret || !form.bucket || !form.endpoint} onClick={save}>
+            <Button size="sm" disabled={Object.values(form).some((v) => !v)} onClick={save}>
               保存并测试
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>取消</Button>

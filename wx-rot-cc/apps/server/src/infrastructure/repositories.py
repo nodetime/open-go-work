@@ -920,24 +920,28 @@ class _BoundRecorder:
         self._store, self._session = store, session_id
         self._turn = 0
 
-    def begin(self, session_id: int) -> int:
-        self._turn = self._store.begin_turn(session_id)
+    def begin(self) -> int:
+        """开轮(recorder 已绑定会话,无参);返回轮号。"""
+        self._turn = self._store.begin_turn(self._session)
         return self._turn
 
     def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
         if not self._turn:
             return  # 未 begin(异常路径):宁缺毋假
-        try:
-            self._store.append(self._session, self._turn, kind=kind, tool=tool,
-                                text=text, payload=payload)
-        except Exception:
-            logging.getLogger(__name__).warning("turn_event append failed", exc_info=True)
+        _quietly("turn_event append", lambda: self._store.append(
+            self._session, self._turn, kind=kind, tool=tool,
+            text=text, payload=payload))
 
     def bind_outbound(self, outbound_id: int) -> None:
         if not self._turn:
             return
-        try:
-            self._store.bind_outbound(self._session, self._turn, outbound_id)
-        except Exception:
-            logging.getLogger(__name__).warning("turn_event bind failed", exc_info=True)
+        _quietly("turn_event bind",
+                 lambda: self._store.bind_outbound(self._session, self._turn, outbound_id))
 
+
+def _quietly(label: str, fn, *args, **kwargs) -> None:
+    """失败安全包装:事件落账出错只记日志,绝不阻断任务执行。"""
+    try:
+        fn(*args, **kwargs)
+    except Exception:
+        logging.getLogger(__name__).warning("%s failed", label, exc_info=True)
