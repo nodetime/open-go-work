@@ -38,16 +38,28 @@ export function OssCard() {
   useEffect(() => () => { if (timer.current) window.clearInterval(timer.current) }, [])
   const install = () => {
     setMsg("")
+    // 乐观置 installing:3s 轮询首拍回来前按钮即禁用,防快速双击触发 409
+    setSt((s) => (s ? { ...s, installing: true } : s))
     ossInstall().then((r) => setMsg(r.msg)).catch((e: Error) => setMsg(e.message))
     if (!timer.current) {
+      let fails = 0
       timer.current = window.setInterval(() => {
         ossStatus().then((cur) => {
+          fails = 0
           setSt(cur)
           if (!cur.installing && timer.current) {
             window.clearInterval(timer.current)
             timer.current = null
           }
-        }).catch(() => {})
+        }).catch(() => {
+          // 连续 3 次拉不到状态:停止空转,提示用户手动刷新,
+          // 不再无限 3s 轮询(服务不可达时尤其)
+          if (++fails >= 3 && timer.current) {
+            window.clearInterval(timer.current)
+            timer.current = null
+            setMsg("安装状态轮询失败,请稍后刷新页面查看")
+          }
+        })
       }, 3000)
     }
   }

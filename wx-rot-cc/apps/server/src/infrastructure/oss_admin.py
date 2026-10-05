@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import site
 import subprocess
@@ -22,6 +23,9 @@ logger = logging.getLogger(__name__)
 USER_SITE = Path(site.getusersitepackages())
 
 _KEYS = ("OSS_ACCESS_KEY_ID", "OSS_SECRET_ACCESS_KEY", "OSS_BUCKET", "OSS_ENDPOINT")
+
+# 配置值白名单:防换行伪造额外 env 行 / 引号空格与 dotenv 解析漂移
+_VALUE_RE = re.compile(r"^[A-Za-z0-9_.:+/-]{1,512}$")
 
 
 class OssAdmin:
@@ -57,25 +61,30 @@ class OssAdmin:
     def save(self, access_key_id: str, secret: str, bucket: str, endpoint: str) -> None:
         if not all((access_key_id, secret, bucket, endpoint)):
             raise ValueError("四项配置(access key/secret/bucket/endpoint)都必填")
+        for label, v in (("access key", access_key_id), ("secret", secret),
+                         ("bucket", bucket), ("endpoint", endpoint)):
+            if not _VALUE_RE.match(v):
+                raise ValueError(f"{label} 含非法字符(允许:字母数字与 . : + / -)")
         self._managed.parent.mkdir(parents=True, exist_ok=True)
         body = "\n".join([
             f"OSS_ACCESS_KEY_ID={access_key_id}", f"OSS_SECRET_ACCESS_KEY={secret}",
             f"OSS_BUCKET={bucket}", f"OSS_ENDPOINT={endpoint}", "",
         ])
-        self._managed.write_text(body, encoding="utf-8")
-        self._managed.chmod(0o600)  # 密钥文件:仅属主可读
+        # 出生即 600:write_text 默认 0644 先落盘再 chmod 有竞窗,密钥内容
+        # 短暂对同组/其他用户可读
+        fd = os.open(self._managed, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(body)
 
     # ---- 测通路 ----
     async def test(self) -> dict:
         """check 连通 + 上传小文本拿公开可点链接,全程结果落 last_test。"""
         try:
-            chk = await self._run("check")
-            if "连通" not in chk or "OK" not in chk:
-                raise RuntimeError(chk.strip()[:200] or "check 无输出")
+            chk = await self.run_cli("check")  # 退出码非零在 run_cli 内已抛
             stamp = to_display(now_utc())
             p = self._managed.parent / "probe.txt"
             p.write_text(f"wx-rot-cc OSS 通路测试\n{stamp}\n", encoding="utf-8")
-            pub = await self._run("pub", str(p), "--name", "wxrot-probe", "--ttl", "3600")
+            pub = await self.run_cli("pub", str(p), "--name", "wxrot-probe", "--ttl", "3600")
             url = next((ln.strip() for ln in pub.splitlines()
                         if ln.strip().startswith("https://")), "")
             if not url:
@@ -106,7 +115,7 @@ class OssAdmin:
         steps: list[str] = []
         try:
             if not self._probe_deps()["oss2"]:
-                self._install_oss2(steps)
+                await self._install_oss2(steps)
             if not self._probe_deps()["cli"]:
                 self._link_cli(steps)
             final = self._probe_deps()
@@ -124,16 +133,26 @@ class OssAdmin:
         finally:
             self.installing = False
 
-    def _install_oss2(self, steps: list[str]) -> None:
-        """pip 装进用户站点(--user,不动系统;PEP 668 管制已绕)。"""
-        r = subprocess.run(
-            ["pip3", "install", "--user", "--break-system-packages",
-             "--quiet", "oss2"],
-            capture_output=True, text=True, timeout=300,
+    async def _install_oss2(self, steps: list[str]) -> None:
+        """pip 装进用户站点(--user,不动系统;PEP 668 管制已绕)。
+
+        异步子进程:同步 subprocess.run 在事件循环里执行,pip 下载分钟级
+        会冻结整个服务(全部端点 + 微信入口停摆)。
+        """
+        proc = await asyncio.create_subprocess_exec(
+            "pip3", "install", "--user", "--break-system-packages",
+            "--quiet", "oss2",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        steps.append(f"pip oss2: {'ok' if r.returncode == 0 else r.stderr[:150]}")
-        if r.returncode != 0:
-            raise RuntimeError(f"pip 安装 oss2 失败: {r.stderr[:200]}")
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=300)
+        except TimeoutError:
+            proc.kill()
+            raise RuntimeError("pip 安装 oss2 超时(300s),已终止") from None
+        err_text = err.decode(errors="replace")
+        steps.append(f"pip oss2: {'ok' if proc.returncode == 0 else err_text[:150]}")
+        if proc.returncode != 0:
+            raise RuntimeError(f"pip 安装 oss2 失败: {err_text[:200]}")
         self._deps = None  # 清探测缓存,重探生效
 
     def _link_cli(self, steps: list[str]) -> None:
@@ -179,8 +198,7 @@ class OssAdmin:
             import re as _re
             cli = self.resolve_cli()
             oss2 = ""
-            site = Path.home() / ".local" / "lib" / "python3.12" / "site-packages"
-            for d in site.glob("oss2-*.dist-info"):
+            for d in USER_SITE.glob("oss2-*.dist-info"):
                 m = _re.search(r"oss2-(.+)\.dist-info", d.name)
                 if m:
                     oss2 = m.group(1)
@@ -195,8 +213,13 @@ class OssAdmin:
                 return _parse_env(p)
         return {}
 
-    async def _run(self, *args: str) -> str:
-        import os
+    async def run_cli(self, *args: str) -> str:
+        """CLI 统一执行口:OSS_SHARE_ENV 指向管理文件 + PYTHONPATH 前置注入。
+
+        sharer(业务分享)与 test(控制台测通路)共用此口——两处各自拼
+        env 会漂移:控制台改配/轮换 AK 后测试照绿、业务还在用旧配置,
+        旧 AK 失效即静默降级截断且无告警(账本 B1)。
+        """
         cli = self.resolve_cli()
         if not cli:
             raise RuntimeError(f"找不到 {self._cli} CLI(已按 ~/.local/bin 等落点解析)")
@@ -204,10 +227,9 @@ class OssAdmin:
         if self._managed.exists():
             env_add["OSS_SHARE_ENV"] = str(self._managed)  # 显式指路,优先级确定
         # 系统 python 默认不认 ~/.local/lib(用户站点被禁):oss2 依赖必须显式注入
-        user_site = Path.home() / ".local" / "lib" / "python3.12" / "site-packages"
-        if user_site.is_dir():
+        if USER_SITE.is_dir():
             env_add["PYTHONPATH"] = (
-                f"{user_site}:{os.environ.get('PYTHONPATH', '')}".rstrip(":")
+                f"{USER_SITE}:{os.environ.get('PYTHONPATH', '')}".rstrip(":")
             )
         proc = await asyncio.create_subprocess_exec(
             cli, *args,
