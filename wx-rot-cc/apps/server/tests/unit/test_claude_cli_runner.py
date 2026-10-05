@@ -221,7 +221,7 @@ async def test_不存在的包拒止且不起进程(monkeypatch, tmp_path):
     r = ClaudeCliRunner(
         Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=tmp_path / "packs")
     )
-    with pytest.raises(ClaudeExecutionError, match="技能包"):
+    with pytest.raises(ClaudeFatalError, match="技能包"):  # 确定性失败,不重试
         await r.run("写标题", packs=("nosuch",))
     assert calls == []
 
@@ -417,3 +417,85 @@ async def test_result终态落账_全文进payload不受4000截断(monkeypatch):
     assert len(finals) == 1
     assert finals[0]["text"] == long_reply[:4000]  # 摘要列截断
     assert long_reply in finals[0]["payload"]  # payload 全文
+
+
+async def test_信号杀死不降级重跑_急停即停(monkeypatch):
+    """急停/OOM 强杀:被信号终止与负载无关也不该重跑,直抛确定性失败。"""
+    calls, _ = make_runner(monkeypatch, [FakeProc(-9)])
+    r = ClaudeCliRunner(settings())
+    with pytest.raises(ClaudeFatalError, match="信号"):
+        await r.run("干活", session_id="s-1")
+    assert len(calls) == 1  # 急停后绝不再起进程
+
+
+async def test_err_task挂起_超时收敛不挂死(monkeypatch):
+    """kill 后 MCP 孙进程可能持 stderr 不 EOF:err_task 必须有超时兜底。"""
+    import infrastructure.claude_runner as cr
+
+    monkeypatch.setattr(cr, "ERR_DRAIN_TIMEOUT", 0.05)
+
+    class _StallErrReader(_FakeReader):
+        async def read(self, n: int = -1) -> bytes:
+            await asyncio.sleep(9999)
+            return b""
+
+    proc = FakeProc(0, stdout=OK_JSON)
+    proc.stderr = _StallErrReader(b"")
+    make_runner(monkeypatch, [proc])
+    r = ClaudeCliRunner(settings())
+    result = await r.run("问题")  # 能返回即没挂死
+    assert result.text == "答案"
+
+
+async def test_子进程OSError归入Fatal不裸穿(monkeypatch):
+    """fork 失败/EMFILE 等裸 OSError 也要走端口契约的确定性失败。"""
+
+    async def fake_exec(*args: str, **kwargs: object) -> FakeProc:
+        raise PermissionError("no more fds")
+
+    monkeypatch.setattr(
+        "infrastructure.claude_runner.asyncio.create_subprocess_exec", fake_exec)
+    r = ClaudeCliRunner(settings())
+    with pytest.raises(ClaudeFatalError, match="子进程"):
+        await r.run("问题", session_id="s-1")
+
+
+async def test_result终态is_error_按执行失败抛(monkeypatch):
+    """退出码 0 但终态带 is_error:错误文本不能当正常回复发给用户。"""
+    stream = (
+        '{"type":"result","result":"上下文超限","session_id":"s-new",'
+        '"is_error":true}\n'
+    )
+    make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
+    r = ClaudeCliRunner(settings())
+    with pytest.raises(ClaudeExecutionError, match="上下文超限"):
+        await r.run("问题")
+
+
+async def test_tool_result超大payload截断落账(monkeypatch):
+    """Write 类工具整份文件回显:payload 落库必须有界,防事件表无界膨胀。"""
+    big = "x" * 300_000
+    stream = (
+        '{"type":"user","message":{"content":[{"type":"tool_result","content":"'
+        + big + '"}]}}\n' + OK_JSON
+    )
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
+    r = ClaudeCliRunner(settings())
+    await r.run("问题", recorder=rec)
+    tr = [e for e in rec.events if e["kind"] == "tool_result"][0]
+    assert len(tr["payload"]) < 300_000  # 截断
+    assert "截断" in tr["payload"]
+    assert tr["text"] == big[:4000]  # 摘要列照旧
+
+
+async def test_网关降级ERROR节流_窗口内只打一条(monkeypatch, caplog):
+    """网关 off 期间不能每条消息刷一条 ERROR(告警疲劳)。"""
+    make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON), FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False))
+    with caplog.at_level(logging.ERROR):
+        await r.run("一", model="glm")
+        await r.run("二", model="glm")
+    errs = [rec for rec in caplog.records if "网关" in rec.getMessage()]
+    assert len(errs) == 1

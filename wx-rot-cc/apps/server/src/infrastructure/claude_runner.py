@@ -16,6 +16,7 @@ import contextlib
 import json
 import logging
 import os
+import time
 from collections.abc import Sequence
 
 from application.ports import (
@@ -29,6 +30,26 @@ from config import Settings
 
 logger = logging.getLogger(__name__)
 
+# kill 后等待 stderr 排干的窗口:MCP 孙进程可能持有写端不退出,
+# 没有这个上限,超时/急停路径的 run() 会跟着 stderr 永不返回
+ERR_DRAIN_TIMEOUT = 10.0
+# stderr 累积上限:4h 任务期间 claude 及其 MCP 子进程的 stderr 全量驻留
+# 内存,失败时其实只取尾部 300 字;超限丢弃,防多并发内存无界
+ERR_BUF_CAP = 256 * 1024
+# 事件表 payload 落账上限:Write 类工具的整份文件回显会到 MB 级,
+# 超限截断保头并加标记,防 turn_event 表无界膨胀(result 终态例外——
+# 它是超长回复全文的唯一载体)
+PAYLOAD_CAP = 256 * 1024
+# 网关降级 ERROR 的节流窗口:off 期间每条消息都打一条只会告警疲劳
+DEGRADE_LOG_WINDOW = 300.0
+
+
+def _cap_payload(s: str) -> str:
+    """payload 落账上限:超限截断保头,尾部加标记。"""
+    if len(s) <= PAYLOAD_CAP:
+        return s
+    return s[:PAYLOAD_CAP] + f"…(payload 超限截断,原文 {len(s)} 字符)"
+
 
 class ClaudeCliRunner:
     """ports.ClaudeRunner 的 subprocess 实现:每次调用起一个 claude -p 进程。
@@ -41,6 +62,7 @@ class ClaudeCliRunner:
         self._s = settings
         self._gateway = gateway
         self._active: dict[int, asyncio.subprocess.Process] = {}  # abort 一键全杀
+        self._last_degrade_log = 0.0  # 网关降级 ERROR 节流锚点
 
     def abort_active(self) -> int:
         """强杀全部进行中的 claude 子进程,返回杀掉数(控制台急停按钮)。"""
@@ -115,7 +137,11 @@ class ClaudeCliRunner:
                 "ANTHROPIC_BASE_URL": self._gateway.base_url(),
                 "ANTHROPIC_API_KEY": self._gateway.api_key(),
             }
-        logger.error("模型 %s 需走网关但网关未运行,本次降级为默认模型直连", final_model)
+        now = time.monotonic()
+        if now - self._last_degrade_log > DEGRADE_LOG_WINDOW:
+            self._last_degrade_log = now
+            logger.error(
+                "模型 %s 需走网关但网关未运行,本次降级为默认模型直连", final_model)
         return [], None
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
@@ -125,7 +151,7 @@ class ClaudeCliRunner:
         for name in packs:
             d = (self._s.pack_root / name).resolve()
             if not d.is_relative_to(root) or not (d / ".claude-plugin").is_dir():
-                raise ClaudeExecutionError(f"非法技能包: {name}")
+                raise ClaudeFatalError(f"非法技能包: {name}")  # 确定性失败,重跑必然复现
             dirs.append(str(d))
         return dirs
 
@@ -178,6 +204,9 @@ class ClaudeCliRunner:
             self._active[id(proc)] = proc
         except FileNotFoundError as e:
             raise ClaudeFatalError("找不到 claude 命令,请确认已安装并位于 PATH") from e
+        except OSError as e:
+            # fork 失败/EMFILE 等同为确定性失败:不能裸穿端口契约的异常族
+            raise ClaudeFatalError(f"起 claude 子进程失败: {e}") from e
 
         # stream-json:逐行事件流(ADR-001)。整体 deadline 保持原超时语义;
         # 每行即刻消费——recorder 在手时逐事件落库,写入时刻上下文最全。
@@ -190,7 +219,8 @@ class ClaudeCliRunner:
                 chunk = await proc.stderr.read(65536)
                 if not chunk:
                     return
-                err_buf.extend(chunk)
+                if len(err_buf) < ERR_BUF_CAP:  # 超限丢弃:失败时只取头部 300 字
+                    err_buf.extend(chunk[: ERR_BUF_CAP - len(err_buf)])
 
         err_task = asyncio.create_task(_drain_err())
         result_ev: dict | None = None
@@ -226,14 +256,28 @@ class ClaudeCliRunner:
             raise ClaudeTimeoutError(f"claude 执行超时(>{self._s.claude_timeout}s),已终止") from e
         finally:
             self._active.pop(id(proc), None)
+            # stderr 排干有上限:claude 被 kill 后,其 MCP 插件的 stdio server
+            # (孙进程)若持写端不退出,stderr 永不 EOF——没有超时就会把
+            # "超时即惩罚"拖成"超时即挂死"
             with contextlib.suppress(Exception):
-                await err_task
+                await asyncio.wait_for(err_task, timeout=ERR_DRAIN_TIMEOUT)
 
+        if proc.returncode < 0:
+            # 被信号终止 = 急停/OOM 等外部强杀(超时路径在 TimeoutError 分支
+            # 先抛,走不到这里):与负载和会话都无关的确定终局,绝不降级重跑
+            raise ClaudeFatalError(
+                f"claude 被信号 {-proc.returncode} 终止(急停或系统强杀),不重试")
         if proc.returncode != 0:
             detail = err_buf.decode(errors="replace").strip()[:300]
             raise ClaudeExecutionError(f"claude 退出码 {proc.returncode}: {detail or '无输出'}")
         if result_ev is None:
             raise ClaudeExecutionError("stream-json 流中无 result 终态行")
+        if result_ev.get("is_error"):
+            # 退出码 0 但终态自报错误:错误文本不能当正常回复发给用户
+            raise ClaudeExecutionError(
+                "claude 终态报错: "
+                + str(result_ev.get("result") or "")[:300]
+            )
         return ClaudeResult(
             text=(result_ev.get("result") or "").strip(),
             session_id=result_ev.get("session_id"),
@@ -279,13 +323,13 @@ class ClaudeCliRunner:
                 head = next((str(v) for v in inp.values() if v), "")
                 recorder.append(kind="tool_use", tool=str(b.get("name") or "")[:64],
                                 text=head[:60],
-                                payload=json.dumps(b, ensure_ascii=False))
+                                payload=_cap_payload(json.dumps(b, ensure_ascii=False)))
             elif btype == "tool_result":
                 c = b.get("content")
                 body = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
                 recorder.append(kind="tool_result", text=body[:4000],
-                                payload=json.dumps(b, ensure_ascii=False))
+                                payload=_cap_payload(json.dumps(b, ensure_ascii=False)))
             elif btype in ("text", "thinking"):
                 recorder.append(kind=btype, text=str(b.get("text") or "")[:4000],
-                                payload=json.dumps(b, ensure_ascii=False))
+                                payload=_cap_payload(json.dumps(b, ensure_ascii=False)))
         return None
