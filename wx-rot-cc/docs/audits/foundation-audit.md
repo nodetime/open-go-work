@@ -27,14 +27,17 @@
 
 ## 待修(按批次排)
 
-### 批次 4 候选——时区 + 高优 API(小而急,用户可感)
-- A1 [high] /api/messages created_at 裸 UTC 慢 8 小时(时区纪律第三次违反,memory 有两次截图前科)routes.py:175
-- A2 [medium] SessionItem.updated_at 非 ISO 且 UTC(repositories.py:330)
-- A3 [medium] /api/usage today 服务器本地时区与 +8 混用(routes.py:588)
-- E1 [medium] chat has_attachments 恒 False,图片附件不切视觉模型(routes.py:115)
-- E2 [medium] grant 已开通并入 404,应 409(routes.py:1090)
-- E3 [low] lstrip("/plan") 字符集语义误 422(routes.py:372)
-- E6 [low] 列表 limit 无 ge/le 约束
+### 批次 4 候选——时区 + 高优 API(小而急,用户可感)✅ 已修(725b322→3de67e4)
+- ~~A1 [high] /api/messages created_at 裸 UTC 慢 8 小时~~ → ISO 带偏移
+- ~~A2 [medium] SessionItem.updated_at 非 ISO 且 UTC~~ → 同口径
+- ~~A3 [medium] /api/usage today 时区混用~~ → to_display 统一基准
+- ~~E1 [medium] chat has_attachments 恒 False~~ → 与微信链同语义
+- ~~E2 [medium] grant 已开通并入 404~~ → 拆 409/404
+- ~~E3 [low] lstrip 字符集误 422~~ → removeprefix
+- ~~E6 [low] limit 无上下界~~ → Query ge/le
+- ~~D1 [high·批次2回归] /plan 卡片被轮询顶掉~~ → prompt 带 /plan 前缀 +
+  mergeTurns 在途乐观段保护(顺修 D5)+ adoptServerTurns plan 重挂(dcbac5c)
+- ~~G8 [medium] mergeTurns 零测试~~ → 抽 lib/turns.ts,node --test 5 例锁定
 
 ### 批次 5 候选——OSS 域
 - B1 [high] sharer 不注 OSS_SHARE_ENV,业务分享用 skill 内嵌旧 .env(本机双 .env 已处触发态);admin 测试通路绿、业务静默用旧 AK,失效即静默降级截断且无告警。修法:抽公共 run_cli 统一 env/PYTHONPATH 注入(连带修 B7 覆盖式 PYTHONPATH)
@@ -81,3 +84,8 @@
 
 - 2026-10-05 批次2 落地后由 code-review 复核,发现回归 1 + 缺口 6,已于同日批次 2/3 修复
 - 维度6/7/10 三路独立交叉命中"急停+降级重跑复合",批次 3 修复
+- 2026-10-05 深夜撞车:另一会话(p1-5f)并行做批次4 与手机端 Load failed
+  修复,其 git add 误将本会话工作区改动(turns.ts/ChatPage)一并带走提交
+  (7e1d2d7/3de67e4);经核对带走的是完整终版,双端门禁在库状态重跑全绿,
+  dcbac5c 补齐 tests/turns.test.ts。教训:并行会话共用一个仓库时,
+  提交前先 git status 认领工作区,或分 worktree
