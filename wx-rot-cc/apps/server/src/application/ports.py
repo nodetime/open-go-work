@@ -94,6 +94,34 @@ class CCVersionManager(Protocol):
     def install(self, version: str) -> None: ...  # 失败抛异常
 
 
+class TurnRecorder(Protocol):
+    """一轮工作的事件流落账口(ADR-001):有状态,绑定单一会话与轮次。
+
+    begin 开轮(存储分配 turn_no 并记住上下文);runner 逐事件只调 append;
+    bind_outbound 在流水占位后调一次,该轮事件挂上 outbound_id →
+    message_delivery 外键闭环,零推断。
+    """
+
+    def begin(self, session_id: int) -> int: ...
+    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None: ...
+    def bind_outbound(self, outbound_id: int) -> None: ...
+
+
+class TurnEventStore(Protocol):
+    """事件流仓储工厂:按会话造记录器;store 自身不被 runner 认识。"""
+
+    def recorder_for(self, session_id: int) -> TurnRecorder: ...
+    def events_of(
+        self, session_id: int, *, before_seq: int | None = None, limit: int = 200
+    ) -> list: ...
+    def begin_turn(self, session_id: int) -> int: ...
+    def append(
+        self, session_id: int, turn_no: int, *, kind: str, tool: str = "",
+        text: str = "", payload: str = "",
+    ) -> None: ...
+    def bind_outbound(self, session_id: int, turn_no: int, outbound_id: int) -> None: ...
+
+
 class ClaudeRunner(Protocol):
     """无头执行一次 claude CLI,拿回回复与新会话 id。
 
@@ -102,7 +130,9 @@ class ClaudeRunner(Protocol):
     - 技能包:packs 按 --plugin-dir 挂载,包名白名单校验,防路径穿越;
     - 工作区:cwd 锚定项目目录,不传落到全局默认工作区;
     - 模型路由:direct_model(env 直连)> model(网关别名)> 全局默认,互斥;
-    - 权限:permission_mode 控制 CC 的工具审批面,通常 plan/acceptEdits。
+    - 权限:permission_mode 控制 CC 的工具审批面,通常 plan/acceptEdits;
+    - 事件流:recorder 传入则逐事件落账(text/thinking/tool_use/tool_result),
+      None=不落(脚本/心跳等无会话上下文的调用零变化)。
     """
 
     async def run(
@@ -115,6 +145,7 @@ class ClaudeRunner(Protocol):
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        recorder: TurnRecorder | None = None,
     ) -> ClaudeResult:
         """执行并等待完成;失败语义由实现兜底,调用方不重试。
 

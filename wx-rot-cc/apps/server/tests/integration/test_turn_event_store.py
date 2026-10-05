@@ -1,0 +1,71 @@
+"""turn_event 仓储(ADR-001 刀一):seq 原子分配 / 外键回填 / 分页 / 绑定记录器。"""
+
+from infrastructure.db import make_engine
+from infrastructure.repositories import SqliteTurnEventStore
+
+
+def make_store() -> SqliteTurnEventStore:
+    return SqliteTurnEventStore(make_engine("sqlite:///:memory:"))
+
+
+def test_seq自动递增_跨轮连续():
+    st = make_store()
+    st.append(1, 1, kind="text", text="a", payload="{}")
+    st.append(1, 1, kind="tool_use", tool="Read", text="b.py", payload="{}")
+    st.append(1, 2, kind="text", text="第二轮", payload="{}")
+    evs = st.events_of(1)
+    assert [e.seq for e in evs] == [1, 2, 3]
+    assert [e.turn_no for e in evs] == [1, 1, 2]
+
+
+def test_绑定记录器_begin后自动带上下文():
+    st = make_store()
+    rec = st.recorder_for(7)
+    assert rec.begin(7) == 1
+    rec.append(kind="text", text="hi", payload="{}")
+    rec.append(kind="tool_use", tool="Bash", text="pytest", payload="{}")
+    evs = st.events_of(7)
+    assert len(evs) == 2 and all(e.session_id == 7 and e.turn_no == 1 for e in evs)
+
+
+def test_外键回填_该轮全挂outbound():
+    st = make_store()
+    rec = st.recorder_for(7)
+    rec.begin(7)
+    rec.append(kind="text", text="a", payload="{}")
+    rec.append(kind="tool_result", text="ok", payload="{}")
+    rec.bind_outbound(42)
+    evs = st.events_of(7)
+    assert all(e.outbound_id == 42 for e in evs)
+
+
+def test_回填只影响当轮_下一轮不沾():
+    st = make_store()
+    r1 = st.recorder_for(7)
+    r1.begin(7)
+    r1.append(kind="text", text="t1", payload="{}")
+    r1.bind_outbound(10)
+    r2 = st.recorder_for(7)
+    assert r2.begin(7) == 2  # 轮号递增
+    r2.append(kind="text", text="t2", payload="{}")
+    by_turn = {e.turn_no: e for e in st.events_of(7)}
+    assert by_turn[1].outbound_id == 10 and by_turn[2].outbound_id is None
+
+
+def test_before_seq倒序分页():
+    st = make_store()
+    for i in range(5):
+        st.append(1, 1, kind="text", text=f"e{i}", payload="{}")
+    page1 = st.events_of(1, limit=3)          # 最新页:3,4,5
+    page2 = st.events_of(1, before_seq=page1[0].seq, limit=3)  # 0,1,2
+    assert [e.seq for e in page1] == [3, 4, 5]
+    assert [e.seq for e in page2] == [1, 2]
+
+
+def test_记录器落账失败不炸主流程():
+    st = make_store()
+    bad = st.recorder_for(9)
+    bad.begin(9)
+    bad._store = None  # 破坏内部依赖,模拟库故障
+    bad.append(kind="text", text="x", payload="{}")  # 不得抛
+    bad.bind_outbound(1)  # 不得抛

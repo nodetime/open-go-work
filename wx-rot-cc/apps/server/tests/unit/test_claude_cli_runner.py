@@ -12,6 +12,7 @@
 env 直连契约(direct_model,C1):
   - direct_model 传入 → 照传 --model、不绑网关 env、不记 ERROR(与网关状态无关)
 """
+import asyncio
 import logging
 from pathlib import Path
 from typing import cast
@@ -22,7 +23,12 @@ from application.ports import ClaudeExecutionError
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
 
-OK_JSON = '{"result":"答案","session_id":"s-new"}'
+# stream-json 事件流(ADR-001):assistant 正文行 + result 终态行
+OK_STREAM = (
+    '{"type":"assistant","message":{"content":[{"type":"text","text":"答案"}]}}\n'
+    '{"type":"result","result":"答案","session_id":"s-new"}\n'
+)
+OK_JSON = OK_STREAM  # 旧名兼容:既有用例的 stdout 出参
 
 
 class FakeGateway:
@@ -39,33 +45,59 @@ class FakeGateway:
         return "sk-master"
 
 
+class _FakeReader:
+    """逐行流 reader:模拟 asyncio StreamReader.readline 的最小面。"""
+
+    def __init__(self, data: bytes) -> None:
+        self._lines = data.splitlines(keepends=True)
+
+    async def readline(self) -> bytes:
+        return self._lines.pop(0) if self._lines else b""
+
+    async def read(self, n: int = -1) -> bytes:
+        out = b"".join(self._lines)
+        self._lines = []
+        return out
+
+
 class FakeProc:
     def __init__(self, returncode: int = 0, stdout: str = "", stderr: str = "") -> None:
         self.returncode = returncode
-        self._stdout = stdout.encode()
-        self._stderr = stderr.encode()
+        self.stdout = _FakeReader(stdout.encode())
+        self.stderr = _FakeReader(stderr.encode())
+        self.killed = False
 
-    async def communicate(self) -> tuple[bytes, bytes]:
-        return self._stdout, self._stderr
+    async def wait(self) -> int:
+        return self.returncode
 
     def kill(self) -> None:  # 超时路径会调用
-        pass
+        self.killed = True
+
+
+class _StallReader(_FakeReader):
+    """挂起 reader:kill 前 readline 永远挂起(模拟流卡死),kill 后收敛为空。"""
+
+    def __init__(self) -> None:
+        super().__init__(b"")
+        self.stalled = True
+
+    async def readline(self) -> bytes:
+        if self.stalled:
+            await asyncio.sleep(9999)
+        return b""
+
 
 
 class TimeoutProc(FakeProc):
-    """kill 前抛超时,kill 后(二次 communicate)正常返回——与真实 subprocess 一致。"""
+    """stdout 换挂起 reader:整体 deadline 到点触发超时(kill→流收敛)。"""
 
     def __init__(self) -> None:
         super().__init__()
-        self.killed = False
+        self.stdout = _StallReader()
 
     def kill(self) -> None:
-        self.killed = True
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        if not self.killed:
-            raise TimeoutError
-        return b"", b""
+        super().kill()
+        self.stdout.stalled = False  # kill 后 read 收敛,err drain 任务能结束
 
 
 def make_runner(
@@ -267,3 +299,59 @@ async def test_全局默认模型_网关没跑_降级不传model(monkeypatch, ca
         await r.run("问题")
     assert "--model" not in calls[0]
     assert any("网关" in rec.getMessage() for rec in caplog.records)
+
+
+class _Rec:
+    """recorder 桩:记录 append 调用序列。"""
+
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    def begin(self, session_id: int) -> int:
+        return 1
+
+    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
+        self.events.append(dict(kind=kind, tool=tool, text=text))
+
+    def bind_outbound(self, outbound_id: int) -> None:
+        pass
+
+
+STREAM_FULL = (
+    '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"嗯"}'
+    ',{"type":"text","text":"查一下"},{"type":"tool_use","name":"Read"'
+    ',"input":{"file_path":"/a/b.py"}}]}}\n'
+    '{"type":"user","message":{"content":[{"type":"tool_result","content":"file 40 lines"}]}}\n'
+    '{"type":"assistant","message":{"content":[{"type":"text","text":"答案"}]}}\n'
+    '{"type":"result","result":"答案","session_id":"s-new"}\n'
+)
+
+
+async def test_事件流_逐块拆分落账_recorder收到工具与文本(monkeypatch):
+    rec = _Rec()
+    make_runner(monkeypatch, [FakeProc(0, stdout=STREAM_FULL)])
+    r = ClaudeCliRunner(settings())
+    result = await r.run("问题", recorder=rec)
+    assert result.text == "答案" and result.session_id == "s-new"
+    kinds = [(e["kind"], e["tool"]) for e in rec.events]
+    assert kinds == [
+        ("thinking", ""), ("text", ""), ("tool_use", "Read"),
+        ("tool_result", ""), ("text", ""),
+    ]
+    tu = rec.events[2]
+    assert "b.py" in tu["text"]  # tool_use 摘要取首个入参值
+
+
+async def test_无recorder_事件流照常解析零影响(monkeypatch):
+    make_runner(monkeypatch, [FakeProc(0, stdout=STREAM_FULL)])
+    r = ClaudeCliRunner(settings())
+    result = await r.run("问题")
+    assert result.text == "答案"
+
+
+async def test_坏行静默跳过_不影响终态(monkeypatch):
+    stream = "not-json\n" + OK_JSON
+    make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
+    r = ClaudeCliRunner(settings())
+    result = await r.run("问题", recorder=_Rec())
+    assert result.text == "答案"

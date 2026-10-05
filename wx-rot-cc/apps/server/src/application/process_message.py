@@ -27,6 +27,7 @@ from application.ports import (
     SessionStore,
     Sharer,
     SkillPackStore,
+    TurnEventStore,
 )
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed
@@ -61,9 +62,11 @@ class ProcessMessage:
         env_default_model: str = "",
         env_vision_model: str = "",
         reply_session_tag: bool = True,
+        turn_events: TurnEventStore | None = None,
     ) -> None:
         self._policy = policy
         self._claude = claude
+        self._turn_events = turn_events
         self._replier = replier
         self._sharer = sharer
         self._ledger = ledger
@@ -127,9 +130,15 @@ class ProcessMessage:
             self._ledger.annotate_inbound(
                 in_id, project_id=project.id, session_id=session.id
             )
+            recorder = (
+                self._turn_events.recorder_for(session.id)
+                if self._turn_events else None
+            )
+            if recorder:
+                recorder.begin(session.id)  # 开轮:事件流与外键链的锚点
             result = await self._run_with_heartbeat(
                 msg, session.cc_session_id, prompt, selection.packs, project.cwd,
-                model=model, direct_model=direct,
+                model=model, direct_model=direct, recorder=recorder,
             )
             if result.session_id:
                 self._sessions.save_cc_session(
@@ -156,6 +165,8 @@ class ProcessMessage:
                 project_id=project.id,
                 session_id=session.id,
             )
+            if recorder:
+                recorder.bind_outbound(out_id)  # 外键闭环:该轮事件挂上流水行
             token = current_outbound_id.set(out_id)
             try:
                 await self._replier.reply(msg, text)
@@ -422,6 +433,7 @@ class ProcessMessage:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        recorder=None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
@@ -441,6 +453,7 @@ class ProcessMessage:
                 model=model,
                 permission_mode=permission_mode,
                 direct_model=direct_model,
+                recorder=recorder,
             )
         )
         if interval <= 0:

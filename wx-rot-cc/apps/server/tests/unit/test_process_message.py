@@ -166,6 +166,7 @@ class FakeClaude:
         *,
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
+        recorder=None,
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
@@ -221,6 +222,7 @@ class FailingClaude:
         *,
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
+        recorder=None,
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
@@ -459,6 +461,7 @@ class SlowClaude:
         *,
         packs: tuple[str, ...] = (),
         cwd: str | None = None,
+        recorder=None,
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
@@ -829,7 +832,7 @@ async def test_直切后裸数字透传_不命中旧菜单():
 class NoSessionClaude(FakeClaude):
     """CC 未回会话锚点(极端:输出解析失败)——标签不得凭空造。"""
 
-    async def run(self, prompt, session_id=None, **kw):
+    async def run(self, prompt, session_id=None, *, recorder=None, **kw):
         r = await super().run(prompt, session_id, **kw)
         from application.ports import ClaudeResult
         return ClaudeResult(text=r.text, session_id=None)

@@ -5,11 +5,14 @@ message_record 表 = 全量双向流水:入站(in)与出站(out)各一行,
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 from sqlalchemy import Engine, ForeignKey, Index, String, Text, UniqueConstraint, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from application.ports import Contact
@@ -20,6 +23,7 @@ from domain.plan import PlanRequest
 from domain.project import Project
 from domain.session import ChatSession
 from domain.skill_router import SkillPack
+from domain.turn_event import TurnEvent
 
 
 class Base(DeclarativeBase):
@@ -808,4 +812,132 @@ class SqlitePlanStore:
             created_at=str(r.created_at),
         )
 
+
+
+
+class TurnEventRow(Base):
+    """一轮工作的事件流(ADR-001):seq 原子分配,outbound_id 外键闭环回执。
+
+    payload TEXT 存原始事件 JSON(全量保真);kind/tool/text 提升列
+    让渲染与过滤不碰 JSON——SQLite 无 JSONB,查询模式(WHERE session_id
+    ORDER BY seq)由 B-tree 完整覆盖。
+    """
+
+    __tablename__ = "turn_event"
+    __table_args__ = (UniqueConstraint("session_id", "seq", name="uq_turn_seq"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    session_id: Mapped[int] = mapped_column(index=True)
+    turn_no: Mapped[int] = mapped_column(default=1)
+    seq: Mapped[int] = mapped_column()
+    kind: Mapped[str] = mapped_column(String(16))
+    tool: Mapped[str] = mapped_column(String(64), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[str] = mapped_column(Text, default="")
+    outbound_id: Mapped[int | None] = mapped_column(default=None, index=True)
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+
+
+class SqliteTurnEventStore:
+    """实现 TurnRecorder 协议:append 由库分配 seq(单写者进程内天然原子)。"""
+
+    def __init__(self, engine: Engine) -> None:
+        from sqlalchemy import Table
+        Base.metadata.create_all(
+            engine, tables=[cast(Table, TurnEventRow.__table__)]
+        )  # 只建本族表:老库增量,不动他表
+        self._engine = engine
+
+    def begin_turn(self, session_id: int) -> int:
+        """开新一轮:该会话最大轮号 +1(无事件则第 1 轮)。"""
+        with Session(self._engine) as s:
+            cur = s.scalars(
+                select(TurnEventRow.turn_no)
+                .where(TurnEventRow.session_id == session_id)
+                .order_by(TurnEventRow.turn_no.desc())
+                .limit(1)
+            ).first()
+            return (cur or 0) + 1
+
+    def _next_seq(self, s: Session, session_id: int) -> int:
+        cur = s.scalars(
+            select(TurnEventRow.seq)
+            .where(TurnEventRow.session_id == session_id)
+            .order_by(TurnEventRow.seq.desc())
+            .limit(1)
+        ).first()
+        return (cur or 0) + 1
+
+    def append(
+        self, session_id: int, turn_no: int, *, kind: str, tool: str = "",
+        text: str = "", payload: str = "",
+    ) -> None:
+        with Session(self._engine) as s:
+            s.add(TurnEventRow(
+                session_id=session_id, turn_no=turn_no, seq=self._next_seq(s, session_id),
+                kind=kind, tool=tool[:64], text=text[:4000], payload=payload,
+            ))
+            s.commit()
+
+    def bind_outbound(self, session_id: int, turn_no: int, outbound_id: int) -> None:
+        """回执外键回填:该轮尚未绑定的事件统一挂上流水出站行。"""
+        with Session(self._engine) as s:
+            s.execute(
+                sa_update(TurnEventRow)
+                .where(TurnEventRow.session_id == session_id,
+                       TurnEventRow.turn_no == turn_no,
+                       TurnEventRow.outbound_id.is_(None))
+                .values(outbound_id=outbound_id)
+            )
+            s.commit()
+
+    def recorder_for(self, session_id: int) -> _BoundRecorder:
+        """绑定会话的记录器:begin 后 append 自动带 session/turn(seq 库内分配)。"""
+        return _BoundRecorder(self, session_id)
+
+    def events_of(
+        self, session_id: int, *, before_seq: int | None = None, limit: int = 200
+    ) -> list[TurnEvent]:
+        """seq 升序取事件(倒序分页由 before_seq 定位后正序返回)。"""
+        with Session(self._engine) as s:
+            q = select(TurnEventRow).where(TurnEventRow.session_id == session_id)
+            if before_seq is not None:
+                q = q.where(TurnEventRow.seq < before_seq)
+            rows = s.scalars(q.order_by(TurnEventRow.seq.desc()).limit(limit)).all()
+            return [
+                TurnEvent(
+                    id=r.id, session_id=r.session_id, turn_no=r.turn_no, seq=r.seq,
+                    kind=r.kind, tool=r.tool, text=r.text, payload=r.payload,
+                    outbound_id=r.outbound_id, created_at=r.created_at,
+                )
+                for r in reversed(rows)
+            ]
+
+
+class _BoundRecorder:
+    """TurnRecorder 协议实现:有状态,一次 run 一个;失败安全(落账不炸主流程)。"""
+
+    def __init__(self, store: SqliteTurnEventStore, session_id: int) -> None:
+        self._store, self._session = store, session_id
+        self._turn = 0
+
+    def begin(self, session_id: int) -> int:
+        self._turn = self._store.begin_turn(session_id)
+        return self._turn
+
+    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
+        if not self._turn:
+            return  # 未 begin(异常路径):宁缺毋假
+        try:
+            self._store.append(self._session, self._turn, kind=kind, tool=tool,
+                                text=text, payload=payload)
+        except Exception:
+            logging.getLogger(__name__).warning("turn_event append failed", exc_info=True)
+
+    def bind_outbound(self, outbound_id: int) -> None:
+        if not self._turn:
+            return
+        try:
+            self._store.bind_outbound(self._session, self._turn, outbound_id)
+        except Exception:
+            logging.getLogger(__name__).warning("turn_event bind failed", exc_info=True)
 

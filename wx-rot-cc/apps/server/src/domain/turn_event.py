@@ -1,0 +1,31 @@
+"""领域值对象:一轮工作的事件流条目(ADR-001)。
+
+一轮 = 一次 user 触发到最终回复之间的全部动作:text/thinking/tool_use/
+tool_result 逐条落账;seq 由仓储原子分配(单写者),turn_no 一次 run 一个。
+outbound_id 是回执闭环的外键——写入时刻由 runner 上下文回填,零推断。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+TURN_KINDS = ("text", "thinking", "tool_use", "tool_result", "result")
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEvent:
+    """事件流条目:kind/tool/text 是热字段(渲染不碰 JSON),payload 全量保真。"""
+
+    session_id: int
+    turn_no: int
+    seq: int
+    kind: str  # TURN_KINDS
+    tool: str = ""  # 工具名(tool_use 时)
+    text: str = ""  # 显示正文(摘要/截断)
+    payload: str = ""  # 原始事件 JSON
+    outbound_id: int | None = None
+    id: int | None = None
+    created_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        assert self.kind in TURN_KINDS, f"未知事件类型: {self.kind}"

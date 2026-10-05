@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -49,6 +50,7 @@ class ClaudeCliRunner:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        recorder=None,
     ) -> ClaudeResult:
         """执行入口,唯一带重试语义的一层(参数契约见 ports.ClaudeRunner)。
 
@@ -60,7 +62,8 @@ class ClaudeCliRunner:
         """
         try:
             return await self._exec(
-                prompt, session_id, packs, cwd, model, permission_mode, direct_model
+                prompt, session_id, packs, cwd, model, permission_mode,
+                direct_model, recorder,
             )
         except ClaudeTimeoutError:
             raise  # 超时重跑只会双倍耗时,不重试
@@ -69,7 +72,7 @@ class ClaudeCliRunner:
                 raise  # 首次执行就失败:与会话无关,不重试
             # 会话可能已过期/被清理:降级为新会话重跑一次
             return await self._exec(
-                prompt, None, packs, cwd, model, permission_mode, direct_model
+                prompt, None, packs, cwd, model, permission_mode, direct_model, recorder
             )
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
@@ -92,6 +95,7 @@ class ClaudeCliRunner:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        recorder=None,
     ) -> ClaudeResult:
         """单次 subprocess 执行(无重试),干三件事:拼 argv、备 env、收结果。
 
@@ -103,7 +107,7 @@ class ClaudeCliRunner:
         结果:退出码非零抛 ClaudeExecutionError,超时 kill 后抛 ClaudeTimeoutError,
         正常则 _parse 从 JSON 里取 result+session_id。
         """
-        args = ["claude", "-p", prompt, "--output-format", "json"]
+        args = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
         if session_id:
             args += ["--resume", session_id]
         if permission_mode:
@@ -144,28 +148,93 @@ class ClaudeCliRunner:
         except FileNotFoundError as e:
             raise ClaudeExecutionError("找不到 claude 命令,请确认已安装并位于 PATH") from e
 
+        # stream-json:逐行事件流(ADR-001)。整体 deadline 保持原超时语义;
+        # 每行即刻消费——recorder 在手时逐事件落库,写入时刻上下文最全。
+        deadline = asyncio.get_running_loop().time() + self._s.claude_timeout
+        err_buf = bytearray()
+
+        async def _drain_err() -> None:
+            assert proc.stderr is not None
+            while True:
+                chunk = await proc.stderr.read(65536)
+                if not chunk:
+                    return
+                err_buf.extend(chunk)
+
+        err_task = asyncio.create_task(_drain_err())
+        result_ev: dict | None = None
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(), timeout=self._s.claude_timeout
+            assert proc.stdout is not None
+            while True:
+                remain = deadline - asyncio.get_running_loop().time()
+                if remain <= 0:
+                    raise TimeoutError
+                line = await asyncio.wait_for(proc.stdout.readline(), timeout=remain)
+                if not line:
+                    break  # 流结束
+                got = self._consume(line.decode(errors="replace"), recorder)
+                if isinstance(got, dict):
+                    result_ev = got
+            await asyncio.wait_for(
+                proc.wait(), timeout=max(1.0, deadline - asyncio.get_running_loop().time())
             )
         except TimeoutError as e:
             proc.kill()
-            await proc.communicate()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=10)
             raise ClaudeTimeoutError(f"claude 执行超时(>{self._s.claude_timeout}s),已终止") from e
+        finally:
+            with contextlib.suppress(Exception):
+                await err_task
 
         if proc.returncode != 0:
-            detail = stderr.decode(errors="replace").strip()[:300]
+            detail = err_buf.decode(errors="replace").strip()[:300]
             raise ClaudeExecutionError(f"claude 退出码 {proc.returncode}: {detail or '无输出'}")
-        return self._parse(stdout.decode(errors="replace"))
+        if result_ev is None:
+            raise ClaudeExecutionError("stream-json 流中无 result 终态行")
+        return ClaudeResult(
+            text=(result_ev.get("result") or "").strip(),
+            session_id=result_ev.get("session_id"),
+        )
 
     @staticmethod
-    def _parse(raw: str) -> ClaudeResult:
-        """stdout 为 JSON:取 result(正文)与 session_id;解析失败退化为纯文本。"""
+    def _consume(raw: str, recorder) -> dict | None:
+        """消费一行事件:assistant/user 拆 content 块逐条落账,result 返回终态。
+
+        recorder 有状态(已 begin 绑 session/turn),append 零上下文参数;
+        坏行静默跳过;落账失败由 recorder 自身兜底,不阻断执行。
+        """
+        raw = raw.strip()
+        if not raw:
+            return None
         try:
-            data = json.loads(raw)
-            return ClaudeResult(
-                text=(data.get("result") or "").strip(),
-                session_id=data.get("session_id"),
-            )
-        except (json.JSONDecodeError, AttributeError):
-            return ClaudeResult(text=raw.strip(), session_id=None)
+            ev = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        etype = ev.get("type")
+        if etype == "result":
+            return ev  # 终态由 ClaudeResult 承载,不落事件表
+        if etype not in ("assistant", "user") or recorder is None:
+            return None
+        blocks = (ev.get("message") or {}).get("content") or []
+        if isinstance(blocks, str):
+            blocks = [{"type": "text", "text": blocks}]
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            btype = b.get("type")
+            if btype == "tool_use":
+                inp = b.get("input") or {}
+                head = next((f"{v}" for v in inp.values() if v), "")
+                recorder.append(kind="tool_use", tool=str(b.get("name") or "")[:64],
+                                text=head[:60],
+                                payload=json.dumps(b, ensure_ascii=False))
+            elif btype == "tool_result":
+                c = b.get("content")
+                body = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
+                recorder.append(kind="tool_result", text=body[:4000],
+                                payload=json.dumps(b, ensure_ascii=False))
+            elif btype in ("text", "thinking"):
+                recorder.append(kind=btype, text=str(b.get("text") or "")[:4000],
+                                payload=json.dumps(b, ensure_ascii=False))
+        return None

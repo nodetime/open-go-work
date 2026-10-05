@@ -39,6 +39,7 @@ from infrastructure.repositories import (
     SqliteProjectStore,
     SqliteSessionStore,
     SqliteSkillPackStore,
+    SqliteTurnEventStore,
 )
 from infrastructure.schedule_store import (
     SchedulerRunner,
@@ -91,6 +92,7 @@ async def lifespan(app: FastAPI):
         env_default_model=settings.claude_model,
         env_vision_model=settings.vision_model,
         reply_session_tag=settings.reply_session_tag,
+        turn_events=SqliteTurnEventStore(engine),
     )
     app.state.settings = settings
     app.state.bridge = bridge
@@ -142,6 +144,7 @@ async def lifespan(app: FastAPI):
     )
     app.state.schedule = schedule
     app.state.scripts = scripts
+    app.state.turn_events = process_message._turn_events
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
 
