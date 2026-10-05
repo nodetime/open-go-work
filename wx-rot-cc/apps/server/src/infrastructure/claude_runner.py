@@ -39,6 +39,19 @@ class ClaudeCliRunner:
     def __init__(self, settings: Settings, *, gateway: ModelGateway | None = None) -> None:
         self._s = settings
         self._gateway = gateway
+        self._active: dict[int, asyncio.subprocess.Process] = {}  # abort 一键全杀
+
+    def abort_active(self) -> int:
+        """强杀全部进行中的 claude 子进程,返回杀掉数(控制台急停按钮)。"""
+        n = 0
+        for proc in list(self._active.values()):
+            try:
+                proc.kill()
+                n += 1
+            except Exception:
+                pass
+        self._active.clear()
+        return n
 
     async def run(
         self,
@@ -149,7 +162,11 @@ class ClaudeCliRunner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env={**os.environ, **env} if env else None,  # 合并 os.environ:PATH 等不丢
+                # 行缓冲上限 16MB:stream-json 的单行事件可能很大(整份工具输出
+                # 一行 JSON),默认 64KB 会抛 "Separator is not found"
+                limit=16 * 1024 * 1024,
             )
+            self._active[id(proc)] = proc
         except FileNotFoundError as e:
             raise ClaudeExecutionError("找不到 claude 命令,请确认已安装并位于 PATH") from e
 
@@ -189,6 +206,7 @@ class ClaudeCliRunner:
                 await asyncio.wait_for(proc.wait(), timeout=10)
             raise ClaudeTimeoutError(f"claude 执行超时(>{self._s.claude_timeout}s),已终止") from e
         finally:
+            self._active.pop(id(proc), None)
             with contextlib.suppress(Exception):
                 await err_task
 

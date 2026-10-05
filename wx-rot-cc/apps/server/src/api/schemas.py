@@ -74,6 +74,7 @@ class ChatIn(BaseModel):
     project_id: int
     text: str
     session_id: int | None = None
+    attachments: list[str] = []  # 项目内相对路径(经 /upload 上传),拼进 prompt
 
 
 class ChatOut(BaseModel):

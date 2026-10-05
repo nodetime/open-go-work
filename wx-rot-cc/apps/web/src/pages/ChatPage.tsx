@@ -31,6 +31,7 @@ import {
   Gauge,
   PanelRight,
   Plus,
+  Square,
   SquareSlash,
   XCircle,
 } from "lucide-react"
@@ -53,6 +54,7 @@ interface Turn {
   deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
   steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
   turnNo?: number // 轮号(事件流会话):增量合并的对齐键
+  executing?: boolean // 进行中轮(事件流已有步骤、回复未落):渲染执行区
 }
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
@@ -178,23 +180,21 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
   }, [sessionId, histLimit])
 
-  // 自动同步(chat-sync v1):页面可见且空闲时 5s 探测,fingerprint 变了
-  // 才拉取;引用稳定合并 → 未变轮零重绘(memo 边界在 TurnBubble)。
+  // 自动同步(chat-sync v1):页面可见时 5s 探测,fingerprint 变了才拉取;
+  // busy 也轮询——执行中过程可见(WorkBuddy 式),本地乐观 turn 由
+  // _adoptServerTurn 去重(相邻同文本 user 只留服务端那份)。
   const fpRef = useRef<number | null>(null)
-  const busyRef = useRef(false)
-  busyRef.current = busy
   useEffect(() => {
     if (sessionId == null) return
     fpRef.current = null // 切会话重置指纹(首载 effect 会回填)
     const tick = () => {
       if (document.visibilityState !== "visible") return
-      if (busyRef.current) return
       fetchSessionTurns(sessionId)
         .then((res) => {
           if (res.blocks.length === 0) return
           if (fpRef.current !== null && res.fingerprint === fpRef.current) return
           fpRef.current = res.fingerprint
-          setTurns((prev) => mergeTurns(prev, turnsFromBlocks(res.blocks)))
+          setTurns((prev) => _adoptServerTurn(prev, turnsFromBlocks(res.blocks)))
           if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
         })
         .catch(() => {})
@@ -268,6 +268,48 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       setSessionId(created.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : "新建会话失败")
+    }
+  }
+
+  // ---- composer 能力:附件上传 / 急停杀任务 / 模型左置 ----
+  const [pendingFiles, setPendingFiles] = useState<string[]>([]) // 待发附件(项目相对路径)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  async function uploadFiles(files: FileList | null) {
+    if (!files?.length || !project) return
+    for (const f of Array.from(files)) {
+      const fd = new FormData()
+      fd.append("file", f)
+      fd.append("path", "uploads")
+      try {
+        const res = await fetch(`api/projects/${project.id}/upload`, {
+          method: "POST",
+          headers: { "X-Admin-Key": getKey() },
+          body: fd,
+        })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        setPendingFiles((prev) =>
+          prev.includes(`uploads/${f.name}`) ? prev : [...prev, `uploads/${f.name}`]
+        )
+      } catch (e) {
+        setError(e instanceof Error ? e.message : `上传 ${f.name} 失败`)
+      }
+    }
+  }
+
+  /** 急停:掐断本地请求 + 强杀服务端全部 claude 子进程。 */
+  async function killRunning() {
+    abortRef.current?.abort()
+    try {
+      const res = await fetch("api/abort", {
+        method: "POST",
+        headers: { "X-Admin-Key": getKey() },
+      })
+      const d = (await res.json()) as { killed: number }
+      setError(d.killed > 0 ? `已强制停止 ${d.killed} 个任务` : "没有进行中的任务")
+    } catch {
+      setError("停止请求失败")
     }
   }
 
@@ -364,11 +406,14 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       await sendPlan(project.id, sessionId ?? undefined, planTask[1].trim())
       return
     }
+    const files = pendingFiles
     setInput("")
+    setPendingFiles([])
     setError("")
     setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
     nearBottomRef.current = true // 自己发的消息:无条件跟随到底
     setBusy(true)
+    abortRef.current = new AbortController()
     try {
       const res = await fetch("api/chat", {
         method: "POST",
@@ -376,8 +421,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         body: JSON.stringify({
           project_id: project.id,
           text,
+          attachments: files,
           ...(sessionId != null ? { session_id: sessionId } : {}),
         }),
+        signal: abortRef.current.signal,
       })
       if (res.status === 401) throw new NeedKeyError()
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -725,6 +772,27 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
       <div className="min-w-0 pt-3">
         <div className="mx-auto w-full max-w-3xl">
+        {(pendingFiles.length > 0 || enabledModels.length > 0) && (
+          <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">
+            {pendingFiles.map((f) => (
+              <span key={f} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                📎 {f.split("/").pop()}
+                <button className="opacity-60 hover:opacity-100" onClick={() => setPendingFiles((p) => p.filter((x) => x !== f))}>×</button>
+              </span>
+            ))}
+            <select
+              aria-label="会话模型"
+              className="ml-auto h-6 shrink-0 rounded-full border border-input bg-card px-1.5 text-[11px] text-muted-foreground"
+              value={session?.model_alias ?? ""}
+              onChange={(e) => void changeModel(e.target.value)}
+            >
+              <option value="">默认模型</option>
+              {enabledModels.map((m) => (
+                <option key={m.id} value={m.alias}>{m.alias}</option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="relative flex items-end gap-1.5 rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50">
           {/* 指令按钮:/ 显式入口(移动端无键盘也能开面板),点了往输入框插斜杠 */}
           {cmdOpen && cmdMatches.length > 0 && (
@@ -874,19 +942,48 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               </span>
             )
           })()}
+          {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              void uploadFiles(e.target.files)
+              e.target.value = ""
+            }}
+          />
           <button
-            className={cn(
-              // 圆形发送钮:手机 44px 触控,桌面 36px
-              "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors lg:size-9",
-              input.trim() && !busy
-                ? "bg-primary text-primary-foreground hover:opacity-90"
-                : "bg-muted text-muted-foreground"
-            )}
-            disabled={!input.trim() || busy}
-            onClick={() => void send()}
+            title="上传附件"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={busy}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 lg:size-9"
           >
-            <ArrowUp className="size-4.5 lg:size-4" strokeWidth={2.25} />
+            <Plus className="size-4.5 lg:size-4" strokeWidth={2.25} />
           </button>
+          {busy ? (
+            <button
+              title="强制停止任务"
+              onClick={() => void killRunning()}
+              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground transition-transform hover:scale-105 active:scale-95 lg:size-9"
+            >
+              <Square className="size-4 fill-current lg:size-3.5" />
+            </button>
+          ) : (
+            <button
+              className={cn(
+                // 圆形发送钮:手机 44px 触控,桌面 36px
+                "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors lg:size-9",
+                input.trim()
+                  ? "bg-primary text-primary-foreground hover:opacity-90"
+                  : "bg-muted text-muted-foreground"
+              )}
+              disabled={!input.trim()}
+              onClick={() => void send()}
+            >
+              <ArrowUp className="size-4.5 lg:size-4" strokeWidth={2.25} />
+            </button>
+          )}
         </div>
         <p className="mt-1.5 hidden pr-1 text-right text-[10px] text-muted-foreground/60 lg:block">
           Enter 发送 · Shift+Enter 换行 · / 指令 · # 技能点名
@@ -916,12 +1013,14 @@ function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
   const out: Turn[] = []
   for (const b of blocks) {
     if (b.prompt) out.push({ role: "user", text: b.prompt })
+    const executing = !b.reply
     out.push({
       role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
-      deliveries: b.deliveries.length ? b.deliveries : undefined,
+      deliveries: !executing && b.deliveries.length ? b.deliveries : undefined,
       steps: b.steps.length ? b.steps : undefined,
       duration: b.duration_sec || undefined,
       turnNo: b.turn_no,
+      executing,
     })
   }
   return out
@@ -957,6 +1056,21 @@ function _sameSeg(a: _Seg, b: _Seg): boolean {
     (aa.steps?.length ?? 0) === (ab.steps?.length ?? 0) &&
     (aa.deliveries?.length ?? 0) === (ab.deliveries?.length ?? 0)
   )
+}
+
+/** 服务端接管去重:本地乐观 user 与服务端回显的 user 相邻且同文本
+ *  时,只留服务端那份(它带完整轮次上下文);再走引用稳定合并。 */
+function _adoptServerTurn(prev: Turn[], next: Turn[]): Turn[] {
+  const merged = mergeTurns(prev, next)
+  const out: Turn[] = []
+  for (const t of merged) {
+    const last = out[out.length - 1]
+    if (t.role === "user" && last?.role === "user" && last.text === t.text) {
+      continue // 相邻重复 user:留后(服务端)份
+    }
+    out.push(t)
+  }
+  return out
 }
 
 /** 引用稳定合并:未变轮保留旧 Turn 引用 → memo 边界跳过重绘。 */

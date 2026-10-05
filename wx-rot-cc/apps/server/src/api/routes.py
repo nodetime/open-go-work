@@ -243,6 +243,15 @@ async def login_qrcode_svg(request: Request) -> Response:
     return Response(content=buf.getvalue(), media_type="image/svg+xml")
 
 
+@router.post("/api/abort")
+async def abort_tasks(request: Request) -> dict:
+    """急停:强杀全部进行中的 claude 子进程(控制台红色停止按钮)。"""
+    _admin(request)
+    runner = request.app.state.claude
+    n = runner.abort_active() if hasattr(runner, "abort_active") else 0
+    return {"ok": True, "killed": n}
+
+
 @router.post("/api/send", response_model=None)
 async def send(request: Request, to: str, text: str) -> object:
     _admin(request)
@@ -293,6 +302,15 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     else:
         session = sessions_store.ensure_current(project.id, body.text)
     prompt, packs, model, direct = _chat_context(request, project, body.text)
+    # 附件(项目内相对路径,防穿越校验):与微信链同语义拼进 prompt
+    paths: list[str] = []
+    for rel in body.attachments:
+        ap = (Path(project.cwd) / rel).resolve()
+        root = Path(project.cwd).resolve()
+        if root in ap.parents and ap.is_file():
+            paths.append(str(ap))
+    if paths:
+        prompt = f"{prompt}\n(用户发来附件,请先用 Read 工具查看:{'、'.join(paths)})"
     if not prompt.strip():
         # 纯井号/斜杠输入剥完为空:微信链有 slash 分流兜底,web 必须在此拦下,
         # 否则空 prompt 撞 CLI(Input must be provided,2.1.289 实测)
