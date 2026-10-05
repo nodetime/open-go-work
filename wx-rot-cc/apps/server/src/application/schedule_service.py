@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Protocol
 
 from application.ports import ClaudeRunner, ScheduleRunner, ScheduleStore
@@ -114,7 +115,10 @@ class ScheduleService:
             self._store.finish_run(run_id, status="failed", error=str(e)[:400])
             await self._notify(f"⚠️ 定时任务「{job.name}」执行失败:{str(e)[:160]}")
         finally:
-            self._store.mark_last_run(job_id, _now_local())
+            # last_run/next_run 都以 UTC aware 落库(_iso 内统一转北京展示),
+            # next 从调度器重取:不刷新会停在装任务时刻的过期值。
+            self._store.mark_last_run(job_id, datetime.now(UTC))
+            self._store.mark_next_run(job_id, self._runner.next_run_of(job_id))
 
     # ---- 视图 ----
     def _job_view(self, j: CronJob) -> dict:
@@ -134,6 +138,5 @@ class ScheduleService:
 
 
 def _now_local():
-    from datetime import datetime
-
-    return datetime.now()
+    """已废弃:保留占位防止误用;时间统一 datetime.now(UTC) 由 _iso 转北京展示。"""
+    raise NotImplementedError("用 datetime.now(UTC);naive 本地时间会被 _iso 二次 +8")

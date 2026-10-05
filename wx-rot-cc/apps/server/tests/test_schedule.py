@@ -1,4 +1,5 @@
 """定时任务:域(cron 校验/人话)+ 服务(CRUD 即时装载/执行/失败告警)。"""
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,22 @@ class TestScheduleService:
         runs = s.runs(j["id"])
         assert runs[0].status == "failed" and "mcp 连不上" in runs[0].error
         assert any("坏任务" in m for m in alerter.msgs)
+
+    async def test_执行后刷新next_run且last_run为北京时间(self, svc):
+        """回归(10-05 事故排查):
+        - _fire 此前不刷 next_run_at,UI 的「下次」停在装任务时刻的过期值;
+        - _now_local() 裸 naive 被 _iso 当 UTC 二次 +8,last_run 显示未来时间。
+        """
+        s, _, _ = svc
+        j = s.create("早报", "0 9 * * *", "p")
+        s._store.mark_next_run(j["id"], None)  # 弄脏,模拟过期展示值
+        await s._fire(j["id"])
+        v = s.get(j["id"])
+        assert v["next_run_at"] is not None  # 触发后从调度器恢复真实下次
+        bj = timezone(timedelta(hours=8))
+        last = datetime.strptime(v["last_run_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=bj)
+        now_bj = datetime.now(UTC).astimezone(bj)
+        assert abs((last - now_bj).total_seconds()) < 300  # 双加 8h 会差 28800
 
     async def test_删除清历史_404语义(self, svc):
         s, _, _ = svc

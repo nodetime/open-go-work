@@ -201,6 +201,11 @@ class SchedulerRunner:
         with contextlib.suppress(Exception):  # 不存在=目标态,删除幂等
             self._sched.remove_job(f"cron-{job_id}")
 
+    def next_run_of(self, job_id: int) -> datetime | None:
+        """调度器视角的下次运行;未装/已禁用返回 None(服务层据此刷库)。"""
+        aj = self._sched.get_job(f"cron-{job_id}")
+        return aj.next_run_time if aj else None
+
     async def _on_fire(self, job_id: int) -> None:
         if self._fire is not None:
             await self._fire(job_id)

@@ -228,6 +228,9 @@ class Bridge:
         """主动发送:token 优先取库(SDK 内存缓存重启即丢,库可自愈)。"""
         token = self._contacts.get_token(to) if self._contacts else ""
         self.require_bot().send_text(to, text, context_token=token or None)
+        # 审计:iLink 网关可能静默丢包(HTTP 层无异常、微信未达),
+        # 至少留时间线可查(10-05 早报两条全丢,靠它定位)。
+        LOG.info("wx-send audit: to=%s chars=%d", to, len(text))
 
     def status(self) -> dict[str, Any]:
         with self._lock:

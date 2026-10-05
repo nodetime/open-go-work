@@ -237,3 +237,33 @@ async def test_zhipu_key与网关env并存(monkeypatch):
     await r.run("问题", model="glm")
     assert envs[0]["ZHIPU_API_KEY"] == "zk-1"
     assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
+
+
+async def test_全局默认模型_网关运行_同样注入env(monkeypatch):
+    """回归(10-05 定时任务事故):全局默认 claude_model 此前只传 --model
+    不注网关 env,CLI 直连对网关别名报 unrecognized_model、退出码 1。
+    全局默认与单次别名同规:网关运行即注入 BASE_URL/API_KEY。"""
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(
+        Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
+                 claude_timeout=5, claude_model="glm-5.3"),
+        gateway=FakeGateway(),
+    )
+    await r.run("问题")
+    assert calls[0][calls[0].index("--model") + 1] == "glm-5.3"
+    assert envs[0] and envs[0]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"
+    assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
+
+
+async def test_全局默认模型_网关没跑_降级不传model(monkeypatch, caplog):
+    """全局默认与单次别名同规:网关未运行时降级默认直连,不硬传别名。"""
+    calls, _envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(
+        Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
+                 claude_timeout=5, claude_model="glm-5.3"),
+        gateway=FakeGateway(running=False),
+    )
+    with caplog.at_level(logging.ERROR):
+        await r.run("问题")
+    assert "--model" not in calls[0]
+    assert any("网关" in rec.getMessage() for rec in caplog.records)

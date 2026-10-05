@@ -111,21 +111,26 @@ class ClaudeCliRunner:
         env: dict[str, str] | None = None
         if direct_model:  # env 直连(存量零变化路径):不绑网关
             args += ["--model", direct_model]
-            model = None  # 防御:两通道不同传,env 直连优先,免拼重复 --model
-        if model and self._gateway is not None and self._gateway.is_running():
-            # 单次路由的别名只有网关认识:env 指向网关,CC 经它访问任意 provider
-            env = {
-                "ANTHROPIC_BASE_URL": self._gateway.base_url(),
-                "ANTHROPIC_API_KEY": self._gateway.api_key(),
-            }
-        elif model:
-            logger.error("模型 %s 需走网关但网关未运行,本次降级为默认模型直连", model)
-            model = None
+        else:
+            # 别名(单次路由或全局默认)只有网关认识:网关运行才放行,
+            # env 指向网关,CC 经它访问任意 provider;否则降级默认直连。
+            # 全局默认同样走网关(10-05 事故:此前只传 --model 不注 env,
+            # CLI 直连对别名报 unrecognized_model)。
+            final_model = model or self._s.claude_model  # 单次路由优先于全局默认
+            if final_model:
+                if self._gateway is not None and self._gateway.is_running():
+                    args += ["--model", final_model]
+                    env = {
+                        "ANTHROPIC_BASE_URL": self._gateway.base_url(),
+                        "ANTHROPIC_API_KEY": self._gateway.api_key(),
+                    }
+                else:
+                    logger.error(
+                        "模型 %s 需走网关但网关未运行,本次降级为默认模型直连", final_model
+                    )
         if self._s.zhipu_api_key:
             # 连接器 key 随行所有通道:插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开
             env = {**(env or {}), "ZHIPU_API_KEY": self._s.zhipu_api_key}
-        if not direct_model and (model or self._s.claude_model):  # 单次路由优先于全局默认
-            args += ["--model", model or self._s.claude_model]
         for d in self._pack_dirs(packs):
             args += ["--plugin-dir", d]
         try:
