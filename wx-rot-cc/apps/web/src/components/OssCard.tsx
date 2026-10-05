@@ -6,6 +6,8 @@ import { CloudUpload, RefreshCw } from "lucide-react"
 
 interface OssStatus {
   deps: { cli: boolean; cli_path: string; oss2: string }
+  installing: boolean
+  last_install: { ok: boolean; at: string; detail: string } | null
   config: {
     configured: boolean
     key_id: string
@@ -59,6 +61,22 @@ export function OssCard() {
       .finally(() => setBusy(false))
   }
 
+  const install = () => {
+    setMsg("")
+    j<{ msg: string }>("POST", "api/oss/install")
+      .then((r) => setMsg(r.msg))
+      .catch((e: Error) => setMsg(e.message))
+    const timer = window.setInterval(() => {
+      j<OssStatus>("GET", "api/oss/status").then((cur) => {
+        setSt(cur)
+        if (!cur.installing) {
+          window.clearInterval(timer)
+          load()
+        }
+      }).catch(() => {})
+    }, 3000)
+  }
+
   const test = () => {
     setMsg("")
     setBusy(true)
@@ -87,6 +105,11 @@ export function OssCard() {
           {c?.configured && !editing && (
             <Button variant="outline" size="sm" disabled={busy} onClick={test}>
               测试通路
+            </Button>
+          )}
+          {st && !(st.deps.cli && st.deps.oss2) && (
+            <Button size="sm" disabled={st.installing} onClick={install}>
+              {st.installing ? "安装中…" : "安装缺失依赖"}
             </Button>
           )}
         </div>
@@ -149,6 +172,15 @@ export function OssCard() {
         </button>
       )}
 
+      {st?.installing && (
+        <p className="mt-2 animate-pulse text-xs text-muted-foreground">⏳ 安装中(pip 下载可达分钟级),完成自动刷新…</p>
+      )}
+      {st?.last_install && !st.installing && (
+        <p className={cn("mt-1.5 text-[11px] leading-relaxed",
+          st.last_install.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive")}>
+          上次安装 {st.last_install.at}:{st.last_install.ok ? "成功" : "失败"} · {st.last_install.detail}
+        </p>
+      )}
       {busy && <p className="mt-2 animate-pulse text-xs text-muted-foreground">⏳ 测试中(check + 上传探针)…</p>}
       {msg && !busy && <p className="mt-2 text-xs text-muted-foreground">{msg}</p>}
       {st?.last_test && (

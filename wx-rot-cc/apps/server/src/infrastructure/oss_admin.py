@@ -23,6 +23,8 @@ class OssAdmin:
         )
         self._cli = cli
         self.last_test: dict | None = None
+        self.last_install: dict | None = None
+        self.installing = False
         self._deps: dict | None = None  # 探测缓存(路径/版本不变进程生命周期)
 
     # ---- 检测 ----
@@ -38,6 +40,8 @@ class OssAdmin:
                 "managed": self._managed.exists(),
             },
             "last_test": self.last_test,
+            "installing": self.installing,
+            "last_install": self.last_install,
         }
 
     # ---- 配置 ----
@@ -72,6 +76,67 @@ class OssAdmin:
         except Exception as e:
             self.last_test = {"ok": False, "url": "", "at": _now(), "detail": str(e)[:300]}
             return self.last_test
+
+    # ---- 安装 ----
+    def install(self) -> tuple[bool, str]:
+        """启动后台安装缺失依赖;进行中拒绝并发。"""
+        import asyncio
+        if self.installing:
+            return False, "安装进行中"
+        deps = self._probe_deps()
+        if deps["cli"] and deps["oss2"]:
+            self.last_install = {"ok": True, "at": _now(),
+                                 "detail": "依赖已齐,无需安装"}
+            return True, "依赖已齐"
+        self.installing = True
+        asyncio.get_running_loop().create_task(self._do_install())
+        return True, "安装已启动"
+
+    async def _do_install(self) -> None:
+        """oss2 缺走 pip(--user);CLI 缺从 skill 脚本建符号链接。"""
+        steps: list[str] = []
+        try:
+            deps = self._probe_deps()
+            if not deps["oss2"]:
+                r = subprocess.run(
+                    ["pip3", "install", "--user", "--break-system-packages",
+                     "--quiet", "oss2"],
+                    capture_output=True, text=True, timeout=300,
+                )
+                steps.append(f"pip oss2: {'ok' if r.returncode == 0 else r.stderr[:150]}")
+                if r.returncode != 0:
+                    raise RuntimeError(f"pip 安装 oss2 失败: {r.stderr[:200]}")
+                self._deps = None  # 清探测缓存,重探生效
+            if not self._probe_deps()["cli"]:
+                src = Path.home() / ".claude" / "skills" / "oss-share" / "scripts" / "oss-share.py"
+                if not src.is_file():
+                    raise RuntimeError(
+                        "CLI 源不存在:~/.claude/skills/oss-share/scripts/oss-share.py "
+                        "(请先安装 oss-share skill 或联系管理员)"
+                    )
+                dst_dir = Path.home() / ".local" / "bin"
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                dst = dst_dir / "oss-share"
+                if dst.exists() or dst.is_symlink():
+                    dst.unlink()
+                dst.symlink_to(src)
+                src.chmod(0o755)
+                steps.append(f"CLI 链接: {dst} -> {src}")
+                self._deps = None
+            final = self._probe_deps()
+            ok = final["cli"] and bool(final["oss2"])
+            self.last_install = {
+                "ok": ok, "at": _now(),
+                "detail": "; ".join(steps) + (
+                    f" → 验证: cli={'✓' if final['cli'] else '✗'} "
+                    f"oss2={final['oss2'] or '✗'}"
+                ),
+            }
+        except Exception as e:
+            self.last_install = {"ok": False, "at": _now(),
+                                 "detail": "; ".join(steps) + f" 失败: {str(e)[:200]}"}
+        finally:
+            self.installing = False
 
     # ---- 内部 ----
     def _resolve_cli(self) -> str | None:

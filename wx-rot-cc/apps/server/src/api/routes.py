@@ -1269,6 +1269,16 @@ async def oss_config(request: Request, body: OssConfigIn) -> dict:
     return {"ok": True, "msg": "已保存,建议立即测试通路"}
 
 
+@router.post("/api/oss/install")
+async def oss_install(request: Request) -> dict:
+    """安装缺失依赖(后台):oss2 走 pip --user,CLI 从 skill 脚本建链接。"""
+    _admin(request)
+    ok, msg = request.app.state.oss.install()
+    if not ok:
+        raise HTTPException(409, msg)
+    return {"ok": True, "msg": msg}
+
+
 @router.post("/api/oss/test")
 async def oss_test(request: Request) -> dict:
     """测通路:check 连通 + 上传探针文件,返回可点开的测试链接。"""
