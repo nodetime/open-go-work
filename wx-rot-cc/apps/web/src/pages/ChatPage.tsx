@@ -190,6 +190,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     if (lastSessionRef.current !== sessionId) {
       lastSessionRef.current = sessionId
       setTurns([])
+      // 翻页游标一并重置:旧会话的 oldest/more 带进新会话,切换瞬间的
+      // 触顶 scroll 会拿旧游标把新会话全量"翻页"前插——时间线整份翻倍
+      setTurnsMore({ oldest: null, more: false })
       loadingRef.current = false // 上会话的触顶锁不带到新会话
     }
     // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
@@ -306,13 +309,15 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插,锚定视口。 */
   async function loadEarlierTurns() {
     if (sessionId == null || loadingRef.current || turnsMore.oldest == null) return
+    const sid = sessionId // 发起时刻的会话:响应回来时已切走则丢弃
     const el = scrollRef.current
     const prevHeight = el?.scrollHeight ?? 0
     const prevTop = el?.scrollTop ?? 0
     loadingRef.current = true
     setLoadingEarlier(true)
     try {
-      const res = await fetchSessionTurns(sessionId, 200, turnsMore.oldest)
+      const res = await fetchSessionTurns(sid, 200, turnsMore.oldest)
+      if (sessionIdRef.current !== sid) return // 切会话竞态:旧响应不落新视图
       if (res.blocks.length > 0) {
         setTurns((prev) => [...turnsFromBlocks(res.blocks), ...prev])
         setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
