@@ -344,39 +344,51 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
   }
 
-  // ---- composer 能力:附件上传 / 急停杀任务 / 模型左置 ----
-  const [pendingFiles, setPendingFiles] = useState<string[]>([]) // 待发附件(项目相对路径)
+  // ---- composer 能力:附件暂存 / 急停杀任务 / 模型左置 ----
+  // Codex 桌面端模式:选文件只进内存暂存,点发送才真正上传——不发=零上传
+  // 零孤儿(旧实现选完就落服务器,消息不发就留下孤儿文件)
+  const [pending, setPending] = useState<File[]>([]) // 暂存附件(未上传)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
-  // 切项目清附件:chips 挂的是旧项目的相对路径,带到新项目=读不到文件
+  // 切项目清暂存:还没上传,清掉零残留
   useEffect(() => {
-    setPendingFiles([])
+    setPending([])
   }, [projectId])
 
-  async function uploadFiles(files: FileList | null) {
-    if (!files?.length || !project) return
+  /** 附件暂存(纯本地,不落服务器);同名同大小去重。 */
+  function stageFiles(files: FileList | null) {
+    if (!files?.length) return
+    setPending((prev) => {
+      const known = new Set(prev.map((f) => `${f.name}:${f.size}`))
+      return [...prev, ...Array.from(files).filter(
+        (f) => !known.has(`${f.name}:${f.size}`))]
+    })
+  }
+
+  /** 发送时刻上传暂存附件:任一失败则整条消息不发(pending 保留可重试)。 */
+  async function uploadPending(pid: number): Promise<string[]> {
+    const paths: string[] = []
     const failed: string[] = []
-    for (const f of Array.from(files)) {
+    for (const f of pending) {
       const fd = new FormData()
       fd.append("file", f)
       try {
-        const res = await fetch(`api/projects/${project.id}/upload`, {
+        const res = await fetch(`api/projects/${pid}/upload`, {
           method: "POST",
           headers: { "X-Admin-Key": getKey() },
           body: fd,
         })
-        if (res.status === 401) throw new NeedKeyError() // 与 send 一致:key 失效进 KeyGate
+        if (res.status === 401) throw new NeedKeyError() // key 失效进 KeyGate
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const d = (await res.json()) as { path: string }
-        setPendingFiles((prev) =>
-          prev.includes(d.path) ? prev : [...prev, d.path]
-        )
+        paths.push(d.path)
       } catch (e) {
         if (e instanceof NeedKeyError) throw e
-        failed.push(f.name) // 累积展示:多文件串行失败不再互相覆盖提示
+        failed.push(f.name) // 累积:多文件失败一次报全
       }
     }
-    if (failed.length) flashMsg(`上传失败:${failed.join("、")}`)
+    if (failed.length) throw new Error(`附件上传失败:${failed.join("、")}`)
+    return paths
   }
 
   /** 急停:掐断本地请求 + 强杀服务端全部 claude 子进程。 */
@@ -490,22 +502,24 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       await sendPlan(project.id, sessionId ?? undefined, planTask[1].trim())
       return
     }
-    const files = pendingFiles
+    const files = pending
     setInput("")
-    setPendingFiles([])
+    setPending([])
     setError("")
     setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
     nearBottomRef.current = true // 自己发的消息:无条件跟随到底
     setBusy(true)
     abortRef.current = new AbortController()
     try {
+      // 发送时刻才上传附件(Codex 式):上传与消息同事务,任一失败整条不发
+      const attachments = await uploadPending(project.id)
       const res = await fetch("api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
         body: JSON.stringify({
           project_id: project.id,
           text,
-          attachments: files,
+          attachments,
           ...(sessionId != null ? { session_id: sessionId } : {}),
         }),
         signal: abortRef.current.signal,
@@ -521,7 +535,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       void loadSessions(project.id)
     } catch (e) {
       setInput(text) // 失败还原输入:长指令不许丢
-      setPendingFiles(files) // 附件一并还原:文本可能引用该文件,静默丢失=错误交付
+      setPending(files) // 暂存附件还原:File 还在内存,零丢失零重传
       // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
       setTurns((prev) => {
         const i = prev.findIndex(
@@ -881,12 +895,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
       <div className="min-w-0 pt-3">
         <div className="mx-auto w-full max-w-3xl">
-        {(pendingFiles.length > 0 || enabledModels.length > 0) && (
+        {(pending.length > 0 || enabledModels.length > 0) && (
           <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">
-            {pendingFiles.map((f) => (
-              <span key={f} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                📎 {f.split("/").pop()}
-                <button className="opacity-60 hover:opacity-100" onClick={() => setPendingFiles((p) => p.filter((x) => x !== f))}>×</button>
+            {pending.map((f) => (
+              <span key={`${f.name}:${f.size}`} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                📎 {f.name}
+                <button className="opacity-60 hover:opacity-100" onClick={() => setPending((p) => p.filter((x) => x !== f))}>×</button>
               </span>
             ))}
             <select
@@ -1066,7 +1080,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             multiple
             hidden
             onChange={(e) => {
-              void uploadFiles(e.target.files)
+              stageFiles(e.target.files)
               e.target.value = ""
             }}
           />
