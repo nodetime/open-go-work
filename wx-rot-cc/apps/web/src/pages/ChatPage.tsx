@@ -62,6 +62,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
+  const lastSessionRef = useRef<number | null>(null) // 区分切会话与翻页(翻页不清屏)
   const [hasNew, setHasNew] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   // 历史分页:默认最近 60 条,「加载更早」逐步翻(仅 legacy 转录路径;
@@ -74,6 +75,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     more: false,
   })
   const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const loadingRef = useRef(false) // 触顶自动加载的防抖(scroll 事件密集)
     const [error, setError] = useState("")
   const errTimerRef = useRef<number>(0) // 错误条自动消退计时器
 
@@ -173,7 +175,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
   // 历史恢复:选中会话变化即从服务端转录拉回;无选中清空。
   // 重置 histLimit 独立成 effect——放在加载 effect 里会自我重置:
-  // 点「加载更早」60→120 → effect 重跑置回 60 → 再重跑,翻页永不生效。
+  // 翻页 60→120 → effect 重跑置回 60 → 再重跑,翻页永不生效。
   useEffect(() => {
     setHistLimit(60)
   }, [sessionId])
@@ -183,7 +185,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       return
     }
     let alive = true
-    setTurns([])
+    // 翻页(histLimit 变化)不清屏:保留旧内容直到新数据回来,
+    // 否则 feed 流触顶自动加载每页都白闪一次
+    if (lastSessionRef.current !== sessionId) {
+      lastSessionRef.current = sessionId
+      setTurns([])
+      loadingRef.current = false // 上会话的触顶锁不带到新会话
+    }
     // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
     // 空则回退 CC 转录(legacy 会话),转录路径支持 histLimit 翻页。
     fetchSessionTurns(sessionId)
@@ -194,11 +202,17 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           setTurns(turnsFromBlocks(res.blocks))
           setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
           fpRef.current = res.fingerprint
+          loadingRef.current = false
+          setLoadingEarlier(false)
           return
         }
         setHistMode("legacy")
         const h = await fetchSessionHistory(sessionId, histLimit)
-        if (alive) setTurns(legacyTurns(h))
+        if (alive) {
+          setTurns(legacyTurns(h))
+          loadingRef.current = false // legacy 触顶翻页的 loading 在此收口
+          setLoadingEarlier(false)
+        }
       })
       .catch(() => {})
     return () => {
@@ -289,21 +303,31 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
   }, [cc, turns.length])
 
-  /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插。 */
+  /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插,锚定视口。 */
   async function loadEarlierTurns() {
-    if (sessionId == null || loadingEarlier || turnsMore.oldest == null) return
+    if (sessionId == null || loadingRef.current || turnsMore.oldest == null) return
+    const el = scrollRef.current
+    const prevHeight = el?.scrollHeight ?? 0
+    const prevTop = el?.scrollTop ?? 0
+    loadingRef.current = true
     setLoadingEarlier(true)
     try {
       const res = await fetchSessionTurns(sessionId, 200, turnsMore.oldest)
       if (res.blocks.length > 0) {
         setTurns((prev) => [...turnsFromBlocks(res.blocks), ...prev])
         setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
+        // 视口锚定:前插后把 scrollTop 补上插入的高度——用户看到的内容
+        // 不动,继续上滑才露出更早(否则视口跳到新页顶部)
+        requestAnimationFrame(() => {
+          if (el) el.scrollTop = el.scrollHeight - prevHeight + prevTop
+        })
       } else {
         setTurnsMore({ oldest: turnsMore.oldest, more: false })
       }
     } catch {
-      flashMsg("加载更早失败,请重试")
+      flashMsg("加载更早失败,再上滑重试")
     } finally {
+      loadingRef.current = false
       setLoadingEarlier(false)
     }
   }
@@ -777,27 +801,26 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           const el = e.currentTarget
           nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
           if (nearBottomRef.current) setHasNew(false)
+          // feed 流:触顶自动加载更早(iOS 橡皮筋拉动同样触发)
+          if (el.scrollTop < 60 && !loadingRef.current && !busy) {
+            if (histMode === "turns" && turnsMore.more) {
+              void loadEarlierTurns()
+            } else if (histMode === "legacy" && turns.length >= histLimit) {
+              loadingRef.current = true
+              setLoadingEarlier(true)
+              setHistLimit((l) => l + 60) // legacy:重拉更大窗口,数据回来关 loading
+            }
+          }
         }}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto py-5"
       >
         {/* 消息列限宽居中:长文档最佳行宽;移动端自然全宽 */}
         <div className="mx-auto w-full max-w-3xl space-y-6 px-1 pb-1 sm:px-2">
-        {histMode === "legacy" && turns.length >= histLimit && (
-          <button
-            onClick={() => setHistLimit((l) => l + 60)}
-            className="mx-auto block rounded-full border border-border px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
-          >
-            加载更早
-          </button>
-        )}
-        {histMode === "turns" && turnsMore.more && (
-          <button
-            onClick={() => void loadEarlierTurns()}
-            disabled={loadingEarlier}
-            className="mx-auto block rounded-full border border-border px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50"
-          >
-            {loadingEarlier ? "加载中…" : "加载更早"}
-          </button>
+        {/* feed 流:按钮退役,触顶自动加载;这里只留进行中指示 */}
+        {loadingEarlier && (
+          <div className="mx-auto flex items-center gap-1.5 py-1 text-[11px] text-muted-foreground">
+            <span className="size-1.5 animate-pulse rounded-full bg-primary" /> 加载更早…
+          </div>
         )}
         {turns.length === 0 && (
           <div className="py-16 text-center">
