@@ -322,6 +322,14 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         if session.model_alias in enabled:
             model, direct = session.model_alias, None
     claude = request.app.state.claude
+    # 事件流与微信链同构(ADR-001):web 轮次也落 turn_event——否则 turns
+    # 非空时前端不再回退转录,网页消息刷新即"消失"(2026-10-05 用户实报)。
+    # web 回复不走 IM:outbound_id 恒空,徽标语义天然正确(无=没走 IM)。
+    turn_events = request.app.state.turn_events
+    recorder = turn_events.recorder_for(session.id) if turn_events else None
+    if recorder:
+        recorder.begin()
+        recorder.append(kind="prompt", text=body.text)
     start = time.monotonic()
     result = await claude.run(
         prompt,
@@ -330,6 +338,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         cwd=project.cwd,
         model=model,
         direct_model=direct,
+        recorder=recorder,
     )
     if result.session_id:
         sessions_store.save_cc_session(session.id, result.session_id, body.text[:20])

@@ -44,6 +44,7 @@ class FakeClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        recorder=None,
     ) -> ClaudeResult:
         self.calls.append(
             {

@@ -83,7 +83,10 @@ class ClaudeCliRunner:
         except ClaudeExecutionError:
             if not session_id:
                 raise  # 首次执行就失败:与会话无关,不重试
-            # 会话可能已过期/被清理:降级为新会话重跑一次
+            # 会话可能已过期/被清理:降级为新会话重跑一次。
+            # recorder 重开一轮:旧轮留作失败尝试的过程账,不与新流混叠。
+            if recorder is not None and hasattr(recorder, "begin"):
+                recorder.begin()
             return await self._exec(prompt, None, **kw)
 
     def _model_args(
@@ -191,7 +194,16 @@ class ClaudeCliRunner:
                 remain = deadline - asyncio.get_running_loop().time()
                 if remain <= 0:
                     raise TimeoutError
-                line = await asyncio.wait_for(proc.stdout.readline(), timeout=remain)
+                try:
+                    line = await asyncio.wait_for(
+                        proc.stdout.readline(), timeout=remain
+                    )
+                except ValueError as e:
+                    # 单行事件超 16MB 行缓冲:明确失败而非裸异常穿透挂死
+                    proc.kill()
+                    raise ClaudeExecutionError(
+                        f"stream-json 单行事件超行缓冲上限(16MB): {e}"
+                    ) from e
                 if not line:
                     break  # 流结束
                 got = self._consume(line.decode(errors="replace"), recorder)
