@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,6 +46,10 @@ from infrastructure.schedule_store import (
 )
 from infrastructure.transcripts import read_history
 from infrastructure.usage import scan_usage
+
+# 应用层日志走 root handler 进 journald:uvicorn 只配自家 logger,
+# 不配这行,桥发送审计/调度触发等 LOG.info 会被无声丢弃。
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
 
 
 @asynccontextmanager
