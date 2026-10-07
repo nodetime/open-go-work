@@ -23,6 +23,13 @@ from application.ports import ClaudeExecutionError, ClaudeFatalError
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
 
+
+@pytest.fixture(autouse=True)
+def _one_shot_mode(monkeypatch):
+    """本文件全测 one-shot 语义(降级/超时/信号/行缓冲):关长驻池分流,
+    池路径的行为在 test_persistent_pool.py 独立覆盖(ADR-004)。"""
+    monkeypatch.setenv("WXROT_CC_PERSISTENT", "0")
+
 # stream-json 事件流(ADR-001):assistant 正文行 + result 终态行
 OK_STREAM = (
     '{"type":"assistant","message":{"content":[{"type":"text","text":"答案"}]}}\n'

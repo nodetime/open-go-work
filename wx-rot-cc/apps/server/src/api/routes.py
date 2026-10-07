@@ -273,7 +273,7 @@ async def abort_tasks(request: Request) -> dict:
     """急停:强杀全部进行中的 claude 子进程(控制台红色停止按钮)。"""
     _admin(request)
     runner = request.app.state.claude
-    n = runner.abort_active() if hasattr(runner, "abort_active") else 0
+    n = await runner.abort_active() if hasattr(runner, "abort_active") else 0
     return {"ok": True, "killed": n}
 
 

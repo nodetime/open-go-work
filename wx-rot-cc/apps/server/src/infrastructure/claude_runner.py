@@ -157,8 +157,13 @@ class _PooledSession:
             self.touch()
             return turn.future
 
-    async def close(self, *, grace: float = 15.0) -> None:
-        """SIGTERM → wait(grace) → kill 兜底;未完成轮全部报错。幂等。"""
+    async def close(self, *, grace: float = 15.0, fatal: bool = False) -> None:
+        """SIGTERM → wait(grace) → kill 兜底;未完成轮全部报错。幂等。
+
+        fatal=True(急停)报 ClaudeFatalError——顶层分级不降级重跑,
+        否则急停完又自动重跑,违背急停意图;其余回收(指纹切换/TTL/
+        超时)报可降级的 ClaudeExecutionError,调用方走 one-shot 自愈。
+        """
         if self.closed:
             return
         self.closed = True  # 先封门:submit 不再进入
@@ -171,7 +176,9 @@ class _PooledSession:
                 self._proc.kill()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self._proc.wait(), timeout=5)
-        self._fail_all(f"会话 {self.sid[:8]} 进程已回收(空闲 TTL/超时/急停)")
+        self._fail_all(
+            f"会话 {self.sid[:8]} 进程已回收(空闲 TTL/超时/指纹切换)",
+            fatal=ClaudeFatalError if fatal else ClaudeExecutionError)
         for t in (self._reader_task, self._err_task):
             if t is not None:
                 with contextlib.suppress(Exception):
@@ -212,13 +219,13 @@ class _PooledSession:
     def _err_tail(self) -> str:
         return self._err_buf.decode(errors="replace").strip()[:300]
 
-    def _fail_all(self, msg: str) -> None:
+    def _fail_all(self, msg: str, *, fatal: type = ClaudeExecutionError) -> None:
         """current + pending 全部唤醒为失败(幂等:done 的跳过)。"""
         turns = ([self._current] if self._current else []) + list(self._pending)
         self._current, self._pending = None, deque()
         for t in turns:
             if not t.future.done():
-                t.future.set_exception(ClaudeExecutionError(msg))
+                t.future.set_exception(fatal(msg))
 
 
 class ClaudeCliRunner:
@@ -233,9 +240,17 @@ class ClaudeCliRunner:
         self._gateway = gateway
         self._active: dict[int, asyncio.subprocess.Process] = {}  # abort 一键全杀
         self._last_degrade_log = 0.0  # 网关降级 ERROR 节流锚点
+        # 长驻池(ADR-004):sid → _PooledSession;单写者,防 session 文件竞争
+        self._pool: dict[str, _PooledSession] = {}
+        self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段
+        self._sweeper_task: asyncio.Task | None = None
 
-    def abort_active(self) -> int:
-        """强杀全部进行中的 claude 子进程,返回杀掉数(控制台急停按钮)。"""
+    async def abort_active(self) -> int:
+        """强杀全部进行中的 claude 子进程,返回杀掉数(控制台急停按钮)。
+
+        池进程走 SIGTERM 优雅回收(ADR-004 D7):急停后池为空,
+        下次消息按 --resume 无损重起——急停与空闲回收殊途同归。
+        """
         n = 0
         for proc in list(self._active.values()):
             try:
@@ -244,7 +259,26 @@ class ClaudeCliRunner:
             except Exception:
                 pass
         self._active.clear()
+        for sid in list(self._pool):
+            session = self._pool.pop(sid)
+            if not session.closed:
+                n += 1
+            with contextlib.suppress(Exception):
+                # fatal:在途轮报 FatalError——顶层分级不降级重跑,急停即停
+                await session.close(fatal=True)
         return n
+
+    async def close_pool(self) -> None:
+        """优雅停机:全池 SIGTERM 收口(lifespan finally 调;开关关时池恒空)。"""
+        for sid in list(self._pool):
+            session = self._pool.pop(sid)
+            with contextlib.suppress(Exception):
+                await session.close()
+        if self._sweeper_task is not None:
+            self._sweeper_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._sweeper_task
+            self._sweeper_task = None
 
     async def run(
         self,
@@ -270,7 +304,7 @@ class ClaudeCliRunner:
                   permission_mode=permission_mode,
                   direct_model=direct_model, recorder=recorder)
         try:
-            return await self._exec(prompt, session_id, **kw)
+            return await self._dispatch(prompt, session_id, **kw)
         except ClaudeTimeoutError:
             raise  # 超时重跑只会双倍耗时,不重试
         except ClaudeFatalError:
@@ -286,6 +320,126 @@ class ClaudeCliRunner:
                 recorder.begin()
                 recorder.append(kind="prompt", text=prompt[:4000], payload=prompt)
             return await self._exec(prompt, None, **kw)
+
+    async def _dispatch(self, prompt: str, session_id: str | None, **kw):
+        """执行分派(ADR-004 D1/D8):带 sid 且开关开 → 长驻池;否则 one-shot。
+
+        降级重跑(顶层 except 分支)显式走 _exec(None):新会话 one-shot,
+        永不回池——降级链的终点必须是行为完全已知的路径。
+        """
+        if self._s.cc_persistent and session_id:
+            return await self._pooled_exec(prompt, session_id, **kw)
+        return await self._exec(prompt, session_id, **kw)
+
+    def _assemble(
+        self, *, packs: Sequence[str], model: str | None, direct_model: str | None
+    ) -> tuple[list[str], dict[str, str] | None, list[str]]:
+        """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。"""
+        model_argv, env = self._model_args(model, direct_model)
+        if self._s.zhipu_api_key:
+            # 连接器 key 随行所有通道:插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开
+            env = {**(env or {}), "ZHIPU_API_KEY": self._s.zhipu_api_key}
+        return model_argv, env, self._pack_dirs(packs)
+
+    async def _spawn(
+        self, args: list[str], cwd: str, env: dict[str, str] | None
+    ) -> asyncio.subprocess.Process:
+        """起 claude 子进程(one-shot 与池共用;测试注入点)。"""
+        try:
+            return await asyncio.create_subprocess_exec(
+                *args,
+                cwd=cwd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env={**os.environ, **env} if env else None,  # 合并 os.environ:PATH 等不丢
+                # 行缓冲上限 16MB:stream-json 的单行事件可能很大(整份工具输出
+                # 一行 JSON),默认 64KB 会抛 "Separator is not found"
+                limit=16 * 1024 * 1024,
+            )
+        except FileNotFoundError as e:
+            raise ClaudeFatalError("找不到 claude 命令,请确认已安装并位于 PATH") from e
+        except OSError as e:
+            # fork 失败/EMFILE 等同为确定性失败:不能裸穿端口契约的异常族
+            raise ClaudeFatalError(f"起 claude 子进程失败: {e}") from e
+
+    async def _pooled_exec(
+        self,
+        prompt: str,
+        session_id: str,
+        *,
+        packs: Sequence[str] = (),
+        cwd: str | None = None,
+        model: str | None = None,
+        permission_mode: str | None = None,
+        direct_model: str | None = None,
+        recorder=None,
+    ) -> ClaudeResult:
+        """池路径(ADR-004):复用长驻进程,写 stdin + FIFO 等 result。
+
+        指纹(model/权限/包/cwd)不同即换进程:空闲回收重起;忙时打断
+        当前轮——被打断的调用方走顶层"带会话失败 → one-shot 降级"自愈。
+        首喂失败(进程立即退)同样上抛交顶层降级(D1)。
+        """
+        if not (prompt or "").strip():
+            raise ClaudeFatalError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
+        model_argv, env, pack_dirs = self._assemble(
+            packs=packs, model=model, direct_model=direct_model)
+        workdir = cwd or str(self._s.claude_cwd)
+        fingerprint = (workdir, tuple(model_argv), permission_mode or "", tuple(pack_dirs))
+        async with self._pool_lock:
+            session = self._pool.get(session_id)
+            if session is not None and (session.closed or session.fingerprint != fingerprint):
+                await session.close()  # 忙=打断(D3 简化:谁切换谁打断,自愈兜底)
+                self._pool.pop(session_id, None)
+                session = None
+            if session is None:
+                args = [
+                    "claude", "-p",
+                    "--input-format", "stream-json",
+                    "--output-format", "stream-json",
+                    "--verbose",
+                    "--resume", session_id,
+                ]
+                if permission_mode:
+                    args += ["--permission-mode", permission_mode]
+                args += model_argv
+                for d in pack_dirs:
+                    args += ["--plugin-dir", d]
+                proc = await self._spawn(args, workdir, env)
+                session = _PooledSession(session_id, fingerprint, proc)
+                await session.start()
+                self._pool[session_id] = session
+            try:
+                fut = await session.submit(prompt, recorder)
+            except ClaudeExecutionError:
+                # 首喂即败(CC 升级改输入协议的最可能表现):出池交顶层降级
+                if self._pool.get(session_id) is session:
+                    self._pool.pop(session_id)
+                raise
+        try:
+            ev = await asyncio.wait_for(fut, timeout=self._s.claude_timeout)
+        except TimeoutError as e:
+            # 超时回收整个进程(ADR-004 D6):长驻让位确定性;下次 run 重起
+            async with self._pool_lock:
+                if self._pool.get(session_id) is session:
+                    self._pool.pop(session_id)
+            await session.close()
+            raise ClaudeTimeoutError(
+                f"claude 执行超时(>{self._s.claude_timeout}s),进程已回收") from e
+        except ClaudeExecutionError:
+            # 进程崩溃:出池,顶层按"带会话失败"分级降级
+            async with self._pool_lock:
+                if self._pool.get(session_id) is session:
+                    self._pool.pop(session_id)
+            raise
+        if ev.get("is_error"):
+            # 终态自报错误:错误文本不能当正常回复发给用户
+            raise ClaudeExecutionError(
+                "claude 终态报错: " + str(ev.get("result") or "")[:300])
+        return ClaudeResult(
+            text=str(ev.get("result") or "").strip(),
+            session_id=ev.get("session_id") or session_id,
+        )
 
     def _model_args(
         self, model: str | None, direct_model: str | None
@@ -353,30 +507,13 @@ class ClaudeCliRunner:
             args += ["--resume", session_id]
         if permission_mode:
             args += ["--permission-mode", permission_mode]
-        model_argv, env = self._model_args(model, direct_model)
+        model_argv, env, pack_dirs = self._assemble(
+            packs=packs, model=model, direct_model=direct_model)
         args += model_argv
-        if self._s.zhipu_api_key:
-            # 连接器 key 随行所有通道:插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开
-            env = {**(env or {}), "ZHIPU_API_KEY": self._s.zhipu_api_key}
-        for d in self._pack_dirs(packs):
+        for d in pack_dirs:
             args += ["--plugin-dir", d]
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *args,
-                cwd=cwd or str(self._s.claude_cwd),  # 项目工作区锚点
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env={**os.environ, **env} if env else None,  # 合并 os.environ:PATH 等不丢
-                # 行缓冲上限 16MB:stream-json 的单行事件可能很大(整份工具输出
-                # 一行 JSON),默认 64KB 会抛 "Separator is not found"
-                limit=16 * 1024 * 1024,
-            )
-            self._active[id(proc)] = proc
-        except FileNotFoundError as e:
-            raise ClaudeFatalError("找不到 claude 命令,请确认已安装并位于 PATH") from e
-        except OSError as e:
-            # fork 失败/EMFILE 等同为确定性失败:不能裸穿端口契约的异常族
-            raise ClaudeFatalError(f"起 claude 子进程失败: {e}") from e
+        proc = await self._spawn(args, cwd or str(self._s.claude_cwd), env)
+        self._active[id(proc)] = proc
 
         # stream-json:逐行事件流(ADR-001)。整体 deadline 保持原超时语义;
         # 每行即刻消费——recorder 在手时逐事件落库,写入时刻上下文最全。

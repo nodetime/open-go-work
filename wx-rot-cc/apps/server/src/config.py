@@ -27,8 +27,9 @@ class Settings(BaseSettings):
     # 定时脚本任务的白名单根目录(只按名引用,禁路径穿越)
     scripts_root: Path = Path("scripts")
 
-    # claude -p 单次任务超时(秒);4h:长任务放宽,期间由心跳推送安抚
-    claude_timeout: int = 14400
+    # claude -p 单次任务超时(秒);4h:长任务放宽,期间由心跳推送安抚。
+    # float:测试可用亚秒值触发超时路径
+    claude_timeout: float = 14400
 
     # CC 长驻会话池(ADR-004):活跃会话免每轮冷启动、轮中插话排队;
     # 0 = 一键回退 one-shot 路径(回滚开关)

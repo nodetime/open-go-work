@@ -153,3 +153,176 @@ def test_stdin断管_submit抛错且进程回收():
         assert s.closed  # 断管即回收,不留僵尸
 
     asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- runner 集成
+class _SpawnLog:
+    """_spawn 替身:按 argv 分派——池进程(带 input-format)手动控制,
+    one-shot 进程(降级/首见)喂一行 result 即 EOF。"""
+
+    def __init__(self, sid="sid-x"):
+        self.calls: list[list[str]] = []
+        self.pool_procs: list[_FakeProc] = []
+        self._sid = sid
+
+    def make(self, argv, *, result="答好了", rc=0) -> _FakeProc:
+        self.calls.append(argv)
+        if "--input-format" in argv:
+            p = _FakeProc()
+            self.pool_procs.append(p)
+            return p
+        p = _FakeProc()
+        p._line({"type": "result", "result": result, "session_id": self._sid})
+        p.returncode = rc
+        p.stdout.feed_eof()
+        return p
+
+
+def _make_runner(spawner, **over):
+    from config import Settings
+    from infrastructure.claude_runner import ClaudeCliRunner
+    s = Settings(_env_file=None, claude_model="m-default", **over)
+    r = ClaudeCliRunner(s)
+    r._spawn = spawner  # 测试注入(工厂签名 (args, cwd, env) → proc)
+    return r
+
+
+def test_池命中_同sid二次run零spawn():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        proc = log.pool_procs
+
+        async def run_call(text):
+            return await r.run(text, "sid-x", cwd="/tmp")
+
+        t1 = asyncio.create_task(run_call("问一"))
+        await asyncio.sleep(0.01)  # 等 spawn+submit
+        assert len(log.calls) == 1
+        assert "--input-format" in log.calls[0] and "--resume" in log.calls[0]
+        proc[0]._line(_result("答一"))
+        r1 = await t1
+        assert r1.text == "答一" and r1.session_id == "sid-x"
+
+        t2 = asyncio.create_task(run_call("问二"))
+        await asyncio.sleep(0.01)
+        assert len(log.calls) == 1  # 命中:零新 spawn
+        proc[0]._line(_result("答二"))
+        assert (await t2).text == "答二"
+        assert len(proc[0].stdin.written) == 2  # 两行都走了 stdin
+        await r.close_pool()
+
+    asyncio.run(scenario())
+
+
+def test_指纹不同_空闲即换进程():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+
+        async def call(text, direct_model=None):
+            return await r.run(text, "sid-x", cwd="/tmp", direct_model=direct_model)
+        t1 = asyncio.create_task(call("问一"))
+        await asyncio.sleep(0.01)
+        log.pool_procs[0]._line(_result("答一"))
+        await t1
+        # 换模型=换指纹(direct_model 直连通道,--model 真进 argv,不经网关判定)
+        t2 = asyncio.create_task(call("问二", direct_model="glm"))
+        await asyncio.sleep(0.01)
+        assert len(log.calls) == 2
+        assert "--model" in log.calls[1]  # 新进程带新参数
+        assert log.pool_procs[0].signals == [signal.SIGTERM]  # 旧的被回收
+        log.pool_procs[1]._line(_result("答二"))
+        assert (await t2).text == "答二"
+        await r.close_pool()
+
+    asyncio.run(scenario())
+
+
+def test_指纹不同_忙时打断_被打断轮降级one_shot自愈():
+    async def scenario():
+        log = _SpawnLog(sid="sid-new")
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+
+        async def call(text, direct_model=None):
+            return await r.run(text, "sid-x", cwd="/tmp", direct_model=direct_model)
+        t1 = asyncio.create_task(call("长任务A"))  # 无 result 在途
+        await asyncio.sleep(0.01)
+        t2 = asyncio.create_task(call("换模型的B", direct_model="glm"))
+        ra = await t1  # A 被打断 → 顶层降级 one-shot → 喂了 result
+        assert ra.text == "答好了" and ra.session_id == "sid-new"
+        assert log.pool_procs[0].signals == [signal.SIGTERM]
+        log.pool_procs[1]._line(_result("答B"))
+        assert (await t2).text == "答B"
+        # 三次 spawn:池A、池B(新指纹)、A 的降级 one-shot(顺序随调度,
+        # 按特征断言):恰好两次池 + 一次 one-shot
+        assert len(log.calls) == 3
+        oneshots = [c for c in log.calls if "--input-format" not in c]
+        assert len(oneshots) == 1  # A 的降级走 one-shot argv
+        await r.close_pool()
+
+    asyncio.run(scenario())
+
+
+def test_首见会话与开关旁路_不进池():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        # 首见(session_id=None):one-shot argv
+        assert (await r.run("首问", None, cwd="/tmp")).text == "答好了"
+        assert "--input-format" not in log.calls[0]
+        # 开关关:带 sid 也走 one-shot,池恒空
+        r._s.cc_persistent = False
+        assert (await r.run("再问", "sid-x", cwd="/tmp")).text == "答好了"
+        assert "--input-format" not in log.calls[1]
+        assert r._pool == {}
+
+    asyncio.run(scenario())
+
+
+def test_池超时_回收进程抛超时_池清空():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn, claude_timeout=0.05)
+        from application.ports import ClaudeTimeoutError
+        with pytest.raises(ClaudeTimeoutError):
+            await r.run("慢任务", "sid-x", cwd="/tmp")
+        assert r._pool == {}  # 超时即出池
+        assert log.pool_procs[0].signals == [signal.SIGTERM]
+
+    asyncio.run(scenario())
+
+
+def test_abort_急停杀全池():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        t = asyncio.create_task(r.run("在途", "sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        assert await r.abort_active() == 1  # 池进程计入
+        assert r._pool == {}
+        # 急停即停:在途轮报 Fatal(不降级重跑),无第二次 spawn
+        from application.ports import ClaudeFatalError
+        with pytest.raises(ClaudeFatalError):
+            await t
+        assert len(log.calls) == 1
+
+    asyncio.run(scenario())
