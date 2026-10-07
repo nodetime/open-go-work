@@ -17,8 +17,11 @@ import json
 import logging
 import os
 import re
+import signal
 import time
+from collections import deque
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from application.ports import (
     ClaudeExecutionError,
@@ -70,6 +73,152 @@ def _redact(s: str) -> str:
         s = pat.sub(
             lambda m: (m.group(1) if m.groups() else "") + "***REDACTED***", s)
     return s
+
+
+@dataclass
+class _PendingTurn:
+    """一次待结算的轮:future 收 result 事件,recorder 是本轮账本。"""
+
+    future: asyncio.Future
+    recorder: object | None
+    prompt: str
+
+
+class _PooledSession:
+    """长驻 CC 进程包装(ADR-004 D2):stdin 喂消息,FIFO 等 result。
+
+    一个进程服务一个 cc_session_id(单写者,防 session 文件竞争);
+    reader 常驻循环逐行 _consume,轮边界 = result;进程退出/断流时
+    在途与排队中的 future 全部唤醒报错(绝不悬挂调用方)。
+    """
+
+    def __init__(self, sid: str, fingerprint: tuple, proc) -> None:
+        self.sid = sid
+        self.fingerprint = fingerprint
+        self._proc = proc
+        self.closed = False
+        self._current: _PendingTurn | None = None
+        self._pending: deque[_PendingTurn] = deque()
+        self._lock = asyncio.Lock()  # 入队 + stdin 写入原子(顺序 = 轮序)
+        self.last_active = time.monotonic()
+        self._reader_task: asyncio.Task | None = None
+        self._err_task: asyncio.Task | None = None
+        self._err_buf = bytearray()
+
+    # ---- 生命周期 ------------------------------------------------------
+    @property
+    def busy(self) -> bool:
+        return self._current is not None or bool(self._pending)
+
+    @property
+    def idle(self) -> bool:
+        return not self.busy
+
+    def touch(self) -> None:
+        self.last_active = time.monotonic()
+
+    async def start(self) -> None:
+        """起 reader/stderr 常驻任务(进程须已 spawn,stdout 为 PIPE)。"""
+        self._reader_task = asyncio.create_task(self._reader())
+        if self._proc.stderr is not None:
+            self._err_task = asyncio.create_task(self._drain_err())
+
+    async def submit(self, prompt: str, recorder) -> asyncio.Future:
+        """喂一轮:user JSON 行进 stdin,返回收 result 的 future。
+
+        空闲则占 current(下一轮立刻开跑),忙则入队(CC 侧 FIFO 排队,
+        实测 T4 语义:排队不打断)。断管 = 进程已死:取消本轮并回收。
+        """
+        async with self._lock:
+            if self.closed:
+                raise ClaudeExecutionError(
+                    f"会话 {self.sid[:8]} 进程已回收,本次未送达(下次将重起)")
+            turn = _PendingTurn(
+                future=asyncio.get_running_loop().create_future(),
+                recorder=recorder, prompt=prompt)
+            if self._current is None:
+                self._current = turn
+            else:
+                self._pending.append(turn)
+            line = json.dumps(
+                {"type": "user", "message": {"role": "user", "content": prompt}},
+                ensure_ascii=False) + "\n"
+            try:
+                self._proc.stdin.write(line.encode())
+                await self._proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError) as e:
+                turn.future.cancel()  # 未送达,不需要结果
+                self.closed = True  # 锁内先封门,close 只做收尾
+                logging.getLogger(__name__).error(
+                    "池会话 %s stdin 断管,进程回收: %s", self.sid[:8], e)
+                await self.close()
+                raise ClaudeExecutionError(
+                    f"stdin 写入失败(进程已回收): {e}") from e
+            self.touch()
+            return turn.future
+
+    async def close(self, *, grace: float = 15.0) -> None:
+        """SIGTERM → wait(grace) → kill 兜底;未完成轮全部报错。幂等。"""
+        if self.closed:
+            return
+        self.closed = True  # 先封门:submit 不再进入
+        with contextlib.suppress(ProcessLookupError, OSError):
+            self._proc.send_signal(signal.SIGTERM)
+        try:
+            await asyncio.wait_for(self._proc.wait(), timeout=grace)
+        except (TimeoutError, asyncio.TimeoutError):
+            with contextlib.suppress(ProcessLookupError, OSError):
+                self._proc.kill()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._proc.wait(), timeout=5)
+        self._fail_all(f"会话 {self.sid[:8]} 进程已回收(空闲 TTL/超时/急停)")
+        for t in (self._reader_task, self._err_task):
+            if t is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(t, timeout=5)
+
+    # ---- 内部 ----------------------------------------------------------
+    async def _reader(self) -> None:
+        """stdout 常驻循环:事件逐行落账,result 结算队首 future。"""
+        try:
+            while True:
+                line = await self._proc.stdout.readline()
+                if not line:
+                    break  # EOF:进程退出/被杀
+                cur = self._current
+                got = ClaudeCliRunner._consume(
+                    line.decode(errors="replace"),
+                    cur.recorder if cur is not None else None)
+                if isinstance(got, dict):  # result:本轮终态
+                    self.touch()
+                    self._current = (
+                        self._pending.popleft() if self._pending else None)
+                    if cur is not None and not cur.future.done():
+                        cur.future.set_result(got)
+        finally:
+            self.closed = True  # 进程已死:会话报废,池须清除
+            detail = self._err_tail()
+            self._fail_all(
+                f"池会话 {self.sid[:8]} 进程退出:{detail or 'stdout 断流'}")
+
+    async def _drain_err(self) -> None:
+        while True:
+            chunk = await self._proc.stderr.read(65536)
+            if not chunk:
+                return
+            if len(self._err_buf) < ERR_BUF_CAP:
+                self._err_buf.extend(chunk[: ERR_BUF_CAP - len(self._err_buf)])
+
+    def _err_tail(self) -> str:
+        return self._err_buf.decode(errors="replace").strip()[:300]
+
+    def _fail_all(self, msg: str) -> None:
+        """current + pending 全部唤醒为失败(幂等:done 的跳过)。"""
+        turns = ([self._current] if self._current else []) + list(self._pending)
+        self._current, self._pending = None, deque()
+        for t in turns:
+            if not t.future.done():
+                t.future.set_exception(ClaudeExecutionError(msg))
 
 
 class ClaudeCliRunner:
