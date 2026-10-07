@@ -54,7 +54,7 @@ from infrastructure.schedule_store import (
     engine_for as schedule_engine,
 )
 from infrastructure.script_runner import SubprocessScriptRunner
-from infrastructure.transcripts import read_history
+from infrastructure.transcripts import delete_transcript, read_history
 from infrastructure.usage import scan_usage
 
 # 应用层日志走 root handler 进 journald:uvicorn 只配自家 logger,
@@ -190,6 +190,7 @@ async def lifespan(app: FastAPI):
     app.state.build_info = read_git_info(str(Path(__file__).resolve().parents[3]))
     app.state.oss = OssAdmin()
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
+    app.state.delete_transcript = delete_transcript  # 删除线的转录物理清理(同款代持)
 
     async def worker() -> None:
         async def run(m) -> None:

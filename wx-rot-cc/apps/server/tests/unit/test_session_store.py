@@ -1,9 +1,15 @@
-"""SessionStore:CRUD + 当前指针 + 首条补题。内存 SQLite,零外部依赖。"""
+"""SessionStore:CRUD + 当前指针 + 首条补题 + 删除级联。内存 SQLite,零外部依赖。"""
 import pytest
 from sqlalchemy.orm import Session
 
 from infrastructure.db import make_engine
-from infrastructure.repositories import Base, ProjectRow, SqliteSessionStore
+from infrastructure.repositories import (
+    Base,
+    MessageRecordRow,
+    ProjectRow,
+    SqliteSessionStore,
+    TurnEventRow,
+)
 
 
 @pytest.fixture()
@@ -57,6 +63,32 @@ def test_列表按时间倒序限量(store):
         store.create(1, f"s{i}")
     got = store.list_of(1, limit=3)
     assert len(got) == 3 and [s.title for s in got] == ["s4", "s3", "s2"]
+
+
+def test_删除会话_流水轮事件级联清_指针置空(store):
+    s = store.create(1, "待删")
+    store.save_cc_session(s.id, "cc-x")
+    store.set_current(1, s.id)
+    keep = store.create(1, "保留")
+    with Session(store._engine) as db:  # 裸列无 FK,种关联行验手写级联
+        db.add(MessageRecordRow(direction="in", sender="wxid_t", text="hi", session_id=s.id))
+        db.add(MessageRecordRow(direction="out", sender="wxid_t", text="ok", session_id=keep.id))
+        db.add(TurnEventRow(session_id=s.id, turn_no=1, seq=1, kind="prompt"))
+        db.add(TurnEventRow(session_id=keep.id, turn_no=1, seq=1, kind="prompt"))
+        db.commit()
+
+    assert store.delete(s.id) is True
+    assert store.get(s.id) is None
+    assert store.current_of(1) is None  # 指针指向被删线 → 置空(懒建容忍)
+    with Session(store._engine) as db:
+        assert db.query(MessageRecordRow).filter_by(session_id=s.id).count() == 0
+        assert db.query(TurnEventRow).filter_by(session_id=s.id).count() == 0
+        assert db.query(MessageRecordRow).filter_by(session_id=keep.id).count() == 1
+        assert db.query(TurnEventRow).filter_by(session_id=keep.id).count() == 1
+
+
+def test_删除不存在的会话返回False(store):
+    assert store.delete(999) is False
 
 
 def test_clear_all(store):

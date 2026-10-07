@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-__all__ = ["read_history"]
+__all__ = ["delete_transcript", "read_history"]
 
 
 def _find_transcript(session_id: str, root: Path) -> Path | None:
@@ -53,3 +53,17 @@ def read_history(
             continue  # 纯工具调用/工具结果的轮次不进对话流
         out.append({"role": role, "text": text, "ts": ev.get("timestamp", "")})
     return out[-limit:]
+
+
+def delete_transcript(session_id: str, *, root: Path | None = None) -> bool:
+    """删除会话转录文件(管理台删除线的全清段):找到即删,返回是否删到。
+
+    找不到不算错——转录可能从未生成(未开轮)或已被清理;
+    删除失败(权限等)抛错交调用方决定,静默会留幽灵文件。
+    """
+    base = root or Path.home() / ".claude" / "projects"
+    f = _find_transcript(session_id, base)
+    if f is None:
+        return False
+    f.unlink()
+    return True

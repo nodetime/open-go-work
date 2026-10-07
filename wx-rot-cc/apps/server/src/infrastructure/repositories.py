@@ -329,6 +329,25 @@ class SqliteSessionStore:
             session.commit()
             return True
 
+    def delete(self, session_id: int) -> bool:
+        """删除会话(管理台全清):行 + 消息流水 + 轮事件一个事务清;
+        当前指针指向它则置空(ensure_current 已容忍失效,下次消息懒建)。"""
+        with Session(self._engine) as session:
+            row = session.get(ChatSessionRow, session_id)
+            if row is None:
+                return False
+            # 裸列无 FK,级联手写;同事务保证三表与指针原子
+            session.query(MessageRecordRow).filter(
+                MessageRecordRow.session_id == session_id).delete()
+            session.query(TurnEventRow).filter(
+                TurnEventRow.session_id == session_id).delete()
+            session.delete(row)
+            session.query(ProjectRow).filter(
+                ProjectRow.current_session_id == session_id
+            ).update({"current_session_id": None})
+            session.commit()
+            return True
+
     def clear_all(self) -> None:
         with Session(self._engine) as session:
             session.query(ChatSessionRow).delete()

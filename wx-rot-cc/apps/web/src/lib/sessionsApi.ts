@@ -61,6 +61,24 @@ export async function selectSession(projectId: number, sessionId: number): Promi
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
+/** 删除对话线(全清):库行+消息流水+轮事件+CC 转录;忙线返回 409 detail。 */
+export async function deleteSession(sessionId: number): Promise<void> {
+  const res = await fetch(`api/sessions/${sessionId}`, {
+    method: "DELETE",
+    headers: { "X-Admin-Key": getKey() },
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      msg = (await res.json()).detail ?? msg
+    } catch {
+      /* 无 body 时退状态码 */
+    }
+    throw new Error(msg)
+  }
+}
+
 /** 会话历史:读该线 CC 转录,无锚点/空历史返回 [];created_at 供 hover 时间。
  *  assistant 条目带 deliveries(IM 送达回执,时间就近对齐):有=走了微信,
  *  空=纯 Web 回复。 */
