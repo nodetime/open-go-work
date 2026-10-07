@@ -392,6 +392,7 @@ class ClaudeCliRunner:
             return await asyncio.create_subprocess_exec(
                 *args,
                 cwd=cwd,
+                stdin=asyncio.subprocess.PIPE,  # 池进程的喂食通道(one-shot 不读,无害)
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env={**os.environ, **env} if env else None,  # 合并 os.environ:PATH 等不丢
