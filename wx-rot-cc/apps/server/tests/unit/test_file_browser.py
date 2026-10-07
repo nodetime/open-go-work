@@ -115,7 +115,8 @@ def test_项目内hook链接可读_穿越仍拒_写入被只读兜底(tmp_path):
     fb = SafeFileBrowser(root)
     # 读链接:内容即平台本体
     body = fb.read_file(".claude/hooks/wf_event.py")
-    assert body.encoding == "text" and "wf_event" in body.content
+    # 断言用正文真实存在的词("wf_event" 只在文件名,正文没有)
+    assert body.encoding == "text" and "唤醒服务" in body.content
     # 通用穿越照旧拒绝
     with _pytest.raises(PermissionError):
         fb._resolve("../etc/passwd")
