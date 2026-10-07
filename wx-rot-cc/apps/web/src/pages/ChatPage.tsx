@@ -50,8 +50,11 @@ import { adoptServerTurns, type Turn } from "@/lib/turns"
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
 export function ChatPage({ projects }: { projects: Project[] }) {
-  const [projectId, setProjectId] = useState<number | null>(null)
-  const [sessionId, setSessionId] = useState<number | null>(null)
+  // 项目/会话跟视图(wxrot.view)同款持久:刷新/重进不回默认,停在原地
+  const [projectId, setProjectId] = useState<number | null>(() =>
+    numberOrNull(localStorage.getItem("wxrot.chatProject")))
+  const [sessionId, setSessionId] = useState<number | null>(() =>
+    numberOrNull(localStorage.getItem("wxrot.chatSession")))
   const [sessionsMap, setSessionsMap] = useState<Record<number, ChatSession[]>>({})
   const [models, setModels] = useState<ModelEntryItem[]>([])
   const [turns, setTurns] = useState<Turn[]>([])
@@ -118,12 +121,25 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const sessionIdRef = useRef<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
-  // 默认选中当前项目
+  // 项目落位:无选中或选中已被删(持久值过期)→ 回默认当前项目
   useEffect(() => {
-    if (projectId == null && projects.length > 0) {
+    if (projects.length === 0) return
+    if (projectId == null || !projects.some((p) => p.id === projectId)) {
       setProjectId((projects.find((p) => p.current) ?? projects[0]).id)
     }
   }, [projects, projectId])
+
+  // 持久跟写:选中项变化即落盘(会话过期由上面拉列表的 effect 兜底重选)
+  useEffect(() => {
+    projectId == null
+      ? localStorage.removeItem("wxrot.chatProject")
+      : localStorage.setItem("wxrot.chatProject", String(projectId))
+  }, [projectId])
+  useEffect(() => {
+    sessionId == null
+      ? localStorage.removeItem("wxrot.chatSession")
+      : localStorage.setItem("wxrot.chatSession", String(sessionId))
+  }, [sessionId])
 
   // 拉取某项目会话列表并写回 map(失败静默,401 由全局轮询兜底)
   function loadSessions(pid: number): Promise<ChatSession[]> {
@@ -1212,6 +1228,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 ]
 
 /** 轮次块 → 渲染 Turn[](纯函数,可单测)。 */
+/** localStorage 数字读回:缺失/脏值一律 null(持久过期让兜底逻辑接管)。 */
+function numberOrNull(v: string | null): number | null {
+  const n = Number(v)
+  return v != null && v !== "" && Number.isInteger(n) ? n : null
+}
+
 function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
   const out: Turn[] = []
   for (const b of blocks) {
