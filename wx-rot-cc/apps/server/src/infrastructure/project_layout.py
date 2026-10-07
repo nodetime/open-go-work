@@ -21,9 +21,10 @@ from domain.timeutil import now_utc, to_display
 LAYOUT_DIRS = ("uploads", "deliver", "tmp", "repos")
 
 # Workflow 外化 hook(ADR-003 二期):PostToolUse(Workflow/Agent)→ 唤醒服务
-# watcher。只写进各项目 .claude/settings.json(数字员工 cwd 即项目根),
-# 用户全局 ~/.claude/settings.json 一个字节不动。
-_HOOK_SCRIPT = Path(__file__).resolve().parents[2] / "hooks" / "wf_event.sh"
+# watcher。单源模式:本体在平台目录(只读),各项目 .claude/hooks/ 放符号
+# 链接,settings.json 的 command 指向链接——项目内所见即所得,升级只改
+# 本体一处,零拷贝零漂移。用户全局 ~/.claude/ 一个字节不动。
+_HOOK_SCRIPT = Path(__file__).resolve().parents[2] / "hooks" / "wf_event.py"
 _HOOK_MATCHER = "Workflow|Agent"
 
 _AGENTS_TEMPLATE = """# {name}
@@ -63,6 +64,8 @@ def seed_project_layout(root: Path, name: str = "") -> None:
 def _seed_project_hooks(root: Path) -> None:
     """项目级 hooks 注入(幂等合并):已有自定义 hooks 原样保留。
 
+    单源:本体在平台目录(chmod 444 只读),项目内放符号链接,
+    command 指向链接;历史注入过的 wf_event.sh 条目一并迁移清理。
     配置损坏(非 JSON)时跳过不炸——播种是幂等基建,不做破坏性修复。
     """
     p = root / ".claude" / "settings.json"
@@ -72,17 +75,30 @@ def _seed_project_hooks(root: Path) -> None:
             return
     except (OSError, json.JSONDecodeError):
         return
-    posts = cfg.setdefault("hooks", {}).setdefault("PostToolUse", [])
+    hooks = cfg.setdefault("hooks", {})
+    posts = hooks.setdefault("PostToolUse", [])
     if not isinstance(posts, list):
         return
-    known = any(
-        e.get("matcher") == _HOOK_MATCHER
-        and any(h.get("command") == str(_HOOK_SCRIPT)
-                for h in e.get("hooks", []) if isinstance(h, dict))
-        for e in posts if isinstance(e, dict))
-    if not known:
-        posts.append({"matcher": _HOOK_MATCHER, "hooks": [{
-            "type": "command", "command": str(_HOOK_SCRIPT), "timeout": 5}]})
+    # 只读链接:.claude/hooks/wf_event.py → 平台本体
+    link = root / ".claude" / "hooks" / _HOOK_SCRIPT.name
+    try:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if not (link.exists() or link.is_symlink()):
+            link.symlink_to(_HOOK_SCRIPT)
+    except OSError:
+        pass
+    try:  # 本体只读:浏览器/编辑器写链接即写本体,无写位拒绝(误改防呆)
+        _HOOK_SCRIPT.chmod(0o555)  # r-x:只读但可执行(444 会连执行位清掉,hook 直接拒跑)
+    except OSError:
+        pass
+    # 历史迁移:清掉旧 sh 条目,注入指链接的新条目
+    def _is_ours(e: dict) -> bool:
+        return e.get("matcher") == _HOOK_MATCHER and any(
+            str(h.get("command", "")).endswith(("wf_event.py", "wf_event.sh"))
+            for h in e.get("hooks", []) if isinstance(h, dict))
+    posts[:] = [e for e in posts if not (isinstance(e, dict) and _is_ours(e))]
+    posts.append({"matcher": _HOOK_MATCHER, "hooks": [{
+        "type": "command", "command": str(link), "timeout": 5}]})
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 

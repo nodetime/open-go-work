@@ -100,27 +100,34 @@ def test_非暂存区路径原样透传(tmp_path: Path):
     assert out == ("/etc/hostname",)
 
 
-def test_播种注入项目级hooks_幂等且不碰已有配置(tmp_path: Path):
-    """ADR-003 二期:hooks 只进项目 .claude/settings.json,全局零污染。"""
+def test_播种注入项目级hooks_单源链接只读(tmp_path: Path):
+    """ADR-003 二期:项目 .claude/ 内放只读符号链接,command 指链接。"""
     import json
+
+    from infrastructure.project_layout import _HOOK_SCRIPT
 
     root = tmp_path / "p"
     seed_project_layout(root, "x")
-    p = root / ".claude" / "settings.json"
-    cfg = json.loads(p.read_text(encoding="utf-8"))
+    # 项目内链接存在且指向平台本体(单源)
+    link = root / ".claude" / "hooks" / "wf_event.py"
+    assert link.is_symlink() and link.resolve() == _HOOK_SCRIPT.resolve()
+    cfg = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))
     posts = cfg["hooks"]["PostToolUse"]
-    assert posts[-1]["matcher"] == "Workflow|Agent"
-    assert posts[-1]["hooks"][0]["command"].endswith("wf_event.sh")
+    assert posts[-1]["hooks"][0]["command"] == str(link)  # command 指项目内链接
+    assert not _HOOK_SCRIPT.stat().st_mode & 0o222  # 本体只读(误改防呆)
 
-    # 用户已有的自定义 hooks 原样保留;重复播种不重复注入
+    # 旧 sh 条目被迁移清理;重复播种幂等;用户自定义保留
     posts.insert(0, {"matcher": "Bash", "hooks": [{"type": "command", "command": "/mine.sh"}]})
-    p.write_text(json.dumps(cfg), encoding="utf-8")
+    posts.append({"matcher": "Workflow|Agent",
+                  "hooks": [{"type": "command", "command": "/old/wf_event.sh"}]})
+    (root / ".claude" / "settings.json").write_text(json.dumps(cfg), encoding="utf-8")
     seed_project_layout(root, "x")
-    cfg2 = json.loads(p.read_text(encoding="utf-8"))
-    posts2 = cfg2["hooks"]["PostToolUse"]
-    assert len(posts2) == 2  # 自定义 + 我们的(幂等)
-    assert posts2[0]["matcher"] == "Bash"  # 用户自定义原样保留
+    posts2 = json.loads(
+        (root / ".claude" / "settings.json").read_text(encoding="utf-8")
+    )["hooks"]["PostToolUse"]
+    assert len(posts2) == 2  # 自定义 + 新条目(sh 历史条目已清、不重复注入)
+    assert posts2[0]["matcher"] == "Bash"
 
     # 已有损坏配置:跳过不炸,播种其余部分照常
-    p.write_text("{oops", encoding="utf-8")
+    (root / ".claude" / "settings.json").write_text("{oops", encoding="utf-8")
     seed_project_layout(root, "x")  # 不抛即通过
