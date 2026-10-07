@@ -1198,7 +1198,7 @@ function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[]
  * {phase,label})= 代理启动;tool_result(text 以 "label:" 开头)= 该代理
  * 完成。payload 是我们自己写的结构化 JSON(非 CC 格式,防腐层产物)。
  */
-function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
+function WorkflowSteps({ steps, live }: { steps: TurnStep[]; live?: boolean }) {
   const agents = steps.filter((s) => s.tool === "agent")
   const results = steps.filter((s) => s.kind === "tool_result" && s.text)
   // 配对键:agentId(watcher 落的 payload;result 侧是 journal 原文的 agentId)
@@ -1221,17 +1221,16 @@ function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
   }
   const phases = [...new Set(agents.map(phaseOf).filter(Boolean))]
   const doneCount = agents.filter((a) => resultOf(a)).length
+  const running = !!live && doneCount < agents.length
   return (
     <div className="mb-1.5 overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
         <Gauge className="size-3.5 text-primary/70" />
-        战役编排 · {agents.length} 个代理
+        Workflow · {agents.length} 个代理
         <span className="tabular-nums">
           {doneCount}/{agents.length}
         </span>
-        {doneCount < agents.length && (
-          <span className="size-1.5 animate-pulse rounded-full bg-primary" />
-        )}
+        {running && <span className="size-1.5 animate-pulse rounded-full bg-primary" />}
       </div>
       <div className="divide-y divide-border/60">
         {(phases.length ? phases : [""]).map((ph) => (
@@ -1246,8 +1245,10 @@ function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
                     <div className="flex items-center gap-1.5">
                       {done ? (
                         <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
+                      ) : running ? (
                         <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+                      ) : (
+                        <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" title="未见完成事件" />
                       )}
                       <span className={cn("truncate", done ? "text-foreground/80" : "text-foreground")}>
                         {a.text.replace(/^\[[^\]]*\]\s*/, "")}
@@ -1451,7 +1452,7 @@ function TurnBubble({
         )}
       </p>
       {turn.steps && turn.steps.some((s) => s.tool === "agent") ? (
-        <WorkflowSteps steps={turn.steps} />
+        <WorkflowSteps steps={turn.steps} live={turn.executing} />
       ) : (
         turn.steps && (
           <StepsDisclosure steps={turn.steps} duration={turn.duration} live={turn.executing} />

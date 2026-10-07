@@ -73,6 +73,15 @@ class WorkflowWatcher:
     # ---- 生命周期 ----
 
     async def __aenter__(self) -> "WorkflowWatcher":
+        # 基线游标:跳过历史 run 的事件(同会话先前的战役 journal 还在盘上,
+        # 从 0 读会把历代 agent 全量堆进本轮——卡片 0/12 呼吸不灭的根因)。
+        # 只取游标丢弃事件;本 run 的新事件都在基线之后,一条不漏。
+        try:
+            session_dir = self._adapter.locate(self._cwd, self._cc_sid)
+            if session_dir is not None:
+                _, self._cursor = self._adapter.events(session_dir, since=0)
+        except Exception:
+            logger.warning("workflow baseline 失败(按 0 起,可能混入历史)", exc_info=True)
         self._task = asyncio.get_running_loop().create_task(self._loop())
         _ACTIVE[self._cc_sid] = self  # hook 寻址注册
         return self
@@ -150,7 +159,7 @@ class WorkflowWatcher:
             where = f"deliver/{rel}" + (f" · {link}" if link else "")
             self._recorder.append(
                 kind="tool_result",
-                text=f"战役战报已归档:{where}",
+                text=f"Workflow 报告已归档:{where}",
                 payload=json.dumps({"workflow": True, "report": rel, "link": link or ""},
                                    ensure_ascii=False))
         except Exception:
@@ -162,7 +171,7 @@ class WorkflowWatcher:
         name = (snap or {}).get("workflowName") or "workflow"
         status = (snap or {}).get("status") or "done"
         phases = " / ".join(str(p.get("title")) for p in (snap or {}).get("phases") or [])
-        lines = [f"# 战役报告:{name}", ""]
+        lines = [f"# Workflow 报告:{name}", ""]
         lines.append(f"> 状态 {status} · {len(self._started)} 个 agent · "
                      + (f"phases: {phases}" if phases else "phases 未知"))
         lines.append("")

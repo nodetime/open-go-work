@@ -82,7 +82,7 @@ def test_终态交付_报告落deliver并归档留痕(tmp_path: Path):
     body = report.read_text(encoding="utf-8")
     assert "登录审查" in body and "[high]" in body and "a.py:10" in body
     # 归档事件:时间线上可见战报位置
-    archived = [e for e in rec.events if "战报已归档" in e["text"]]
+    archived = [e for e in rec.events if "Workflow 报告已归档" in e["text"]]
     assert archived and "deliver/workflow-wf_1-report.md" in archived[0]["text"]
 
 
@@ -109,17 +109,38 @@ def test_nudge注册表_运行中命中_退出后忽略():
     """hook 唤醒(ADR-003 二期):只对运行中的 watcher 生效。"""
     from infrastructure import workflow_watcher as ww
 
-    started = WorkflowEvent("agent_started", "wf_1", "a", "p", "{}")
     rec = _Rec()
-    w = WorkflowWatcher(_FakeAdapter([started]), rec, "/tmp/x", "sid-9")
+    ad = _FakeAdapter([])
+    w = WorkflowWatcher(ad, rec, "/tmp/x", "sid-9")
     assert ww.nudge("sid-9") is False  # 未运行:忽略
-    asyncio.run(_run_ctx(w))
+    asyncio.run(_run_ctx(w, ad))
     assert rec.events, "ctx 内 collect 应被轮询/hook 触发过"
 
 
-async def _run_ctx(w):
+async def _run_ctx(w, ad):
     from infrastructure import workflow_watcher as ww
 
     async with w:
+        if ad is not None:
+            ad._events.append(
+                WorkflowEvent("agent_started", "wf_1", "a", "p", "{}"))
         assert ww.nudge("sid-9") is True  # 运行中:命中并立即 collect
     assert ww.nudge("sid-9") is False  # 退出后:忽略
+
+
+def test_baseline跳过历史run_只收本场新增():
+    """ADR-003 修:同会话先前的战役 journal 不再堆进本轮(0/12 呼吸根因)。"""
+    history = [WorkflowEvent("agent_started", "wf_old", "旧agent", "旧phase", "{}")]
+    rec = _Rec()
+    ad = _FakeAdapter(list(history))  # locate 有目录;events 会吐历史
+    w = WorkflowWatcher(ad, rec, "/tmp/x", "sid-b")
+    asyncio.run(_baseline_ctx(w, ad))
+    texts = [e["text"] for e in rec.events]
+    assert not any("旧agent" in t for t in texts), "历史事件不得进本轮"
+    assert any("新agent" in t for t in texts), "本场事件要收"
+
+
+async def _baseline_ctx(w, ad):
+    async with w:
+        ad._events.append(WorkflowEvent("agent_started", "wf_new", "新agent", "新phase", "{}"))
+        w.collect()
