@@ -21,6 +21,7 @@ from config import Settings
 from domain.model_router import ModelEntry
 from infrastructure.db import make_engine
 from infrastructure.repositories import (
+    MessageRecordRow,
     ProjectRow,
     SqliteMessageLedger,
     SqliteModelStore,
@@ -37,6 +38,14 @@ class FakeClaude:
     def __init__(self) -> None:
         self.calls: list[dict] = []
         self.error: Exception | None = None
+        self.busy_sids: set[str] = set()  # is_busy 命中集(删除防忙线)
+        self.closed_sids: list[str] = []  # close_session 收口记录
+
+    def is_busy(self, cc_session_id: str) -> bool:
+        return cc_session_id in self.busy_sids
+
+    async def close_session(self, cc_session_id: str) -> None:
+        self.closed_sids.append(cc_session_id)
 
     async def run(
         self,
@@ -545,3 +554,40 @@ def test_客户端断开_半途轮落中断标记(env):
     kinds = [(e.kind, e.text) for e in evs]
     assert ("prompt", "将被中断") in kinds
     assert any(k == "text" and "发送方中断" in t for k, t in kinds), kinds
+
+
+def test_删除会话_全清链路(env):
+    client, st, _fake, project, engine = env
+    cur = st.sessions.ensure_current(project.id, "垃圾线")
+    st.sessions.save_cc_session(cur.id, "cc-garbage")
+    keep = st.sessions.create(project.id, "保留线")
+    st.sessions.save_cc_session(keep.id, "cc-keep")
+    with Session(engine) as db:  # 种该线流水,验级联(轮事件 store 级已测)
+        db.add(MessageRecordRow(direction="in", sender="wxid_t", text="hi", session_id=cur.id))
+        db.add(MessageRecordRow(direction="out", sender="wxid_t", text="ok", session_id=keep.id))
+        db.commit()
+    deleted: list[str] = []
+    st.delete_transcript = deleted.append  # 组装根代持的转录删除替身
+
+    r = client.delete(f"/api/sessions/{cur.id}")
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert st.sessions.get(cur.id) is None
+    assert st.sessions.get(keep.id) is not None
+    assert st.sessions.current_of(project.id) is None  # 指针指向被删线 → 置空
+    assert deleted == ["cc-garbage"]  # 转录物理删,保留线不动
+    assert _fake.closed_sids == ["cc-garbage"]  # 池进程收口(防 --resume 复活)
+    with Session(engine) as db:
+        assert db.query(MessageRecordRow).filter_by(session_id=cur.id).count() == 0
+        assert db.query(MessageRecordRow).filter_by(session_id=keep.id).count() == 1
+    assert client.delete("/api/sessions/9999").status_code == 404
+
+
+def test_删除忙线会话_409(env):
+    client, st, fake, project, _engine = env
+    s = st.sessions.ensure_current(project.id, "忙线")
+    st.sessions.save_cc_session(s.id, "cc-busy")
+    fake.busy_sids = {"cc-busy"}
+
+    assert client.delete(f"/api/sessions/{s.id}").status_code == 409
+    assert st.sessions.get(s.id) is not None  # 未删
+    assert fake.closed_sids == []  # 未收口

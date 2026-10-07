@@ -943,6 +943,35 @@ async def sessions_select(
     return {"ok": True}
 
 
+@router.delete("/api/sessions/{session_id}", response_model=None)
+async def sessions_delete(request: Request, session_id: int) -> object:
+    """删除会话(全清):库行+流水+轮事件一个事务,转录文件与池进程随之收口。
+
+    忙线(该线池进程在途/排队)拒绝——先停止再删;空闲池进程必须回收,
+    否则已删线还能借 --resume 复活;转录删除失败不回滚库(残留只占
+    磁盘,不影响语义);指针指向被删线则置空,下次消息懒建新线。
+    """
+    _admin(request)
+    sessions: SessionStore = request.app.state.sessions
+    session = sessions.get(session_id)
+    if session is None:
+        raise HTTPException(404, f"会话 {session_id} 不存在")
+    claude = request.app.state.claude
+    sid = session.cc_session_id
+    if sid and getattr(claude, "is_busy", None) and claude.is_busy(sid):
+        raise HTTPException(409, "该会话有任务在跑,先停止再删除")
+    if not sessions.delete(session_id):
+        raise HTTPException(404, f"会话 {session_id} 不存在")
+    if sid:
+        if hasattr(claude, "close_session"):
+            await claude.close_session(sid)
+        delete_transcript = getattr(request.app.state, "delete_transcript", None)
+        if delete_transcript:
+            with contextlib.suppress(Exception):
+                delete_transcript(sid)
+    return {"ok": True}
+
+
 @router.get("/api/sessions/{session_id}/history")
 async def session_history(
     request: Request, session_id: int, limit: int = Query(60, ge=1, le=500)

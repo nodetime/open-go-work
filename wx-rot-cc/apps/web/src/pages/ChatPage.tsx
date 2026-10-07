@@ -4,6 +4,7 @@ import { getKey, NeedKeyError } from "@/lib/api"
 import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
 import {
   createSession,
+  deleteSession,
   fetchSessionHistory,
   fetchSessionTurns,
   type TurnBlock,
@@ -33,6 +34,7 @@ import {
   Plus,
   Square,
   SquareSlash,
+  Trash2,
   XCircle,
 } from "lucide-react"
 import { fetchUsageContext, fmtTokens, type UsageContext } from "@/lib/usageApi"
@@ -608,6 +610,27 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     setSessionId(target.id)
   }
 
+  /** 删除会话(全清):确认后走 DELETE;删的是当前线则自动换到剩余首条。 */
+  async function removeSession(s: ChatSession) {
+    const name = s.title || "未命名"
+    if (
+      !window.confirm(
+        `删除会话「${name}」?消息、轮事件与 CC 转录将一并清除,不可恢复。`
+      )
+    )
+      return
+    try {
+      await deleteSession(s.id)
+    } catch (e) {
+      flashMsg(errText(e, "删除失败"))
+      return
+    }
+    const rest = await loadSessions(s.project_id)
+    if (sessionIdRef.current === s.id) {
+      setSessionId(rest[0]?.id ?? null) // 删的是当前线:自动换剩余首条
+    }
+  }
+
   /** 双击复制会话锚点:clipboard API 优先,非安全上下文(http)退 execCommand。 */
   async function copyAnchor(id: string) {
     try {
@@ -696,30 +719,41 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                   <div className="overflow-hidden">
                     <div className="mt-0.5 space-y-0.5">
                       {list.map((s) => (
-                        <button
+                        <div
                           key={s.id}
-                          onClick={() => pickSession(s)}
-                          title={s.cc_session_id ? `${s.cc_session_id}(双击复制)` : undefined}
-                          onDoubleClick={() => s.cc_session_id && void copyAnchor(s.cc_session_id)}
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                            "group/ses flex w-full items-center gap-1 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
                             sessionId === s.id
                               ? "bg-primary/10 font-medium text-primary"
                               : "text-foreground/75 hover:bg-muted/60"
                           )}
                         >
-                          <span
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              sessionId === s.id
-                                ? "bg-primary"
-                                : s.has_history
-                                  ? "bg-primary/40"
-                                  : "bg-border"
-                            )}
-                          />
-                          <span className="truncate">{s.title || "未命名"}</span>
-                        </button>
+                          <button
+                            onClick={() => pickSession(s)}
+                            title={s.cc_session_id ? `${s.cc_session_id}(双击复制)` : undefined}
+                            onDoubleClick={() => s.cc_session_id && void copyAnchor(s.cc_session_id)}
+                            className="flex min-w-0 flex-1 items-center gap-2"
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                sessionId === s.id
+                                  ? "bg-primary"
+                                  : s.has_history
+                                    ? "bg-primary/40"
+                                    : "bg-border"
+                              )}
+                            />
+                            <span className="truncate">{s.title || "未命名"}</span>
+                          </button>
+                          <button
+                            title="删除会话"
+                            onClick={() => void removeSession(s)}
+                            className="hidden shrink-0 rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-destructive/10 hover:text-destructive group-hover/ses:block"
+                          >
+                            <Trash2 className="size-3.5" strokeWidth={1.75} />
+                          </button>
+                        </div>
                       ))}
                       {open && list.length === 0 && (
                         <p className="px-2.5 py-1.5 text-[11px] text-muted-foreground/60">无会话</p>
