@@ -98,3 +98,29 @@ def test_非暂存区路径原样透传(tmp_path: Path):
     m = ProjectAssetManager(staging)
     out = m.adopt_uploads(str(tmp_path / "p"), ["/etc/hostname"])
     assert out == ("/etc/hostname",)
+
+
+def test_播种注入项目级hooks_幂等且不碰已有配置(tmp_path: Path):
+    """ADR-003 二期:hooks 只进项目 .claude/settings.json,全局零污染。"""
+    import json
+
+    root = tmp_path / "p"
+    seed_project_layout(root, "x")
+    p = root / ".claude" / "settings.json"
+    cfg = json.loads(p.read_text(encoding="utf-8"))
+    posts = cfg["hooks"]["PostToolUse"]
+    assert posts[-1]["matcher"] == "Workflow|Agent"
+    assert posts[-1]["hooks"][0]["command"].endswith("wf_event.sh")
+
+    # 用户已有的自定义 hooks 原样保留;重复播种不重复注入
+    posts.insert(0, {"matcher": "Bash", "hooks": [{"type": "command", "command": "/mine.sh"}]})
+    p.write_text(json.dumps(cfg), encoding="utf-8")
+    seed_project_layout(root, "x")
+    cfg2 = json.loads(p.read_text(encoding="utf-8"))
+    posts2 = cfg2["hooks"]["PostToolUse"]
+    assert len(posts2) == 2  # 自定义 + 我们的(幂等)
+    assert posts2[0]["matcher"] == "Bash"  # 用户自定义原样保留
+
+    # 已有损坏配置:跳过不炸,播种其余部分照常
+    p.write_text("{oops", encoding="utf-8")
+    seed_project_layout(root, "x")  # 不抛即通过

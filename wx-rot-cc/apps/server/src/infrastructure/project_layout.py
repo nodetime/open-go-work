@@ -11,6 +11,7 @@ seed 幂等:目录已存在不报错,AGENTS.md 已存在不覆盖。
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -18,6 +19,12 @@ from pathlib import Path
 from domain.timeutil import now_utc, to_display
 
 LAYOUT_DIRS = ("uploads", "deliver", "tmp", "repos")
+
+# Workflow 外化 hook(ADR-003 二期):PostToolUse(Workflow/Agent)→ 唤醒服务
+# watcher。只写进各项目 .claude/settings.json(数字员工 cwd 即项目根),
+# 用户全局 ~/.claude/settings.json 一个字节不动。
+_HOOK_SCRIPT = Path(__file__).resolve().parents[2] / "hooks" / "wf_event.sh"
+_HOOK_MATCHER = "Workflow|Agent"
 
 _AGENTS_TEMPLATE = """# {name}
 
@@ -50,6 +57,34 @@ def seed_project_layout(root: Path, name: str = "") -> None:
         safe_name = " ".join((name or root.name).split())
         am.write_text(_AGENTS_TEMPLATE.format(name=safe_name),
                       encoding="utf-8")
+    _seed_project_hooks(root)
+
+
+def _seed_project_hooks(root: Path) -> None:
+    """项目级 hooks 注入(幂等合并):已有自定义 hooks 原样保留。
+
+    配置损坏(非 JSON)时跳过不炸——播种是幂等基建,不做破坏性修复。
+    """
+    p = root / ".claude" / "settings.json"
+    try:
+        cfg = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        if not isinstance(cfg, dict):
+            return
+    except (OSError, json.JSONDecodeError):
+        return
+    posts = cfg.setdefault("hooks", {}).setdefault("PostToolUse", [])
+    if not isinstance(posts, list):
+        return
+    known = any(
+        e.get("matcher") == _HOOK_MATCHER
+        and any(h.get("command") == str(_HOOK_SCRIPT)
+                for h in e.get("hooks", []) if isinstance(h, dict))
+        for e in posts if isinstance(e, dict))
+    if not known:
+        posts.append({"matcher": _HOOK_MATCHER, "hooks": [{
+            "type": "command", "command": str(_HOOK_SCRIPT), "timeout": 5}]})
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 class ProjectAssetManager:

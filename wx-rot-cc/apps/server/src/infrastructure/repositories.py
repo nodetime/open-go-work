@@ -252,6 +252,15 @@ class SqliteSessionStore:
             row = session.get(ChatSessionRow, session_id)
         return self._to_domain(row) if row else None
 
+    def find_by_cc_session(self, cc_session_id: str) -> ChatSession | None:
+        """按 CC 会话锚点反查(hook 事件寻址用,ADR-003 二期)。"""
+        with Session(self._engine) as session:
+            row = session.scalars(
+                select(ChatSessionRow).where(
+                    ChatSessionRow.cc_session_id == cc_session_id)
+            ).first()
+        return self._to_domain(row) if row else None
+
     def create(self, project_id: int, title: str = "") -> ChatSession:
         with Session(self._engine) as session:
             row = ChatSessionRow(project_id=project_id, title=title.strip()[:64])

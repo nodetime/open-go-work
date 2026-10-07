@@ -253,6 +253,21 @@ async def login_qrcode_svg(request: Request) -> Response:
     return Response(content=buf.getvalue(), media_type="image/svg+xml")
 
 
+@router.post("/api/internal/workflow-events")
+async def workflow_event_hook(request: Request) -> dict:
+    """项目级 hook 回调(ADR-003 二期):唤醒运行中的 watcher 秒级 collect。
+
+    hook 只是加速提示——轮询仍是兜底真相;无战役在跑则忽略(末拍兜底)。
+    nudge 由 main 注入(防腐层属 infra)。
+    """
+    _admin(request)  # hook 脚本运行时读服务 .env 携带 key,项目文件零密钥
+    body = await request.json()
+    sid = str(body.get("session_id") or "")
+    nudge = getattr(request.app.state, "workflow_nudge", None)
+    hit = bool(nudge and sid and nudge(sid))
+    return {"ok": True, "awake": hit}
+
+
 @router.post("/api/abort")
 async def abort_tasks(request: Request) -> dict:
     """急停:强杀全部进行中的 claude 子进程(控制台红色停止按钮)。"""

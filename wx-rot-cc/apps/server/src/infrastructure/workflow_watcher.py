@@ -28,6 +28,22 @@ logger = logging.getLogger(__name__)
 POLL_SEC = 2.0
 REPORT_FINDING_CAP = 400  # 报告里每条 finding 的字段截断(防巨 payload 撑爆 md)
 
+# 活跃注册表(ADR-003 二期):cc_session_id → 运行中的 watcher。
+# hook 事件按此寻址唤醒 collect——hook 只是秒级提示,轮询仍是兜底真相;
+# 不在注册表(无战役在跑)则忽略,产物由 run 结束的末拍收。
+_ACTIVE: dict[str, "WorkflowWatcher"] = {}
+
+
+def nudge(cc_session_id: str | None) -> bool:
+    """hook 通道入口:唤醒该 CC 会话的 watcher 立即 collect。返回是否命中。"""
+    if not cc_session_id:
+        return False
+    w = _ACTIVE.get(cc_session_id)
+    if w is None:
+        return False
+    w.collect()
+    return True
+
 
 def watching_workflow(recorder, project_cwd: str, cc_session_id: str | None,
                       *, sharer=None, adapter: WorkflowAdapter | None = None):
@@ -58,9 +74,11 @@ class WorkflowWatcher:
 
     async def __aenter__(self) -> "WorkflowWatcher":
         self._task = asyncio.get_running_loop().create_task(self._loop())
+        _ACTIVE[self._cc_sid] = self  # hook 寻址注册
         return self
 
     async def __aexit__(self, *exc) -> None:
+        _ACTIVE.pop(self._cc_sid, None)
         if self._task is not None:
             self._task.cancel()
             # CancelledError 是 BaseException 系,suppress(Exception) 关不住;

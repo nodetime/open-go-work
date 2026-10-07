@@ -103,3 +103,23 @@ def test_无产物与无recorder_全程no_op不炸(tmp_path: Path):
             raise RuntimeError("格式又变了")
     w2 = WorkflowWatcher(_Boom(), rec, "/x", "sid")  # type: ignore[arg-type]
     w2.collect()  # 不炸即通过
+
+
+def test_nudge注册表_运行中命中_退出后忽略():
+    """hook 唤醒(ADR-003 二期):只对运行中的 watcher 生效。"""
+    from infrastructure import workflow_watcher as ww
+
+    started = WorkflowEvent("agent_started", "wf_1", "a", "p", "{}")
+    rec = _Rec()
+    w = WorkflowWatcher(_FakeAdapter([started]), rec, "/tmp/x", "sid-9")
+    assert ww.nudge("sid-9") is False  # 未运行:忽略
+    asyncio.run(_run_ctx(w))
+    assert rec.events, "ctx 内 collect 应被轮询/hook 触发过"
+
+
+async def _run_ctx(w):
+    from infrastructure import workflow_watcher as ww
+
+    async with w:
+        assert ww.nudge("sid-9") is True  # 运行中:命中并立即 collect
+    assert ww.nudge("sid-9") is False  # 退出后:忽略

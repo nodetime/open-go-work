@@ -30,6 +30,7 @@ from infrastructure.files import SafeFileBrowser
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
+from infrastructure.workflow_watcher import nudge as workflow_nudge
 from infrastructure.workflow_watcher import watching_workflow
 from infrastructure.oss_admin import OssAdmin
 from infrastructure.oss_share import OssShareSharer
@@ -130,6 +131,7 @@ async def lifespan(app: FastAPI):
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)
     app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
+    app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)
 
     # 定时任务:库真源 + APScheduler 随服务起停;执行走同一 ClaudeRunner
     schedule_store = SqliteScheduleStore(
