@@ -31,7 +31,7 @@ from application.ports import (
     TurnEventStore,
 )
 from domain.message import InboundMessage
-from domain.message_router import MessageRouter, Parsed
+from domain.message_router import MessageRouter, Parsed, split_workflow
 from domain.model_router import resolve_model
 from domain.plan import PlanRequest
 from domain.project import Project
@@ -43,6 +43,13 @@ __all__ = ["ProcessMessage"]
 # Plan 模式审批词:存在待审方案时,这几个词被劫持为审批动作
 APPROVE_WORDS = {"批准", "执行", "approve"}
 CANCEL_WORDS = {"取消", "丢弃", "cancel"}
+
+# /workflow 前缀提示(ADR-003 D7):只引导不强制,编排决策留给 CC
+WORKFLOW_HINT = (
+    "【编排提示】本任务带 /workflow 意图:若可拆分为多个独立子任务,"
+    "请用 Workflow 工具并行编排(phases 与 agent label 用中文简词,"
+    "便于管理台展示);单线程任务直接做即可。\n\n"
+)
 
 
 class ProcessMessage:
@@ -65,10 +72,12 @@ class ProcessMessage:
         reply_session_tag: bool = True,
         turn_events: TurnEventStore | None = None,
         assets: ProjectAssets | None = None,
+        workflow_watch=None,
     ) -> None:
         self._policy = policy
         self._claude = claude
         self._turn_events = turn_events
+        self._workflow_watch = workflow_watch  # ADR-003:watch 工厂由 main 注入(infra 防腐)
         self._assets = assets  # 项目三流(布局播种+附件归一)
         self._replier = replier
         self._sharer = sharer
@@ -141,7 +150,11 @@ class ProcessMessage:
         )
         owned = self._packs.packs_of(project.id) if self._packs else []
         selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
-        prompt = self._compose_prompt(selection.prompt, attachments)
+        # /workflow 前缀(ADR-003 D7):编排意图只做提示增强,判断留给 CC
+        base_prompt, wants_workflow = split_workflow(selection.prompt)
+        prompt = self._compose_prompt(base_prompt, attachments)
+        if wants_workflow:
+            prompt = WORKFLOW_HINT + prompt
         session = self._sessions.ensure_current(project.id, parsed.prompt)
         choice = resolve_model(
             self._models.list_all() if self._models else [],
@@ -492,27 +505,33 @@ class ProcessMessage:
         permission_mode 为 plan(只读调研)/acceptEdits(批准后执行)。
         """
         interval = self._policy.heartbeat_interval_sec
-        task = asyncio.create_task(
-            self._claude.run(
-                prompt,
-                session_id=session_id,
-                packs=packs,
-                cwd=cwd,
-                model=model,
-                permission_mode=permission_mode,
-                direct_model=direct_model,
-                recorder=recorder,
+        # Workflow 外化(ADR-003):run 期间 watch CC 编排产物 → turn_event;
+        # 工厂由 main 注入(防腐层属 infra,上层只认可调用);无产物/解析
+        # 失败一律静默降级,不阻塞执行
+        wf_ctx = (self._workflow_watch(recorder, cwd or "", session_id, sharer=self._sharer)
+                  if self._workflow_watch else contextlib.nullcontext())
+        async with wf_ctx:
+            task = asyncio.create_task(
+                self._claude.run(
+                    prompt,
+                    session_id=session_id,
+                    packs=packs,
+                    cwd=cwd,
+                    model=model,
+                    permission_mode=permission_mode,
+                    direct_model=direct_model,
+                    recorder=recorder,
+                )
             )
-        )
-        if interval <= 0:
-            return await task
-        waited = 0
-        while True:
-            done, _ = await asyncio.wait({task}, timeout=interval)
-            if done:
-                return task.result()
-            waited += interval
-            await self._reply_quietly(msg, self._policy.heartbeat_text(waited // 60))
+            if interval <= 0:
+                return await task
+            waited = 0
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=interval)
+                if done:
+                    return task.result()
+                waited += interval
+                await self._reply_quietly(msg, self._policy.heartbeat_text(waited // 60))
 
     async def _acknowledge_quietly(self, msg: InboundMessage) -> None:
         """立即回执"思考中":发送失败不阻断(回执是体验,处理是本职)。

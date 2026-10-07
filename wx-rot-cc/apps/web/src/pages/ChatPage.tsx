@@ -1192,6 +1192,76 @@ function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[]
 }
 
 /** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
+/** 战役卡片(ADR-003 一期):workflow 轮的编排可视化。
+ *
+ * 数据源是 watcher 落的 turn_event steps:tool_use(tool=agent,payload 带
+ * {phase,label})= 代理启动;tool_result(text 以 "label:" 开头)= 该代理
+ * 完成。payload 是我们自己写的结构化 JSON(非 CC 格式,防腐层产物)。
+ */
+function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
+  const agents = steps.filter((s) => s.tool === "agent")
+  const results = steps.filter((s) => s.kind === "tool_result" && s.text)
+  const isDone = (label: string) =>
+    results.some((r) => r.text.startsWith(label) || r.text.startsWith(`${label}:`))
+  const phaseOf = (s: TurnStep): string => {
+    try {
+      return JSON.parse(s.payload || "{}").phase || ""
+    } catch {
+      return ""
+    }
+  }
+  const phases = [...new Set(agents.map(phaseOf).filter(Boolean))]
+  const doneCount = agents.filter((a) => isDone(a.text)).length
+  const resultOf = (label: string) =>
+    results.find((r) => r.text.startsWith(label) || r.text.startsWith(`${label}:`))
+  return (
+    <div className="mb-1.5 overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <Gauge className="size-3.5 text-primary/70" />
+        战役编排 · {agents.length} 个代理
+        <span className="tabular-nums">
+          {doneCount}/{agents.length}
+        </span>
+        {doneCount < agents.length && (
+          <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+        )}
+      </div>
+      <div className="divide-y divide-border/60">
+        {(phases.length ? phases : [""]).map((ph) => (
+          <div key={ph} className="px-3 py-1.5">
+            {ph && <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">{ph}</div>}
+            <ul className="space-y-1">
+              {agents.filter((a) => phaseOf(a) === ph).map((a) => {
+                const done = isDone(a.text)
+                const res = resultOf(a.text)
+                return (
+                  <li key={a.seq} className="text-xs">
+                    <div className="flex items-center gap-1.5">
+                      {done ? (
+                        <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+                      )}
+                      <span className={cn("truncate", done ? "text-foreground/80" : "text-foreground")}>
+                        {a.text.replace(/^\[[^\]]*\]\s*/, "")}
+                      </span>
+                    </div>
+                    {res && (
+                      <div className="mt-0.5 truncate pl-5 text-[11px] text-muted-foreground" title={res.text}>
+                        {res.text.split(":").slice(1).join(":").slice(0, 90) || res.text.slice(0, 90)}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function StepsDisclosure({ steps, duration, live }: {
   steps: TurnStep[]; duration?: number; live?: boolean
 }) {
@@ -1373,8 +1443,12 @@ function TurnBubble({
           </button>
         )}
       </p>
-      {turn.steps && (
-        <StepsDisclosure steps={turn.steps} duration={turn.duration} live={turn.executing} />
+      {turn.steps && turn.steps.some((s) => s.tool === "agent") ? (
+        <WorkflowSteps steps={turn.steps} />
+      ) : (
+        turn.steps && (
+          <StepsDisclosure steps={turn.steps} duration={turn.duration} live={turn.executing} />
+        )
       )}
       {turn.plan ? (
         <PlanCard

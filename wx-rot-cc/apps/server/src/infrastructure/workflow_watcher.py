@@ -1,0 +1,186 @@
+"""Workflow 外化 Watcher(ADR-003 一期):run 期间轮询产物 → turn_event。
+
+用法(async context,包住 claude.run):
+
+    async with watching_workflow(recorder, project.cwd, session.cc_session_id,
+                                  sharer=sharer) as wf:
+        result = await claude.run(...)
+
+约定:
+- 编排事件全部落 steps(tool_use/tool_result),不碰 prompt/text/result
+  ——reply 语义不动,前端只是多了一组带结构化 payload 的步骤;
+- 任何异常静默降级(与 recorder 同纪律):外化失败绝不阻塞执行;
+- 终态(finally_collect)汇总 findings 落项目 deliver/ 并附分享链。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from pathlib import Path
+
+from application.ports import WorkflowAdapter, WorkflowEvent
+from infrastructure.claude_code_journal import ClaudeCodeJournalAdapter
+
+logger = logging.getLogger(__name__)
+
+POLL_SEC = 2.0
+REPORT_FINDING_CAP = 400  # 报告里每条 finding 的字段截断(防巨 payload 撑爆 md)
+
+
+def watching_workflow(recorder, project_cwd: str, cc_session_id: str | None,
+                      *, sharer=None, adapter: WorkflowAdapter | None = None):
+    """工厂:无 recorder / 无会话锚点时返回 no-op 上下文(零开销降级)。"""
+    if recorder is None or not cc_session_id:
+        return contextlib.nullcontext()
+    return WorkflowWatcher(
+        adapter or ClaudeCodeJournalAdapter(), recorder, project_cwd,
+        cc_session_id, sharer=sharer)
+
+
+class WorkflowWatcher:
+    """轮询 adapter 增量事件 → recorder 落 turn_event;终态汇总交付。"""
+
+    def __init__(self, adapter: WorkflowAdapter, recorder, project_cwd: str,
+                 cc_session_id: str, *, sharer=None) -> None:
+        self._adapter = adapter
+        self._recorder = recorder
+        self._cwd = project_cwd
+        self._cc_sid = cc_session_id
+        self._sharer = sharer
+        self._cursor = 0
+        self._started: list[WorkflowEvent] = []
+        self._results: list[WorkflowEvent] = []
+        self._task: asyncio.Task | None = None
+
+    # ---- 生命周期 ----
+
+    async def __aenter__(self) -> "WorkflowWatcher":
+        self._task = asyncio.get_running_loop().create_task(self._loop())
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            # CancelledError 是 BaseException 系,suppress(Exception) 关不住;
+            # 不接住会把宿主请求连带取消(实测教训)
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+        self.collect()          # 末拍:run 结束后的尾部事件
+        await self._finalize()  # 汇总交付(内部全兜底,不抛)
+
+    async def _loop(self) -> None:
+        while True:
+            await asyncio.sleep(POLL_SEC)
+            self.collect()
+
+    # ---- 事件搬运 ----
+
+    def collect(self) -> None:
+        # 降级链(ADR D5):adapter 任何异常只记日志,绝不外抛
+        try:
+            session_dir = self._adapter.locate(self._cwd, self._cc_sid)
+            if session_dir is None:
+                return
+            events, cursor = self._adapter.events(session_dir, since=self._cursor)
+        except Exception:
+            logger.warning("workflow collect 失败(降级)", exc_info=True)
+            return
+        for ev in events:
+            if ev.kind == "agent_started":
+                self._started.append(ev)
+                self._recorder.append(
+                    kind="tool_use", tool="agent",
+                    text=f"[{ev.phase}] {ev.label}"[:200],
+                    payload=json.dumps({
+                        "workflow": True, "run_id": ev.run_id,
+                        "phase": ev.phase, "label": ev.label, "status": "running",
+                        "adapter": getattr(self._adapter, "adapter_version", "?"),
+                    }, ensure_ascii=False))
+            elif ev.kind == "agent_result":
+                self._results.append(ev)
+                self._recorder.append(
+                    kind="tool_result",
+                    text=self._result_headline(ev),
+                    payload=ev.payload or "{}")
+        self._cursor = cursor
+
+    @staticmethod
+    def _result_headline(ev: WorkflowEvent) -> str:
+        try:
+            r = json.loads(ev.payload).get("result") or {}
+        except (json.JSONDecodeError, AttributeError):
+            r = {}
+        findings = r.get("findings")
+        if isinstance(findings, list):
+            sev = [str(f.get("severity", "?")) for f in findings if isinstance(f, dict)]
+            head = f"{len(findings)} 条发现({', '.join(sev[:8])}{'…' if len(sev) > 8 else ''})"
+        else:
+            head = str(r.get("summary") or "完成")[:120]
+        return f"{ev.label}: {head}"[:4000]
+
+    # ---- 终态交付(ADR D6:三流出口) ----
+
+    async def _finalize(self) -> None:
+        try:
+            if not self._results and not self._started:
+                return  # 本轮没有编排产物:常态,安静退出
+            report = self._report_text()
+            rel = self._save_report(report)
+            link = await self._share(report)
+            where = f"deliver/{rel}" + (f" · {link}" if link else "")
+            self._recorder.append(
+                kind="tool_result",
+                text=f"战役战报已归档:{where}",
+                payload=json.dumps({"workflow": True, "report": rel, "link": link or ""},
+                                   ensure_ascii=False))
+        except Exception:
+            logger.warning("workflow 终态汇总失败(降级,不影响执行)", exc_info=True)
+
+    def _report_text(self) -> str:
+        session_dir = self._adapter.locate(self._cwd, self._cc_sid)
+        snap = self._adapter.snapshot(session_dir) if session_dir else None
+        name = (snap or {}).get("workflowName") or "workflow"
+        status = (snap or {}).get("status") or "done"
+        phases = " / ".join(str(p.get("title")) for p in (snap or {}).get("phases") or [])
+        lines = [f"# 战役报告:{name}", ""]
+        lines.append(f"> 状态 {status} · {len(self._started)} 个 agent · "
+                     + (f"phases: {phases}" if phases else "phases 未知"))
+        lines.append("")
+        for ev in self._results:
+            lines.append(f"## {ev.label}")
+            lines.append("")
+            try:
+                findings = json.loads(ev.payload).get("result", {}).get("findings") or []
+            except (json.JSONDecodeError, AttributeError):
+                findings = []
+            if not findings:
+                lines.append("(无结构化 findings)")
+            for f in findings:
+                if not isinstance(f, dict):
+                    continue
+                lines.append(
+                    f"- **[{f.get('severity', '?')}]** `{str(f.get('file', ''))[:120]}"
+                    f"{(':' + str(f['line'])) if f.get('line') else ''}` "
+                    + str(f.get("desc", ""))[:REPORT_FINDING_CAP])
+                if f.get("fix"):
+                    lines.append(f"  - 修法:{str(f['fix'])[:REPORT_FINDING_CAP]}")
+            lines.append("")
+        return "\n".join(lines)
+
+    def _save_report(self, report: str) -> str:
+        src = self._results or self._started
+        run_id = src[0].run_id if src else "run"
+        deliver = Path(self._cwd) / "deliver"
+        deliver.mkdir(parents=True, exist_ok=True)
+        rel = f"workflow-{run_id}-report.md"
+        (deliver / rel).write_text(report, encoding="utf-8")
+        return rel
+
+    async def _share(self, report: str) -> str | None:
+        if self._sharer is None:
+            return None
+        with contextlib.suppress(Exception):
+            return await self._sharer.share(report, forever=True)
+        return None

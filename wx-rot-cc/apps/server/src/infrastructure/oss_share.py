@@ -14,7 +14,7 @@ from infrastructure.oss_admin import OssAdmin
 
 
 class OssShareSharer:
-    async def share(self, text: str) -> str | None:
+    async def share(self, text: str, *, forever: bool = False) -> str | None:
         admin = OssAdmin()
         if not admin.resolve_cli():
             return None
@@ -24,7 +24,8 @@ class OssShareSharer:
             f.write(text)
             path = f.name
         try:
-            out = await admin.run_cli("pub", path, "--render")
+            args = ["pub", path, "--render"] + (["--forever"] if forever else [])
+            out = await admin.run_cli(*args)
             return next(
                 (ln.strip() for ln in out.splitlines()
                  if ln.strip().startswith("https://")),

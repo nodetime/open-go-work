@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import re
@@ -80,7 +81,7 @@ from application.ports import (
     SessionStore,
 )
 from application.schedule_service import ScheduleService
-from domain.message_router import MessageRouter
+from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, resolve_model
 from domain.session import ChatSession
 from domain.skill_router import SkillPack, SkillRouter
@@ -317,8 +318,13 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
     else:
         session = sessions_store.ensure_current(project.id, body.text)
+    task_text, wants_workflow = split_workflow(body.text)
     prompt, packs, model, direct = _chat_context(
-        request, project, body.text, has_attachments=bool(body.attachments))
+        request, project, task_text, has_attachments=bool(body.attachments))
+    if wants_workflow:
+        # /workflow 前缀(ADR-003 D7):与微信链同款提示增强
+        from application.process_message import WORKFLOW_HINT
+        prompt = WORKFLOW_HINT + prompt
     # 附件(项目内相对路径,防穿越校验):与微信链同语义拼进 prompt
     paths: list[str] = []
     for rel in body.attachments:
@@ -353,16 +359,23 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         recorder.begin()
         recorder.append(kind="prompt", text=body.text, payload=body.text)
     start = time.monotonic()
+    # Workflow 外化(ADR-003):编排事件实时落 turn_event;工厂由 main
+    # 注入(防腐层属 infra),缺失时 nullcontext 降级
+    wf_watch = getattr(request.app.state, "workflow_watch", None)
+    wf_ctx = (wf_watch(recorder, project.cwd, session.cc_session_id,
+                       sharer=getattr(request.app.state, "sharer", None))
+              if wf_watch and recorder else contextlib.nullcontext())
     try:
-        result = await claude.run(
-            prompt,
-            session_id=session.cc_session_id,
-            packs=packs,
-            cwd=project.cwd,
-            model=model,
-            direct_model=direct,
-            recorder=recorder,
-        )
+        async with wf_ctx:
+            result = await claude.run(
+                prompt,
+                session_id=session.cc_session_id,
+                packs=packs,
+                cwd=project.cwd,
+                model=model,
+                direct_model=direct,
+                recorder=recorder,
+            )
     except ClaudeExecutionError as e:
         # 与 IM 链同语义:失败对用户可读,web 不再裸 500 Internal Server Error
         if recorder:

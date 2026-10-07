@@ -378,3 +378,41 @@ class FileBrowser(Protocol):
     def exists(self, rel: str) -> bool: ...
     def mkdir(self, rel: str) -> None: ...
     def delete(self, rel: str) -> None: ...
+
+
+# ---------------------------------------------------------------- Workflow 外化(ADR-003)
+
+@dataclass(frozen=True)
+class WorkflowEvent:
+    """统一编排事件:我们自己的稳定契约,与 CC 产物格式解耦。
+
+    kind: agent_started | agent_result;payload 存原始 JSON(保真,
+    渲染层按 adapter_version 解释,不做有损转译)。
+    """
+
+    kind: str
+    run_id: str
+    label: str
+    phase: str
+    payload: str = ""
+
+
+class WorkflowAdapter(Protocol):
+    """CC 编排产物 → WorkflowEvent(防腐层:ADR-003 D2)。
+
+    实现必须无状态、可重入、绝不因格式不识别而抛异常——外化层的
+    任何失败只降级可见性,不阻塞执行(D5 降级链)。实现见
+    infrastructure/claude_code_journal.py(CC 格式只许出现在那里)。
+    """
+
+    def locate(self, project_cwd: str, cc_session_id: str | None) -> Path | None:
+        """定位该 CC 会话的产物目录;找不到返回 None(常态:未跑 workflow)。"""
+        ...
+
+    def events(self, session_dir: Path, *, since: int = 0) -> tuple[list[WorkflowEvent], int]:
+        """增量读编排事件(since=已消费行数),返回 (事件, 新游标)。"""
+        ...
+
+    def snapshot(self, session_dir: Path) -> dict | None:
+        """运行快照(name/status/phases/agent_count);终态汇总用。"""
+        ...

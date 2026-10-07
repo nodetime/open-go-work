@@ -24,6 +24,19 @@ class Parsed:
     prompt: str = ""
 
 
+def split_workflow(text: str) -> tuple[str, bool]:
+    """剥 /workflow 前缀(ADR-003 D7):返回 (任务文本, 是否编排意图)。
+
+    编排意图只做提示增强——用不用 Workflow 工具仍由 CC 自主判断;
+    纯前缀无任务文本时原样返回(空校验由调用方接管)。
+    """
+    t = text.strip()
+    if t.startswith("/workflow"):
+        body = t.removeprefix("/workflow").strip()
+        return (body, True) if body else (t, True)
+    return t, False
+
+
 _KNOWN_SLASH = {
     "切换": "switch", "项目": "list", "plan": "plan", "方案": "plan",
     "新会话": "new_session", "会话": "sessions", "模型": "model",

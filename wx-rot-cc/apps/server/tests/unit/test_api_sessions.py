@@ -456,6 +456,19 @@ def test_chat带附件_切视觉模型(env):
     assert fake.calls[0]["model"] == "vlm"  # 有附件 → 视觉模型,与微信链同语义
 
 
+def test_chat的workflow前缀_注入编排提示(env):
+    """/workflow 前缀(ADR-003 D7):提示增强,任务文本剥前缀。"""
+    client, st, fake, project, _engine = env
+    r = client.post(
+        "/api/chat",
+        json={"project_id": project.id, "text": "/workflow 并行审查登录与支付"},
+    )
+    assert r.status_code == 200
+    p = fake.calls[0]["prompt"]
+    assert "编排提示" in p and "Workflow 工具" in p
+    assert p.rstrip().endswith("并行审查登录与支付")  # 前缀已剥,任务保留
+
+
 def test_chat执行失败_502可读并留痕_而非裸500(env):
     client, st, fake, project, _engine = env
     fake.error = ClaudeExecutionError("claude 退出码 1: boom")
