@@ -379,3 +379,116 @@ def test_sweep池超限_LRU回收最久空闲():
         await r.close_pool()
 
     asyncio.run(scenario())
+
+
+def test_is_busy按sid_在途真空闲假():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        assert r.is_busy("sid-x") is False  # 不在池
+        t = asyncio.create_task(r.run("问", "sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        assert r.is_busy("sid-x") is True  # 在途
+        log.pool_procs[0]._line(_result("答", sid="sid-x"))
+        await t
+        assert r.is_busy("sid-x") is False  # 空闲
+        await r.close_pool()
+
+    asyncio.run(scenario())
+
+
+def test_compact复用池进程_submit斜杠命令():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        t = asyncio.create_task(r.run("问", "sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        log.pool_procs[0]._line(_result("答", sid="sid-x"))
+        await t
+        n_spawn = len(log.calls)
+
+        tc = asyncio.create_task(r.compact("sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        # 复用既有进程(零 spawn);stdin 喂的是 /compact 斜杠
+        assert len(log.calls) == n_spawn
+        assert (
+            json.loads(log.pool_procs[0].stdin.written[-1])["message"]["content"]
+            == "/compact"
+        )
+        log.pool_procs[0]._line(_result("", sid="sid-x"))
+        res = await tc
+        assert res.text == "" and res.session_id == "sid-x"
+        await r.close_pool()
+
+    asyncio.run(scenario())
+
+
+def test_compact忙线拒绝():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        t = asyncio.create_task(r.run("长任务", "sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        with pytest.raises(ClaudeExecutionError):
+            await r.compact("sid-x", cwd="/tmp")
+        log.pool_procs[0]._line(_result("完", sid="sid-x"))
+        await t
+        await r.close_pool()
+
+    asyncio.run(scenario())
+
+
+def test_compact池空起进程_one_shot模式直跑():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv, result="")
+        r = _make_runner(spawn)
+        # 池空:compact 自起进程(--resume 锚定会话连续性)
+        tc = asyncio.create_task(r.compact("sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        assert "--resume" in log.calls[-1] and "--input-format" in log.calls[-1]
+        assert (
+            json.loads(log.pool_procs[0].stdin.written[-1])["message"]["content"]
+            == "/compact"
+        )
+        log.pool_procs[0]._line(_result("", sid="sid-x"))
+        assert (await tc).session_id == "sid-x"
+        await r.close_pool()
+        # 开关关:one-shot 直跑(prompt 即斜杠,带 --resume)
+        r2 = _make_runner(spawn, cc_persistent=False)
+        assert (await r2.compact("sid-x", cwd="/tmp")).text == ""
+        argv = log.calls[-1]
+        assert "/compact" in argv and "--resume" in argv
+        assert "--input-format" not in argv
+
+    asyncio.run(scenario())
+
+
+def test_close_session回收空闲池进程_幂等():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        t = asyncio.create_task(r.run("问", "sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        log.pool_procs[0]._line(_result("答", sid="sid-x"))
+        await t
+        await r.close_session("sid-x")
+        assert "sid-x" not in r._pool
+        assert log.pool_procs[0].signals == [signal.SIGTERM]
+        await r.close_session("sid-x")  # 不在池 no-op
+
+    asyncio.run(scenario())

@@ -92,3 +92,8 @@ def test_模型命令():
 def test_会话带数字参数():
     p = R.parse("/会话 2")
     assert p.slash == "sessions" and p.slash_arg == "2"
+
+
+def test_压缩命令():
+    p = R.parse("/压缩")
+    assert p.slash == "compact" and p.slash_arg == ""

@@ -40,12 +40,19 @@ class FakeClaude:
         self.error: Exception | None = None
         self.busy_sids: set[str] = set()  # is_busy 命中集(删除防忙线)
         self.closed_sids: list[str] = []  # close_session 收口记录
+        self.compacts: list[tuple[str, str | None]] = []  # compact 调用记录
 
     def is_busy(self, cc_session_id: str) -> bool:
         return cc_session_id in self.busy_sids
 
     async def close_session(self, cc_session_id: str) -> None:
         self.closed_sids.append(cc_session_id)
+
+    async def compact(
+        self, session_id: str, *, cwd: str | None = None
+    ) -> ClaudeResult:
+        self.compacts.append((session_id, cwd))
+        return ClaudeResult(text="", session_id=session_id)
 
     async def run(
         self,
@@ -591,3 +598,23 @@ def test_删除忙线会话_409(env):
     assert client.delete(f"/api/sessions/{s.id}").status_code == 409
     assert st.sessions.get(s.id) is not None  # 未删
     assert fake.closed_sids == []  # 未收口
+
+
+def test_chat压缩指令_走runner不入CC正文(env):
+    client, st, fake, project, _engine = env
+    s = st.sessions.ensure_current(project.id, "长线")
+    st.sessions.save_cc_session(s.id, "cc-long")
+
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/压缩"})
+    assert r.status_code == 200
+    assert "已压缩" in r.json()["reply"]
+    assert fake.compacts == [("cc-long", project.cwd)]  # 锚点 + 项目工作区
+    assert fake.calls == []  # 斜杠没进 CC 正文
+
+
+def test_chat压缩指令_新线无需压缩(env):
+    client, _st, fake, project, _engine = env
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/compact"})
+    assert r.status_code == 200
+    assert "无需压缩" in r.json()["reply"]
+    assert fake.compacts == []

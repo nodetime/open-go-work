@@ -158,6 +158,16 @@ class FakeClaude:
         self.models: list[str | None] = []
         self.direct_models: list[str | None] = []
         self.modes: list[str | None] = []
+        self.compacts: list[tuple[str, str | None]] = []
+        self.compact_error: Exception | None = None
+
+    async def compact(
+        self, session_id: str, *, cwd: str | None = None
+    ) -> ClaudeResult:
+        self.compacts.append((session_id, cwd))
+        if self.compact_error is not None:
+            raise self.compact_error
+        return ClaudeResult(text="", session_id=session_id)
 
     async def run(
         self,
@@ -892,3 +902,32 @@ class FakeSkillPacks:
 
     def packs_of(self, project_id: int) -> list:
         return self._packs
+
+
+async def test_压缩命令_当前线触发compact():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))  # 自动开会话 1
+    sessions.save_cc_session(1, "cc-1")
+    await uc.execute(make_msg("/压缩"))
+    assert claude.compacts == [("cc-1", "/w/1")]  # 锚点 + 项目工作区
+    assert "已压缩" in replier.replies[-1]
+    assert claude.prompts == ["第一问"]  # 斜杠没进 CC 正文
+
+
+async def test_压缩命令_新线无需压缩():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("/压缩"))
+    assert "无需压缩" in replier.replies[-1]
+    assert claude.compacts == []
+
+
+async def test_压缩命令_失败回执可读():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))
+    sessions.save_cc_session(1, "cc-1")
+    claude.compact_error = ClaudeExecutionError("该会话有任务在跑,等它完成再压缩")
+    await uc.execute(make_msg("/压缩"))
+    assert "压缩失败" in replier.replies[-1]

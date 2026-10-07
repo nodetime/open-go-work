@@ -333,6 +333,22 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
     else:
         session = sessions_store.ensure_current(project.id, body.text)
+    # /压缩(与微信 /压缩 同款):拦在进 CC 正文前——真 compact 由 runner
+    # 直接触发,斜杠文本当 prompt 发给 CC 只会得到一句抱怨
+    if body.text.strip() in ("/压缩", "/compact"):
+        if not session.cc_session_id:
+            return ChatOut(reply="这条线还没开过轮,上下文是空的,无需压缩。")
+        claude = request.app.state.claude
+        start = time.monotonic()
+        try:
+            await claude.compact(session.cc_session_id, cwd=project.cwd)
+        except Exception as e:
+            raise HTTPException(502, f"压缩失败:{e}") from e
+        return ChatOut(
+            reply="✅ 已压缩:历史浓缩为摘要,接着聊不受影响。",
+            session_id=session.cc_session_id,
+            duration_sec=round(time.monotonic() - start, 2),
+        )
     task_text, wants_workflow = split_workflow(body.text)
     prompt, packs, model, direct = _chat_context(
         request, project, task_text, has_attachments=bool(body.attachments))

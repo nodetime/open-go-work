@@ -460,6 +460,12 @@ class ClaudeCliRunner:
                 if self._pool.get(session_id) is session:
                     self._pool.pop(session_id)
                 raise
+        return await self._settle_pooled(session, session_id, fut)
+
+    async def _settle_pooled(
+        self, session: _PooledSession, session_id: str, fut: asyncio.Future
+    ) -> ClaudeResult:
+        """池路径结算公共段:等 result;超时/崩溃出池回收;终态转 ClaudeResult。"""
         try:
             ev = await asyncio.wait_for(fut, timeout=self._s.claude_timeout)
         except TimeoutError as e:
@@ -484,6 +490,59 @@ class ClaudeCliRunner:
             text=str(ev.get("result") or "").strip(),
             session_id=ev.get("session_id") or session_id,
         )
+
+    # ---- 会话运维:忙线查询 / 单线回收 / 手动压缩 ------------------------
+    def is_busy(self, cc_session_id: str) -> bool:
+        """该 CC 会话的池进程是否在途/排队(删除防忙线、压缩防插队)。"""
+        s = self._pool.get(cc_session_id)
+        return s is not None and not s.closed and s.busy
+
+    async def close_session(self, cc_session_id: str) -> None:
+        """回收该 sid 的池进程(删除线后防 --resume 复活);不在池 no-op。"""
+        async with self._pool_lock:
+            session = self._pool.pop(cc_session_id, None)
+        if session is not None and not session.closed:
+            with contextlib.suppress(Exception):
+                await session.close()
+
+    async def compact(self, session_id: str, *, cwd: str | None = None) -> ClaudeResult:
+        """对既有会话触发 CC /compact:转录浓缩为摘要,上下文窗口回血。
+
+        实测 2.1.289:stream-json stdin 喂 "/compact" 即真压缩(compact_boundary
+        事件 + isCompactSummary 摘要行落转录),session_id 不变。复用池中该
+        sid 的进程(指纹宽松:compact 不改 model/权限/包,借现有进程提交
+        即可);池空则按裸指纹重起(--resume 保连续),下次正常轮按指纹切换
+        自然换回。不走 run():降级重试会在新会话里发 "/compact" 文本,毫无
+        意义;忙线直接拒绝——排在长任务后面的压缩,用户等到的只是超时。
+        """
+        if self.is_busy(session_id):
+            raise ClaudeExecutionError("该会话有任务在跑,等它完成再压缩")
+        if not self._s.cc_persistent:
+            return await self._exec("/compact", session_id, cwd=cwd)
+        workdir = cwd or str(self._s.claude_cwd)
+        async with self._pool_lock:
+            session = self._pool.get(session_id)
+            if session is not None and session.closed:
+                session = None
+            if session is None:
+                args = [
+                    "claude", "-p",
+                    "--input-format", "stream-json",
+                    "--output-format", "stream-json",
+                    "--verbose",
+                    "--resume", session_id,
+                ]
+                proc = await self._spawn(args, workdir, None)
+                session = _PooledSession(session_id, ("compact",), proc)
+                await session.start()
+                self._pool[session_id] = session
+            try:
+                fut = await session.submit("/compact", None)
+            except ClaudeExecutionError:
+                if self._pool.get(session_id) is session:
+                    self._pool.pop(session_id)
+                raise
+        return await self._settle_pooled(session, session_id, fut)
 
     def _model_args(
         self, model: str | None, direct_model: str | None

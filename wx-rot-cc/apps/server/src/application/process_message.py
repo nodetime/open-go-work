@@ -291,6 +291,8 @@ class ProcessMessage:
         elif parsed.slash == "plan":
             await self._make_plan(msg, in_id, parsed.slash_arg)
             return
+        elif parsed.slash == "compact":
+            text = await self._compact_current(current)
         else:  # pragma: no cover - 词法层已挡未知斜杠
             text = "未知命令"
         await self._replier.reply(msg, text)
@@ -375,6 +377,22 @@ class ProcessMessage:
         await self._replier.reply(msg, text)
         self._ledger.record_outbound(in_reply_to=in_id, sender=msg.sender, text=text,
                                      status="replied", sender_name=msg.sender_name)
+
+    # -- /压缩:上下文窗口回血 ---------------------------------------------
+    async def _compact_current(self, project: Project) -> str:
+        """/压缩:对当前会话触发 CC /compact(转录浓缩为摘要)。
+
+        与 /plan 同款拦截语义:斜杠不进 CC 正文;忙线/失败给可读回执,
+        压缩本身耗时可控(一次摘要调用),不走心跳。
+        """
+        session = self._sessions.current_of(project.id)
+        if session is None or not session.cc_session_id:
+            return "这条线还没开过轮,上下文是空的,无需压缩。"
+        try:
+            await self._claude.compact(session.cc_session_id, cwd=project.cwd)
+        except Exception as e:
+            return f"❌ 压缩失败:{e}"
+        return "✅ 已压缩:历史浓缩为摘要,接着聊不受影响。"
 
     # -- Plan 模式:先请示后动手 -------------------------------------------
     async def _make_plan(self, msg: InboundMessage, in_id: int, task: str) -> None:
