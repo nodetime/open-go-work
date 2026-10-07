@@ -5,6 +5,8 @@ always_on 包 + resolve_model)、messages 按 session 过滤、失效指针回�
 """
 from __future__ import annotations
 
+import asyncio
+
 import json
 from pathlib import Path
 
@@ -529,3 +531,17 @@ def test_turns窗口切半轮_残块不出_翻页游标在真实起点(env):
     r3 = client.get(f"/api/sessions/{s.id}/turns",
                     params={"limit": 4, "before_seq": r2["oldest_seq"]}).json()
     assert r3["blocks"][0]["prompt"] == "问0"  # 翻到底拉回最早完整轮
+
+
+def test_客户端断开_半途轮落中断标记(env):
+    """取消路径留痕:prompt 已落账但执行被发送方中断时,轮尾补
+    "发送方中断"标记——不留'发了没下文'的僵尸轮(pw 自测实报)。"""
+    client, st, fake, project, _engine = env
+    fake.error = asyncio.CancelledError()  # 模拟 handler 在 run 中被取消
+    with pytest.raises(Exception):
+        client.post("/api/chat", json={"project_id": project.id, "text": "将被中断"})
+    cur = st.sessions.current_of(project.id)
+    evs = st.turn_events.events_of(cur.id)
+    kinds = [(e.kind, e.text) for e in evs]
+    assert ("prompt", "将被中断") in kinds
+    assert any(k == "text" and "发送方中断" in t for k, t in kinds), kinds

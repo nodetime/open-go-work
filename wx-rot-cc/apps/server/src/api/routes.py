@@ -396,6 +396,12 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
                 direct_model=direct,
                 recorder=recorder,
             )
+    except asyncio.CancelledError:
+        # 客户端断开/服务关停:半途轮诚实标记,不留"发了没下文"的僵尸轮;
+        # 池路径若已喂入 stdin,CC 跑完的真实 result 会按事件顺序覆盖此标记
+        if recorder:
+            recorder.append(kind="text", text="⏹ 发送方中断,本轮已取消")
+        raise
     except ClaudeExecutionError as e:
         # 与 IM 链同语义:失败对用户可读,web 不再裸 500 Internal Server Error
         if recorder:
@@ -449,11 +455,17 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
         # 文本不跳变,plan 卡片靠它匹配重挂(adoptServerTurns)
         recorder.append(kind="prompt", text=f"/plan {text}", payload=text)
     svc: PlanService = request.app.state.plan_service
-    plan = await svc.create(
-        sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
-        model=model, direct_model=direct, session_id=session.cc_session_id,
-        recorder=recorder,
-    )
+    try:
+        plan = await svc.create(
+            sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
+            model=model, direct_model=direct, session_id=session.cc_session_id,
+            recorder=recorder,
+        )
+    except asyncio.CancelledError:
+        # 与 chat 同款:半途 plan 轮诚实标记(发送方中断)
+        if recorder:
+            recorder.append(kind="text", text="⏹ 发送方中断,本轮已取消")
+        raise
     if session.cc_session_id is None and plan.session_id:
         sessions_store.save_cc_session(session.id, plan.session_id, text[:20])
     return _plan_item(plan)
