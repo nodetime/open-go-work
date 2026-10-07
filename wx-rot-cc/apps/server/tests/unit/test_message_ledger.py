@@ -1,6 +1,7 @@
 """流水落库:project_id/session_id 维度写入与过滤。"""
 from sqlalchemy import create_engine
 
+from domain.ledger import MessageRecord
 from domain.message import InboundMessage
 from infrastructure.repositories import Base, SqliteMessageLedger
 
@@ -43,3 +44,25 @@ def test_启动清扫悬挂sending_终态化留痕():
     by_text = {r.text: r for r in rows}
     assert by_text["甲"].status == "failed"
     assert by_text["乙"].status == "replied"
+
+
+def test_启动补告筛选_被重启打断的pending入站():
+    """ADR 复盘:重启杀轮诱发重发——只告停摆在窗口内的 pending 入站。"""
+    from datetime import UTC, datetime, timedelta
+
+    from domain.ledger import interrupted_prompts
+
+    now = datetime.now(UTC)
+    mk = lambda d, status, direction="in": MessageRecord(
+        direction=direction, sender="u", text="x", status=status,
+        created_at=now - timedelta(seconds=d))
+
+    rows = [
+        mk(300, "pending"),        # 5 分钟前 pending:被打断 ✓
+        mk(10, "pending"),         # 刚到:不告(防误伤)
+        mk(7200, "pending"),       # 2 小时前:不告(防狂轰旧账)
+        mk(300, "replied"),        # 已回复:不告
+        mk(300, "pending", "out"),  # 出站:不告
+    ]
+    hits = interrupted_prompts(rows, now)
+    assert len(hits) == 1 and hits[0].status == "pending"

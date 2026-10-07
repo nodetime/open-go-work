@@ -42,3 +42,26 @@ class MessageDelivery:
     def __post_init__(self) -> None:
         assert self.channel, "channel 不能为空"
         assert self.status in ("sent", "failed"), f"未知交付状态: {self.status}"
+
+
+def interrupted_prompts(
+    records: list["MessageRecord"], now: datetime,
+    *, min_age_sec: float = 60.0, max_age_sec: float = 1800.0,
+) -> list["MessageRecord"]:
+    """启动补告筛选(ADR 复盘:重启杀轮诱发重发):入站 pending 且停摆
+    在合理窗口内的——上一进程被重启杀掉处理的消息。用户端表现为
+    "发出去没下文",不主动告知会诱发一遍遍重发(时间线堆同文)。
+
+    窗口:60s 下限防误伤刚到的;30min 上限防重启风暴后狂轰旧账。
+    created_at 为 naive UTC(库内纪律)。
+    """
+    from datetime import UTC as _UTC
+
+    out: list[MessageRecord] = []
+    for m in records:
+        if m.direction != "in" or m.status != "pending" or m.created_at is None:
+            continue
+        age = (now.replace(tzinfo=_UTC) - m.created_at.replace(tzinfo=_UTC)).total_seconds()
+        if min_age_sec <= age <= max_age_sec:
+            out.append(m)
+    return out

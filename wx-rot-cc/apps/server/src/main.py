@@ -73,6 +73,27 @@ async def lifespan(app: FastAPI):
     if stale:
         logging.getLogger(__name__).warning(
             "启动清扫 %d 条悬挂 sending 出站行(已标 failed)", stale)
+
+    # 启动补告(ADR 复盘:重启杀轮诱发重发):上一进程被重启杀掉处理的
+    # 入站消息,用户端表现为"发出去没下文"——不告知会一遍遍重发,
+    # 时间线堆同文看起来像"消息重复"。延后 15s 推,等 bridge 就绪。
+    from domain.ledger import interrupted_prompts
+    from domain.timeutil import now_utc, to_display
+
+    stale_in = interrupted_prompts(
+        ledger.list_recent(limit=50, direction="in"), now_utc())
+    if stale_in and bridge.bot is not None:
+        async def _notify_interrupted() -> None:
+            await asyncio.sleep(15)
+            for m in stale_in:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(
+                        bridge.send_text, m.sender,
+                        f"⚠ {to_display(m.created_at, '%H:%M')} 那条消息的处理"
+                        "被服务重启打断了,没有丢;需要的话请重发一次。")
+        asyncio.get_running_loop().create_task(_notify_interrupted())
+        logging.getLogger(__name__).info(
+            "启动补告 %d 条被重启打断的入站消息", len(stale_in))
     contacts = SqliteContactStore(engine)
     projects = SqliteProjectStore(
         engine,
