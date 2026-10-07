@@ -456,6 +456,15 @@ def test_chat带附件_切视觉模型(env):
     assert fake.calls[0]["model"] == "vlm"  # 有附件 → 视觉模型,与微信链同语义
 
 
+def test_chat每消息幂等播种_web链补齐存量项目(env):
+    """ADR-002 D4 消息路径触发:web 链此前漏 seed(存量项目补不上 hooks)。"""
+    client, st, fake, project, _engine = env
+    seeded: list[str] = []
+    client.app.state.seed_layout = lambda cwd, name: seeded.append(cwd)
+    client.post("/api/chat", json={"project_id": project.id, "text": "在吗"})
+    assert seeded == [project.cwd]  # web 消息触发了幂等播种
+
+
 def test_chat的workflow前缀_注入编排提示(env):
     """/workflow 前缀(ADR-003 D7):提示增强,任务文本剥前缀。"""
     client, st, fake, project, _engine = env

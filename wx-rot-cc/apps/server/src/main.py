@@ -132,6 +132,10 @@ async def lifespan(app: FastAPI):
     app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)
     app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
     app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)
+    # 幂等播种入口(ADR-002 D4 消息路径触发):web 链此前漏 seed——
+    # 存量项目永远补不上 hooks 注入与新布局
+    app.state.seed_layout = (
+        process_message._assets.seed_layout if process_message._assets else None)
 
     # 定时任务:库真源 + APScheduler 随服务起停;执行走同一 ClaudeRunner
     schedule_store = SqliteScheduleStore(

@@ -5,7 +5,7 @@
 # 纪律:必须秒回(curl 后台 + 短超时),hook 阻塞会卡住 CC 的工具循环。
 INPUT=$(cat)
 SID=$(printf '%s' "$INPUT" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-echo "$(date '+%F %T') sid=${SID:0:8}" >> /tmp/wf-hook.log  # 通道留痕:hooks 失效可第一时间发现
+echo "$(date '+%F %T') sid=$(printf '%.8s' "$SID")" >> /tmp/wf-hook.log  # 通道留痕:hooks 失效可第一时间发现(%.8s 是 POSIX 写法,sh/dash 下 ${SID:0:8} 会 Bad substitution)
 KEY=$(grep '^WXROT_ADMIN_KEY=' '/home/admin/workspace/tech-research/wx-rot-cc/apps/server/.env' 2>/dev/null | cut -d= -f2)
 if [ -n "$SID" ] && [ -n "$KEY" ]; then
   curl -s -m 2 -X POST \

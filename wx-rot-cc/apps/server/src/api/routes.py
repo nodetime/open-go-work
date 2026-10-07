@@ -365,6 +365,11 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         if session.model_alias in enabled:
             model, direct = session.model_alias, None
     claude = request.app.state.claude
+    # 幂等播种(ADR-002 D4):web 链与 IM 链同款,每消息一次(几趟 stat,
+    # 幂等)——存量项目靠它补齐三流与项目级 hooks(ADR-003 二期)
+    seed_layout = getattr(request.app.state, "seed_layout", None)
+    if seed_layout:
+        seed_layout(project.cwd, project.name)
     # 事件流与微信链同构(ADR-001):web 轮次也落 turn_event——否则 turns
     # 非空时前端不再回退转录,网页消息刷新即"消失"(2026-10-05 用户实报)。
     # web 回复不走 IM:outbound_id 恒空,徽标语义天然正确(无=没走 IM)。
