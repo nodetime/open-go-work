@@ -333,9 +333,9 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
     else:
         session = sessions_store.ensure_current(project.id, body.text)
-    # /压缩(与微信 /压缩 同款):拦在进 CC 正文前——真 compact 由 runner
+    # /compact(与微信同款):拦在进 CC 正文前——真 compact 由 runner
     # 直接触发,斜杠文本当 prompt 发给 CC 只会得到一句抱怨
-    if body.text.strip() in ("/压缩", "/compact"):
+    if body.text.strip() == "/compact":
         if not session.cc_session_id:
             return ChatOut(reply="这条线还没开过轮,上下文是空的,无需压缩。")
         claude = request.app.state.claude
@@ -766,9 +766,9 @@ async def project_commands(request: Request, project_id: int) -> list[CommandIte
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     out: list[CommandItem] = [
-        # 内置指令与聊天拦截器同款(/compact 双入口,中文别名微信用):
-        # 面板不露脸用户就不知道有这招——用 CC 原生英文名,描述讲人话
-        CommandItem(name="compact", pack="", description="压缩上下文:历史浓缩为摘要,窗口回血(同微信 /压缩)")
+        # 内置指令与聊天拦截器同款:面板不露脸用户就不知道有这招——
+        # 用 CC 原生英文名,「压缩」只出现在描述里讲人话
+        CommandItem(name="compact", pack="", description="压缩上下文:历史浓缩为摘要,窗口回血")
     ]
     out.extend(
         CommandItem(name=c.name, pack="", description=c.description)

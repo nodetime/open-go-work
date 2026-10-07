@@ -600,19 +600,19 @@ def test_删除忙线会话_409(env):
     assert fake.closed_sids == []  # 未收口
 
 
-def test_chat压缩指令_走runner不入CC正文(env):
+def test_chat_compact指令_走runner不入CC正文(env):
     client, st, fake, project, _engine = env
     s = st.sessions.ensure_current(project.id, "长线")
     st.sessions.save_cc_session(s.id, "cc-long")
 
-    r = client.post("/api/chat", json={"project_id": project.id, "text": "/压缩"})
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/compact"})
     assert r.status_code == 200
     assert "已压缩" in r.json()["reply"]
     assert fake.compacts == [("cc-long", project.cwd)]  # 锚点 + 项目工作区
     assert fake.calls == []  # 斜杠没进 CC 正文
 
 
-def test_chat压缩指令_新线无需压缩(env):
+def test_chat_compact指令_新线无需压缩(env):
     client, _st, fake, project, _engine = env
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/compact"})
     assert r.status_code == 200

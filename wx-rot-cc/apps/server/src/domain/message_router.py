@@ -41,7 +41,7 @@ def split_workflow(text: str) -> tuple[str, bool]:
 _KNOWN_SLASH = {
     "切换": "switch", "项目": "list", "plan": "plan", "方案": "plan",
     "新会话": "new_session", "会话": "sessions", "模型": "model",
-    "压缩": "compact",
+    "compact": "compact",  # CC 原生名;「压缩」只活在描述文案里
 }
 
 

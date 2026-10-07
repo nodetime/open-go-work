@@ -94,6 +94,12 @@ def test_会话带数字参数():
     assert p.slash == "sessions" and p.slash_arg == "2"
 
 
-def test_压缩命令():
-    p = R.parse("/压缩")
+def test_compact命令():
+    p = R.parse("/compact")
     assert p.slash == "compact" and p.slash_arg == ""
+
+
+def test_压缩不再是指令():
+    # 中文名已废弃:用 CC 原生 /compact,「压缩」只留在描述文案里
+    p = R.parse("/压缩")
+    assert p.slash is None
