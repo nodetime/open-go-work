@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     # claude -p 单次任务超时(秒);4h:长任务放宽,期间由心跳推送安抚
     claude_timeout: int = 14400
 
+    # CC 长驻会话池(ADR-004):活跃会话免每轮冷启动、轮中插话排队;
+    # 0 = 一键回退 one-shot 路径(回滚开关)
+    cc_persistent: bool = True
+    # 空闲回收 TTL(秒):无 in-flight 轮且超时未动 → SIGTERM 收进程,
+    # 下次消息 --resume 无损重起(用户定调 30 分钟)
+    cc_idle_ttl_sec: int = 1800
+    # 池上限:每 CC 进程数百 MB 常驻,超限按最久空闲回收(内存护栏)
+    cc_pool_max: int = 6
+
     # 长任务心跳间隔(秒):到点未完成就给微信推"还在干活";0 = 禁用
     heartbeat_interval_sec: int = 1800
 
