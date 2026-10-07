@@ -31,6 +31,7 @@ import {
   ChevronDown,
   Gauge,
   PanelRight,
+  Pencil,
   Plus,
   Square,
   SquareSlash,
@@ -102,6 +103,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   }
   const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
   const [filesOpen, setFilesOpen] = useState(false)
+  // 会话行内改名:编辑态只留输入框(点铅笔进入),Enter/blur 提交、Esc 取消
+  const [renaming, setRenaming] = useState<number | null>(null)
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>(() => {
     try {
       return JSON.parse(localStorage.getItem("wxrot.projCollapsed") ?? "{}")
@@ -657,6 +660,25 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     }
   }
 
+  /** 行内改名提交:空值/未变视为取消;成功只改 sessionsMap 单条
+   * (header 会话名/移动端下拉同源派生,不需要额外同步)。 */
+  async function commitRename(s: ChatSession, raw: string) {
+    setRenaming(null)
+    const title = raw.trim().slice(0, 64)
+    if (!title || title === s.title) return
+    try {
+      await patchSession(s.id, { title })
+      setSessionsMap((prev) => ({
+        ...prev,
+        [s.project_id]: (prev[s.project_id] ?? []).map((x) =>
+          x.id === s.id ? { ...x, title } : x
+        ),
+      }))
+    } catch (e) {
+      flashMsg(errText(e, "重命名失败"))
+    }
+  }
+
   /** 双击复制会话锚点:clipboard API 优先,非安全上下文(http)退 execCommand。 */
   async function copyAnchor(id: string) {
     try {
@@ -754,31 +776,59 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                               : "text-foreground/75 hover:bg-muted/60"
                           )}
                         >
-                          <button
-                            onClick={() => pickSession(s)}
-                            title={s.cc_session_id ? `${s.cc_session_id}(双击复制)` : undefined}
-                            onDoubleClick={() => s.cc_session_id && void copyAnchor(s.cc_session_id)}
-                            className="flex min-w-0 flex-1 items-center gap-2"
-                          >
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                sessionId === s.id
-                                  ? "bg-primary"
-                                  : s.has_history
-                                    ? "bg-primary/40"
-                                    : "bg-border"
-                              )}
+                          {renaming === s.id ? (
+                            <input
+                              autoFocus
+                              defaultValue={s.title}
+                              maxLength={64}
+                              className="min-w-0 flex-1 rounded border border-input bg-background px-1.5 py-0.5 text-[13px] outline-none focus:border-primary/50"
+                              onBlur={(e) => void commitRename(s, e.target.value)}
+                              onKeyDown={(e) => {
+                                // 组合期放行:中文候选窗的 Enter 是上屏不是提交
+                                if (e.nativeEvent.isComposing) return
+                                if (e.key === "Enter") {
+                                  e.preventDefault()
+                                  void commitRename(s, e.currentTarget.value)
+                                }
+                                if (e.key === "Escape") setRenaming(null)
+                              }}
                             />
-                            <span className="truncate">{s.title || "未命名"}</span>
-                          </button>
-                          <button
-                            title="删除会话"
-                            onClick={() => void removeSession(s)}
-                            className="hidden shrink-0 rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-destructive/10 hover:text-destructive group-hover/ses:block"
-                          >
-                            <Trash2 className="size-3.5" strokeWidth={1.75} />
-                          </button>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => pickSession(s)}
+                                title={s.cc_session_id ? `${s.cc_session_id}(双击复制)` : undefined}
+                                onDoubleClick={() => s.cc_session_id && void copyAnchor(s.cc_session_id)}
+                                className="flex min-w-0 flex-1 items-center gap-2"
+                              >
+                                <span
+                                  className={cn(
+                                    "size-1.5 shrink-0 rounded-full",
+                                    sessionId === s.id
+                                      ? "bg-primary"
+                                      : s.has_history
+                                        ? "bg-primary/40"
+                                        : "bg-border"
+                                  )}
+                                />
+                                <span className="truncate">{s.title || "未命名"}</span>
+                              </button>
+                              <button
+                                title="重命名"
+                                onClick={() => setRenaming(s.id)}
+                                className="hidden shrink-0 rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground group-hover/ses:block"
+                              >
+                                <Pencil className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                              <button
+                                title="删除会话"
+                                onClick={() => void removeSession(s)}
+                                className="hidden shrink-0 rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-destructive/10 hover:text-destructive group-hover/ses:block"
+                              >
+                                <Trash2 className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       ))}
                       {open && list.length === 0 && (
