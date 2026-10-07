@@ -765,7 +765,12 @@ async def project_commands(request: Request, project_id: int) -> list[CommandIte
     project = next((p for p in projects.list_all() if p.id == project_id), None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
-    out: list[CommandItem] = list(
+    out: list[CommandItem] = [
+        # 内置指令与聊天拦截器同款(/compact 双入口,中文别名微信用):
+        # 面板不露脸用户就不知道有这招——用 CC 原生英文名,描述讲人话
+        CommandItem(name="compact", pack="", description="压缩上下文:历史浓缩为摘要,窗口回血(同微信 /压缩)")
+    ]
+    out.extend(
         CommandItem(name=c.name, pack="", description=c.description)
         for c in request.app.state.read_dir_commands(Path(project.cwd) / ".claude")
     )

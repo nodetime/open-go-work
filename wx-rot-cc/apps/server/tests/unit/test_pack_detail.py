@@ -189,7 +189,9 @@ def test_路由_项目指令聚合(tmp_path):
 
     rows = client.get(f"/api/projects/{p.id}/commands").json()
     cmd_names = [r["name"] for r in rows if r.get("kind", "command") == "command"]
-    assert sorted(cmd_names) == ["copywriting:moments", "copywriting:xhs"]
+    # 内置 /compact 常驻清单头:聊天拦截器有它,面板不露脸用户就不知道
+    assert rows[0]["name"] == "compact" and rows[0]["pack"] == ""
+    assert sorted(cmd_names) == ["compact", "copywriting:moments", "copywriting:xhs"]
     by = {r["name"]: r for r in rows}
     assert by["copywriting:xhs"]["description"] == "xhs的描述"
     assert by["copywriting:xhs"]["pack"] == "copywriting"
