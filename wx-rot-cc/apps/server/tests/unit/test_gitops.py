@@ -128,3 +128,20 @@ def test_嵌套目录识破(tmp_path, ops):
     assert asyncio.run(ops.is_repo(str(inner))) is True  # 表面像仓库
     root = asyncio.run(ops.repo_root(str(inner)))
     assert root == str(outer) and root != str(inner)  # 根却在外层
+
+
+def test_刷新即感知远端推进(tmp_path, ops, origin):
+    """status 自带 fetch:远端推了新提交,刷新面板立刻显示 behind 1
+    (不 fetch 的 behind 是旧账,用户在远端改完刷新看不到 ↓ 提醒)。"""
+    work = tmp_path / "p9"
+    work.mkdir()
+    asyncio.run(ops.clone(f"file://{origin}", str(work)))
+    # 另一份克隆推新提交到 origin
+    other = tmp_path / "other"
+    other.mkdir()
+    asyncio.run(ops.clone(f"file://{origin}", str(other)))
+    (other / "hello.txt").write_text("远端新版\n", encoding="utf-8")
+    asyncio.run(ops.commit(str(other), "远端推进", None))
+    asyncio.run(ops.sync(str(other), "push"))
+    st = asyncio.run(ops.status(str(work)))  # 只刷新,不 pull
+    assert st.behind == 1 and st.ahead == 0

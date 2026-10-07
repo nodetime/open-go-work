@@ -11,6 +11,7 @@ clone 不用 `git clone`:项目目录已播种三流(ADR-002)非空,clone 要求
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from dataclasses import dataclass, field
 
@@ -114,6 +115,11 @@ class GitOps:
         return branch
 
     async def status(self, cwd: str) -> GitStatus:
+        # 先 fetch 再 status:不 fetch 的 ahead/behind 是旧账——远端推进后
+        # 刷新看不到 ↓ 提醒,用户以为面板坏了。fetch 失败静默:离线时
+        # 退化为纯本地视角,不为刷新弹网络错
+        with contextlib.suppress(Exception):
+            await self._run(cwd, "fetch", "--quiet", "origin", timeout=15)
         # quotepath=false:中文路径原样 UTF-8 输出(默认会转义成 "\345\236\203",
         # 拿去当 pathspec 匹配/clean 删除全对不上)
         raw = await self._run(
