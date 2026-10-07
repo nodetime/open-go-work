@@ -38,6 +38,14 @@ from api.schemas import (
     FileEntryItem,
     FileSaveIn,
     GatewayStatus,
+    GitCommitIn,
+    GitDiffItem,
+    GitDiscardIn,
+    GitEntryItem,
+    GitImportIn,
+    GitResultItem,
+    GitStatusItem,
+    GitSyncIn,
     HeatCell,
     MessageRecordItem,
     MkdirIn,
@@ -650,6 +658,112 @@ async def file_delete(request: Request, project_id: int, path: str) -> dict:
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
+
+
+# ------------------------------------------------- git:导入建项目 + 人类 git 操作
+# 形态抄 Codex Review/Cursor SCM 的公共集:看 diff → 圈定提交/放弃 → 同步。
+# gitops 经 app.state 注入(routes 不见 infra);GitError 类也挂 state,
+# 精确捕获后 message 原样透传——它本就是面向用户措辞的。
+@router.post("/api/projects/import", response_model=None)
+async def projects_import(request: Request, body: GitImportIn) -> object:
+    """git 远端导入建项目:检出到 work/p{id}(项目即仓库根),三流目录
+    与仓库共存。fetch 失败回滚项目行(purge),不留半截壳。"""
+    _admin(request)
+    store: ProjectStore = request.app.state.projects
+    sender = body.sender.strip() or "admin"  # 网页导入无 wxid,归 admin
+    name = (body.name.strip() or request.app.state.repo_name(body.url))[:32]
+    if store.find_by_name(sender, name):
+        raise HTTPException(409, f"同名项目「{name}」已存在")
+    p = store.create(sender, name)  # create 内播种三流,clone 兼容非空目录
+    try:
+        branch = await request.app.state.gitops.clone(
+            body.url.strip(), p.cwd, body.branch.strip() or None
+        )
+    except request.app.state.git_error as e:
+        store.purge(p.id)
+        raise HTTPException(502, f"导入失败:{e}") from e
+    return {"ok": True, "project": {"id": p.id, "name": p.name, "branch": branch}}
+
+
+def _git_project(request: Request, project_id: int):
+    projects: ProjectStore = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    return project
+
+
+@router.get("/api/projects/{project_id}/git/status", response_model=GitStatusItem)
+async def git_status(request: Request, project_id: int) -> GitStatusItem:
+    """工作区状态:分支/领先落后/改动清单(mark 语义同 Cursor SCM)。"""
+    _admin(request)
+    project = _git_project(request, project_id)
+    gitops = request.app.state.gitops
+    if not await gitops.is_repo(project.cwd):
+        return GitStatusItem(is_repo=False, branch="", ahead=0, behind=0, entries=[])
+    try:
+        st = await gitops.status(project.cwd)
+    except request.app.state.git_error as e:
+        raise HTTPException(502, str(e)) from e
+    return GitStatusItem(
+        is_repo=True,
+        branch=st.branch,
+        ahead=st.ahead,
+        behind=st.behind,
+        entries=[GitEntryItem(mark=m, path=p) for m, p in st.entries],
+    )
+
+
+@router.get("/api/projects/{project_id}/git/diff", response_model=GitDiffItem)
+async def git_diff(
+    request: Request, project_id: int, path: str = Query("")
+) -> GitDiffItem:
+    """单文件 diff(相对 HEAD 合并视图);未跟踪文件无 diff,前端自会标注。"""
+    _admin(request)
+    project = _git_project(request, project_id)
+    try:
+        d = await request.app.state.gitops.diff(project.cwd, path or None)
+    except request.app.state.git_error as e:
+        raise HTTPException(502, str(e)) from e
+    return GitDiffItem(diff=d)
+
+
+@router.post("/api/projects/{project_id}/git/commit", response_model=GitResultItem)
+async def git_commit(request: Request, project_id: int, body: GitCommitIn) -> GitResultItem:
+    """提交:paths 空 = 全部(smart commit,同 Cursor);返回 oneline 摘要。"""
+    _admin(request)
+    project = _git_project(request, project_id)
+    try:
+        summary = await request.app.state.gitops.commit(
+            project.cwd, body.message, body.paths or None
+        )
+    except request.app.state.git_error as e:
+        raise HTTPException(400, str(e)) from e
+    return GitResultItem(summary=summary)
+
+
+@router.post("/api/projects/{project_id}/git/discard", response_model=None)
+async def git_discard(request: Request, project_id: int, body: GitDiscardIn) -> object:
+    """放弃改动(Codex per-file revert 语义):跟踪文件还原 HEAD,未跟踪删除。"""
+    _admin(request)
+    project = _git_project(request, project_id)
+    try:
+        await request.app.state.gitops.discard(project.cwd, body.paths)
+    except request.app.state.git_error as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True}
+
+
+@router.post("/api/projects/{project_id}/git/sync", response_model=GitResultItem)
+async def git_sync(request: Request, project_id: int, body: GitSyncIn) -> GitResultItem:
+    """push / pull(--ff-only,不制造惊喜 merge)。"""
+    _admin(request)
+    project = _git_project(request, project_id)
+    try:
+        summary = await request.app.state.gitops.sync(project.cwd, body.op)
+    except request.app.state.git_error as e:
+        raise HTTPException(502, str(e)) from e
+    return GitResultItem(summary=summary)
 
 
 # ---------------------------------------------------------------- 用量(token)

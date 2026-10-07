@@ -27,6 +27,7 @@ from infrastructure.cc_version import NpmCCVersionManager
 from infrastructure.claude_runner import ClaudeCliRunner
 from infrastructure.db import make_engine
 from infrastructure.files import SafeFileBrowser
+from infrastructure.gitops import GitError, GitOps, repo_name_of
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
@@ -148,6 +149,10 @@ async def lifespan(app: FastAPI):
         cwd)  # 项目工作区 .claude/commands(/ 面板短名指令)
     app.state.pack_browser = lambda name: SafeFileBrowser(
         settings.pack_root / name)  # 插件文件:全套浏览编辑(白名单在路由)
+    _gitops = GitOps()
+    app.state.gitops = _gitops  # 人类 git 操作(导入/状态/提交/同步)
+    app.state.git_error = GitError  # 类也挂上:routes 精确捕获且不见 infra
+    app.state.repo_name = repo_name_of  # 远端地址 → 缺省项目名
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)

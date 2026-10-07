@@ -418,3 +418,45 @@ class CronRunItem(BaseModel):
     finished_at: str | None = None
     output: str = ""
     error: str = ""
+
+
+# ---------------------------------------------------------------- git(Codex/Cursor 式人类操作)
+class GitImportIn(BaseModel):
+    url: str
+    name: str = ""  # 缺省取仓库名
+    branch: str = ""  # 缺省跟远端默认分支
+    sender: str = ""  # 网页导入无 wxid,统一归 admin
+
+
+class GitEntryItem(BaseModel):
+    mark: str  # M/A/D/R/C/?(与 Cursor SCM 同字母语义)
+    path: str
+
+
+class GitStatusItem(BaseModel):
+    is_repo: bool
+    branch: str
+    ahead: int
+    behind: int
+    entries: list[GitEntryItem]
+
+
+class GitDiffItem(BaseModel):
+    diff: str
+
+
+class GitCommitIn(BaseModel):
+    message: str
+    paths: list[str] = []  # 空 = 全部(smart commit,同 Cursor)
+
+
+class GitResultItem(BaseModel):
+    summary: str
+
+
+class GitSyncIn(BaseModel):
+    op: str  # "push" | "pull"
+
+
+class GitDiscardIn(BaseModel):
+    paths: list[str]

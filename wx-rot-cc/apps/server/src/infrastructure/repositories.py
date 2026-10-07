@@ -6,6 +6,7 @@ message_record 表 = 全量双向流水:入站(in)与出站(out)各一行,
 from __future__ import annotations
 
 import logging
+import shutil
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -209,6 +210,19 @@ class SqliteProjectStore:
             return False
         with Session(self._engine) as session:
             self._set_current(session, sender, project_id)
+        return True
+
+    def purge(self, project_id: int) -> bool:
+        """硬删行+目录:git 导入失败回滚专用。刚建的项目无会话无流水,
+        不触外键;目录里可能有半截 .git,rmtree 一并清走。"""
+        with Session(self._engine) as session:
+            row = session.get(ProjectRow, project_id)
+            if row is None:
+                return False
+            cwd = row.cwd
+            session.delete(row)
+            session.commit()
+        shutil.rmtree(cwd, ignore_errors=True)
         return True
 
     def _current_id(self, sender: str) -> int | None:

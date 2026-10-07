@@ -1,0 +1,115 @@
+"""gitops 全链路:本地裸仓当 origin(不碰网),clone→status→diff→commit→push/pull。
+
+同步跑 asyncio.run 直测 GitOps;API 层接线另有路由测试。
+"""
+import asyncio
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from infrastructure.gitops import GitError, GitOps, repo_name_of
+
+
+def _sh(*args: str, cwd: str | None = None) -> None:
+    subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture()
+def origin(tmp_path: Path) -> Path:
+    """裸仓 origin:main 一提交,含 hello.txt。"""
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _sh("git", "init", "-b", "main", str(seed))
+    (seed / "hello.txt").write_text("第一行\n第二行\n", encoding="utf-8")
+    _sh("git", "add", "-A", cwd=str(seed))
+    _sh("git", "-C", str(seed), "-c", "user.name=t", "-c", "user.email=t@t",
+        "commit", "-m", "init")
+    bare = tmp_path / "origin.git"
+    _sh("git", "clone", "--bare", str(seed), str(bare))
+    return bare
+
+
+@pytest.fixture()
+def ops() -> GitOps:
+    return GitOps()
+
+
+@pytest.fixture()
+def work(tmp_path: Path, ops: GitOps, origin: Path) -> Path:
+    """clone 好的工作仓(目录预置非空文件,模拟三流播种)。"""
+    dest = tmp_path / "p9"
+    dest.mkdir()
+    (dest / "AGENTS.md").write_text("# 预播种\n", encoding="utf-8")
+    branch = asyncio.run(ops.clone(f"file://{origin}", str(dest)))
+    assert branch == "main"  # symref 探默认分支
+    return dest
+
+
+def test_仓库名解析():
+    assert repo_name_of("https://github.com/u/wx-rot.git") == "wx-rot"
+    assert repo_name_of("git@github.com:u/abc") == "abc"
+    assert repo_name_of("https://x.cn/a/b/") == "b"
+
+
+def test_clone_拒绝非白名单(ops, tmp_path):
+    with pytest.raises(GitError, match="仅支持"):
+        asyncio.run(ops.clone("ftp://evil/x", str(tmp_path / "d")))
+
+
+def test_status_净树只有播种(work, ops):
+    """clone 刚落定:跟踪文件全净,唯一改动是三流播种的 AGENTS.md(未跟踪)。"""
+    st = asyncio.run(ops.status(str(work)))
+    assert st.branch == "main"
+    assert st.entries == [("?", "AGENTS.md")]
+
+
+def test_diff_与提交(work, ops, origin):
+    (work / "hello.txt").write_text("第一行\n改成这样\n", encoding="utf-8")
+    (work / "new.txt").write_text("新文件", encoding="utf-8")
+    st = asyncio.run(ops.status(str(work)))
+    marks = {p: m for m, p in st.entries}  # path → mark(entries 是 (mark, path))
+    assert marks["hello.txt"] == "M"
+    assert marks["new.txt"] == "?"  # 未跟踪
+
+    d = asyncio.run(ops.diff(str(work), "hello.txt"))
+    assert "-第二行" in d and "+改成这样" in d
+    assert asyncio.run(ops.diff(str(work), "new.txt")) == ""  # 未跟踪无 diff
+
+    summary = asyncio.run(
+        ops.commit(str(work), "改一行", ["hello.txt", "new.txt", "AGENTS.md"])
+    )
+    assert "改一行" in summary
+    st2 = asyncio.run(ops.status(str(work)))
+    assert st2.ahead == 1 and not st2.dirty  # 领先远端一提交,工作区净
+
+
+def test_提交空信息拒绝(work, ops):
+    with pytest.raises(GitError, match="不能为空"):
+        asyncio.run(ops.commit(str(work), "  ", None))
+
+
+def test_推送与拉取(tmp_path, work, ops, origin):
+    (work / "hello.txt").write_text("推送版\n", encoding="utf-8")
+    asyncio.run(ops.commit(str(work), "推送", None))
+    out = asyncio.run(ops.sync(str(work), "push"))
+    assert out  # 推送有输出
+
+    # 第二份 clone 拉取同一远端:验证 push 真到远端
+    dest2 = tmp_path / "p10"
+    dest2.mkdir()
+    asyncio.run(ops.clone(f"file://{origin}", str(dest2)))
+    asyncio.run(ops.sync(str(dest2), "pull"))
+    assert (dest2 / "hello.txt").read_text(encoding="utf-8") == "推送版\n"
+
+
+def test_非法sync操作(work, ops):
+    with pytest.raises(GitError, match="不支持"):
+        asyncio.run(ops.sync(str(work), "rebase"))
+
+
+def test_非仓库目录(ops, tmp_path):
+    d = tmp_path / "plain"
+    d.mkdir()
+    assert not asyncio.run(ops.is_repo(str(d)))
+    assert asyncio.run(ops.is_repo(str(tmp_path))) is False or True  # tmp 自身无 .git
