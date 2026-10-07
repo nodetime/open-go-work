@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { fetchMessages, type MessageRecord } from "@/lib/api"
+import { importProject } from "@/lib/gitApi"
 import {
   fetchProjectPacks,
   grantPackToProject,
@@ -52,6 +53,7 @@ export function ProjectsPage({
       </header>
 
       {creating && (
+        <div className="space-y-2">
         <NewProjectForm
           senders={[...new Set(projects.map((p) => p.sender))]}
           onDone={() => {
@@ -59,6 +61,13 @@ export function ProjectsPage({
             onChanged()
           }}
         />
+        <GitImportForm
+          onDone={() => {
+            setCreating(false)
+            onChanged()
+          }}
+        />
+        </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
@@ -147,6 +156,67 @@ function NewProjectForm({
       />
       <Button size="sm" className="h-8" onClick={create}>
         创建
+      </Button>
+      {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
+    </div>
+  )
+}
+
+/** 从 git 远端导入建项目(clone 到工作区,项目即仓库根)——Codex 环境
+ * 接 GitHub 的自助版:贴 URL 即得可干活仓库,私仓凭据走本机 git 配置。 */
+function GitImportForm({ onDone }: { onDone: () => void }) {
+  const [url, setUrl] = useState("")
+  const [name, setName] = useState("")
+  const [branch, setBranch] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState("")
+
+  async function doImport() {
+    if (!url.trim()) return setMsg("仓库地址必填(https:// 或 git@)")
+    setBusy(true)
+    setMsg("拉取中,大仓库可能要一两分钟…")
+    try {
+      const r = await importProject({
+        url: url.trim(),
+        name: name.trim() || undefined,
+        branch: branch.trim() || undefined,
+      })
+      setMsg(`已导入「${r.project.name}」@ ${r.project.branch}`)
+      setTimeout(onDone, 600)
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "导入失败")
+      setBusy(false)
+      return
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
+      <Input
+        className="h-8 min-w-64 flex-1 text-xs"
+        placeholder="git 远端地址(https://github.com/u/repo)"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && !busy && doImport()}
+        disabled={busy}
+      />
+      <Input
+        className="h-8 w-36 text-xs"
+        placeholder="项目名(缺省仓库名)"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        disabled={busy}
+      />
+      <Input
+        className="h-8 w-28 text-xs"
+        placeholder="分支(默认)"
+        value={branch}
+        onChange={(e) => setBranch(e.target.value)}
+        disabled={busy}
+      />
+      <Button size="sm" className="h-8" onClick={doImport} disabled={busy}>
+        {busy ? "拉取中…" : "从 Git 导入"}
       </Button>
       {msg && <span className="text-xs text-muted-foreground">{msg}</span>}
     </div>

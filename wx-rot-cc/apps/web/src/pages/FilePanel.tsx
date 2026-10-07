@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { FileContent, FileEntry } from "@/lib/filesApi"
+import { GitPane } from "@/pages/GitPane"
 import { cn } from "@/lib/utils"
 import {
   ArrowLeft,
@@ -27,6 +28,8 @@ export interface FileSource {
   upload?: (path: string, f: File) => Promise<void>
   mkdir?: (path: string) => Promise<void>
   remove?: (path: string) => Promise<void>
+  /** 有值 = 项目工作区:文件 tab 旁出「仓库」tab(人类 git 操作)。 */
+  projectId?: number
 }
 
 export function FilePanel({
@@ -37,6 +40,7 @@ export function FilePanel({
   onClose?: () => void
 }) {
   const [path, setPath] = useState("")
+  const [tab, setTab] = useState<"files" | "git">("files")
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [preview, setPreview] = useState<{ path: string; content: FileContent } | null>(null)
   const [editing, setEditing] = useState(false)
@@ -143,9 +147,32 @@ export function FilePanel({
           e.target.value = ""
         }}
       />
-      {/* tab 条(Codex 风):文件 + 收起 */}
+      {/* tab 条(Codex 风):文件 [+ 仓库] + 收起;仓库 tab 只在项目工作区出 */}
       <div className="flex items-center gap-1 border-b border-border pb-1 text-[11px]">
-        <span className="rounded-sm px-2 py-1 font-medium text-foreground">文件</span>
+        <button
+          onClick={() => setTab("files")}
+          className={cn(
+            "rounded-sm px-2 py-1 transition-colors",
+            tab === "files"
+              ? "font-medium text-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          文件
+        </button>
+        {source?.projectId != null && (
+          <button
+            onClick={() => setTab("git")}
+            className={cn(
+              "rounded-sm px-2 py-1 transition-colors",
+              tab === "git"
+                ? "font-medium text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            仓库
+          </button>
+        )}
         {onClose && (
           <button
             title="收起"
@@ -156,6 +183,10 @@ export function FilePanel({
           </button>
         )}
       </div>
+      {tab === "git" && source?.projectId != null ? (
+        <GitPane projectId={source.projectId} onMsg={setMsg} />
+      ) : (
+      <>
       {/* 工具行:面包屑 + 增改图标 */}
       <div className="flex items-center gap-0.5 px-1 py-1.5">
         {preview ? (
@@ -305,6 +336,8 @@ export function FilePanel({
             </div>
           ))}
         </div>
+      )}
+      </>
       )}
     </aside>
   )

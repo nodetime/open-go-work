@@ -317,6 +317,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       projectId == null
         ? null
         : {
+            projectId, // 有它文件栏才出「仓库」tab(人类 git 操作)
             files: (path: string) => fetchFiles(projectId, path),
             file: (path: string) => fetchFile(projectId, path),
             save: (path: string, content: string) => saveFile(projectId, path, content),
