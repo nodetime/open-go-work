@@ -18,6 +18,12 @@ LIST_LIMIT = 500
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 
+# 项目内 hook 链接(ADR-003 单源模式)指向的平台本体:symlink resolve 后
+# 落在项目外,会被边界校验拦下——精确放行这一个路径供浏览器查看;
+# 通用穿越防线不变,写入由本体 555 权限物理拒绝
+from infrastructure.project_layout import _HOOK_SCRIPT
+_HOOK_SOURCE = Path(_HOOK_SCRIPT).resolve()
+
 
 class SafeFileBrowser:
     def __init__(self, root: Path) -> None:
@@ -26,7 +32,8 @@ class SafeFileBrowser:
     def _resolve(self, rel: str) -> Path:
         p = (self._root / rel).resolve() if rel else self._root
         if p != self._root and self._root not in p.parents:
-            raise PermissionError(f"越界路径: {rel}")
+            if p != _HOOK_SOURCE:
+                raise PermissionError(f"越界路径: {rel}")
         return p
 
     def list_dir(self, rel: str) -> list[FileEntry]:

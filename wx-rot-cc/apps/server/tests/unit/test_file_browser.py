@@ -101,3 +101,26 @@ def test_路径穿越与symlink逃逸一律拒绝(root):
         with pytest.raises(PermissionError):
             fn()
     assert outside.exists()  # 越界操作全部未生效
+
+
+def test_项目内hook链接可读_穿越仍拒_写入被只读兜底(tmp_path):
+    """ADR-003 单源模式:链接 resolve 出项目外,精确白名单放行读取。"""
+    import pytest as _pytest
+
+    from infrastructure.files import SafeFileBrowser
+    from infrastructure.project_layout import _HOOK_SCRIPT, seed_project_layout
+
+    root = tmp_path / "proj"
+    seed_project_layout(root, "t")
+    fb = SafeFileBrowser(root)
+    # 读链接:内容即平台本体
+    body = fb.read_file(".claude/hooks/wf_event.py")
+    assert body.encoding == "text" and "wf_event" in body.content
+    # 通用穿越照旧拒绝
+    with _pytest.raises(PermissionError):
+        fb._resolve("../etc/passwd")
+    with _pytest.raises(PermissionError):
+        fb._resolve(".claude/../../../etc/passwd")
+    # 写入:本体 555 无写位,OS 物理拒绝
+    with _pytest.raises(PermissionError):
+        fb.write_text(".claude/hooks/wf_event.py", "改我试试")
