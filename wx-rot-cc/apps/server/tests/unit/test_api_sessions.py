@@ -505,3 +505,27 @@ def test_turns视图_result终态取全文_超4000不截尾(env):
     assert len(blocks) == 1
     assert blocks[0]["reply"] == long_reply  # 全文,不吃 4000 截断
     assert blocks[0]["prompt"] == "长问题"
+
+
+def test_turns窗口切半轮_残块不出_翻页游标在真实起点(env):
+    """事件窗口按 seq 硬切:起点落在轮中间时,该轮不出空 prompt 残块。"""
+    client, st, _fake, project, _engine = env
+    s = st.sessions.ensure_current(project.id, "切半线")
+    rec = st.turn_events.recorder_for(s.id)
+    for i in range(3):
+        rec.begin()
+        rec.append(kind="prompt", text=f"问{i}")
+        rec.append(kind="tool_use", tool="Read", text="a.py")
+        rec.append(kind="text", text=f"答{i}")
+    # limit=4:最新4条 = 轮2尾部(tool+text) + 轮3 全部 → 轮2 是残轮
+    r = client.get(f"/api/sessions/{s.id}/turns", params={"limit": 4}).json()
+    prompts = [b["prompt"] for b in r["blocks"]]
+    assert prompts == ["问2"], f"残轮不得出块: {prompts}"
+    assert r["oldest_seq"] is not None  # 游标=窗口真实起点
+    r2 = client.get(f"/api/sessions/{s.id}/turns",
+                    params={"limit": 4, "before_seq": r["oldest_seq"]}).json()
+    # 翻页窗口(2-5)里轮0 也是残轮被裁,首块=完整的轮1;再翻一页到问0
+    assert r2["blocks"][0]["prompt"] == "问1"
+    r3 = client.get(f"/api/sessions/{s.id}/turns",
+                    params={"limit": 4, "before_seq": r2["oldest_seq"]}).json()
+    assert r3["blocks"][0]["prompt"] == "问0"  # 翻到底拉回最早完整轮

@@ -1006,6 +1006,15 @@ async def session_turns(
                 max(0.0, (group[-1].created_at - t0).total_seconds()), 1
             )
         blocks.append(b)
+    # 轮边界裁剪:事件窗口按 seq 硬切,起点若落在某轮中间,该轮缺
+    # prompt → 时间线出现"空消息"假象(用户实报:消息显示两次/附件
+    # 看似丢失,实为残轮+重发)。残首轮整轮不出块;oldest_seq 仍是
+    # 窗口真实起点,触顶翻页(before_seq)会拉回它的完整形态
+    if blocks and turns:
+        first = blocks[0].turn_no
+        group0 = turns.get(first, [])
+        if not any(e.kind == "prompt" for e in group0):
+            blocks = blocks[1:]
     return TurnsResponse(
         fingerprint=evs[-1].seq, blocks=blocks,
         oldest_seq=evs[0].seq, has_more=len(evs) >= limit,
