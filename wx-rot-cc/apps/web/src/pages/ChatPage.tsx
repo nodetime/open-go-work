@@ -968,15 +968,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         <div className="mx-auto w-full max-w-3xl">
         {(pending.length > 0 || enabledModels.length > 0) && (
           <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">
-            {pending.map((f) => (
-              <span key={`${f.name}:${f.size}`} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                📎 {f.name}
-                <button className="opacity-60 hover:opacity-100" onClick={() => setPending((p) => p.filter((x) => x !== f))}>×</button>
-              </span>
-            ))}
+            {/* 模型选择左置(原先 ml-auto 靠右):输入框左手位一眼可及,附件 chips 跟后 */}
             <select
               aria-label="会话模型"
-              className="ml-auto h-6 shrink-0 rounded-full border border-input bg-card px-1.5 text-[11px] text-muted-foreground disabled:opacity-40"
+              className="h-6 shrink-0 rounded-full border border-input bg-card px-1.5 text-[11px] text-muted-foreground disabled:opacity-40"
               value={session?.model_alias ?? ""}
               disabled={!session}
               onFocus={refreshModels}
@@ -990,6 +985,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                 <option value={session.model_alias}>{session.model_alias}</option>
               )}
             </select>
+            {pending.map((f) => (
+              <span key={`${f.name}:${f.size}`} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                📎 {f.name}
+                <button className="opacity-60 hover:opacity-100" onClick={() => setPending((p) => p.filter((x) => x !== f))}>×</button>
+              </span>
+            ))}
           </div>
         )}
         <div className="relative flex items-end gap-1.5 rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50">
