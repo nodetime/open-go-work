@@ -1255,7 +1255,7 @@ function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
                     </div>
                     {res && (
                       <div className="mt-0.5 truncate pl-5 text-[11px] text-muted-foreground" title={res.text}>
-                        {res.text.split(":").slice(1).join(":").slice(0, 90) || res.text.slice(0, 90)}
+                        {res.text.slice(0, 90)}
                       </div>
                     )}
                   </li>

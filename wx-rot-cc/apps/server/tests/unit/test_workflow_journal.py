@@ -84,3 +84,23 @@ def test_snapshot取最新快照(tmp_path: Path, monkeypatch):
     assert snap["workflowName"] == "audit" and snap["status"] == "running"
     # 目录不存在:安静 None,不抛
     assert ad.snapshot(tmp_path / "void") is None
+
+
+def test_result增量反查label_started在窗口外(tmp_path, monkeypatch):
+    """label 映射全量预扫:started 已消费后,result 仍能拿到强 label。"""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    d = _make_session(tmp_path)
+    j = d / "subagents" / "workflows" / "wf_test01" / "journal.jsonl"
+    j.write_text(
+        _journal_line("started", agentId="a1", label="audit:chat-sync", phase="审查") + "\n",
+        encoding="utf-8")
+    ad = ClaudeCodeJournalAdapter()
+    evs1, cur = ad.events(d)          # 消费掉 started
+    assert evs1[0].label == "audit:chat-sync"
+    j.write_text(j.read_text(encoding="utf-8") + _journal_line(
+        "result", agentId="a1",
+        result={"findings": [{"severity": "high", "file": "x", "desc": "d", "fix": "f"}],
+                "summary": "一轮完成"}) + "\n", encoding="utf-8")
+    evs2, _ = ad.events(d, since=cur)  # 增量只有 result,started 已在窗口外
+    assert evs2[0].label == "audit:chat-sync"  # 反查命中,不再是"agent 完成"
+    assert evs2[0].agent_id == "a1"

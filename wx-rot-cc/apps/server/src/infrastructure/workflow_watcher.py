@@ -127,6 +127,7 @@ class WorkflowWatcher:
 
     @staticmethod
     def _result_headline(ev: WorkflowEvent) -> str:
+        """纯摘要(agent 行已显示 label,这里不再重复前缀)。"""
         try:
             r = json.loads(ev.payload).get("result") or {}
         except (json.JSONDecodeError, AttributeError):
@@ -134,10 +135,8 @@ class WorkflowWatcher:
         findings = r.get("findings")
         if isinstance(findings, list):
             sev = [str(f.get("severity", "?")) for f in findings if isinstance(f, dict)]
-            head = f"{len(findings)} 条发现({', '.join(sev[:8])}{'…' if len(sev) > 8 else ''})"
-        else:
-            head = str(r.get("summary") or "完成")[:120]
-        return f"{ev.label}: {head}"[:4000]
+            return f"{len(findings)} 条发现({', '.join(sev[:8])}{'…' if len(sev) > 8 else ''})"
+        return str(r.get("summary") or "完成")[:120]
 
     # ---- 终态交付(ADR D6:三流出口) ----
 

@@ -54,6 +54,9 @@ class ClaudeCodeJournalAdapter:
         """增量读全部 run 的 journal;since/返回游标都是"已消费总行数"。
 
         多个 wf_* 并存时按目录序拼接计数——游标跨 run 单调,重入安全。
+        result 自身不带 label:journal 先 started 后 result,这里对每个
+        run 全量预扫 agentId→label 映射(journal 体积 KB 级,成本可忽略),
+        增量窗口里的 result 也能反查到强 label。
         """
         out: list[WorkflowEvent] = []
         cursor = 0
@@ -66,14 +69,31 @@ class ClaudeCodeJournalAdapter:
                 if not journal.is_file():
                     continue
                 lines = journal.read_text(encoding="utf-8", errors="replace").splitlines()
+                labels = self._label_map(lines)
                 total = consumed + len(lines)
                 if total > since:
-                    out.extend(self._parse_lines(run_dir.name, lines[max(0, since - consumed):]))
+                    out.extend(self._parse_lines(
+                        run_dir.name, lines[max(0, since - consumed):], labels))
                 consumed = total
                 cursor = max(cursor, consumed)
         except OSError as e:
             logger.warning("workflow journal 读取失败(降级): %s", e)
         return out, cursor
+
+    @staticmethod
+    def _label_map(lines: list[str]) -> dict[str, str]:
+        """全量预扫 started 行:agentId → label。"""
+        out: dict[str, str] = {}
+        for ln in lines:
+            try:
+                rec = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(rec, dict) and rec.get("type") == "started":
+                aid = str(rec.get("agentId") or "")
+                if aid:
+                    out[aid] = str(rec.get("label") or "")
+        return out
 
     def snapshot(self, session_dir: Path) -> dict | None:
         """运行快照:workflows/wf_*.json(name/status/phases/agentCount)。"""
@@ -91,7 +111,9 @@ class ClaudeCodeJournalAdapter:
 
     # ---- 内部:单 run 的 journal 行解析(尽力 + 指纹告警) ----
 
-    def _parse_lines(self, run_id: str, lines: list[str]) -> list[WorkflowEvent]:
+    def _parse_lines(self, run_id: str, lines: list[str],
+                     labels: dict[str, str] | None = None) -> list[WorkflowEvent]:
+        labels = labels or {}
         out: list[WorkflowEvent] = []
         warned = False
         for ln in lines:
@@ -121,12 +143,13 @@ class ClaudeCodeJournalAdapter:
                     payload=json.dumps(rec, ensure_ascii=False)[:PAYLOAD_CAP],
                     agent_id=str(rec.get("agentId") or "")))
             elif rtype == "result":
+                aid = str(rec.get("agentId") or "")
                 out.append(WorkflowEvent(
                     kind="agent_result", run_id=run_id,
-                    label=self._label_of(rec),
+                    label=labels.get(aid) or self._label_of(rec),
                     phase="",
                     payload=json.dumps(rec, ensure_ascii=False)[:PAYLOAD_CAP],
-                    agent_id=str(rec.get("agentId") or "")))
+                    agent_id=aid))
         return out
 
     @staticmethod
