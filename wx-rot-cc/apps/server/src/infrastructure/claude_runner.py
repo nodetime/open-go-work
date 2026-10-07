@@ -280,6 +280,49 @@ class ClaudeCliRunner:
                 await self._sweeper_task
             self._sweeper_task = None
 
+    async def _sweep_once(self) -> int:
+        """池清扫(ADR-004 D4):空闲超 TTL 回收 + 超上限挤掉最久空闲。
+
+        忙进程(在途/排队)绝不回收——TTL 语义是"闲置多少分钟暂停双向
+        通道",不是任务限时。closed 残留条目顺手清除。
+        """
+        now = time.monotonic()
+        victims: list[str] = [sid for sid, s in self._pool.items() if s.closed]
+        idle: list[tuple[float, str]] = []
+        for sid, s in self._pool.items():
+            if s.closed:
+                continue
+            if s.idle and now - s.last_active > self._s.cc_idle_ttl_sec:
+                victims.append(sid)
+            elif s.idle:
+                idle.append((s.last_active, sid))
+        overflow = len(self._pool) - len(set(victims)) - self._s.cc_pool_max
+        if overflow > 0:
+            idle.sort()  # 最久未动在前:LRU 挤出
+            victims.extend(sid for _, sid in idle[:overflow])
+        n = 0
+        for sid in dict.fromkeys(victims):  # 去重保序
+            session = self._pool.pop(sid, None)
+            if session is None:
+                continue
+            with contextlib.suppress(Exception):
+                await session.close()
+            n += 1
+        return n
+
+    def start_sweeper(self, interval: float = 60.0) -> None:
+        """起后台清扫循环(main lifespan 调);已起或开关关时 no-op。"""
+        if self._sweeper_task is not None or not self._s.cc_persistent:
+            return
+
+        async def _loop() -> None:
+            while True:
+                await asyncio.sleep(interval)
+                with contextlib.suppress(Exception):
+                    await self._sweep_once()
+
+        self._sweeper_task = asyncio.create_task(_loop())
+
     async def run(
         self,
         prompt: str,

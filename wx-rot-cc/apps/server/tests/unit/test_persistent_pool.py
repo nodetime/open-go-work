@@ -326,3 +326,56 @@ def test_abort_急停杀全池():
         assert len(log.calls) == 1
 
     asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- TTL/上限
+def test_sweep空闲超TTL回收_忙进程绝不回收():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn, cc_idle_ttl_sec=1800)
+        # sid-1 空闲跑完一轮;sid-2 在途(无 result)
+        t2 = asyncio.create_task(r.run("忙", "sid-2", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        t1 = asyncio.create_task(r.run("闲", "sid-1", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        # pool_procs[0]=sid-2(在途),pool_procs[1]=sid-1:喂对进程
+        log.pool_procs[1]._line(_result("完", sid="sid-1"))
+        await t1
+        # 两个会话都"很久没动"
+        import time as _t
+        r._pool["sid-1"].last_active = _t.monotonic() - 1900
+        r._pool["sid-2"].last_active = _t.monotonic() - 1900
+        n = await r._sweep_once()
+        assert n == 1 and list(r._pool) == ["sid-2"]  # 只回收空闲者
+        assert log.pool_procs[1].signals == [signal.SIGTERM]  # sid-1 的进程
+        await r.close_pool()  # 收掉 sid-2:优雅停机非致命,在途轮降级自愈
+        assert (await t2).text == "答好了"  # one-shot 兜底完成,不悬挂调用方
+
+    asyncio.run(scenario())
+
+
+def test_sweep池超限_LRU回收最久空闲():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn, cc_pool_max=2)
+        import time as _t
+        for i, sid in enumerate(("s1", "s2", "s3")):
+            t = asyncio.create_task(r.run("问", sid, cwd="/tmp"))
+            await asyncio.sleep(0.01)
+            log.pool_procs[i]._line(_result("答", sid=sid))
+            await t
+        # 池 3 个全空闲;只有 s2 超 TTL(3000>1800),s3(1000)/s1 未超
+        r._pool["s2"].last_active = _t.monotonic() - 3000
+        r._pool["s3"].last_active = _t.monotonic() - 1000
+        r._pool["s1"].last_active = _t.monotonic()
+        await r._sweep_once()
+        assert set(r._pool) == {"s3", "s1"}  # 最久的 s2 被挤掉,剩 2 个
+        await r.close_pool()
+
+    asyncio.run(scenario())
