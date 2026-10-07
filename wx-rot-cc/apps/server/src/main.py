@@ -226,12 +226,22 @@ async def lifespan(app: FastAPI):
     await gateway.start()  # 无启用模型条目则零变化直落 off;bridge 起来前网关先就位
     bridge.boot()
     schedule.start()  # 定时任务随服务常驻
+    # CC 长驻池(ADR-004 D4):后台清扫空闲会话;开关关时 no-op
+    _claude_runner = process_message._claude
+    if hasattr(_claude_runner, "start_sweeper"):
+        _claude_runner.start_sweeper()
     try:
         yield
     finally:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        # 长驻池优雅收口(ADR-004 D4):与 graceful-shutdown 120s 配合,
+        # 在途轮有排干窗口;非致命回收,被打断轮由调用方降级自愈
+        _close_pool = getattr(_claude_runner, "close_pool", None)
+        if _close_pool is not None:
+            with contextlib.suppress(Exception):
+                await _close_pool()
         schedule.shutdown()  # 调度器先于网关收尾
         await gateway.stop()
 
