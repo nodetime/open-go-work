@@ -58,7 +58,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [commands, setCommands] = useState<CommandItem[]>([])
   const [cmdIdx, setCmdIdx] = useState(0)
   const [cmdClosed, setCmdClosed] = useState(false)
-  const [busy, setBusy] = useState(false)
+  // Codex 式并发发送:进行中仍可输入可发送(后端长驻池排队,ADR-004),
+  // 计数归零才空闲——busy 从这里派生,不再一票锁死输入区
+  const [inflight, setInflight] = useState(0)
+  const busy = inflight > 0
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
@@ -354,7 +357,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   // 零孤儿(旧实现选完就落服务器,消息不发就留下孤儿文件)
   const [pending, setPending] = useState<File[]>([]) // 暂存附件(未上传)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const abortRef = useRef<AbortController | null>(null)
+  // 并发期各请求自带 controller;急停全掐——服务端 abort 才是停止的真源
+  const abortsRef = useRef(new Set<AbortController>())
   // 切项目清暂存:还没上传,清掉零残留
   useEffect(() => {
     setPending([])
@@ -398,7 +402,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
   /** 急停:掐断本地请求 + 强杀服务端全部 claude 子进程。 */
   async function killRunning() {
-    abortRef.current?.abort()
+    for (const c of abortsRef.current) c.abort()
     try {
       const res = await fetch("api/abort", {
         method: "POST",
@@ -501,7 +505,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
   async function send() {
     const text = input.trim()
-    if (!text || busy || !project) return
+    if (!text || !project) return // busy 不再拦截:进行中发送=池内排队
     const planTask = text.match(/^\/plan\s+([\s\S]+)$/)
     if (planTask) {
       await sendPlan(project.id, sessionId ?? undefined, planTask[1].trim())
@@ -513,8 +517,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     setError("")
     setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
     nearBottomRef.current = true // 自己发的消息:无条件跟随到底
-    setBusy(true)
-    abortRef.current = new AbortController()
+    setInflight((n) => n + 1)
+    const ctrl = new AbortController()
+    abortsRef.current.add(ctrl)
     try {
       // 发送时刻才上传附件(Codex 式):上传与消息同事务,任一失败整条不发
       const attachments = await uploadPending(project.id)
@@ -527,7 +532,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           attachments,
           ...(sessionId != null ? { session_id: sessionId } : {}),
         }),
-        signal: abortRef.current.signal,
+        signal: ctrl.signal,
       })
       if (res.status === 401) throw new NeedKeyError()
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -563,7 +568,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         flashMsg(errText(e, "发送失败"))
       }
     } finally {
-      setBusy(false)
+      abortsRef.current.delete(ctrl)
+      setInflight((n) => Math.max(0, n - 1))
     }
   }
 
@@ -571,7 +577,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   async function sendPlan(projectId: number, sessionId: number | undefined, task: string) {
     setInput("")
     setError("")
-    setBusy(true)
+    setInflight((n) => n + 1)
     setTurns((t) => [
       ...t,
       { role: "user" as const, text: `/plan ${task}`, at: new Date().toISOString() },
@@ -592,7 +598,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     } catch (e) {
       flashMsg(errText(e, "出方案失败"))
     } finally {
-      setBusy(false)
+      setInflight((n) => Math.max(0, n - 1))
     }
   }
 
@@ -1108,34 +1114,33 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           <button
             title="上传附件"
             onClick={() => fileInputRef.current?.click()}
-            disabled={busy}
-            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 lg:size-9"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:size-9"
           >
             <Plus className="size-4.5 lg:size-4" strokeWidth={2.25} />
           </button>
-          {busy ? (
+          {busy && (
             <button
               title="强制停止任务"
               onClick={() => void killRunning()}
-              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground transition-transform hover:scale-105 active:scale-95 lg:size-9"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full border border-destructive/50 text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground active:scale-95 lg:size-9"
             >
-              <Square className="size-4 fill-current lg:size-3.5" />
-            </button>
-          ) : (
-            <button
-              className={cn(
-                // 圆形发送钮:手机 44px 触控,桌面 36px
-                "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors lg:size-9",
-                input.trim()
-                  ? "bg-primary text-primary-foreground hover:opacity-90"
-                  : "bg-muted text-muted-foreground"
-              )}
-              disabled={!input.trim()}
-              onClick={() => void send()}
-            >
-              <ArrowUp className="size-4.5 lg:size-4" strokeWidth={2.25} />
+              <Square className="size-3.5 fill-current" />
             </button>
           )}
+          <button
+            title={busy ? "发送(排队执行)" : "发送"}
+            className={cn(
+              // 圆形发送钮:手机 44px 触控,桌面 36px;进行中仍可发送(排队)
+              "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors lg:size-9",
+              input.trim()
+                ? "bg-primary text-primary-foreground hover:opacity-90"
+                : "bg-muted text-muted-foreground"
+            )}
+            disabled={!input.trim()}
+            onClick={() => void send()}
+          >
+            <ArrowUp className="size-4.5 lg:size-4" strokeWidth={2.25} />
+          </button>
         </div>
         <p className="mt-1.5 hidden pr-1 text-right text-[10px] text-muted-foreground/60 lg:block">
           Enter 发送 · Shift+Enter 换行 · / 指令 · # 技能点名
