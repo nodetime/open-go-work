@@ -439,6 +439,7 @@ class GitStatusItem(BaseModel):
     ahead: int
     behind: int
     entries: list[GitEntryItem]
+    nested_root: str = ""  # 非空 = 目录嵌在外层仓库里(其忽略区),面板据此提示
 
 
 class GitDiffItem(BaseModel):

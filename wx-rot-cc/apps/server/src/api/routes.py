@@ -699,8 +699,15 @@ async def git_status(request: Request, project_id: int) -> GitStatusItem:
     _admin(request)
     project = _git_project(request, project_id)
     gitops = request.app.state.gitops
-    if not await gitops.is_repo(project.cwd):
+    root = await gitops.repo_root(project.cwd)
+    if root is None:
         return GitStatusItem(is_repo=False, branch="", ahead=0, behind=0, entries=[])
+    if Path(root).resolve() != Path(project.cwd).resolve():
+        # 嵌在外层仓库里(典型:work 目录落在大仓的忽略区):status 只会
+        # 反映外层且永远看不到本项目文件——如实相告,不装作空仓库
+        return GitStatusItem(
+            is_repo=False, nested_root=root, branch="", ahead=0, behind=0, entries=[]
+        )
     try:
         st = await gitops.status(project.cwd)
     except request.app.state.git_error as e:

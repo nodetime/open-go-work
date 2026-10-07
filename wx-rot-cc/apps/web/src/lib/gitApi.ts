@@ -12,6 +12,7 @@ export interface GitStatus {
   ahead: number
   behind: number
   entries: GitEntry[]
+  nested_root?: string // 非空 = 目录嵌在外层仓库(其忽略区),面板换提示文案
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {

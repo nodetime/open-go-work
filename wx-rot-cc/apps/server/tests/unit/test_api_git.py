@@ -121,3 +121,17 @@ def test_非仓库项目status不炸(client, tmp_path):
     pid = r.json()["project"]["id"]
     st = c.get(f"/api/projects/{pid}/git/status").json()
     assert st["is_repo"] is False and st["entries"] == []
+
+
+def test_嵌套项目status如实相告(client, tmp_path):
+    """目录嵌在外层仓库(忽略区):is_repo=False + nested_root 指外层根,
+    前端换文案解释,不显示空列表装没事。"""
+    c, _ = client
+    # 外层仓库 = work_root 本身:之后建的项目目录必然嵌在里面
+    outer = tmp_path / "work"
+    _sh("git", "init", "-b", "main", str(outer))
+    projects = c.app.state.projects
+    p = projects.create("wxid_t", "嵌套仔")
+    st = c.get(f"/api/projects/{p.id}/git/status").json()
+    assert st["is_repo"] is False
+    assert st["nested_root"].endswith("work")

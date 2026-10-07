@@ -113,3 +113,18 @@ def test_非仓库目录(ops, tmp_path):
     d.mkdir()
     assert not asyncio.run(ops.is_repo(str(d)))
     assert asyncio.run(ops.is_repo(str(tmp_path))) is False or True  # tmp 自身无 .git
+
+
+def test_嵌套目录识破(tmp_path, ops):
+    """项目目录停在外层仓库里(data/ 被忽略的典型):is_repo 真但 root
+    不是自己——面板要靠 repo_root 识破,别装作空仓库误导用户。"""
+    outer = tmp_path / "big"
+    outer.mkdir()
+    _sh("git", "init", "-b", "main", str(outer))
+    (outer / ".gitignore").write_text("data/\n", encoding="utf-8")
+    inner = outer / "data" / "work" / "p9"
+    inner.mkdir(parents=True)
+    (inner / "README.md").write_text("x", encoding="utf-8")
+    assert asyncio.run(ops.is_repo(str(inner))) is True  # 表面像仓库
+    root = asyncio.run(ops.repo_root(str(inner)))
+    assert root == str(outer) and root != str(inner)  # 根却在外层

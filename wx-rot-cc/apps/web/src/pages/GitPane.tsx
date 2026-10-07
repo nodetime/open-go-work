@@ -141,8 +141,20 @@ export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: st
 
   if (status && !status.is_repo) {
     return (
-      <p className="px-1 py-6 text-center text-xs text-muted-foreground">
-        该项目不是 git 仓库——新建项目时选「从 Git 导入」即得仓库项目。
+      <p className="px-1 py-6 text-center text-xs leading-relaxed text-muted-foreground">
+        {status.nested_root ? (
+          <>
+            本项目目录嵌在外层仓库里
+            <span className="mx-1 font-mono text-[10px] text-muted-foreground/70">
+              {status.nested_root.split("/").slice(-2).join("/")}
+            </span>
+            ,它的改动被外层忽略、不会出现在这里。
+            <br />
+            子目录里的独立仓库请用「从 Git 导入」单独建项目跟踪。
+          </>
+        ) : (
+          <>该项目不是 git 仓库——新建项目时选「从 Git 导入」即得仓库项目。</>
+        )}
       </p>
     )
   }

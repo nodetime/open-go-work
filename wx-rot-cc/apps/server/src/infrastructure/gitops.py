@@ -81,6 +81,16 @@ class GitOps:
         except GitError:
             return False
 
+    async def repo_root(self, cwd: str) -> str | None:
+        """工作树根(toplevel);非仓库 None。嵌套判定靠它:项目目录
+        深处停在外层仓库里(如 data/ 被外层 .gitignore 忽略),status
+        永远空列表——这类"假仓库"必须识破,否则面板误导用户。"""
+        try:
+            r = await self._run(cwd, "rev-parse", "--show-toplevel")
+            return r.strip() or None
+        except GitError:
+            return None
+
     async def clone(self, url: str, dest: str, branch: str | None = None) -> str:
         """把远端检出到 dest(允许非空,兼容三流播种);返回落定分支名。"""
         url = url.strip()
