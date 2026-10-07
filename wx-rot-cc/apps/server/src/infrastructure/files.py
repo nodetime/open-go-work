@@ -35,8 +35,8 @@ class SafeFileBrowser:
             raise FileNotFoundError(rel)
         out: list[FileEntry] = []
         for c in sorted(d.iterdir(), key=lambda x: (not x.is_dir(), x.name)):
-            if c.name == ".claude":  # 会话转录等运行时产物,不属用户文件
-                continue
+            # .claude 现在承载项目级 hooks 配置(ADR-003),放开显示:
+            # 用户要能亲眼核对,不为运行时产物搞黑箱
             st = c.stat()
             out.append(FileEntry(c.name, c.is_dir(), st.st_size, st.st_mtime))
             if len(out) >= LIST_LIMIT:

@@ -41,9 +41,11 @@ def test_列表与读文本(env):
     client, project, _sample = env
     rows = client.get(f"/api/projects/{project.id}/files").json()
     names = [r["name"] for r in rows]
-    # 建项目即播种三流(ADR-002):目录里必有 uploads/deliver/tmp/repos + AGENTS.md
+    # 建项目即播种三流(ADR-002):目录里必有 uploads/deliver/tmp/repos + AGENTS.md;
+    # .claude 放开显示(项目级 hooks 用户要能核对,ADR-003)
     assert set(names) == {
-        "sub", "hello.txt", "uploads", "deliver", "tmp", "repos", "AGENTS.md"}
+        "sub", "hello.txt", "uploads", "deliver", "tmp", "repos",
+        "AGENTS.md", ".claude"}
     assert names.index("sub") < names.index("hello.txt")  # 目录在前
     body = client.get(f"/api/projects/{project.id}/file", params={"path": "hello.txt"}).json()
     assert body["encoding"] == "text" and body["content"] == "你好"
