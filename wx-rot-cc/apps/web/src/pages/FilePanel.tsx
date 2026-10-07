@@ -241,8 +241,6 @@ export function FilePanel({
         </div>
       </div>
 
-      {msg && <p className="px-2 py-1 text-[11px] text-destructive">{msg}</p>}
-
       {preview ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex items-center gap-1 px-2 py-1.5">
@@ -338,6 +336,12 @@ export function FilePanel({
         </div>
       )}
       </>
+      )}
+      {/* 分支外共用:文件/仓库两 tab 的反馈都走这里(仓库 tab 的提交/推送回执) */}
+      {msg && (
+        <p className={cn("px-2 pb-1 text-[11px]", msg.startsWith("已") ? "text-muted-foreground" : "text-destructive")}>
+          {msg}
+        </p>
       )}
     </aside>
   )
