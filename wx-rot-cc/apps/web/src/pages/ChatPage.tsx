@@ -116,6 +116,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   const [ctxUsage, setCtxUsage] = useState<UsageContext | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<number | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // 默认选中当前项目
   useEffect(() => {
@@ -137,6 +138,15 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   useEffect(() => {
     sessionIdRef.current = sessionId
   }, [sessionId])
+
+  // 输入框随内容自动长高(上限内不滚);清空/发送后自然回落
+  useEffect(() => {
+    const el = inputRef.current
+    if (el) {
+      el.style.height = "auto"
+      el.style.height = `${el.scrollHeight}px`
+    }
+  }, [input])
 
   // 左栏两级树需要各项目的会话;当前项目另在切项目时刷新
   useEffect(() => {
@@ -1041,7 +1051,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             <SquareSlash className="size-4.5" strokeWidth={1.75} />
           </button>
           <textarea
-            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none"
+            ref={inputRef}
+            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none lg:max-h-72 lg:min-h-24"
             placeholder="给数字员工派个活"
             rows={1}
             value={input}
