@@ -95,6 +95,7 @@ class WorkflowWatcher:
                     text=f"[{ev.phase}] {ev.label}"[:200],
                     payload=json.dumps({
                         "workflow": True, "run_id": ev.run_id,
+                        "agent_id": ev.agent_id,  # 前端配对键:result 按它归位
                         "phase": ev.phase, "label": ev.label, "status": "running",
                         "adapter": getattr(self._adapter, "adapter_version", "?"),
                     }, ensure_ascii=False))

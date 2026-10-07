@@ -118,13 +118,15 @@ class ClaudeCodeJournalAdapter:
                     kind="agent_started", run_id=run_id,
                     label=str(rec.get("label") or "?"),
                     phase=str(rec.get("phase") or ""),
-                    payload=json.dumps(rec, ensure_ascii=False)[:PAYLOAD_CAP]))
+                    payload=json.dumps(rec, ensure_ascii=False)[:PAYLOAD_CAP],
+                    agent_id=str(rec.get("agentId") or "")))
             elif rtype == "result":
                 out.append(WorkflowEvent(
                     kind="agent_result", run_id=run_id,
                     label=self._label_of(rec),
                     phase="",
-                    payload=json.dumps(rec, ensure_ascii=False)[:PAYLOAD_CAP]))
+                    payload=json.dumps(rec, ensure_ascii=False)[:PAYLOAD_CAP],
+                    agent_id=str(rec.get("agentId") or "")))
         return out
 
     @staticmethod

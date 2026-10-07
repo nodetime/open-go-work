@@ -395,6 +395,7 @@ class WorkflowEvent:
     label: str
     phase: str
     payload: str = ""
+    agent_id: str = ""  # CC 子代理 id:started/result 配对键(渲染层状态归位)
 
 
 class WorkflowAdapter(Protocol):

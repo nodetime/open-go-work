@@ -1201,8 +1201,17 @@ function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[]
 function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
   const agents = steps.filter((s) => s.tool === "agent")
   const results = steps.filter((s) => s.kind === "tool_result" && s.text)
-  const isDone = (label: string) =>
-    results.some((r) => r.text.startsWith(label) || r.text.startsWith(`${label}:`))
+  // 配对键:agentId(watcher 落的 payload;result 侧是 journal 原文的 agentId)
+  const agentIdOf = (s: TurnStep): string => {
+    try {
+      const p = JSON.parse(s.payload || "{}")
+      return String(p.agent_id ?? p.agentId ?? "")
+    } catch {
+      return ""
+    }
+  }
+  const resultOf = (a: TurnStep) =>
+    results.find((r) => agentIdOf(r) && agentIdOf(r) === agentIdOf(a))
   const phaseOf = (s: TurnStep): string => {
     try {
       return JSON.parse(s.payload || "{}").phase || ""
@@ -1211,9 +1220,7 @@ function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
     }
   }
   const phases = [...new Set(agents.map(phaseOf).filter(Boolean))]
-  const doneCount = agents.filter((a) => isDone(a.text)).length
-  const resultOf = (label: string) =>
-    results.find((r) => r.text.startsWith(label) || r.text.startsWith(`${label}:`))
+  const doneCount = agents.filter((a) => resultOf(a)).length
   return (
     <div className="mb-1.5 overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
@@ -1232,8 +1239,8 @@ function WorkflowSteps({ steps }: { steps: TurnStep[] }) {
             {ph && <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">{ph}</div>}
             <ul className="space-y-1">
               {agents.filter((a) => phaseOf(a) === ph).map((a) => {
-                const done = isDone(a.text)
-                const res = resultOf(a.text)
+                const done = !!resultOf(a)
+                const res = resultOf(a)
                 return (
                   <li key={a.seq} className="text-xs">
                     <div className="flex items-center gap-1.5">
