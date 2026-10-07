@@ -73,16 +73,17 @@ Watcher(adapter 的调用方)把 WorkflowEvent 翻译成 turn_event(项目会话
 findings 流)。**Web 永不直接读 `~/.claude/`**——它只见 turn_event,
 这是 ADR-001 已验证的展示层单一来源原则的延续。
 
-### D4 变化性对策:payload 保真 + 版本指纹 + 升级自检
+### D4 变化性对策:payload 保真 + 版本指纹(被动降级,不自检)
 
 - **payload 存原始 JSON** + `adapter_version` 字段:将来格式变了,老数据
   仍可按旧版渲染,不做有损转译(与 ADR-001"全量保真"同一纪律);
 - **版本指纹**:adapter 声明它认识的格式特征(现版本 journal 的 key 带
   `v2:` 前缀);遇到不认识的版本 → 记 warning + 尽力解析,**绝不抛异常**
   阻断(见 D5);
-- **升级自检**:CC 版本安装后(cc_version_service 已有钩子)自动跑一次
-  最小 workflow(2 个 agent),断言 adapter 可解析——把"CC 变了"从
-  线上事故变成升级时点的显式检查。
+- **不做升级自检**(定案时明确否决):外化不是主干功能,主动跑最小
+  workflow 断言太重。姿态是**被动降级**——CC 变格式后最坏损失只是
+  "编排过程退化为工具轮卡片"(D5 兜底),执行无损;warning 日志留痕,
+  等实际用到时再修 adapter。
 
 ### D5 降级链:外化永不阻塞执行
 
@@ -152,8 +153,7 @@ adapter 对未发布格式的"尽力解析"可能产出半结构化卡片(降级
 2. 删掉/改名产物目录(模拟 CC 变格式):执行不受影响,时间线退化为
    工具轮卡片,日志有 warning,无异常抛出;
 3. journal 人工注入未知版本字段:adapter 不炸,事件尽力入库,
-   adapter_version 标记;
-4. 升级 CC 后跑自检 workflow,adapter 断言通过。
+   adapter_version 标记。
 
 ---
 *由 2026-10-07 用户拍板催生:先调研(GitHub 四方案)后定案;
