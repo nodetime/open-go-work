@@ -24,6 +24,7 @@ from httpx import HTTPError as HttpxHTTPError
 from api.schemas import (
     CCInstallIn,
     CCVersionStatus,
+    CcLinkItem,
     ChatIn,
     ChatOut,
     CommandItem,
@@ -828,6 +829,17 @@ async def git_sync(
     except request.app.state.git_error as e:
         raise HTTPException(502, str(e)) from e
     return GitResultItem(summary=summary)
+
+
+@router.get("/api/cc-link", response_model=CcLinkItem)
+async def cc_link(request: Request, cc: str = Query(...)) -> CcLinkItem:
+    """当前会话与 CC 的长链接状态(ADR-004 池):纯内存读,5s 轮询的轻查询。
+
+    alive=False 即无长链接——下条消息按 --resume 冷启动重起。
+    """
+    _admin(request)
+    link = request.app.state.claude.pool_link(cc)
+    return CcLinkItem(**link) if link else CcLinkItem(alive=False)
 
 
 # ---------------------------------------------------------------- 用量(token)

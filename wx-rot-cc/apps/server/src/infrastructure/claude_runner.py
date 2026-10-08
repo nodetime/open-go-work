@@ -245,6 +245,22 @@ class ClaudeCliRunner:
         self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段
         self._sweeper_task: asyncio.Task | None = None
 
+    def pool_link(self, sid: str) -> dict | None:
+        """当前会话与 CC 的长链接状态(ADR-004 池的观察口):
+
+        None = 无长链接(从未起过/已被 TTL 或急停回收,下条消息冷启动);
+        dict = 进程活着:busy(在途轮)、idle_sec(距上次活动秒数)。
+        纯内存读,给前端 5s 轮询的轻查询。
+        """
+        s = self._pool.get(sid)
+        if s is None or s.closed:
+            return None
+        return {
+            "alive": True,
+            "busy": s.busy,
+            "idle_sec": int(time.monotonic() - s.last_active),
+        }
+
     async def abort_active(self) -> int:
         """强杀全部进行中的 claude 子进程,返回杀掉数(控制台急停按钮)。
 

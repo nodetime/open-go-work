@@ -470,3 +470,9 @@ class GitSyncIn(BaseModel):
 
 class GitDiscardIn(BaseModel):
     paths: list[str]
+
+
+class CcLinkItem(BaseModel):
+    alive: bool  # False = 无长链接(冷启动);True = 池中进程活着
+    busy: bool = False
+    idle_sec: int = 0

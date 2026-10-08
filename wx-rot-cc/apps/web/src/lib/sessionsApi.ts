@@ -129,3 +129,14 @@ export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: nu
     : `limit=${limit}`
   return getJson<TurnsResponse>(`api/sessions/${sessionId}/turns?${q}`)
 }
+
+export interface CcLink {
+  alive: boolean // false = 无长链接(下条消息 --resume 冷启动)
+  busy: boolean
+  idle_sec: number
+}
+
+/** 当前会话与 CC 的长链接状态(ADR-004 池):5s 轮询的轻查询。 */
+export function fetchCcLink(ccSessionId: string): Promise<CcLink> {
+  return getJson<CcLink>(`api/cc-link?cc=${encodeURIComponent(ccSessionId)}`)
+}

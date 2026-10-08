@@ -10,7 +10,9 @@ import {
   type TurnBlock,
   type TurnStep,
   fetchSessions,
+  fetchCcLink,
   patchSession,
+  type CcLink,
   type ChatSession,
 } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
@@ -340,6 +342,20 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       alive = false
     }
   }, [cc, turns.length])
+
+  // CC 长链接状态(ADR-004 池的观察口):5s 心跳,切会话即换锚重拉
+  const [ccLink, setCcLink] = useState<CcLink | null>(null)
+  useEffect(() => {
+    if (!cc) return setCcLink(null)
+    let alive = true
+    const tick = () => fetchCcLink(cc).then((l) => alive && setCcLink(l)).catch(() => {})
+    tick()
+    const t = setInterval(tick, 5000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [cc])
 
   /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插,锚定视口。 */
   async function loadEarlierTurns() {
@@ -858,13 +874,24 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               )}
             </div>
             {session?.cc_session_id && (
-              <span
-                className="hidden cursor-copy font-mono text-[10px] text-muted-foreground/70 sm:inline"
-                title={`${session.cc_session_id}(双击复制)`}
-                onDoubleClick={() => void copyAnchor(session.cc_session_id!)}
-              >
-                {copiedAnchor === session.cc_session_id ? "✓ 已复制" : session.cc_session_id.slice(0, 8)}
-              </span>
+              <>
+                <span
+                  className={
+                    "inline-block size-1.5 shrink-0 rounded-full " +
+                    (ccLink?.alive ? "bg-primary" : "bg-muted-foreground/30")
+                  }
+                  title={ccLink?.alive
+                    ? `CC 长链接:保持中${ccLink.busy ? "(处理中)" : `,空闲 ${ccLink.idle_sec}s`}`
+                    : "CC 长链接:已回收,下条消息冷启动重起"}
+                />
+                <span
+                  className="hidden cursor-copy font-mono text-[10px] text-muted-foreground/70 sm:inline"
+                  title={`${session.cc_session_id}(双击复制)`}
+                  onDoubleClick={() => void copyAnchor(session.cc_session_id!)}
+                >
+                  {copiedAnchor === session.cc_session_id ? "✓ 已复制" : session.cc_session_id.slice(0, 8)}
+                </span>
+              </>
             )}
           </div>
           <select

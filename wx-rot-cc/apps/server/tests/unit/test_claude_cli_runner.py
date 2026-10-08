@@ -544,3 +544,20 @@ async def test_密钥模式落账前脱敏(monkeypatch):
     assert "abc123def456ghi789xyz" not in blob  # 原钥绝不落库
     assert "sk-abcdefghijklmnop1234" not in blob
     assert "REDACTED" in blob
+
+
+def test_pool_link_如实报告三态():
+    """pool_link:不在池/已收 → None;池中 → alive+busy+idle_sec。"""
+    from config import Settings
+    from infrastructure.claude_runner import ClaudeCliRunner, _PooledSession
+    runner = ClaudeCliRunner(Settings(_env_file=None))
+    assert runner.pool_link("不在池") is None
+    s = _PooledSession("sid-1", ("fp",), FakeProc())
+    runner._pool["sid-1"] = s
+    link = runner.pool_link("sid-1")
+    assert link is not None and link["alive"] is True
+    assert link["busy"] is False and link["idle_sec"] >= 0
+    s._current = object()  # 有在途轮 → busy
+    assert runner.pool_link("sid-1")["busy"] is True
+    s.closed = True  # 已收
+    assert runner.pool_link("sid-1") is None
