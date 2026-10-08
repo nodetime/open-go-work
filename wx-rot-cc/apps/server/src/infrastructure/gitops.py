@@ -133,9 +133,11 @@ class GitOps:
                 if "[" in head:
                     head, _, bracket = head.partition("[")
                     bracket = bracket.rstrip("]")
-                st.branch = head.split("...")[0].strip()
-                if not st.branch:  # "No commits yet on main"
-                    st.branch = head.split("on")[-1].strip()
+                if head.startswith("No commits yet on "):
+                    # "## No commits yet on main":split("...")[0] 是整句,得整段剥
+                    st.branch = head[len("No commits yet on "):].strip()
+                else:
+                    st.branch = head.split("...")[0].strip()
                 for part in bracket.split(","):
                     part = part.strip()
                     if part.startswith("ahead"):
@@ -152,7 +154,14 @@ class GitOps:
         return st
 
     async def diff(self, cwd: str, path: str | None = None) -> str:
-        """工作区相对 HEAD 的合并视图(staged+unstaged 一并);未跟踪不在内。"""
+        """工作区相对 HEAD 的合并视图(staged+unstaged 一并);未跟踪不在内。
+
+        零提交仓库没有 HEAD:一切皆未跟踪,返回空串而非让 git 炸 502。
+        """
+        try:
+            await self._run(cwd, "rev-parse", "--verify", "--quiet", "HEAD")
+        except GitError:
+            return ""
         args = ["diff", "HEAD"]
         if path:
             args += ["--", path]

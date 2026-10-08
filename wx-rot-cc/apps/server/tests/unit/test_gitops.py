@@ -145,3 +145,23 @@ def test_刷新即感知远端推进(tmp_path, ops, origin):
     asyncio.run(ops.sync(str(other), "push"))
     st = asyncio.run(ops.status(str(work)))  # 只刷新,不 pull
     assert st.behind == 1 and st.ahead == 0
+
+
+def test_status_零提交仓库分支名干净(work, ops):
+    """`## No commits yet on main`:branch 应为 main,不是整句英文。"""
+    import subprocess
+    d = work / "repos" / "empty-init"
+    d.mkdir(parents=True)
+    subprocess.run(["git", "init", "-b", "trunk", str(d)], check=True, capture_output=True)
+    st = asyncio.run(ops.status(str(d)))
+    assert st.branch == "trunk" and st.entries == []
+
+
+def test_diff_零提交仓库返回空不炸(work, ops):
+    """没有 HEAD 可 diff:所有文件都未跟踪,语义就是「无 diff」。"""
+    import subprocess
+    d = work / "repos" / "empty-diff"
+    d.mkdir(parents=True)
+    subprocess.run(["git", "init", "-b", "main", str(d)], check=True, capture_output=True)
+    (d / "x.txt").write_text("x", encoding="utf-8")
+    assert asyncio.run(ops.diff(str(d))) == ""
