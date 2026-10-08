@@ -195,3 +195,18 @@ def test_repo路径穿越与不存在均被拒(client):
                  params={"repo": "../evil"}).status_code == 400
     assert c.get(f"/api/projects/{pid}/git/status",
                  params={"repo": "repos/没有"}).status_code == 404
+
+
+def test_仓库发现_忽略区目录不冒充仓库(client):
+    """rev-parse 会爬到外层大仓:忽略区里的普通目录(项目根或 repos/ 子目录)
+    返回 true 但不是仓库根——清单不得出现点开只给嵌套提示的假选项。"""
+    c, _ = client
+    outer = Path(_cwd_of(c, c.post("/api/projects?sender=wxid_t&name=探子").json()["project"]["id"])).parent
+    _sh("git", "init", "-b", "main", str(outer))  # work_root 本身成外层大仓
+    pid = c.post("/api/projects?sender=wxid_t&name=忽略区仔").json()["project"]["id"]
+    plain = Path(_cwd_of(c, pid)) / "repos" / "plain"
+    plain.mkdir(parents=True)
+    (plain / "x.txt").write_text("x", encoding="utf-8")
+    r = c.get(f"/api/projects/{pid}/git/repos")
+    assert r.status_code == 200, r.text
+    assert r.json()["repos"] == []  # 项目根与 repos/plain 都是外层忽略区目录

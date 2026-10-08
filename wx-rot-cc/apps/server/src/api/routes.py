@@ -716,19 +716,26 @@ def _repo_dir(project, repo: str) -> Path:
 async def git_repos(request: Request, project_id: int) -> GitRepoList:
     """可选仓库清单:项目根本身(若是仓库)+ repos/ 直属工作树。
 
-    裸仓库(e2e 远端)不是给人操作的,rev-parse 一步就滤掉;
+    判定必须是「目录自己就是仓库根」(toplevel==自身)——is-inside-work-tree
+    会爬到外层大仓,忽略区里的普通目录跟着冒充仓库,点开只给嵌套提示。
+    裸仓库(e2e 远端)没有工作树,toplevel 判定顺带滤掉;
     深于直属一层不扫——守住「项目根 OR repos/」的合法形态。
     """
     _admin(request)
     project = _git_project(request, project_id)
     gitops = request.app.state.gitops
+
+    async def is_repo_root(p: Path) -> bool:
+        root = await gitops.repo_root(str(p))
+        return root is not None and Path(root).resolve() == p.resolve()
+
     out: list[GitRepoItem] = []
-    if await gitops.is_repo(project.cwd):
+    if await is_repo_root(Path(project.cwd)):
         out.append(GitRepoItem(path="", name="项目根"))
     repos_dir = Path(project.cwd) / "repos"
     if repos_dir.is_dir():
         for d in sorted(repos_dir.iterdir()):
-            if d.is_dir() and await gitops.is_repo(str(d)):
+            if d.is_dir() and await is_repo_root(d):
                 out.append(GitRepoItem(path=f"repos/{d.name}", name=d.name))
     return GitRepoList(repos=out)
 
