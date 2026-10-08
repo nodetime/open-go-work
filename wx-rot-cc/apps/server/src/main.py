@@ -83,6 +83,18 @@ async def lifespan(app: FastAPI):
 
     stale_in = interrupted_prompts(
         ledger.list_recent(limit=50, direction="in"), now_utc())
+    contacts = SqliteContactStore(engine)
+    projects = SqliteProjectStore(
+        engine,
+        work_root=Path(settings.db_path).parent / "work",
+    )
+    sessions = SqliteSessionStore(engine)
+    models = SqliteModelStore(engine)
+    skill_packs = SqliteSkillPackStore(engine)
+    plans = SqlitePlanStore(engine)
+    bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
+    # 启动补告的推送部分:必须在 bridge 定义之后——stale_in 非空时
+    # 先行引用未定义的 bridge 会 UnboundLocalError,进程起不来。
     if stale_in and bridge.bot is not None:
         async def _notify_interrupted() -> None:
             await asyncio.sleep(15)
@@ -95,16 +107,6 @@ async def lifespan(app: FastAPI):
         asyncio.get_running_loop().create_task(_notify_interrupted())
         logging.getLogger(__name__).info(
             "启动补告 %d 条被重启打断的入站消息", len(stale_in))
-    contacts = SqliteContactStore(engine)
-    projects = SqliteProjectStore(
-        engine,
-        work_root=Path(settings.db_path).parent / "work",
-    )
-    sessions = SqliteSessionStore(engine)
-    models = SqliteModelStore(engine)
-    skill_packs = SqliteSkillPackStore(engine)
-    plans = SqlitePlanStore(engine)
-    bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
     replier = LedgeredReplier(IlinkReplier(bridge), ledger)  # 发送出口自动落交付回执
     gateway = LitellmGateway(settings, models)
     process_message = ProcessMessage(
