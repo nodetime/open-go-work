@@ -190,9 +190,15 @@ class GitOps:
 
     async def sync(self, cwd: str, op: str) -> str:
         if op == "push":
-            out = await self._run(cwd, "push", timeout=_SYNC_TIMEOUT)
+            # 显式 refspec + -u:裸 push 依赖 branch.*.remote 跟踪配置,
+            # repos/ 手搭仓库(init+remote add)没有它——fatal no upstream。
+            # -u 顺带建立跟踪,面板的 ahead/behind 从此有基准
+            out = await self._run(cwd, "push", "-u", "origin", "HEAD",
+                                  timeout=_SYNC_TIMEOUT)
         elif op == "pull":
-            out = await self._run(cwd, "pull", "--ff-only", timeout=_SYNC_TIMEOUT)
+            branch = (await self._run(cwd, "rev-parse", "--abbrev-ref", "HEAD")).strip()
+            out = await self._run(cwd, "pull", "--ff-only", "origin", branch,
+                                  timeout=_SYNC_TIMEOUT)
         else:
             raise GitError(f"不支持的操作:{op}")
         return out.strip() or "OK"

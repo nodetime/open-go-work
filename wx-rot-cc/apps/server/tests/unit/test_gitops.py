@@ -165,3 +165,41 @@ def test_diff_零提交仓库返回空不炸(work, ops):
     subprocess.run(["git", "init", "-b", "main", str(d)], check=True, capture_output=True)
     (d / "x.txt").write_text("x", encoding="utf-8")
     assert asyncio.run(ops.diff(str(d))) == ""
+
+
+@pytest.fixture()
+def manual(tmp_path: Path, ops: GitOps, origin: Path) -> Path:
+    """手搭形态仓库:与远端同源但无 upstream 跟踪(clone 后拆跟踪,
+    等价 init+remote add+fetch 的 e2e 手搭),并带一个未推送提交。"""
+    d = tmp_path / "manual"
+    asyncio.run(ops.clone(f"file://{origin}", str(d)))
+    _sh("git", "-C", str(d), "branch", "--unset-upstream")
+    (d / "x.txt").write_text("v1\n", encoding="utf-8")
+    _sh("git", "-C", str(d), "add", "-A")
+    _sh("git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t",
+        "commit", "-m", "c1")
+    return d
+
+
+def test_sync_无跟踪仓库推送自动建上游(manual, ops):
+    """裸 `git push` 依赖 branch.*.remote,手搭仓库即 fatal no upstream;
+    显式 refspec(-u origin HEAD)推送成功且顺带建跟踪,ahead/behind 有基准。"""
+    asyncio.run(ops.sync(str(manual), "push"))
+    vv = subprocess.run(["git", "-C", str(manual), "branch", "-vv"],
+                        capture_output=True, text=True).stdout
+    assert "[origin/main]" in vv
+    assert asyncio.run(ops.status(str(manual))).ahead == 0
+
+
+def test_sync_无跟踪仓库拉取显式refspec(manual, origin, ops, tmp_path):
+    """pull 同样不依赖跟踪配置:远端推进后 --ff-only origin <branch> 拉得动。"""
+    _sh("git", "-C", str(manual), "push", "-u", "origin", "main")
+    t2 = tmp_path / "t2"
+    _sh("git", "clone", str(origin), str(t2))
+    (t2 / "hello.txt").write_text("远端推进\n", encoding="utf-8")
+    _sh("git", "-C", str(t2), "-c", "user.name=t", "-c", "user.email=t@t",
+        "commit", "-am", "advance")
+    _sh("git", "-C", str(t2), "push")
+    _sh("git", "-C", str(manual), "branch", "--unset-upstream")  # 回到无跟踪
+    asyncio.run(ops.sync(str(manual), "pull"))
+    assert (manual / "hello.txt").read_text(encoding="utf-8") == "远端推进\n"
