@@ -135,3 +135,63 @@ def test_嵌套项目status如实相告(client, tmp_path):
     st = c.get(f"/api/projects/{p.id}/git/status").json()
     assert st["is_repo"] is False
     assert st["nested_root"].endswith("work")
+
+
+def _mk_repo(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    _sh("git", "init", "-b", "main", str(path))
+
+
+def test_仓库发现_普通项目只列repos直属工作树(client):
+    """repos/ 直属的工作树在列;裸仓库与更深层嵌套不进列表。"""
+    c, _ = client
+    pid = c.post("/api/projects?sender=wxid_t&name=多仓项目").json()["project"]["id"]
+    repos = Path(_cwd_of(c, pid)) / "repos"
+    _mk_repo(repos / "demo-app")
+    _sh("git", "init", "--bare", str(repos / "origin.git"))  # e2e 远端,不给人操作
+    _mk_repo(repos / "deep" / "inner")  # 深层:非直属,不扫
+    r = c.get(f"/api/projects/{pid}/git/repos")
+    assert r.status_code == 200, r.text
+    assert [x["path"] for x in r.json()["repos"]] == ["repos/demo-app"]
+    assert r.json()["repos"][0]["name"] == "demo-app"
+
+
+def test_仓库发现_项目根本身是仓库时含根(client):
+    """导入型项目(项目即仓库):列表第一项是项目根(path 空串)。"""
+    c, url = client
+    pid = c.post("/api/projects/import", json={"url": url}).json()["project"]["id"]
+    r = c.get(f"/api/projects/{pid}/git/repos")
+    assert r.status_code == 200, r.text
+    assert [x["path"] for x in r.json()["repos"]] == [""]  # 三流播种无 repos 子仓库
+
+
+def test_子仓库全链路_repo参数(client):
+    """普通项目的 repos/ 子仓库:status→commit 全走 repo 参数;
+    不传 repo 时项目根的原判定不受影响。"""
+    c, _ = client
+    pid = c.post("/api/projects?sender=wxid_t&name=子仓项目").json()["project"]["id"]
+    sub = Path(_cwd_of(c, pid)) / "repos" / "demo-app"
+    _mk_repo(sub)
+    (sub / "a.txt").write_text("v1\n", encoding="utf-8")
+    q = {"repo": "repos/demo-app"}
+    st = c.get(f"/api/projects/{pid}/git/status", params=q).json()
+    assert st["is_repo"] and st["branch"] == "main"
+    assert {"mark": "?", "path": "a.txt"} in st["entries"]
+    d = c.get(f"/api/projects/{pid}/git/diff", params={**q, "path": "a.txt"}).json()["diff"]
+    assert d == ""  # 未跟踪文件不在 diff HEAD 里
+    r = c.post(f"/api/projects/{pid}/git/commit",
+               json={"message": "init", "paths": ["a.txt"]}, params=q)
+    assert r.status_code == 200, r.text
+    st = c.get(f"/api/projects/{pid}/git/status", params=q).json()
+    assert not [e for e in st["entries"] if e["path"] == "a.txt"]
+    # 项目根本身依旧非仓库(缺省 repo = 原行为)
+    assert c.get(f"/api/projects/{pid}/git/status").json()["is_repo"] is False
+
+
+def test_repo路径穿越与不存在均被拒(client):
+    c, _ = client
+    pid = c.post("/api/projects?sender=wxid_t&name=穿越仔").json()["project"]["id"]
+    assert c.get(f"/api/projects/{pid}/git/status",
+                 params={"repo": "../evil"}).status_code == 400
+    assert c.get(f"/api/projects/{pid}/git/status",
+                 params={"repo": "repos/没有"}).status_code == 404

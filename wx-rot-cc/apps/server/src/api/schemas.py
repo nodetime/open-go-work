@@ -433,6 +433,15 @@ class GitEntryItem(BaseModel):
     path: str
 
 
+class GitRepoItem(BaseModel):
+    path: str  # "" = 项目根本身;否则相对项目根(如 repos/demo-app)
+    name: str
+
+
+class GitRepoList(BaseModel):
+    repos: list[GitRepoItem]
+
+
 class GitStatusItem(BaseModel):
     is_repo: bool
     branch: str

@@ -5,11 +5,13 @@
 import { useCallback, useEffect, useState } from "react"
 import {
   fetchGitDiff,
+  fetchGitRepos,
   fetchGitStatus,
   gitCommit,
   gitDiscard,
   gitSync,
   type GitEntry,
+  type GitRepo,
 } from "@/lib/gitApi"
 import { cn } from "@/lib/utils"
 import { ArrowDownUp, Check, ChevronRight, RefreshCw, Undo2, X } from "lucide-react"
@@ -52,6 +54,8 @@ function DiffView({ diff }: { diff: string }) {
 
 export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: string) => void }) {
   const [status, setStatus] = useState<Awaited<ReturnType<typeof fetchGitStatus>> | null>(null)
+  const [repos, setRepos] = useState<GitRepo[]>([])
+  const [repo, setRepo] = useState("") // "" = 项目根;切换子仓库全链路跟着走
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [diffOf, setDiffOf] = useState<string | null>(null)
   const [diff, setDiff] = useState("")
@@ -59,16 +63,28 @@ export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: st
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(() => {
-    fetchGitStatus(projectId)
+    fetchGitStatus(projectId, repo)
       .then((s) => {
         setStatus(s)
         setSelected(new Set()) // 重载即清圈选(旧选择可能已失效)
         setDiffOf(null)
       })
       .catch((e) => onMsg(e instanceof Error ? e.message : "读取仓库状态失败"))
-  }, [projectId, onMsg])
+  }, [projectId, repo, onMsg])
 
   useEffect(load, [load])
+
+  // 仓库清单:挂载拉一次。根不是仓库(普通项目)时自动落到第一个子仓库——
+  // repos/ 约定下的项目,面板一打开就是可操作状态,不弹「不是 git 仓库」
+  useEffect(() => {
+    fetchGitRepos(projectId)
+      .then(({ repos }) => {
+        setRepos(repos)
+        if (repos.length && !repos.some((r) => r.path === "")) setRepo(repos[0].path)
+      })
+      .catch(() => onMsg("读取仓库清单失败"))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在挂载时拉一次
+  }, [projectId])
 
   function toggle(path: string) {
     setSelected((prev) => {
@@ -89,7 +105,7 @@ export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: st
       setDiffOf(e.path) // 未跟踪无 diff,展示占位
       return
     }
-    fetchGitDiff(projectId, e.path)
+    fetchGitDiff(projectId, e.path, repo)
       .then((d) => setDiff(d.diff))
       .catch((err) => onMsg(err instanceof Error ? err.message : "读取差异失败"))
   }
@@ -98,7 +114,7 @@ export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: st
     if (!msgDraft.trim()) return onMsg("写一句提交信息再提交")
     setBusy(true)
     try {
-      const r = await gitCommit(projectId, msgDraft.trim(), [...selected])
+      const r = await gitCommit(projectId, msgDraft.trim(), [...selected], repo)
       onMsg(`已提交:${r.summary}`)
       setMsgDraft("")
       load()
@@ -116,7 +132,7 @@ export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: st
       return
     setBusy(true)
     try {
-      await gitDiscard(projectId, paths)
+      await gitDiscard(projectId, paths, repo)
       onMsg("已放弃")
       load()
     } catch (e) {
@@ -129,7 +145,7 @@ export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: st
   async function sync(op: "push" | "pull") {
     setBusy(true)
     try {
-      const r = await gitSync(projectId, op)
+      const r = await gitSync(projectId, op, repo)
       onMsg(op === "push" ? `已推送:${r.summary}` : `已拉取:${r.summary}`)
       load()
     } catch (e) {
@@ -161,8 +177,20 @@ export function GitPane({ projectId, onMsg }: { projectId: number; onMsg: (s: st
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto py-2">
-      {/* 分支行:branch + ahead/behind + 同步 */}
+      {/* 分支行:仓库选择(多仓才出)+ branch + ahead/behind + 同步 */}
       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        {repos.length > 1 && (
+          <select
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            title="选择仓库"
+            className="max-w-32 shrink-0 rounded-sm bg-muted/50 px-1 py-0.5 font-medium text-foreground outline-none transition-colors hover:bg-muted"
+          >
+            {repos.map((r) => (
+              <option key={r.path} value={r.path}>{r.name}</option>
+            ))}
+          </select>
+        )}
         <span className="truncate font-medium text-foreground">{status?.branch || "…"}</span>
         {(status?.ahead ?? 0) > 0 && <span className="text-green-600 dark:text-green-400">↑{status!.ahead}</span>}
         {(status?.behind ?? 0) > 0 && <span className="text-blue-600 dark:text-blue-400">↓{status!.behind}</span>}
