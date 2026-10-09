@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import cast
 
 from sqlalchemy import Engine, ForeignKey, Index, String, Text, UniqueConstraint, select
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -952,6 +953,18 @@ class SqliteTurnEventStore:
                 .values(outbound_id=outbound_id)
             )
             s.commit()
+
+    def trim_from(self, session_id: int, turn_no: int) -> int:
+        """删 turn_no >= N 的事件(rewind 截视图);返回删除行数。"""
+        with Session(self._engine) as s:
+            n = s.execute(
+                sa_delete(TurnEventRow).where(
+                    TurnEventRow.session_id == session_id,
+                    TurnEventRow.turn_no >= turn_no,
+                )
+            ).rowcount
+            s.commit()
+            return n or 0
 
     def recorder_for(self, session_id: int) -> _BoundRecorder:
         """绑定会话的记录器:begin 后 append 自动带 session/turn(seq 库内分配)。"""
