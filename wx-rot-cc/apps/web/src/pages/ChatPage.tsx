@@ -1048,7 +1048,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             ))}
           </div>
         )}
-        <div className="relative flex items-end gap-1.5 rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50">
+        {/* 输入卡片分两层(学 Claude app):层1 textarea 独占整行,层2 工具条左右分区 */}
+        <div className="relative rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50">
+        <div className="flex items-end gap-1">
           {/* 指令按钮:/ 显式入口(移动端无键盘也能开面板),点了往输入框插斜杠 */}
           {cmdOpen && cmdMatches.length > 0 && (
             <div className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
@@ -1150,6 +1152,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               }
             }}
           />
+        </div>
+        <div className="flex items-center gap-1 pt-0.5">
           {/* 模型切换(学 Claude app「⚡快速 ▾」):图标+当前档名,点开向上弹菜单 */}
           <div ref={modelMenuRef} className="relative shrink-0">
             {modelMenu && (
@@ -1195,11 +1199,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                 refreshModels()
                 setModelMenu((v) => !v)
               }}
-              className="flex h-10 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 lg:h-9 lg:gap-1 lg:px-2"
+              className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
             >
-              <Zap className="size-4 lg:size-3.5" strokeWidth={1.75} />
-              {/* 手机端一行要容下 输入框+token+附件+发送:档名只桌面显,手机悬浮 title 看 */}
-              <span className="hidden max-w-24 truncate lg:inline">{session?.model_alias || "默认模型"}</span>
+              <Zap className="size-3.5" strokeWidth={1.75} />
+              <span className="max-w-28 truncate">{session?.model_alias || "默认模型"}</span>
               <ChevronDown className="size-3" strokeWidth={2} />
             </button>
           </div>
@@ -1212,7 +1215,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                 )) * 100
             )
             return (
-              <span className="group/tip relative hidden shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground lg:flex">
+              <span className="group/tip relative flex shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground">
                 <Gauge className="size-3.5" strokeWidth={1.75} />
                 {fmtTokens(ctxUsage.context_tokens)}
                 <Tip className="right-0 left-auto translate-x-0 w-52">
@@ -1254,6 +1257,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               </span>
             )
           })()}
+          <span className="ml-auto" />
           {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
           <input
             ref={fileInputRef}
@@ -1295,6 +1299,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           >
             <ArrowUp className="size-4.5 lg:size-4" strokeWidth={2.25} />
           </button>
+        </div>
         </div>
         <p className="mt-1.5 hidden pr-1 text-right text-[10px] text-muted-foreground/60 lg:block">
           Enter 发送 · Shift+Enter 换行 · / 指令 · # 技能点名
