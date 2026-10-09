@@ -38,8 +38,10 @@ def test_截断到第二条之前_备份存在(tmp_path):
     _mk(f)
     kept = truncate_before_nth_user(f, 2)
     rows = [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()]
-    assert kept == len(rows) == 2  # 第一条+回复1
+    assert kept == len(rows) == 5  # 原样截断:第二条前的全部行(含工具行/侧链行)
     assert rows[0]["message"]["content"] == "第一条"
+    assert isinstance(rows[2]["message"]["content"], list)  # 工具结果行原样保留
+    assert rows[4]["isSidechain"] is True  # 侧链行原样保留
     baks = list(tmp_path.glob("t.rewind-*.bak"))
     assert len(baks) == 1
     bak_rows = [json.loads(l) for l in baks[0].read_text(encoding="utf-8").splitlines()]

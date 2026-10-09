@@ -18,13 +18,6 @@ def _is_human(d: dict) -> bool:
     )
 
 
-def _is_reply(d: dict) -> bool:
-    """assistant 的文本回复行(区别于 tool_use 等结构化行)。"""
-    return d.get("type") == "assistant" and isinstance(
-        d.get("message", {}).get("content"), str
-    )
-
-
 def count_user_turns(p: Path) -> int:
     n = 0
     for line in p.read_text(encoding="utf-8").splitlines():
@@ -38,10 +31,11 @@ def count_user_turns(p: Path) -> int:
 
 
 def truncate_before_nth_user(p: Path, n: int) -> int:
-    """截到第 n 个人类 user 行之前,只留干净问答对;返回保留行数。
+    """原样截断到第 n 个人类 user 行之前,返回保留行数。
 
-    语义(以测试为准):保留前 n-1 轮的「人类提问 + assistant 文本回复」,
-    丢弃 tool_use / tool_result / 侧链等结构化行,避免留下孤儿工具行。
+    语义:保留第 n 个真人类 user 行之前的全部行(tool_use/tool_result/
+    侧链等一律原样保留,不过滤),与 CC 官方 rewind/fork 的截文件方式一致,
+    保证 --resume 时 assistant 的 tool_use 与 tool_result 配对完整。
     先整文件备份为 .rewind-<ts>.bak,同前缀 bak 只留最新 3 份。
     """
     lines = p.read_text(encoding="utf-8").splitlines()
@@ -61,9 +55,6 @@ def truncate_before_nth_user(p: Path, n: int) -> int:
                 seen += 1
                 if seen == n:
                     break
-                keep.append(line)
-            elif _is_reply(d):
-                keep.append(line)
-            # 其余(tool_result/tool_use/侧链/坏行)一律丢弃
+        keep.append(line)
     p.write_text("\n".join(keep) + "\n", encoding="utf-8")
     return len(keep)
