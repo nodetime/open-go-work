@@ -1297,6 +1297,9 @@ async def session_rewind(request: Request, session_id: int, body: RewindIn) -> d
 
     transcript 模块由组装根注入 app.state(application 禁 import infrastructure,
     与 read_history 同款代持);失败原因进 409 detail。
+    本端点不传 expect_text(可编程直连,轮号以转录为准);IM 链
+    (process_message)传该轮 prompt 事件文本做锚定,防失败轮导致的
+    轮号-转录错位静默截错——rewind_session 的 expect_text 参数即此用途。
     """
     _admin(request)
     sessions: SessionStore = request.app.state.sessions

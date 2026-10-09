@@ -447,12 +447,27 @@ class ProcessMessage:
         return self._choices.offer(msg.sender, "rewind", values, labels, numbers=numbers)
 
     async def _do_rewind(self, project: Project, session, n: int) -> str:
-        """执行回滚四步时序;失败原因(RewindError)对用户可读。"""
+        """执行回滚四步时序;失败原因(RewindError)对用户可读。
+
+        expect_text 取该轮 prompt 事件文本(菜单与带参两路同源)做
+        文本锚定:某轮 CC 启动失败会让事件轮号与转录错一位,不锚定
+        会静默截错——不重合即拒,宁可不回滚也不回错。
+        """
+        expect = ""
+        if self._turn_events is not None:
+            expect = next(
+                (
+                    e.text
+                    for e in self._turn_events.events_of(session.id)
+                    if e.kind == "prompt" and e.turn_no == n
+                ),
+                "",
+            )
         try:
             return await rewind_session(
                 self._claude, self._turn_events, Path(project.cwd),
                 session.cc_session_id, session.id, n,
-                transcript=self._rewind_transcript,
+                transcript=self._rewind_transcript, expect_text=expect,
             )
         except RewindError as e:
             return f"❌ 回滚失败:{e}"

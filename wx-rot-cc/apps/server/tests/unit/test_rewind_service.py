@@ -70,6 +70,60 @@ def test_回滚成功_四步齐发(tmp_path):
     assert "2" in msg
 
 
+def test_expect文本锚定_匹配才截断(tmp_path):
+    """expect_text(composed)前 24 字落在转录第 n 行原文内 → 正常截断。"""
+    sid = "s-4"
+    raw = "帮我把这份市场调研报告重新梳理一版,重点突出竞品对比与定价策略"
+    lines = [
+        {"type": "user", "message": {"content": "先看看目录"}},
+        {"type": "assistant", "message": {"content": "好的"}},
+        {"type": "user", "message": {"content": raw}},
+        {"type": "assistant", "message": {"content": "收到"}},
+    ]
+    p = transcript_path(tmp_path, sid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        "\n".join(json.dumps(d, ensure_ascii=False) for d in lines) + "\n",
+        encoding="utf-8",
+    )
+    r, st = FakeRunner(), FakeStore(max_turn=2)
+    msg = asyncio.run(rewind_session(
+        r, st, tmp_path, sid, 7, 2,
+        transcript=transcript_mod,
+        # composed 形态:用户原文在前、附件附注在后,锚取前 24 字仍是纯原文
+        expect_text=raw + "\n(用户发来附件,请先用 Read 工具查看:a.png。)",
+    ))
+    assert r.closed == [sid]
+    assert st.trimmed == 2
+    assert count_user_turns(p) == 1
+    assert "2" in msg
+
+
+def test_expect文本锚定_不匹配拒绝且转录原样(tmp_path):
+    """失败轮错位:事件轮号指向的转录行不是那条消息 → 拒绝,文件一字不动。"""
+    sid = "s-5"
+    p = _mk_transcript(tmp_path, sid)
+    r, st = FakeRunner(), FakeStore(max_turn=3)
+    before = p.read_text(encoding="utf-8")
+    with pytest.raises(RewindError, match="不一致"):
+        asyncio.run(rewind_session(
+            r, st, tmp_path, sid, 7, 2,
+            transcript=transcript_mod, expect_text="一条转录里不存在的消息",
+        ))
+    assert r.closed == []  # 校验失败连停笔都不发生(只读检查在前)
+    assert p.read_text(encoding="utf-8") == before  # 转录未被改动
+
+
+def test_expect为空_不锚定_存量语义零变化(tmp_path):
+    sid = "s-6"
+    _mk_transcript(tmp_path, sid)
+    r, st = FakeRunner(), FakeStore(max_turn=3)
+    msg = asyncio.run(rewind_session(
+        r, st, tmp_path, sid, 7, 2, transcript=transcript_mod,
+    ))
+    assert "2" in msg  # API 可编程直连路径(不带 expect)行为不变
+
+
 def test_busy拒绝(tmp_path):
     sid = "s-2"
     _mk_transcript(tmp_path, sid)
@@ -77,6 +131,15 @@ def test_busy拒绝(tmp_path):
     r.busy = True
     with pytest.raises(RewindError, match="任务"):
         asyncio.run(rewind_session(r, st, tmp_path, sid, 7, 1, transcript=transcript_mod))
+
+
+def test_nth_user_text_取第n行原文_越界空串(tmp_path):
+    sid = "s-7"
+    _mk_transcript(tmp_path, sid)
+    p = transcript_path(tmp_path, sid)
+    assert transcript_mod.nth_user_text(p, 2) == "m2"
+    assert transcript_mod.nth_user_text(p, 9) == ""  # 越界返回空串
+    assert transcript_mod.nth_user_text(p, 0) == ""
 
 
 def test_轮号越界拒绝(tmp_path):

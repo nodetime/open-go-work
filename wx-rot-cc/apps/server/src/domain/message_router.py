@@ -45,6 +45,7 @@ _KNOWN_SLASH = {
     "compact": "compact",  # CC 原生名;「压缩」只活在描述文案里
     "改名": "rename", "rename": "rename",  # 中英双名,与 web 端铅笔改名对等
     "rewind": "rewind",  # 回滚:无参出菜单,带轮号直达(与 web 端回滚同语义)
+    "回滚": "rewind",  # 中文别名,对齐切换/会话/模型惯例
 }
 
 

@@ -30,6 +30,27 @@ def count_user_turns(p: Path) -> int:
     return n
 
 
+def nth_user_text(p: Path, n: int) -> str:
+    """第 n 个真人类 user 行的原文(message.content);越界/缺失返回 ""。
+
+    rewind 的文本锚定面:截断前校验「事件轮号指向的行」确实是那条消息,
+    防失败轮(prompt 已落账、转录未写行)造成的轮号-转录错位静默截错。
+    """
+    seen = 0
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if _is_human(d):
+            seen += 1
+            if seen == n:
+                return d["message"]["content"]
+    return ""
+
+
 def truncate_before_nth_user(p: Path, n: int) -> int:
     """原样截断到第 n 个人类 user 行之前,返回保留行数。
 

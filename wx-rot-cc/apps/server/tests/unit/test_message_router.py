@@ -113,3 +113,13 @@ def test_改名命令():
 def test_改名英文别名():
     p = R.parse("/rename 新名字")
     assert p.slash == "rename"
+
+
+def test_回滚命令():
+    p = R.parse("/rewind 3")
+    assert p.slash == "rewind" and p.slash_arg == "3"
+
+
+def test_回滚中文别名():
+    p = R.parse("/回滚 2")
+    assert p.slash == "rewind" and p.slash_arg == "2"

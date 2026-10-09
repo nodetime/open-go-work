@@ -1026,10 +1026,11 @@ class _TranscriptPath:
 
 
 class FakeTranscript:
-    """transcript 模块替身(鸭子类型):定位/计数/截断三函数。"""
+    """transcript 模块替身(鸭子类型):定位/计数/取原文/截断四函数。"""
 
-    def __init__(self, total: int) -> None:
+    def __init__(self, total: int, lines: list[str] | None = None) -> None:
         self.total = total
+        self.lines = list(lines or [])  # 第 i 个真人类行的原文(1 基)
         self.truncated: list[int] = []
 
     def transcript_path(self, cwd, session_id):
@@ -1038,18 +1039,25 @@ class FakeTranscript:
     def count_user_turns(self, path) -> int:
         return self.total
 
+    def nth_user_text(self, path, n) -> str:
+        return self.lines[n - 1] if 1 <= n <= len(self.lines) else ""
+
     def truncate_before_nth_user(self, path, n) -> None:
         self.truncated.append(n)
 
 
-def _rewind_env(texts=("第一问", "第二问", "第三问")):
-    """rewind 用例搭法:当前线 + cc 锚点 + 三轮 prompt 事件 + 转录替身。"""
+def _rewind_env(texts=("第一问", "第二问", "第三问"), *, lines=None):
+    """rewind 用例搭法:当前线 + cc 锚点 + 三轮 prompt 事件 + 转录替身。
+
+    默认转录原文与事件文本同源(无错位);lines 可注入错位原文。
+    """
     sessions = FakeSessions()
     sessions.ensure_current(1)
     sessions.save_cc_session(1, "cc-1")
     events = [_Ev(1, i + 1, "prompt", t) for i, t in enumerate(texts)]
     te = FakeTurnEvents(events)
-    tr = FakeTranscript(total=len(texts))
+    tr = FakeTranscript(
+        total=len(texts), lines=lines if lines is not None else list(texts))
     uc, replier, claude, _s, _l, _p = make_use_case(
         sessions=sessions, turn_events=te, rewind_transcript=tr)
     return uc, replier, claude, sessions, te, tr
@@ -1123,6 +1131,27 @@ async def test_rewind_任务进行中_拒绝回滚():
     await uc.execute(make_msg("/rewind 1"))
     assert "任务进行中" in replier.replies[-1]
     assert te.trimmed == [] and tr.truncated == []
+
+
+async def test_rewind_失败轮错位_文本锚定拒绝():
+    """事件轮号与转录错位(失败轮):菜单选中的文本在转录第 n 行找不到 → 拒截。"""
+    uc, replier, claude, _s, te, tr = _rewind_env(
+        lines=("第一问", "被失败轮挤掉的原文", "第三问"))
+    await uc.execute(make_msg("/rewind"))
+    await uc.execute(make_msg("2"))  # 菜单号 2 = 事件「第二问」,转录第 2 行却不是它
+    assert "不一致" in replier.replies[-1]
+    assert tr.truncated == [] and te.trimmed == []  # 错位拒截,数据不动
+    assert claude.closed == []  # 只读校验在前,连停笔都不发生
+
+
+async def test_rewind_expect文本传递_菜单与带参同源():
+    """expect_text 由该轮 prompt 事件文本派生:带参与菜单两路都带锚。"""
+    uc, replier, claude, _s, te, tr = _rewind_env()
+    await uc.execute(make_msg("/rewind 3"))  # 带参:事件文本「第三问」在转录第 3 行
+    assert "已回滚" in replier.replies[-1]
+    await uc.execute(make_msg("/rewind"))  # 再出菜单(事件已被裁到剩 1、2 轮)
+    await uc.execute(make_msg("1"))
+    assert "已回滚" in replier.replies[-1]  # 菜单路同样锚定命中
 
 
 async def test_改名命令_超长截断64():
