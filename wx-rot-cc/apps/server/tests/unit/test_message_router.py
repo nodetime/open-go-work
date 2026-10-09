@@ -103,3 +103,13 @@ def test_压缩不再是指令():
     # 中文名已废弃:用 CC 原生 /compact,「压缩」只留在描述文案里
     p = R.parse("/压缩")
     assert p.slash is None
+
+
+def test_改名命令():
+    p = R.parse("/改名 新名字")
+    assert p.slash == "rename" and p.slash_arg == "新名字"
+
+
+def test_改名英文别名():
+    p = R.parse("/rename 新名字")
+    assert p.slash == "rename"

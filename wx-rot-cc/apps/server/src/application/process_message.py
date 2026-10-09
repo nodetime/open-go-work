@@ -293,6 +293,8 @@ class ProcessMessage:
             return
         elif parsed.slash == "compact":
             text = await self._compact_current(current)
+        elif parsed.slash == "rename":
+            text = self._rename_current(current, parsed.slash_arg)
         else:  # pragma: no cover - 词法层已挡未知斜杠
             text = "未知命令"
         await self._replier.reply(msg, text)
@@ -393,6 +395,22 @@ class ProcessMessage:
         except Exception as e:
             return f"❌ 压缩失败:{e}"
         return "✅ 已压缩:历史浓缩为摘要,接着聊不受影响。"
+
+    # -- /改名:给当前会话线换标题 ------------------------------------------
+    def _rename_current(self, project: Project, arg: str) -> str:
+        """/改名 新名字:改当前线的标题,与 web 端铅笔改名同一条 store 通路。
+
+        不为改名建空线——没会话时给提示;长度与 PATCH 端点同规(截 64)。
+        """
+        title = arg.strip()
+        if not title:
+            return "用法:/改名 新名字\n给当前会话换个名字,最长 64 字。"
+        session = self._sessions.current_of(project.id)
+        if session is None:
+            return "当前项目还没有会话;先发条消息或 /新会话 开一条再改名。"
+        title = title[:64]
+        self._sessions.rename(session.id, title)
+        return f"✅ 已改名为「{title}」。"
 
     # -- Plan 模式:先请示后动手 -------------------------------------------
     async def _make_plan(self, msg: InboundMessage, in_id: int, task: str) -> None:

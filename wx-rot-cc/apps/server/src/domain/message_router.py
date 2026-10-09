@@ -17,7 +17,8 @@ _TAG = re.compile(r"^(#[^\s#]+)\s*")
 class Parsed:
     """词法解析结果。"""
 
-    # slash 值:switch | list | plan | new_session | sessions | model | compact;
+    # slash 值:switch | list | plan | new_session | sessions | model | compact
+    #           | rename;
     # None = 未知斜杠,留给正文
     slash: str | None = None
     slash_arg: str = ""
@@ -42,6 +43,7 @@ _KNOWN_SLASH = {
     "切换": "switch", "项目": "list", "plan": "plan", "方案": "plan",
     "新会话": "new_session", "会话": "sessions", "模型": "model",
     "compact": "compact",  # CC 原生名;「压缩」只活在描述文案里
+    "改名": "rename", "rename": "rename",  # 中英双名,与 web 端铅笔改名对等
 }
 
 

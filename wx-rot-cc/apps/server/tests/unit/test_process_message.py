@@ -931,3 +931,37 @@ async def test_compact命令_失败回执可读():
     claude.compact_error = ClaudeExecutionError("该会话有任务在跑,等它完成再压缩")
     await uc.execute(make_msg("/compact"))
     assert "压缩失败" in replier.replies[-1]
+
+
+async def test_改名命令_当前线改名():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))  # 自动开会话 1
+    await uc.execute(make_msg("/改名 新主题"))
+    assert sessions.rows[1]["title"] == "新主题"
+    assert "新主题" in replier.replies[-1]
+    assert claude.prompts == ["第一问"]  # 斜杠没进 CC 正文
+
+
+async def test_改名命令_无参数给用法():
+    sessions = FakeSessions()
+    uc, replier, claude, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("/改名"))
+    assert "用法" in replier.replies[-1]
+    assert claude.prompts == []
+
+
+async def test_改名命令_无会话给提示():
+    sessions = FakeSessions()
+    uc, replier, _c, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("/改名 新名字"))
+    assert "还没有会话" in replier.replies[-1]
+    assert sessions.rows == {}  # 不为改名建空线
+
+
+async def test_改名命令_超长截断64():
+    sessions = FakeSessions()
+    uc, _replier, _c, _s, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("第一问"))
+    await uc.execute(make_msg("/改名 " + "长" * 70))
+    assert len(sessions.rows[1]["title"]) == 64
