@@ -1,0 +1,53 @@
+"""转录截断:定位/计数/备份/重写——rewind 的核心纯函数。"""
+import json
+from pathlib import Path
+
+from infrastructure.transcript import (
+    count_user_turns, transcript_path, truncate_before_nth_user,
+)
+
+
+def _line(d: dict) -> str:
+    return json.dumps(d, ensure_ascii=False)
+
+
+def _mk(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)  # tmp_path 已存在,需 exist_ok
+    lines = [
+        {"type": "user", "message": {"content": "第一条"}},
+        {"type": "assistant", "message": {"content": "回复1"}},
+        {"type": "user", "message": {"content": [{"type": "tool_result"}]}},  # 工具结果,不算
+        {"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
+        {"type": "user", "isSidechain": True, "message": {"content": "侧链"}},  # 侧链,不算
+        {"type": "user", "message": {"content": "第二条"}},
+        {"type": "assistant", "message": {"content": "回复2"}},
+        {"type": "user", "message": {"content": "第三条"}},
+        {"type": "assistant", "message": {"content": "回复3"}},
+    ]
+    path.write_text("\n".join(_line(d) for d in lines) + "\n", encoding="utf-8")
+
+
+def test_计数只认真人类消息(tmp_path):
+    f = tmp_path / "t.jsonl"
+    _mk(f)
+    assert count_user_turns(f) == 3
+
+
+def test_截断到第二条之前_备份存在(tmp_path):
+    f = tmp_path / "t.jsonl"
+    _mk(f)
+    kept = truncate_before_nth_user(f, 2)
+    rows = [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()]
+    assert kept == len(rows) == 2  # 第一条+回复1
+    assert rows[0]["message"]["content"] == "第一条"
+    baks = list(tmp_path.glob("t.rewind-*.bak"))
+    assert len(baks) == 1
+    bak_rows = [json.loads(l) for l in baks[0].read_text(encoding="utf-8").splitlines()]
+    assert bak_rows[5]["message"]["content"] == "第二条"  # 备份是原文件
+
+
+def test_转录路径转义(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    from infrastructure import transcript as tm
+    p = transcript_path(Path("/home/admin/x/work/p1"), "sid-1")
+    assert p == tmp_path / ".claude/projects/-home-admin-x-work-p1/sid-1.jsonl"
