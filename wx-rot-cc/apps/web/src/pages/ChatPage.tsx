@@ -1157,7 +1157,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           {/* 模型切换(学 Claude app「⚡快速 ▾」):图标+当前档名,点开向上弹菜单 */}
           <div ref={modelMenuRef} className="relative shrink-0">
             {modelMenu && (
-              <div className="absolute bottom-full right-0 z-10 mb-2 w-48 rounded-lg border border-border bg-card py-1 shadow-lg">
+              <div className="absolute bottom-full left-0 z-10 mb-2 w-48 rounded-lg border border-border bg-card py-1 shadow-lg">
                 <button
                   className={cn(
                     "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted",
