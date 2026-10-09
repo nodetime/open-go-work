@@ -115,6 +115,8 @@ def env(tmp_path: Path):
     app.state.ledger = SqliteMessageLedger(engine)
     app.state.turn_events = SqliteTurnEventStore(engine)
     app.state.claude = fake
+    from infrastructure import transcript
+    app.state.rewind_transcript = transcript  # rewind 端点:组装根同款代持
     app.state.read_history = _make_read_history(seen)
     app.state.history_reads = seen  # 测试断言用:history 端点读过哪些 cc 锚点
     client = TestClient(app, headers={"x-admin-key": "k"})
@@ -652,3 +654,46 @@ def test_chat未知斜杠_照旧透传(env):
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/foo 干活"})
     assert r.status_code == 200
     assert fake.calls  # 进了 CC
+
+
+def test_rewind端点_回滚成功(env):
+    # 转录造在 transcript_path(项目 cwd, sid) 的真实落点,两轮人机各一行
+    client, st, fake, project, _engine = env
+    import json as _j
+    from infrastructure.transcript import transcript_path
+    sess = st.sessions.create(project.id, "回滚线")
+    sid = "rewind-sid-01"
+    st.sessions.save_cc_session(sess.id, sid)
+    p = transcript_path(Path(project.cwd), sid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for i in range(2):
+        lines.append({"type": "user", "message": {"content": f"m{i}"}})
+        lines.append({"type": "assistant", "message": {"content": f"r{i}"}})
+    p.write_text("\n".join(_j.dumps(x, ensure_ascii=False) for x in lines) + "\n",
+                 encoding="utf-8")
+    try:
+        r = client.post(f"/api/sessions/{sess.id}/rewind", json={"turn_no": 2})
+        assert r.status_code == 200 and "已回滚" in r.json()["message"]
+        assert sid in fake.closed_sids  # 先停笔:池进程被 close_session
+    finally:
+        p.unlink(missing_ok=True)
+        for bak in p.parent.glob(f"{p.stem}.rewind-*.bak"):
+            bak.unlink(missing_ok=True)
+
+
+def test_rewind端点_无锚点409(env):
+    client, st, _fake, project, _engine = env
+    sess = st.sessions.create(project.id, "回滚线2")
+    r = client.post(f"/api/sessions/{sess.id}/rewind", json={"turn_no": 1})
+    assert r.status_code in (404, 409)  # 无转录/无锚点即 409/404,不 500
+
+
+def test_rewind端点_转录缺失409(env):
+    # 有锚点但转录文件不在:RewindError → 409 detail 带原因
+    client, st, _fake, project, _engine = env
+    sess = st.sessions.create(project.id, "回滚线3")
+    st.sessions.save_cc_session(sess.id, "rewind-no-file")
+    r = client.post(f"/api/sessions/{sess.id}/rewind", json={"turn_no": 1})
+    assert r.status_code == 409
+    assert "转录不存在" in r.json()["detail"]

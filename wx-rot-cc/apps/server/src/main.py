@@ -55,6 +55,7 @@ from infrastructure.schedule_store import (
     engine_for as schedule_engine,
 )
 from infrastructure.script_runner import SubprocessScriptRunner
+from infrastructure import transcript
 from infrastructure.transcripts import delete_transcript, read_history
 from infrastructure.usage import scan_usage
 
@@ -198,6 +199,7 @@ async def lifespan(app: FastAPI):
     app.state.oss = OssAdmin()
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
     app.state.delete_transcript = delete_transcript  # 删除线的转录物理清理(同款代持)
+    app.state.rewind_transcript = transcript  # rewind 端点:定位/计数/截断三函数(同款代持)
 
     async def worker() -> None:
         async def run(m) -> None:

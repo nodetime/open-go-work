@@ -63,6 +63,7 @@ from api.schemas import (
     PlanItem,
     ProbeResultOut,
     ProjectItem,
+    RewindIn,
     ScriptItem,
     SessionItem,
     SessionPatchIn,
@@ -91,6 +92,7 @@ from application.ports import (
     ScriptRunner,
     SessionStore,
 )
+from application.rewind_service import RewindError, rewind_session
 from application.schedule_service import ScheduleService
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, resolve_model
@@ -1287,6 +1289,40 @@ async def session_turns(
         fingerprint=evs[-1].seq, blocks=blocks,
         oldest_seq=evs[0].seq, has_more=len(evs) >= limit,
     )
+
+
+@router.post("/api/sessions/{session_id}/rewind")
+async def session_rewind(request: Request, session_id: int, body: RewindIn) -> dict:
+    """回滚到第 N 条人类消息之前:截转录+收池+裁事件(设计见 tmp/rewind-design.html)。
+
+    transcript 模块由组装根注入 app.state(application 禁 import infrastructure,
+    与 read_history 同款代持);失败原因进 409 detail。
+    """
+    _admin(request)
+    sessions: SessionStore = request.app.state.sessions
+    session = sessions.get(session_id)
+    if session is None:
+        raise HTTPException(404, f"会话 {session_id} 不存在")
+    if not session.cc_session_id:
+        raise HTTPException(409, "该会话尚无 CC 锚点,无可回滚")
+    projects: ProjectStore = request.app.state.projects
+    project = next(
+        (p for p in projects.list_all() if p.id == session.project_id), None
+    )
+    if project is None:
+        raise HTTPException(404, f"项目 {session.project_id} 不存在")
+    transcript = getattr(request.app.state, "rewind_transcript", None)
+    if transcript is None:
+        raise HTTPException(500, "rewind 未装配:组装根缺 rewind_transcript 注入")
+    try:
+        msg = await rewind_session(
+            request.app.state.claude, request.app.state.turn_events,
+            Path(project.cwd), session.cc_session_id, session.id, body.turn_no,
+            transcript=transcript,
+        )
+    except RewindError as e:
+        raise HTTPException(409, str(e)) from e
+    return {"ok": True, "message": msg}
 
 
 def _delivery_items(deliveries) -> list[DeliveryItem]:

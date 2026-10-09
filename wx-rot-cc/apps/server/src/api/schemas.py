@@ -68,6 +68,12 @@ class SessionPatchIn(BaseModel):
     model_alias: str | None = None
 
 
+class RewindIn(BaseModel):
+    """回滚请求:turn_no = 回滚到第 N 条人类消息之前。"""
+
+    turn_no: int
+
+
 class ChatIn(BaseModel):
     """Web 对话入参:锚定项目,一条指令;session_id 显式携带(缺省走项目当前线)。"""
 
