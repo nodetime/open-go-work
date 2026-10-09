@@ -178,7 +178,6 @@ git commit -m "feat: 转录定位与截断纯函数——rewind 的文件面"
 - Consumes: 现有 `SqliteTurnEventStore(engine)`、`append(session_id, turn_no, *, kind, ...)`
 - Produces:
   - `trim_from(session_id: int, turn_no: int) -> int` — DELETE turn_no >= N,返回删除行数
-  - `max_turn_no(session_id: int) -> int` — 最大轮号(无事件 0)
 
 - [ ] **Step 1: 写失败测试**
 
@@ -200,14 +199,13 @@ def _store(tmp_path):
 
 def test_trim_from删到指定轮之前(tmp_path):
     st = _store(tmp_path)
-    assert st.max_turn_no(9) == 3
-    assert st.trim_from(9, 2) == 3  # 轮2×2 + 轮3×1? 轮3 只有1条 → 2+1=3? 实际 2,2,3 共3条
-    assert st.max_turn_no(9) == 1
+    assert st.trim_from(9, 2) == 3  # 轮2×2 + 轮3×1 共 3 条
+    assert st.trim_from(9, 99) == 0  # 再删无匹配
 
 
-def test_trim_from无匹配返回0(tmp_path):
+def test_trim_from无事件会话返回0(tmp_path):
     st = _store(tmp_path)
-    assert st.trim_from(9, 99) == 0
+    assert st.trim_from(42, 1) == 0
 ```
 
 - [ ] **Step 2: 确认失败**
@@ -229,16 +227,6 @@ Expected: FAIL(AttributeError: trim_from)
             ).rowcount
             s.commit()
             return n or 0
-
-    def max_turn_no(self, session_id: int) -> int:
-        with Session(self._engine) as s:
-            cur = s.scalars(
-                select(TurnEventRow.turn_no)
-                .where(TurnEventRow.session_id == session_id)
-                .order_by(TurnEventRow.turn_no.desc())
-                .limit(1)
-            ).first()
-            return cur or 0
 ```
 
 (`from sqlalchemy import delete as sa_delete` 按文件现有 import 风格并入)
