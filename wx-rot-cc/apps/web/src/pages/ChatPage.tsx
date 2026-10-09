@@ -1187,7 +1187,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               </div>
             )}
             <button
-              title="切换会话模型"
+              title={session?.model_alias ? `模型:${session.model_alias}` : "切换会话模型"}
               aria-label="会话模型"
               disabled={!session}
               onFocus={refreshModels}
@@ -1195,10 +1195,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                 refreshModels()
                 setModelMenu((v) => !v)
               }}
-              className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 lg:h-9"
+              className="flex h-10 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 lg:h-9 lg:gap-1 lg:px-2"
             >
-              <Zap className="size-3.5" strokeWidth={1.75} />
-              <span className="max-w-24 truncate">{session?.model_alias || "默认模型"}</span>
+              <Zap className="size-4 lg:size-3.5" strokeWidth={1.75} />
+              {/* 手机端一行要容下 输入框+token+附件+发送:档名只桌面显,手机悬浮 title 看 */}
+              <span className="hidden max-w-24 truncate lg:inline">{session?.model_alias || "默认模型"}</span>
               <ChevronDown className="size-3" strokeWidth={2} />
             </button>
           </div>
@@ -1211,7 +1212,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                 )) * 100
             )
             return (
-              <span className="group/tip relative flex shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground">
+              <span className="group/tip relative hidden shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground lg:flex">
                 <Gauge className="size-3.5" strokeWidth={1.75} />
                 {fmtTokens(ctxUsage.context_tokens)}
                 <Tip className="right-0 left-auto translate-x-0 w-52">
@@ -1267,7 +1268,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           <button
             title="上传附件"
             onClick={() => fileInputRef.current?.click()}
-            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:size-9"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <Plus className="size-4.5 lg:size-4" strokeWidth={2.25} />
           </button>
