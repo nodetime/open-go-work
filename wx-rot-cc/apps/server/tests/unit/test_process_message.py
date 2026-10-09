@@ -160,6 +160,14 @@ class FakeClaude:
         self.modes: list[str | None] = []
         self.compacts: list[tuple[str, str | None]] = []
         self.compact_error: Exception | None = None
+        self.busy = False  # rewind 防忙线
+        self.closed: list[str] = []  # rewind 停笔
+
+    def is_busy(self, session_id: str) -> bool:
+        return self.busy
+
+    async def close_session(self, session_id: str) -> None:
+        self.closed.append(session_id)
 
     async def compact(
         self, session_id: str, *, cwd: str | None = None
@@ -304,6 +312,8 @@ def make_use_case(
     models: FakeModels | None = None,
     env_default_model: str = "",
     env_vision_model: str = "",
+    turn_events=None,
+    rewind_transcript=None,
 ) -> tuple[
     ProcessMessage,
     FakeReplier,
@@ -331,6 +341,8 @@ def make_use_case(
         env_vision_model=env_vision_model,
         plans=plans,
         reply_session_tag=session_tag,
+        turn_events=turn_events,
+        rewind_transcript=rewind_transcript,
     )
     return uc, replier, claude, sharer, ledger, projects
 
@@ -957,6 +969,160 @@ async def test_改名命令_无会话给提示():
     await uc.execute(make_msg("/改名 新名字"))
     assert "还没有会话" in replier.replies[-1]
     assert sessions.rows == {}  # 不为改名建空线
+
+
+# -- /rewind:菜单式与带参回滚 -----------------------------------------------
+
+class _Ev:
+    """turn_event 极简替身:菜单与裁剪只认 session_id/turn_no/kind/text。"""
+
+    def __init__(self, sid: int, turn_no: int, kind: str, text: str) -> None:
+        self.session_id, self.turn_no, self.kind, self.text = sid, turn_no, kind, text
+
+
+class FakeTurnEvents:
+    """TurnEventStore 子面 fake:events_of / trim_from / append。"""
+
+    def __init__(self, events=()) -> None:
+        self._events = list(events)
+        self.trimmed: list[tuple[int, int]] = []  # (session_id, turn_no)
+        self.appended: list[tuple[int, int, str]] = []
+
+    def events_of(self, session_id: int, *, before_seq=None, limit: int = 200):
+        return [e for e in self._events if e.session_id == session_id][:limit]
+
+    def trim_from(self, session_id: int, turn_no: int) -> int:
+        self.trimmed.append((session_id, turn_no))
+        gone = [e for e in self._events
+                if e.session_id == session_id and e.turn_no >= turn_no]
+        self._events = [e for e in self._events
+                        if not (e.session_id == session_id and e.turn_no >= turn_no)]
+        return len(gone)
+
+    def append(self, session_id: int, turn_no: int, *, kind: str, **kw) -> None:
+        self.appended.append((session_id, turn_no, kind))
+
+    def recorder_for(self, session_id: int):
+        store = self
+
+        class _R:
+            def begin(self) -> int:
+                return 1
+
+            def append(self, *, kind: str, **kw) -> None:
+                store.appended.append((session_id, 0, kind))
+
+            def bind_outbound(self, outbound_id: int) -> None:
+                pass
+
+        return _R()
+
+
+class _TranscriptPath:
+    """转录路径替身:存在即可(定位真伪由 rewind 服务测试负责)。"""
+
+    def exists(self) -> bool:
+        return True
+
+
+class FakeTranscript:
+    """transcript 模块替身(鸭子类型):定位/计数/截断三函数。"""
+
+    def __init__(self, total: int) -> None:
+        self.total = total
+        self.truncated: list[int] = []
+
+    def transcript_path(self, cwd, session_id):
+        return _TranscriptPath()
+
+    def count_user_turns(self, path) -> int:
+        return self.total
+
+    def truncate_before_nth_user(self, path, n) -> None:
+        self.truncated.append(n)
+
+
+def _rewind_env(texts=("第一问", "第二问", "第三问")):
+    """rewind 用例搭法:当前线 + cc 锚点 + 三轮 prompt 事件 + 转录替身。"""
+    sessions = FakeSessions()
+    sessions.ensure_current(1)
+    sessions.save_cc_session(1, "cc-1")
+    events = [_Ev(1, i + 1, "prompt", t) for i, t in enumerate(texts)]
+    te = FakeTurnEvents(events)
+    tr = FakeTranscript(total=len(texts))
+    uc, replier, claude, _s, _l, _p = make_use_case(
+        sessions=sessions, turn_events=te, rewind_transcript=tr)
+    return uc, replier, claude, sessions, te, tr
+
+
+async def test_rewind带参_直达回滚_斜杠不进CC():
+    uc, replier, claude, _s, te, tr = _rewind_env()
+    out = await uc.execute(make_msg("/rewind 2"))
+    assert out == "replied"
+    assert "已回滚" in replier.replies[-1]
+    assert tr.truncated == [2]  # 转录截到第 2 条之前
+    assert te.trimmed == [(1, 2)]  # 事件流同步裁剪
+    assert (1, 2, "rewind") in te.appended  # 回滚分隔事件
+    assert claude.prompts == []  # 斜杠命令不进 CC 正文
+
+
+async def test_rewind无参_出菜单_序号为真实轮号_倒序展示():
+    uc, replier, claude, _s, te, tr = _rewind_env()
+    out = await uc.execute(make_msg("/rewind"))
+    assert out == "replied"
+    menu = replier.replies[-1]
+    assert "3. 第三问" in menu and "1. 第一问" in menu  # 倒序,数字=轮号
+    assert "回复数字" in menu
+    assert te.trimmed == [] and tr.truncated == []  # 出菜单不动任何数据
+    assert claude.prompts == []
+
+
+async def test_rewind菜单回轮号_命中即执行():
+    uc, replier, claude, _s, te, tr = _rewind_env()
+    await uc.execute(make_msg("/rewind"))
+    await uc.execute(make_msg("2"))  # 纯数字消费:回滚到轮号 2 之前
+    assert "已回滚" in replier.replies[-1]
+    assert tr.truncated == [2] and te.trimmed == [(1, 2)]
+    assert claude.prompts == []
+
+
+async def test_rewind菜单回0_取消不动数据():
+    uc, replier, _c, _s, te, tr = _rewind_env()
+    await uc.execute(make_msg("/rewind"))
+    await uc.execute(make_msg("0"))
+    assert replier.replies[-1] == "已取消。"
+    assert te.trimmed == [] and tr.truncated == []
+
+
+async def test_rewind菜单外数字_不劫持透传CC():
+    uc, replier, claude, _s, te, _t = _rewind_env(
+        texts=("一问", "二问", "三问", "四问", "五问", "六问", "七问"))
+    # 七轮只显最近 5 条(菜单号 3~7):回 1(不在菜单)应放行 CC,不误吞
+    await uc.execute(make_msg("/rewind"))
+    await uc.execute(make_msg("1"))
+    assert claude.prompts[-1] == "1"
+
+
+async def test_rewind_线还没开过轮_给提示():
+    uc, replier, claude, _s, _te, _tr = _rewind_env()
+    uc._sessions.clear_all()
+    await uc.execute(make_msg("/rewind 1"))
+    assert "还没开过轮" in replier.replies[-1]
+    assert claude.prompts == []
+
+
+async def test_rewind_轮号越界_错误可读():
+    uc, replier, _c, _s, _te, _tr = _rewind_env()
+    await uc.execute(make_msg("/rewind 9"))
+    assert "回滚失败" in replier.replies[-1]
+
+
+async def test_rewind_任务进行中_拒绝回滚():
+    uc, replier, claude, _s, te, tr = _rewind_env()
+    claude.busy = True
+    await uc.execute(make_msg("/rewind 1"))
+    assert "任务进行中" in replier.replies[-1]
+    assert te.trimmed == [] and tr.truncated == []
 
 
 async def test_改名命令_超长截断64():

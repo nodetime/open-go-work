@@ -12,9 +12,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from pathlib import Path
 
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
+from application.rewind_service import RewindError, rewind_session
 from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
@@ -73,12 +75,14 @@ class ProcessMessage:
         turn_events: TurnEventStore | None = None,
         assets: ProjectAssets | None = None,
         workflow_watch=None,
+        rewind_transcript=None,
     ) -> None:
         self._policy = policy
         self._claude = claude
         self._turn_events = turn_events
         self._workflow_watch = workflow_watch  # ADR-003:watch 工厂由 main 注入(infra 防腐)
         self._assets = assets  # 项目三流(布局播种+附件归一)
+        self._rewind_transcript = rewind_transcript  # /rewind:transcript 三函数(main 代持注入)
         self._replier = replier
         self._sharer = sharer
         self._ledger = ledger
@@ -293,6 +297,8 @@ class ProcessMessage:
             return
         elif parsed.slash == "compact":
             text = await self._compact_current(current)
+        elif parsed.slash == "rewind":
+            text = await self._rewind_command(msg, current, parsed.slash_arg)
         elif parsed.slash == "rename":
             text = self._rename_current(current, parsed.slash_arg)
         else:  # pragma: no cover - 词法层已挡未知斜杠
@@ -355,7 +361,18 @@ class ProcessMessage:
         self, msg: InboundMessage, in_id: int, picked: tuple[str, str | None]
     ) -> None:
         kind, value = picked
-        if kind == "session":
+        if kind == "rewind":
+            # 数字即轮号(菜单与 /rewind 带参同语义):0/取消值为 None
+            if value is None:
+                text = "已取消。"
+            else:
+                current = self._projects.ensure_default(msg.sender)
+                session = self._sessions.current_of(current.id)
+                if session is None or not session.cc_session_id:
+                    text = "这条线还没开过轮,没有可回滚的历史。"
+                else:
+                    text = await self._do_rewind(current, session, int(value))
+        elif kind == "session":
             current = self._projects.ensure_default(msg.sender)
             if value is None:
                 text = "已取消。"
@@ -395,6 +412,50 @@ class ProcessMessage:
         except Exception as e:
             return f"❌ 压缩失败:{e}"
         return "✅ 已压缩:历史浓缩为摘要,接着聊不受影响。"
+
+    # -- /rewind:回滚到第 N 条用户消息之前 ----------------------------------
+    async def _rewind_command(self, msg: InboundMessage, project: Project, arg: str) -> str:
+        """/rewind [轮号]:带轮号直达;无轮号出数字菜单(两分钟内回数字执行)。
+
+        菜单行首数字 = 真实轮号(turn_event 的 turn_no),倒序展示——
+        用户回的数字与「/rewind 数字」带参语义完全一致,不用换算位次。
+        """
+        if self._turn_events is None or self._rewind_transcript is None:
+            return "❌ 回滚未装配:组装根缺事件流/转录注入"
+        session = self._sessions.current_of(project.id)
+        if session is None or not session.cc_session_id:
+            return "这条线还没开过轮,没有可回滚的历史。"
+        arg = arg.strip()
+        if arg:
+            self._choices.clear(msg.sender)  # 带参直达:作废旧菜单,防裸数字误吞
+            if not arg.isdigit():
+                return "用法:/rewind 或 /rewind 轮号(如 /rewind 3)。"
+            return await self._do_rewind(project, session, int(arg))
+        prompts = [
+            e for e in self._turn_events.events_of(session.id) if e.kind == "prompt"
+        ]  # 轮首条用户输入事件:turn_no 即轮号,text 即用户原文
+        if not prompts:
+            return "这条线还没有可回滚的用户消息。"
+        recent = prompts[-5:]  # 最近 ≤5 条
+        values: list[str | None] = [None]
+        labels = ["取消"]
+        numbers = [0]
+        for e in reversed(recent):  # 新→旧,行首号=轮号
+            values.append(str(e.turn_no))
+            labels.append((e.text or "(空)")[:40])
+            numbers.append(e.turn_no)
+        return self._choices.offer(msg.sender, "rewind", values, labels, numbers=numbers)
+
+    async def _do_rewind(self, project: Project, session, n: int) -> str:
+        """执行回滚四步时序;失败原因(RewindError)对用户可读。"""
+        try:
+            return await rewind_session(
+                self._claude, self._turn_events, Path(project.cwd),
+                session.cc_session_id, session.id, n,
+                transcript=self._rewind_transcript,
+            )
+        except RewindError as e:
+            return f"❌ 回滚失败:{e}"
 
     # -- /改名:给当前会话线换标题 ------------------------------------------
     def _rename_current(self, project: Project, arg: str) -> str:

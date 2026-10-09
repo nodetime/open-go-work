@@ -120,6 +120,7 @@ async def lifespan(app: FastAPI):
         replier=replier,
         sharer=OssShareSharer(),
         workflow_watch=watching_workflow,  # ADR-003:编排外化工厂(防腐层注入)
+        rewind_transcript=transcript,  # /rewind:定位/计数/截断三函数(app.state 同款代持)
         ledger=ledger,
         projects=projects,
         sessions=sessions,
