@@ -618,3 +618,37 @@ def test_chat_compact指令_新线无需压缩(env):
     assert r.status_code == 200
     assert "无需压缩" in r.json()["reply"]
     assert fake.compacts == []
+
+
+@pytest.mark.parametrize("cmd", ["/切换", "/项目", "/新会话", "/会话", "/模型", "/改名"])
+def test_chat微信指令_网页端给引导不报错(env, cmd):
+    # 微信专属指令在 web 端不再 422「指令解析后为空」,改回温和引导
+    client, _st, fake, project, _engine = env
+    r = client.post("/api/chat", json={"project_id": project.id, "text": cmd})
+    assert r.status_code == 200
+    assert "微信端指令" in r.json()["reply"]
+    assert cmd in r.json()["reply"]  # 引导里点名用户敲的那条指令
+    assert fake.calls == []  # 不进 CC 正文
+
+
+def test_chat微信指令_带参数同样引导(env):
+    client, _st, fake, project, _engine = env
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/模型 2"})
+    assert r.status_code == 200
+    assert "微信端指令" in r.json()["reply"]
+    assert fake.calls == []
+
+
+def test_chat_plan裸指令_维持422(env):
+    # /plan 在 web 端有专属通道(前端正则拦有参的),裸指令维持现状不接管
+    client, _st, _fake, project, _engine = env
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/plan"})
+    assert r.status_code == 422
+
+
+def test_chat未知斜杠_照旧透传(env):
+    # 引导只认微信专属指令:未知斜杠仍是正文,照旧进 CC
+    client, _st, fake, project, _engine = env
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/foo 干活"})
+    assert r.status_code == 200
+    assert fake.calls  # 进了 CC

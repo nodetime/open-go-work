@@ -103,6 +103,17 @@ router = APIRouter()
 _message_router = MessageRouter()  # 纯词法,零状态
 _skill_router = SkillRouter()  # 点名 > 关键词 > 常驻,零状态
 
+# 微信专属指令在 web 端的引导:命中即回提示,不再抛 422「指令解析后为空」。
+# 文案避开 hover 等纯桌面措辞,兼顾移动端;UI 控件挪位需同步改这里。
+_WEB_GUIDED_SLASH: dict[str, str] = {
+    "switch": "「/切换」是微信端指令:网页端点左侧项目分组即可切换项目。",
+    "list": "「/项目」是微信端指令:网页端左侧会话树就是全部项目。",
+    "new_session": "「/新会话」是微信端指令:网页端点「新会话」按钮新建对话线。",
+    "sessions": "「/会话」是微信端指令:网页端在会话列表里点选对话线。",
+    "model": "「/模型」是微信端指令:网页端用顶部的「会话模型」下拉切换。",
+    "rename": "「/改名」是微信端指令:网页端在会话列表点铅笔图标即可改名。",
+}
+
 
 def _chat_context(
     request: Request, project, text: str, *, has_attachments: bool = False
@@ -360,6 +371,11 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             session_id=session.cc_session_id,
             duration_sec=round(time.monotonic() - start, 2),
         )
+    # 微信专属指令(/切换 /新会话 /模型…):web 端有对应的 UI 操作,
+    # 命中即回引导而不是 422「指令解析后为空」——用户敲的是有效指令,不是错误
+    guided = _message_router.parse(body.text.strip())
+    if guided.slash in _WEB_GUIDED_SLASH:
+        return ChatOut(reply=_WEB_GUIDED_SLASH[guided.slash])
     task_text, wants_workflow = split_workflow(body.text)
     prompt, packs, model, direct = _chat_context(
         request, project, task_text, has_attachments=bool(body.attachments))
