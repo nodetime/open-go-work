@@ -39,6 +39,7 @@ import {
   SquareSlash,
   Trash2,
   XCircle,
+  Zap,
 } from "lucide-react"
 import { fetchUsageContext, fmtTokens, type UsageContext } from "@/lib/usageApi"
 import { fetchCommands, type CommandItem } from "@/lib/commandsApi"
@@ -208,6 +209,18 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   useEffect(() => {
     refreshModels()
   }, [refreshModels])
+
+  // 模型菜单(输入框内右下角,学 Claude app 的「⚡快速 ▾」):开合 + 点外收起
+  const [modelMenu, setModelMenu] = useState(false)
+  const modelMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!modelMenu) return
+    const close = (e: MouseEvent) => {
+      if (!modelMenuRef.current?.contains(e.target as Node)) setModelMenu(false)
+    }
+    document.addEventListener("mousedown", close)
+    return () => document.removeEventListener("mousedown", close)
+  }, [modelMenu])
 
   // 历史恢复:选中会话变化即从服务端转录拉回;无选中清空。
   // 重置 histLimit 独立成 effect——放在加载 effect 里会自我重置:
@@ -894,24 +907,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               </>
             )}
           </div>
-          <select
-            aria-label="会话模型"
-            className="hidden h-7 rounded-md border border-input bg-card px-2 text-xs disabled:opacity-40 lg:block"
-            value={session?.model_alias ?? ""}
-            disabled={!session}
-            onFocus={refreshModels}
-            onChange={(e) => void changeModel(e.target.value)}
-          >
-            <option value="">跟随默认</option>
-            {enabledModels.map((m) => (
-              <option key={m.id} value={m.alias}>
-                {m.alias}
-              </option>
-            ))}
-            {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
-              <option value={session.model_alias}>{session.model_alias}</option>
-            )}
-          </select>
+          {/* 模型入口统一收进输入框右下角(⚡当前档 ▾);此处只留文件面板钮 */}
           <button
             title="项目工作区文件"
             onClick={() => setFilesOpen((v) => !v)}
@@ -925,7 +921,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             <PanelRight className="size-4" strokeWidth={1.75} />
           </button>
         </div>
-        {/* 移动端第二行:项目/会话/模型三个下拉收一行,字号小、不折行 */}
+        {/* 移动端第二行:项目/会话下拉收一行(模型入口在输入框右下角),字号小、不折行 */}
         <div className="mt-1.5 flex items-center gap-1.5 lg:hidden">
           <select
             aria-label="项目"
@@ -951,25 +947,6 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                 {s.title || "未命名"}
               </option>
             ))}
-          </select>
-          <select
-            aria-label="会话模型"
-            className="h-7 shrink-0 rounded-md border border-input bg-card px-1.5 text-xs disabled:opacity-40"
-            value={session?.model_alias ?? ""}
-            disabled={!session}
-            onFocus={refreshModels}
-            onChange={(e) => void changeModel(e.target.value)}
-          >
-            <option value="">默认模型</option>
-            {enabledModels.map((m) => (
-              <option key={m.id} value={m.alias}>
-                {m.alias}
-              </option>
-            ))}
-            {/* 兜底:别名被禁用/改名时,受控值无匹配项会显示错"默认" */}
-            {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
-              <option value={session.model_alias}>{session.model_alias}</option>
-            )}
           </select>
         </div>
       </header>
@@ -1060,25 +1037,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
       <div className="min-w-0 pt-3">
         <div className="mx-auto w-full max-w-3xl">
-        {(pending.length > 0 || enabledModels.length > 0) && (
+        {pending.length > 0 && (
           <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">
-            {/* 模型选择左置(原先 ml-auto 靠右):输入框左手位一眼可及,附件 chips 跟后 */}
-            <select
-              aria-label="会话模型"
-              className="h-6 shrink-0 rounded-full border border-input bg-card px-1.5 text-[11px] text-muted-foreground disabled:opacity-40"
-              value={session?.model_alias ?? ""}
-              disabled={!session}
-              onFocus={refreshModels}
-              onChange={(e) => void changeModel(e.target.value)}
-            >
-              <option value="">默认模型</option>
-              {enabledModels.map((m) => (
-                <option key={m.id} value={m.alias}>{m.alias}</option>
-              ))}
-              {session?.model_alias && !enabledModels.some((m) => m.alias === session.model_alias) && (
-                <option value={session.model_alias}>{session.model_alias}</option>
-              )}
-            </select>
+            {/* 附件 chips:待发送列表,随消息发送;模型入口已挪进输入框右下角 */}
             {pending.map((f) => (
               <span key={`${f.name}:${f.size}`} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                 📎 {f.name}
@@ -1189,6 +1150,58 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               }
             }}
           />
+          {/* 模型切换(学 Claude app「⚡快速 ▾」):图标+当前档名,点开向上弹菜单 */}
+          <div ref={modelMenuRef} className="relative shrink-0">
+            {modelMenu && (
+              <div className="absolute bottom-full right-0 z-10 mb-2 w-48 rounded-lg border border-border bg-card py-1 shadow-lg">
+                <button
+                  className={cn(
+                    "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted",
+                    !session?.model_alias && "font-medium text-primary"
+                  )}
+                  onClick={() => {
+                    void changeModel("")
+                    setModelMenu(false)
+                  }}
+                >
+                  <span className="flex-1">默认模型</span>
+                  <span className="text-[10px] text-muted-foreground">跟随项目</span>
+                  {!session?.model_alias && <CheckCircle2 className="size-3.5" />}
+                </button>
+                {enabledModels.map((m) => (
+                  <button
+                    key={m.id}
+                    className={cn(
+                      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted",
+                      session?.model_alias === m.alias && "font-medium text-primary"
+                    )}
+                    onClick={() => {
+                      void changeModel(m.alias)
+                      setModelMenu(false)
+                    }}
+                  >
+                    <span className="flex-1">{m.alias}</span>
+                    {session?.model_alias === m.alias && <CheckCircle2 className="size-3.5" />}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              title="切换会话模型"
+              aria-label="会话模型"
+              disabled={!session}
+              onFocus={refreshModels}
+              onClick={() => {
+                refreshModels()
+                setModelMenu((v) => !v)
+              }}
+              className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 lg:h-9"
+            >
+              <Zap className="size-3.5" strokeWidth={1.75} />
+              <span className="max-w-24 truncate">{session?.model_alias || "默认模型"}</span>
+              <ChevronDown className="size-3" strokeWidth={2} />
+            </button>
+          </div>
           {ctxUsage && ctxUsage.requests > 0 && (() => {
             const cachePct = Math.round(
               (ctxUsage.cache_read /
