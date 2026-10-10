@@ -25,6 +25,26 @@ async function post(url: string): Promise<Response> {
   return res
 }
 
+/** 带 JSON body 的 POST:失败取 detail(404/409 业务原因在上游组织好人话)。 */
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      msg = (await res.json()).detail ?? msg
+    } catch {
+      /* 无 body 时退状态码 */
+    }
+    throw new Error(msg)
+  }
+  return (await res.json()) as T
+}
+
 /** 项目下会话列表(updated_at 倒序,is_current 为该项目当前线)。 */
 export function fetchSessions(projectId: number): Promise<ChatSession[]> {
   return getJson<ChatSession[]>(`api/projects/${projectId}/sessions`)
@@ -128,6 +148,14 @@ export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: nu
     ? `limit=${limit}&before_seq=${beforeSeq}`
     : `limit=${limit}`
   return getJson<TurnsResponse>(`api/sessions/${sessionId}/turns?${q}`)
+}
+
+/** 回滚到第 N 条人类消息之前(截转录+收池+裁事件);404/409 detail=失败原因。 */
+export function rewindSession(
+  sessionId: number,
+  turnNo: number
+): Promise<{ ok: boolean; message: string }> {
+  return postJson(`api/sessions/${sessionId}/rewind`, { turn_no: turnNo })
 }
 
 export interface CcLink {

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { PointerEvent as ReactPointerEvent } from "react"
 import Markdown from "react-markdown"
 import { getKey, NeedKeyError } from "@/lib/api"
 import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
@@ -12,6 +13,7 @@ import {
   fetchSessions,
   fetchCcLink,
   patchSession,
+  rewindSession,
   type CcLink,
   type ChatSession,
 } from "@/lib/sessionsApi"
@@ -400,6 +402,41 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       setLoadingEarlier(false)
     }
   }
+
+  /** 回滚后重拉当前会话轮次:整份替换,不走 mergeTurns——被裁掉的更早
+   *  轮必须从视图消失(前缀保留逻辑恰恰会把它留下来)。指纹回填,
+   *  5s 轮询不再重复拉。 */
+  const reloadTurns = useCallback(async () => {
+    const sid = sessionIdRef.current
+    if (sid == null) return
+    try {
+      const res = await fetchSessionTurns(sid)
+      if (sessionIdRef.current !== sid) return
+      if (res.blocks.length > 0) {
+        setHistMode("turns")
+        setTurns(turnsFromBlocks(res.blocks))
+        setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
+        fpRef.current = res.fingerprint
+      }
+    } catch {
+      /* 回滚已成功、仅刷新失败:5s 轮询兜底,不打扰 */
+    }
+  }, [])
+
+  /** 长按菜单触发的回滚:确认在 TurnBubble 侧;失败 409/404 detail 上屏。 */
+  const rewindTo = useCallback(
+    async (turnNo: number) => {
+      const sid = sessionIdRef.current
+      if (sid == null) return
+      try {
+        await rewindSession(sid, turnNo)
+        await reloadTurns()
+      } catch (e) {
+        flashMsg(errText(e, "回滚失败"))
+      }
+    },
+    [reloadTurns],
+  )
 
   /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。 */
   async function newSession() {
@@ -1005,7 +1042,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           </div>
         )}
         {turns.map((t, i) => (
-          <MTurnBubble key={t.turnNo ?? i} turn={t} onPlanAction={planAction} />
+          <MTurnBubble
+            key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
+            turn={t}
+            onPlanAction={planAction}
+            onRewind={rewindTo}
+          />
         ))}
         {busy && (
           <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -1334,7 +1376,8 @@ function numberOrNull(v: string | null): number | null {
 function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
   const out: Turn[] = []
   for (const b of blocks) {
-    if (b.prompt) out.push({ role: "user", text: b.prompt })
+    if (b.prompt)
+      out.push({ role: "user", text: b.prompt, turnNo: b.turn_no }) // 轮号随 user 气泡:长按回滚的锚点
     const executing = !b.reply
     out.push({
       role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
@@ -1532,13 +1575,54 @@ const mdNoRemoteImages = {
 function TurnBubble({
   turn,
   onPlanAction,
+  onRewind,
 }: {
   turn: Turn
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
+  onRewind: (turnNo: number) => Promise<void>
 }) {
   const user = turn.role === "user"
   const at = turn.at ? new Date(turn.at) : null
   const [copied, setCopied] = useState(false)
+  // 长按/右键菜单(微信语感):手机 pointerdown 起 500ms,桌面 contextmenu;
+  // 锚定气泡下方,不遮目标行。点外关闭用 pointerdown——触屏松手后浏览器
+  // 合成的兼容 mousedown 会立刻误关(mousedown 同款模式在触摸端有此坑)。
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const pressTimer = useRef(0)
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (!menuOpen) return
+    const close = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false)
+    }
+    document.addEventListener("pointerdown", close)
+    return () => document.removeEventListener("pointerdown", close)
+  }, [menuOpen])
+  useEffect(() => () => window.clearTimeout(pressTimer.current), [])
+  function cancelPress() {
+    window.clearTimeout(pressTimer.current)
+    pressOrigin.current = null
+  }
+  function onBubblePointerDown(e: ReactPointerEvent) {
+    if (e.pointerType === "mouse") return // 桌面走右键,不抢按下
+    pressOrigin.current = { x: e.clientX, y: e.clientY }
+    window.clearTimeout(pressTimer.current)
+    pressTimer.current = window.setTimeout(() => setMenuOpen(true), 500)
+  }
+  function onBubblePointerMove(e: ReactPointerEvent) {
+    const o = pressOrigin.current
+    if (!o) return
+    const dx = e.clientX - o.x
+    const dy = e.clientY - o.y
+    if (dx * dx + dy * dy > 100) cancelPress() // 移动>10px:是滚动不是长按
+  }
+  async function doRewind() {
+    setMenuOpen(false)
+    if (turn.turnNo == null) return
+    if (!window.confirm("回滚到这条消息之前?之后的对话将移除,CC 将失忆(有自动备份)")) return
+    await onRewind(turn.turnNo)
+  }
   async function copyText(text: string, set: (v: boolean) => void) {
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
@@ -1560,13 +1644,46 @@ function TurnBubble({
   }
   if (user) {
     return (
-      <div className="flex flex-col items-end">
+      <div className="relative flex flex-col items-end">
         <p
-          className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
+          className="max-w-[85%] select-none whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
           title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
+          onPointerDown={onBubblePointerDown}
+          onPointerMove={onBubblePointerMove}
+          onPointerUp={cancelPress}
+          onPointerCancel={cancelPress}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            cancelPress()
+            setMenuOpen(true)
+          }}
         >
           {turn.text}
         </p>
+        {menuOpen && (
+          <div
+            ref={menuRef}
+            className="absolute top-full right-0 z-20 mt-1 w-40 rounded-lg border border-border bg-card py-1 shadow-lg"
+          >
+            {turn.turnNo != null && (
+              <button
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                onClick={() => void doRewind()}
+              >
+                ⟲ 回滚到此刻
+              </button>
+            )}
+            <button
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+              onClick={() => {
+                setMenuOpen(false)
+                void copyText(turn.text, setCopied)
+              }}
+            >
+              {copied ? "已复制" : "复制文本"}
+            </button>
+          </div>
+        )}
         {/* Codex 式消息时间:每条都有,气泡下方右对齐小字 */}
         {at && (
           <span
