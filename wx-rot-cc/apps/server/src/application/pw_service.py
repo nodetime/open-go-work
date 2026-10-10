@@ -25,6 +25,7 @@ class PwService:
             "lib_versions": self._mgr.lib_versions()[:12],  # 新→旧,截前 12
             "browsers": self._mgr.browser_status(),
             "headless": self._mgr.get_headless(),
+            "deps": self._mgr.deps_status(),
             "busy": self._busy,
             "last": self._last,
         }
@@ -76,3 +77,25 @@ class PwService:
 
     def set_headless(self, v: bool) -> None:
         self._mgr.set_headless(v)
+
+    def install_deps(self, names: list[str]) -> tuple[bool, str]:
+        """补齐 one-take 依赖;names 空=补所有缺的。"""
+        if self._busy:
+            return False, "已有 Playwright 操作在进行中"
+        if not names:
+            names = [d["name"] for d in self._mgr.deps_status() if not d["ok"]]
+        if not names:
+            return True, "全部依赖已就绪"
+
+        async def job() -> None:
+            try:
+                out = await self._mgr.install_deps(names)
+                self._last = {"op": "install_deps", "ok": True, "detail": out}
+            except Exception as e:
+                self._last = {"op": "install_deps", "ok": False, "detail": str(e)}
+            finally:
+                self._busy = False
+
+        self._busy = True
+        self._bg.append(asyncio.create_task(job()))
+        return True, "started"

@@ -289,4 +289,13 @@ _web_dist = _settings.web_dist or Path(__file__).resolve().parents[2] / "web" / 
 if _web_dist.is_dir():
     from fastapi.staticfiles import StaticFiles
 
+    @app.middleware("http")
+    async def _html_no_cache(request, call_next):  # noqa: ANN001
+        """html 不缓存(资源带 hash 自带缓存键):改版即生效,根治
+        「线上已更新、用户浏览器还跑旧 index.html」的缓存幽灵。"""
+        resp = await call_next(request)
+        if resp.media_type == "text/html":
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
     app.mount("/", StaticFiles(directory=str(_web_dist), html=True), name="web")

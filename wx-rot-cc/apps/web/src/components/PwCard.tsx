@@ -13,11 +13,20 @@ interface PwBrowser {
   size_mb: number
 }
 
+interface PwDep {
+  name: string
+  label: string
+  kind: "pip" | "system"
+  ok: boolean
+  hint: string
+}
+
 interface PwStatus {
   current: string
   lib_versions: string[]
   browsers: PwBrowser[]
   headless: boolean
+  deps: PwDep[]
   busy: boolean
   last: { op: string; ok: boolean; detail: string } | null
 }
@@ -55,6 +64,11 @@ const pwHeadless = (headless: boolean) =>
   req<{ ok: boolean }>("api/pw/headless", {
     method: "POST",
     body: JSON.stringify({ headless }),
+  })
+const pwInstallDeps = (names: string[]) =>
+  req<{ ok: boolean; msg: string }>("api/pw/install-deps", {
+    method: "POST",
+    body: JSON.stringify({ names }),
   })
 
 export function PwCard() {
@@ -239,6 +253,50 @@ export function PwCard() {
           切换
         </Button>
       </div>
+
+      {/* one-take 技能依赖体检 */}
+      {st?.deps?.length ? (
+        <div className="mt-3 border-t border-dashed border-border pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-muted-foreground">
+              演示视频技能依赖(one-take)
+            </span>
+            {st.deps.some((d) => !d.ok) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                disabled={!!st?.busy}
+                onClick={() => {
+                  setMsg("依赖补齐已发起…")
+                  pwInstallDeps(st.deps.filter((d) => !d.ok).map((d) => d.name))
+                    .then((r) => {
+                      setMsg(r.msg)
+                      load()
+                      poll()
+                    })
+                    .catch((e: Error) => setMsg(e.message))
+                }}
+              >
+                一键补齐缺项
+              </Button>
+            )}
+          </div>
+          <ul className="mt-1.5 space-y-0.5">
+            {st.deps.map((d) => (
+              <li key={d.name} className="flex items-center gap-2 text-[11px]">
+                <span className={d.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
+                  {d.ok ? "✓" : "✗"}
+                </span>
+                <span className="text-muted-foreground">{d.label}</span>
+                {!d.ok && d.hint && (
+                  <span className="ml-auto font-mono text-[10px] text-muted-foreground/60">{d.hint}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {st?.busy && (
         <p className="mt-3 flex items-center gap-1.5 text-xs text-primary">

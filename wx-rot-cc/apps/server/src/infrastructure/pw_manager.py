@@ -110,6 +110,45 @@ class PwManager:
         self._cfg.write_text(
             json.dumps({"headless": bool(v)}), encoding="utf-8")
 
+    # ---- one-take 技能依赖(检测 + 补齐) --------------------------------
+    def deps_status(self) -> list[dict]:
+        """one-take 演示视频生产线的依赖体检:python 库 / ffmpeg / CJK 字体。"""
+        out = []
+        for mod, label in (("playwright", "playwright 库"),
+                           ("edge_tts", "edge-tts 配音"),
+                           ("yaml", "pyyaml 分镜解析")):
+            r = _run_ok([self._py, "-c", f"import {mod}"])
+            out.append({"name": mod, "label": label, "kind": "pip",
+                        "ok": r, "hint": ""})
+        out.append({"name": "ffmpeg", "label": "ffmpeg 音视频", "kind": "system",
+                    "ok": _which("ffmpeg"), "hint": "sudo apt install -y ffmpeg"})
+        cjk = any((_HOME / p).exists() for p in (
+            ".local/share/fonts", )) or _run_ok(
+            ["fc-list", ":lang=zh"]) or (_HOME / ".fonts").exists()
+        out.append({"name": "noto-cjk", "label": "中文字体(字幕)", "kind": "system",
+                    "ok": cjk, "hint": "sudo apt install -y fonts-noto-cjk"})
+        return out
+
+    async def install_deps(self, names: list[str]) -> str:
+        """补齐:pip 类装用户级;系统类试 sudo -n 非交互,失败回手动命令。"""
+        st = {d["name"]: d for d in self.deps_status()}
+        log: list[str] = []
+        pip_names = {"playwright": "playwright", "edge_tts": "edge-tts", "yaml": "pyyaml"}
+        need_pip = [pip_names[n] for n in names if n in pip_names and not st[n]["ok"]]
+        if need_pip:
+            log.append(await _run_async(
+                [self._py, "-m", "pip", "install", "--user",
+                 "--break-system-packages", *need_pip]))
+        for n in names:
+            d = st.get(n)
+            if d and d["kind"] == "system" and not d["ok"]:
+                pkg = "ffmpeg" if n == "ffmpeg" else "fonts-noto-cjk"
+                r = await _run_async(
+                    ["sudo", "-n", "apt-get", "install", "-y", pkg])
+                log.append(f"[{pkg}] {r[-400:] or '(无输出,sudo -n 可能无权限)'}")
+        return "\n".join(log)[-1500:] or "全部依赖已就绪"
+
+
 
 # ---- 小工具 ------------------------------------------------------------
 def _parse_version(s: str) -> str:
@@ -140,3 +179,18 @@ def _dir_mb(p: Path) -> float:
         except OSError:
             pass
     return total / 1024 / 1024
+
+
+def _which(bin_name: str) -> bool:
+    import shutil
+
+    return shutil.which(bin_name) is not None
+
+
+def _run_ok(args: list[str]) -> bool:
+    import subprocess
+
+    try:
+        return subprocess.run(args, capture_output=True, timeout=15).returncode == 0
+    except Exception:
+        return False

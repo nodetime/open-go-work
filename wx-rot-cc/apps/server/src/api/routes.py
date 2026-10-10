@@ -1808,6 +1808,16 @@ async def pw_uninstall(request: Request, body: PwUninstallIn) -> dict:
     return {"ok": True}
 
 
+@router.post("/api/pw/install-deps")
+async def pw_install_deps(request: Request, body: dict) -> dict:
+    """补齐 one-take 技能依赖(pip 用户级;系统包走 sudo -n,失败给手动命令)。"""
+    _admin(request)
+    ok, msg = request.app.state.pw.install_deps(body.get("names") or [])
+    if not ok:
+        raise HTTPException(409, msg)
+    return {"ok": True, "msg": f"已启动:{msg};进度看 /api/pw/status 的 last"}
+
+
 @router.post("/api/pw/headless")
 async def pw_headless(request: Request, body: PwHeadlessIn) -> dict:
     """有头/无头约定(写 ~/.config/wxrot/pw.json,技能脚本读取)。"""
