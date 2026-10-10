@@ -58,3 +58,13 @@ def test_zhipu读兼容server_env(tmp_path, monkeypatch):
     write_credential("zhipu_key", "newkey456")
     assert read_credential("zhipu_key") == "newkey456"
     assert "WXROT_ZHIPU_API_KEY=newkey456" in server_env.read_text(encoding="utf-8")
+
+
+def test_oss读兼容oss_share_env(tmp_path, monkeypatch):
+    """存量 OSS AK 在 oss-share scripts/.env:读序兼容(改值才进 credentials.json)。"""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    envp = tmp_path / ".claude/skills/oss-share/scripts/.env"
+    envp.parent.mkdir(parents=True)
+    envp.write_text("OSS_ACCESS_KEY_ID=LTAIlegacy\nOSS_SECRET_ACCESS_KEY=sklegacy\n", encoding="utf-8")
+    assert read_credential("oss_ak") == "LTAIlegacy"
+    assert read_credential("oss_secret") == "sklegacy"

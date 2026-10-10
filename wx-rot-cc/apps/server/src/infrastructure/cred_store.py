@@ -44,6 +44,16 @@ def read_credential(name: str) -> str:
             return legacy.read_text(encoding="utf-8").strip()
         except Exception:
             return ""
+    if name in ("oss_ak", "oss_secret"):
+        key = ("OSS_ACCESS_KEY_ID=" if name == "oss_ak"
+               else "OSS_SECRET_ACCESS_KEY=")
+        try:
+            for line in (Path.home() / ".claude/skills/oss-share/scripts/.env"
+                         ).read_text(encoding="utf-8").splitlines():
+                if line.startswith(key):
+                    return line.split("=", 1)[1].strip()
+        except Exception:
+            pass
     return ""
 
 
