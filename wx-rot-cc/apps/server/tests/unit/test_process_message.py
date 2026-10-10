@@ -1042,6 +1042,16 @@ class FakeTranscript:
     def nth_user_text(self, path, n) -> str:
         return self.lines[n - 1] if 1 <= n <= len(self.lines) else ""
 
+    def find_user_by_text(self, path, anchor) -> int:
+        key = "".join(anchor.split())[:24]
+        if not key:
+            return 0
+        hit = 0
+        for i, line in enumerate(self.lines, 1):
+            if key in "".join(line.split()):
+                hit = i
+        return hit
+
     def truncate_before_nth_user(self, path, n) -> None:
         self.truncated.append(n)
 
@@ -1139,7 +1149,7 @@ async def test_rewind_失败轮错位_文本锚定拒绝():
         lines=("第一问", "被失败轮挤掉的原文", "第三问"))
     await uc.execute(make_msg("/rewind"))
     await uc.execute(make_msg("2"))  # 菜单号 2 = 事件「第二问」,转录第 2 行却不是它
-    assert "不一致" in replier.replies[-1]
+    assert "找不到" in replier.replies[-1]
     assert tr.truncated == [] and te.trimmed == []  # 错位拒截,数据不动
     assert claude.closed == []  # 只读校验在前,连停笔都不发生
 

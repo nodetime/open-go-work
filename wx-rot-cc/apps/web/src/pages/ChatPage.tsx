@@ -425,11 +425,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
   /** 长按菜单触发的回滚:确认在 TurnBubble 侧;失败 409/404 detail 上屏。 */
   const rewindTo = useCallback(
-    async (turnNo: number) => {
+    async (turnNo: number, text: string) => {
       const sid = sessionIdRef.current
       if (sid == null) return
       try {
-        await rewindSession(sid, turnNo)
+        await rewindSession(sid, turnNo, text)
         await reloadTurns()
       } catch (e) {
         flashMsg(errText(e, "回滚失败"))
@@ -1579,7 +1579,7 @@ function TurnBubble({
 }: {
   turn: Turn
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
-  onRewind: (turnNo: number) => Promise<void>
+  onRewind: (turnNo: number, text: string) => Promise<void>
 }) {
   const user = turn.role === "user"
   const at = turn.at ? new Date(turn.at) : null
@@ -1621,7 +1621,7 @@ function TurnBubble({
     setMenuOpen(false)
     if (turn.turnNo == null) return
     if (!window.confirm("回滚到这条消息之前?之后的对话将移除,CC 将失忆(有自动备份)")) return
-    await onRewind(turn.turnNo)
+    await onRewind(turn.turnNo, turn.text)
   }
   async function copyText(text: string, set: (v: boolean) => void) {
     try {

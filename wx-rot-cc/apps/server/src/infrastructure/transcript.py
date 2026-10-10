@@ -79,3 +79,28 @@ def truncate_before_nth_user(p: Path, n: int) -> int:
         keep.append(line)
     p.write_text("\n".join(keep) + "\n", encoding="utf-8")
     return len(keep)
+
+
+def find_user_by_text(p: Path, anchor: str) -> int:
+    """按文本定位真人类行序号(1 起);找不到 0;同文多条取最后一个。
+
+    anchor 去空白取前 24 字做子串匹配(与回滚锚定同口径)——
+    转录行可能带包装,子串方向:anchor 片段 in 行原文。
+    """
+    key = "".join(anchor.split())[:24]
+    if not key:
+        return 0
+    hit, n = 0, 0
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if _is_human(d):
+            n += 1
+            content = d.get("message", {}).get("content")
+            if isinstance(content, str) and key in "".join(content.split()):
+                hit = n
+    return hit

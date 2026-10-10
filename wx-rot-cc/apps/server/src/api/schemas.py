@@ -69,9 +69,11 @@ class SessionPatchIn(BaseModel):
 
 
 class RewindIn(BaseModel):
-    """回滚请求:turn_no = 回滚到第 N 条人类消息之前。"""
+    """回滚请求:anchor_text 非空时以文本定位截断点(轮号错位的治根方案,
+    界面显示什么消息就回滚到它之前);空则用 turn_no。"""
 
-    turn_no: int
+    turn_no: int = 0
+    anchor_text: str = ""  # 非空以文本定位截断点(治轮号错位);空用 turn_no
 
 
 class ChatIn(BaseModel):

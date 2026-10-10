@@ -53,3 +53,16 @@ def test_转录路径转义(tmp_path, monkeypatch):
     from infrastructure import transcript as tm
     p = transcript_path(Path("/home/admin/x/work/p1"), "sid-1")
     assert p == tmp_path / ".claude/projects/-home-admin-x-work-p1/sid-1.jsonl"
+
+
+def test_按文本定位真人类行(tmp_path):
+    """anchor 定位:去空白前24字子串匹配,取最后一个匹配(用户重发同文回滚最近那条)。"""
+    f = tmp_path / "t.jsonl"
+    _mk(f)  # 三条:第一条/第二条/第三条
+    from infrastructure.transcript import find_user_by_text
+    assert find_user_by_text(f, "第二条") == 2
+    assert find_user_by_text(f, "第 一 条") == 1  # 空白不敏感
+    assert find_user_by_text(f, "不存在") == 0
+    # 重发同文:取最后一条
+    f.write_text(f.read_text(encoding="utf-8") + _line({"type": "user", "message": {"content": "第二条"}}) + "\n", encoding="utf-8")
+    assert find_user_by_text(f, "第二条") == 4

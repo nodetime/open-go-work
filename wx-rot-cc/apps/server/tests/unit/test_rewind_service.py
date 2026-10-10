@@ -4,6 +4,7 @@
 ~/.claude/projects/<key>/ 定位对不上;这里用 HOME 指到 tmp_path 修正,
 服务定位逻辑以实现为准(转录是唯一真相)。"""
 import asyncio
+import importlib
 import json
 
 import pytest
@@ -105,7 +106,7 @@ def test_expect文本锚定_不匹配拒绝且转录原样(tmp_path):
     p = _mk_transcript(tmp_path, sid)
     r, st = FakeRunner(), FakeStore(max_turn=3)
     before = p.read_text(encoding="utf-8")
-    with pytest.raises(RewindError, match="不一致"):
+    with pytest.raises(RewindError, match="找不到"):
         asyncio.run(rewind_session(
             r, st, tmp_path, sid, 7, 2,
             transcript=transcript_mod, expect_text="一条转录里不存在的消息",
@@ -148,3 +149,17 @@ def test_轮号越界拒绝(tmp_path):
     r, st = FakeRunner(), FakeStore(max_turn=3)
     with pytest.raises(RewindError, match="范围"):
         asyncio.run(rewind_session(r, st, tmp_path, sid, 7, 4, transcript=transcript_mod))
+
+
+def test_文本定位_轮号错位也截对位置(tmp_path, monkeypatch):
+    """真实事故形态:事件 6 轮 vs 转录 2 条人类行。传 n=6(越界)+ 文本锚,
+    以文本定位到第 2 条截断——界面显示什么消息,就回滚到它之前。"""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    sid = "s-anchor"
+    p = _mk_transcript(tmp_path, sid)
+    r, st = FakeRunner(), FakeStore(max_turn=6)
+    msg = asyncio.run(rewind_session(r, st, tmp_path, sid, 7, 6, expect_text="m2", transcript=importlib.import_module("infrastructure.transcript")))
+    assert "第 2 条" in msg  # 定位到 2,不是轮号 6
+    from infrastructure.transcript import count_user_turns
+    assert count_user_turns(p) == 1  # 第 2 条之前 = 只剩第 1 条
+    assert st.trimmed == 2

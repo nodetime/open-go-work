@@ -1327,6 +1327,7 @@ async def session_rewind(request: Request, session_id: int, body: RewindIn) -> d
             request.app.state.claude, request.app.state.turn_events,
             Path(project.cwd), session.cc_session_id, session.id, body.turn_no,
             transcript=transcript,
+            expect_text=body.anchor_text,
         )
     except RewindError as e:
         raise HTTPException(409, str(e)) from e

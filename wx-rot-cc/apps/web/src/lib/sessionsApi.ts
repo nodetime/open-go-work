@@ -150,12 +150,17 @@ export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: nu
   return getJson<TurnsResponse>(`api/sessions/${sessionId}/turns?${q}`)
 }
 
-/** 回滚到第 N 条人类消息之前(截转录+收池+裁事件);404/409 detail=失败原因。 */
+/** 回滚:anchorText 优先按消息文本定位截断点(轮号与转录天然可能错位——
+ * 历史回填/compact 都会造成);404/409 detail=失败原因。 */
 export function rewindSession(
   sessionId: number,
-  turnNo: number
+  turnNo: number,
+  anchorText = ""
 ): Promise<{ ok: boolean; message: string }> {
-  return postJson(`api/sessions/${sessionId}/rewind`, { turn_no: turnNo })
+  return postJson(`api/sessions/${sessionId}/rewind`, {
+    turn_no: turnNo,
+    anchor_text: anchorText,
+  })
 }
 
 export interface CcLink {
