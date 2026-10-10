@@ -63,6 +63,9 @@ from api.schemas import (
     PlanItem,
     ProbeResultOut,
     ProjectItem,
+    PwHeadlessIn,
+    PwInstallIn,
+    PwUninstallIn,
     RewindIn,
     ScriptItem,
     SessionItem,
@@ -1772,6 +1775,47 @@ async def oss_test(request: Request) -> dict:
 
 
 # ---------------------------------------------------------------- CC 运行时版本
+@router.get("/api/pw/status")
+async def pw_status(request: Request) -> dict:
+    """Playwright 运行时全景:库版本/可用版本/已装浏览器/headless 约定/busy。"""
+    _admin(request)
+    return request.app.state.pw.status()
+
+
+@router.post("/api/pw/install")
+async def pw_install(request: Request, body: PwInstallIn) -> dict:
+    """装/升级:kind=lib(pip 用户级,version 空=最新)或 browser(下载到缓存)。"""
+    _admin(request)
+    svc = request.app.state.pw
+    if body.kind == "lib":
+        ok, msg = svc.install_lib(body.version.strip())
+    elif body.kind == "browser":
+        ok, msg = svc.install_browser(body.browser.strip(), body.with_deps)
+    else:
+        raise HTTPException(400, "kind 只认 lib/browser")
+    if not ok:
+        raise HTTPException(409, msg)
+    return {"ok": True, "msg": f"已启动:{msg};进度看 /api/pw/status 的 last"}
+
+
+@router.post("/api/pw/uninstall")
+async def pw_uninstall(request: Request, body: PwUninstallIn) -> dict:
+    """删浏览器缓存目录(name-revision);库不提供卸载(pip 环境共用)。"""
+    _admin(request)
+    ok, msg = request.app.state.pw.uninstall_browser(body.name.strip(), body.revision.strip())
+    if not ok:
+        raise HTTPException(404, "缓存目录不存在")
+    return {"ok": True}
+
+
+@router.post("/api/pw/headless")
+async def pw_headless(request: Request, body: PwHeadlessIn) -> dict:
+    """有头/无头约定(写 ~/.config/wxrot/pw.json,技能脚本读取)。"""
+    _admin(request)
+    request.app.state.pw.set_headless(body.headless)
+    return {"ok": True, "headless": body.headless}
+
+
 @router.get("/api/cc/version", response_model=CCVersionStatus)
 async def cc_version_status(request: Request) -> CCVersionStatus:
     """当前/最新/操作状态;探测失败的字段为空串(不炸状态端点)。"""

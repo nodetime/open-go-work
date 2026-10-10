@@ -196,6 +196,9 @@ async def lifespan(app: FastAPI):
     app.state.scripts = scripts
     app.state.turn_events = process_message._turn_events
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
+    from application.pw_service import PwService
+    from infrastructure.pw_manager import PwManager
+    app.state.pw = PwService(PwManager())
     app.state.build_info = read_git_info(str(Path(__file__).resolve().parents[3]))
     app.state.oss = OssAdmin()
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)

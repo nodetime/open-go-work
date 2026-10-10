@@ -484,3 +484,19 @@ class CcLinkItem(BaseModel):
     alive: bool  # False = 无长链接(冷启动);True = 池中进程活着
     busy: bool = False
     idle_sec: int = 0
+
+
+class PwInstallIn(BaseModel):
+    kind: str  # "lib" | "browser"
+    version: str = ""  # lib 用;空=最新
+    browser: str = ""  # browser 用:chromium/firefox/webkit/msedge
+    with_deps: bool = False
+
+
+class PwUninstallIn(BaseModel):
+    name: str
+    revision: str
+
+
+class PwHeadlessIn(BaseModel):
+    headless: bool
