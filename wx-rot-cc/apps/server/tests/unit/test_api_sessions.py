@@ -719,3 +719,11 @@ def test_turns_回滚留痕不渲染(env):
     assert prompts == ["问1", "问3"]  # 空壳轮没出块,混合无多步
     steps = [s_ for b in blocks for s_ in b.get("steps", [])]
     assert not any("已回滚" in (s_.get("text") or "") for s_ in steps)
+
+
+def test_chat_回滚指令_网页端引导不报错(env):
+    client, st, fake, project, _ = env
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/rewind"})
+    assert r.status_code == 200
+    assert "长按" in r.json()["reply"] and "回滚到此刻" in r.json()["reply"]
+    assert fake.calls == []
