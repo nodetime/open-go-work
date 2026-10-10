@@ -489,7 +489,7 @@ class CcLinkItem(BaseModel):
 class PwInstallIn(BaseModel):
     kind: str  # "lib" | "browser"
     version: str = ""  # lib 用;空=最新
-    browser: str = ""  # browser 用:chromium/firefox/webkit/msedge
+    browser: str = ""  # browser 用:本机只认 chromium
     with_deps: bool = False
 
 

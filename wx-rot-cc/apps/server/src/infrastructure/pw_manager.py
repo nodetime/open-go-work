@@ -13,12 +13,11 @@ import re
 from pathlib import Path
 
 _HOME = Path.home()
-# 浏览器缓存目录名 → 家族(chromium_headless_shell 是 chromium 的无头件)
+# 浏览器缓存目录名 → 家族(chromium_headless_shell 是 chromium 的无头件);
+# 本机只认 chrome 内核,firefox/webkit 一律不养
 _FAMILY = {
     "chromium": "chromium",
     "chromium_headless_shell": "chromium",
-    "firefox": "firefox",
-    "webkit": "webkit",
     "ffmpeg": "ffmpeg",
 }
 
