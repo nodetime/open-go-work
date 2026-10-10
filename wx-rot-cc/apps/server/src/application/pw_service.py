@@ -51,7 +51,7 @@ class PwService:
     def install_browser(self, browser: str, with_deps: bool) -> tuple[bool, str]:
         if self._busy:
             return False, "已有 Playwright 操作在进行中"
-        if browser not in ("chromium", "firefox", "webkit", "msedge"):
+        if browser != "chromium":  # 本机生态只认 chrome 内核,firefox/webkit 不养
             return False, "浏览器名不认识"
 
         async def job() -> None:

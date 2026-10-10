@@ -190,19 +190,16 @@ export function PwCard() {
       <div className="mt-3 border-t border-dashed border-border pt-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">浏览器:</span>
-          {(["chromium", "firefox", "webkit"] as const).map((b) => (
-            <Button
-              key={b}
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs"
-              disabled={!!st?.busy}
-              onClick={() => act({ kind: "browser", browser: b, with_deps: false }, `装 ${b}`)}
-            >
-              <Download className="size-3" strokeWidth={1.75} />
-              {b}
-            </Button>
-          ))}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 text-xs"
+            disabled={!!st?.busy}
+            onClick={() => act({ kind: "browser", browser: "chromium", with_deps: false }, "装 chromium")}
+          >
+            <Download className="size-3" strokeWidth={1.75} />
+            chromium(含 headless 壳)
+          </Button>
         </div>
         {st?.browsers?.length ? (
           <ul className="mt-2 space-y-1">
