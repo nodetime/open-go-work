@@ -1244,10 +1244,14 @@ async def session_turns(
         turns.setdefault(e.turn_no, []).append(e)
     blocks: list[TurnBlockItem] = []
     for turn_no, group in turns.items():
+        if all(e.kind == "rewind" for e in group):
+            continue  # 被裁轮只剩回滚留痕:整轮不出块(空壳会被当成执行中)
         b = TurnBlockItem(turn_no=turn_no)
         t0 = group[0].created_at
         seen_ob: set[int] = set()  # 轮内多条 text 共用同一 outbound:回执只展一份
         for e in group:
+            if e.kind == "rewind":
+                continue  # 回滚留痕只落账不渲染:被裁轮的空壳块会成假消息
             if e.kind == "prompt":
                 b.prompt = e.text
             elif e.kind == "text":

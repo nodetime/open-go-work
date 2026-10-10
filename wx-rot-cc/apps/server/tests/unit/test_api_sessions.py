@@ -697,3 +697,25 @@ def test_rewind端点_转录缺失409(env):
     r = client.post(f"/api/sessions/{sess.id}/rewind", json={"turn_no": 1})
     assert r.status_code == 409
     assert "转录不存在" in r.json()["detail"]
+
+
+def test_turns_回滚留痕不渲染(env):
+    """rewind 事件只落账不进视图:整轮只剩留痕时空壳不出块(会被当执行中),
+    混合轮里留痕也不多渲染一步。"""
+    client, st, _fake, project, _engine = env
+    s = st.sessions.ensure_current(project.id, "回滚留痕线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="问1")
+    rec.append(kind="text", text="答1")
+    rec.begin()  # 第2轮被回滚,只剩留痕
+    rec.append(kind="rewind", text="已回滚到第 2 条消息之前")
+    rec.begin()
+    rec.append(kind="prompt", text="问3")
+    rec.append(kind="text", text="答3")
+
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    prompts = [b.get("prompt") for b in blocks]
+    assert prompts == ["问1", "问3"]  # 空壳轮没出块,混合无多步
+    steps = [s_ for b in blocks for s_ in b.get("steps", [])]
+    assert not any("已回滚" in (s_.get("text") or "") for s_ in steps)
