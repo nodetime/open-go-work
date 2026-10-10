@@ -727,3 +727,47 @@ def test_chat_回滚指令_网页端引导不报错(env):
     assert r.status_code == 200
     assert "长按" in r.json()["reply"] and "回滚到此刻" in r.json()["reply"]
     assert fake.calls == []
+
+
+def test_删除项目_会话流水目录全清(env, tmp_path):
+    """硬删:项目行+会话+事件+磁盘目录;转录文件随之收口。"""
+    client, st, fake, _p, _e = env
+    p = st.projects.create("web", "待删项目")
+    s = st.sessions.ensure_current(p.id, "线一")
+    st.sessions.save_cc_session(s.id, "del-cc-1")
+    cwd = Path(p.cwd)
+    assert cwd.is_dir()
+    (cwd / "uploads").mkdir(exist_ok=True)
+    (cwd / "uploads" / "f.txt").write_text("x", encoding="utf-8")
+
+    r = client.delete(f"/api/projects/{p.id}")
+    assert r.status_code == 200, r.text
+    assert fake.closed_sids == ["del-cc-1"]  # 池进程收口
+    assert not cwd.exists()  # 目录已清
+    assert st.sessions.get(s.id) is None  # 会话行已删(turns 端点空项目回空块,不作判据)
+    names = [x["name"] for x in client.get("/api/projects").json()]
+    assert "待删项目" not in names
+
+
+def test_删除项目_当前项目拒绝(env):
+    """sender 的 current 项目是通道命根(p1 之于微信),409 防呆。"""
+    from infrastructure.repositories import SenderStateRow
+    from sqlalchemy.orm import Session as SASession
+    client, st, _fake, _p, engine = env
+    p = st.projects.create("victim", "现役")
+    with SASession(engine) as s:
+        s.add(SenderStateRow(sender="victim", current_project_id=p.id))
+        s.commit()
+    r = client.delete(f"/api/projects/{p.id}")
+    assert r.status_code == 409 and "使用中" in r.json()["detail"]
+
+
+def test_删除项目_忙线与不存在(env):
+    client, st, fake, _p, _e = env
+    p = st.projects.create("web", "忙项目")
+    s = st.sessions.ensure_current(p.id)
+    st.sessions.save_cc_session(s.id, "busy-cc")
+    fake.busy_sids.add("busy-cc")
+    assert client.delete(f"/api/projects/{p.id}").status_code == 409
+    fake.busy_sids.clear()
+    assert client.delete("/api/projects/9999").status_code == 404

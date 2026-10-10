@@ -213,6 +213,13 @@ class SqliteProjectStore:
             self._set_current(session, sender, project_id)
         return True
 
+    def senders_using(self, project_id: int) -> list[str]:
+        """把该项目设为 current 的 sender 们(删除防呆:通道命根不能删)。"""
+        with Session(self._engine) as s:
+            return [r.sender for r in s.scalars(
+                select(SenderStateRow).where(
+                    SenderStateRow.current_project_id == project_id))]
+
     def purge(self, project_id: int) -> bool:
         """硬删行+目录:git 导入失败回滚专用。刚建的项目无会话无流水,
         不触外键;目录里可能有半截 .git,rmtree 一并清走。"""

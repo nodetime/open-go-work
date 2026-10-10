@@ -43,3 +43,22 @@ export async function selectProject(projectId: number, sender: string): Promise<
   )
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
+
+/** 硬删项目:会话/流水/转录/池进程收口 + 工作区目录整体删除(不可恢复)。
+ * 409 = 使用中(某通道当前项目)或有任务在跑。 */
+export async function deleteProject(projectId: number): Promise<void> {
+  const res = await fetch(`api/projects/${projectId}`, {
+    method: "DELETE",
+    headers: { "X-Admin-Key": getKey() },
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      msg = (await res.json()).detail ?? msg
+    } catch {
+      /* 无 body 退状态码 */
+    }
+    throw new Error(msg)
+  }
+}

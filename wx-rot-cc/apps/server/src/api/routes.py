@@ -686,6 +686,42 @@ async def file_delete(request: Request, project_id: int, path: str) -> dict:
 # 形态抄 Codex Review/Cursor SCM 的公共集:看 diff → 圈定提交/放弃 → 同步。
 # gitops 经 app.state 注入(routes 不见 infra);GitError 类也挂 state,
 # 精确捕获后 message 原样透传——它本就是面向用户措辞的。
+@router.delete("/api/projects/{project_id}")
+async def project_delete(request: Request, project_id: int) -> dict:
+    """硬删项目:逐会话收口(库行+事件+转录+池进程)→ 删项目行 → rmtree 工作区。
+
+    两道防呆:任何 sender 的 current 项目拒删(通道命根,如微信主项目);
+    项目内有忙线拒删。工作区(uploads/deliver/repos/tmp 含 git 仓库)
+    整体删除,不可恢复——前端必须强确认。
+    """
+    _admin(request)
+    projects = request.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    if projects.senders_using(project_id):
+        raise HTTPException(409, "项目使用中(某通道的当前项目),不能删除")
+    sessions: SessionStore = request.app.state.sessions
+    claude = request.app.state.claude
+    lines = sessions.list_of(project_id, limit=9999)
+    for s in lines:  # 先全量查忙线,再动手:删一半才发现忙线最尴尬
+        sid = s.cc_session_id
+        if sid and getattr(claude, "is_busy", None) and claude.is_busy(sid):
+            raise HTTPException(409, "该项目有任务在跑,先停止再删除")
+    delete_transcript = getattr(request.app.state, "delete_transcript", None)
+    for s in lines:
+        sid = s.cc_session_id
+        sessions.delete(s.id)
+        if sid:
+            if hasattr(claude, "close_session"):
+                await claude.close_session(sid)
+            if delete_transcript:
+                with contextlib.suppress(Exception):
+                    delete_transcript(sid)
+    projects.purge(project_id)
+    return {"ok": True}
+
+
 @router.post("/api/projects/import", response_model=None)
 async def projects_import(request: Request, body: GitImportIn) -> object:
     """git 远端导入建项目:检出到 work/p{id}(项目即仓库根),三流目录

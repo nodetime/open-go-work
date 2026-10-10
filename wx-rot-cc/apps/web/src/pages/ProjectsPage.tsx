@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { fetchMessages, type MessageRecord } from "@/lib/api"
 import { importProject } from "@/lib/gitApi"
+import { deleteProject } from "@/lib/projectsApi"
 import {
   fetchProjectPacks,
   grantPackToProject,
@@ -16,7 +17,7 @@ import {
 } from "@/lib/projectsApi"
 import { fetchUsage, fmtTokens, type UsageRow } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
-import { Plus, X } from "lucide-react"
+import { Plus, Trash2, X } from "lucide-react"
 
 /** 项目:左列切换 + 右侧详情(技能包配置 + 项目流水)。 */
 export function ProjectsPage({
@@ -232,6 +233,22 @@ function ProjectDetail({
 }) {
   const [packs, setPacks] = useState<SkillPack[]>([])
   const [records, setRecords] = useState<MessageRecord[]>([])
+  const [delMsg, setDelMsg] = useState("")
+
+  async function del() {
+    if (
+      !window.confirm(
+        `删除项目「${project.name}」?\n全部会话、消息记录与工作区文件(含 repos 里的 git 仓库)将永久删除,不可恢复。`)
+    )
+      return
+    setDelMsg("删除中…")
+    try {
+      await deleteProject(project.id)
+      onChanged() // 列表刷新后 current 失效自动回到占位
+    } catch (e) {
+      setDelMsg(e instanceof Error ? e.message : "删除失败") // 409 原因上屏
+    }
+  }
 
   const load = useCallback(() => {
     fetchProjectPacks(project.id).then(setPacks).catch(() => {})
@@ -288,6 +305,17 @@ function ProjectDetail({
               设为当前
             </Button>
           )}
+          <Button
+            size="sm"
+            variant="outline"
+            className={cn("h-7 text-xs text-destructive hover:border-destructive/50", project.current ? "ml-auto" : "")}
+            title="删除项目(硬删,不可恢复)"
+            onClick={() => void del()}
+          >
+            <Trash2 className="size-3.5" strokeWidth={1.75} />
+            删除
+          </Button>
+          {delMsg && <span className="text-xs text-muted-foreground">{delMsg}</span>}
         </div>
         <dl className="mt-3 grid gap-x-6 gap-y-1 text-[12px] sm:grid-cols-2">
           <div className="flex gap-2">
