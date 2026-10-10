@@ -1775,6 +1775,48 @@ async def oss_test(request: Request) -> dict:
 
 
 # ---------------------------------------------------------------- CC 运行时版本
+_CRED_LABELS = {
+    "zhihu_zc0": "知乎登录态(z_c0)",
+    "zhipu_key": "智谱 API key",
+    "oss_ak": "阿里 OSS AK",
+    "oss_secret": "阿里 OSS Secret",
+}
+
+
+@router.get("/api/creds")
+async def creds_status(request: Request) -> dict:
+    """凭证配置中心:三件凭证的掩码与状态(ADR-005 配置时层;值永不回传)。"""
+    _admin(request)
+    cs = request.app.state.creds  # 组装根代持(架构红线:api 不碰 infrastructure)
+    out = []
+    for name, label in _CRED_LABELS.items():
+        if name == "oss_secret":
+            continue  # secret 跟随 AK 生命周期,不单列
+        out.append({"name": name, "label": label, "masked": cs.mask(cs.read_credential(name))})
+    return {"creds": out}
+
+
+@router.post("/api/creds/{name}")
+async def cred_write(request: Request, name: str, body: dict) -> dict:
+    """写凭证(空值=清除)。zhipu 同步 server .env(重启生效);oss 成对后透写 oss-share。"""
+    _admin(request)
+    cs = request.app.state.creds
+    try:
+        cs.write_credential(name, str(body.get("value", "")))
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    note = "已保存" + (
+        ";已同步 server .env,重启服务后注入 CC 子进程" if name == "zhipu_key" else "")
+    return {"ok": True, "msg": note}
+
+
+@router.post("/api/creds/{name}/test")
+async def cred_test(request: Request, name: str) -> dict:
+    """测活:ok 绿 / invalid 红 / blocked 黄(网络风控受限,凭证未必坏)。"""
+    _admin(request)
+    return await request.app.state.cred_probe(name)
+
+
 @router.get("/api/pw/status")
 async def pw_status(request: Request) -> dict:
     """Playwright 运行时全景:库版本/可用版本/已装浏览器/headless 约定/busy。"""

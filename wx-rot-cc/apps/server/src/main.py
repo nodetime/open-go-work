@@ -199,6 +199,10 @@ async def lifespan(app: FastAPI):
     from application.pw_service import PwService
     from infrastructure.pw_manager import PwManager
     app.state.pw = PwService(PwManager())
+    import infrastructure.cred_store as _cs
+    from infrastructure.cred_probe import probe as _probe
+    app.state.creds = _cs  # 凭证配置中心(ADR-005):api 层经组装根取用
+    app.state.cred_probe = _probe
     app.state.build_info = read_git_info(str(Path(__file__).resolve().parents[3]))
     app.state.oss = OssAdmin()
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)

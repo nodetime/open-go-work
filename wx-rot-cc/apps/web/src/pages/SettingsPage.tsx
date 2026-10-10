@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
 import { OssCard } from "@/components/OssCard"
+import { CredsCard } from "@/components/CredsCard"
 import { PwCard } from "@/components/PwCard"
 import { fetchBuildInfo, logout, type BuildInfo, type StatusResponse } from "@/lib/api"
 
@@ -40,6 +41,8 @@ export function SettingsPage({
         <h1 className="text-xl font-semibold tracking-tight">设置</h1>
         <p className="mt-0.5 text-[13px] text-muted-foreground">控制台账号与微信通道</p>
       </header>
+
+      <CredsCard />
 
       <section className="rounded-lg border border-border bg-card p-4">
         <div className="flex items-center justify-between gap-4">
