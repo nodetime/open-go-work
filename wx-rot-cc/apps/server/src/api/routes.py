@@ -1783,6 +1783,24 @@ _CRED_LABELS = {
 }
 
 
+@router.get("/api/skills/backup")
+async def skill_backup_status(request: Request) -> dict:
+    """上次 skill 资产备份记录(时间/大小/链接);空=从未备份。"""
+    _admin(request)
+    return request.app.state.skill_last()
+
+
+@router.post("/api/skills/backup")
+async def skill_backup_run(request: Request) -> dict:
+    """一键备份闭环:打包(排除 .env/__pycache__)→ OSS 私有对象(180 天)→ 记录。"""
+    _admin(request)
+    try:
+        rec = await request.app.state.skill_backup()
+    except Exception as e:
+        raise HTTPException(502, f"备份失败:{e}") from e
+    return {"ok": True, **rec}
+
+
 @router.get("/api/creds")
 async def creds_status(request: Request) -> dict:
     """凭证配置中心:三件凭证的掩码与状态(ADR-005 配置时层;值永不回传)。"""

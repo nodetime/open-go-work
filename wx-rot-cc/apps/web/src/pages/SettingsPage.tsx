@@ -7,6 +7,7 @@ import { CCVersionCard } from "@/components/CCVersionCard"
 import { OssCard } from "@/components/OssCard"
 import { CredsCard } from "@/components/CredsCard"
 import { PwCard } from "@/components/PwCard"
+import { SkillBackupCard } from "@/components/SkillBackupCard"
 import { fetchBuildInfo, logout, type BuildInfo, type StatusResponse } from "@/lib/api"
 
 /** 设置:账号会话 + 微信绑定。 */
@@ -82,6 +83,8 @@ export function SettingsPage({
       <CCVersionCard />
 
       <OssCard />
+
+      <SkillBackupCard />
 
       <PwCard />
 
