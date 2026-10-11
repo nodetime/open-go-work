@@ -33,3 +33,69 @@ def test_空目录返回路径仍有效(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     out = pack_skills()
     assert out.exists()  # 空包也成(校验可解)
+
+
+def test_打包附manifest(tmp_path, monkeypatch):
+    """manifest:每个 skill 的文件数/大小,备份详情口的数据源。"""
+    import asyncio
+    from infrastructure import skill_backup as sb
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _mk_skills(tmp_path)
+    rec = {"manifest": None}
+
+    class _FakeOSS:
+        pass
+
+    # pack 出 manifest
+    m = sb.build_manifest()
+    names = {e["name"] for e in m}
+    assert "one-take" in names and "oss-share" in names
+    ot = next(e for e in m if e["name"] == "one-take")
+    assert ot["files"] >= 1 and ot["size_bytes"] > 0
+
+
+def test_恢复比对_三态分类(tmp_path, monkeypatch):
+    """plan:backup_only(可恢复)/ differs(两边不同)/ local_only(本地新,不动)。"""
+    from infrastructure import skill_backup as sb
+    home = tmp_path
+    monkeypatch.setenv("HOME", str(home))
+    _mk_skills(home)  # 本地:one-take/SKILL.md + oss-share(带 .env)
+    # 造一个"备份 tar":one-take/SKILL.md 内容不同 + one-take/NEW.md 备份独有
+    bak = home / "bak.tar.gz"
+    import io, tarfile as tf
+    with tf.open(bak, "w:gz") as t:
+        md = tf.TarInfo("skills/one-take/SKILL.md")
+        data = b"# changed in backup"
+        md.size = len(data)
+        t.addfile(md, io.BytesIO(data))
+        md2 = tf.TarInfo("skills/one-take/NEW.md")
+        d2 = b"backup only"
+        md2.size = len(d2)
+        t.addfile(md2, io.BytesIO(d2))
+    plan = sb.restore_plan(bak)
+    by = {p["path"]: p["status"] for p in plan["items"]}
+    assert by["one-take/SKILL.md"] == "differs"
+    assert by["one-take/NEW.md"] == "backup_only"
+    assert by.get("oss-share/scripts/oss-share.py", "local_only") == "local_only"
+
+
+def test_恢复_只动选中且先快照(tmp_path, monkeypatch):
+    """restore(paths):仅恢复选中;被覆盖的本地文件先进快照目录。"""
+    import io, tarfile as tf
+    from infrastructure import skill_backup as sb
+    home = tmp_path
+    monkeypatch.setenv("HOME", str(home))
+    sk = _mk_skills(home)
+    bak = home / "bak.tar.gz"
+    with tf.open(bak, "w:gz") as t:
+        md = tf.TarInfo("skills/one-take/SKILL.md")
+        data = b"# from backup"
+        md.size = len(data)
+        t.addfile(md, io.BytesIO(data))
+    done = sb.restore_selected(bak, ["one-take/SKILL.md"])
+    assert done == 1
+    assert (sk / "one-take/SKILL.md").read_text(encoding="utf-8") == "# from backup"
+    snap = list((home / ".config/wxrot/restore-snapshots").glob("*/one-take/SKILL.md"))
+    assert snap and snap[0].read_text(encoding="utf-8") == "# one-take"  # 原件已快照
+    # 未选中的不被波及
+    assert (sk / "oss-share/scripts/.env").exists()

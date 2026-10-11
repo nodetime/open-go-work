@@ -1785,9 +1785,11 @@ _CRED_LABELS = {
 
 @router.get("/api/skills/backup")
 async def skill_backup_status(request: Request) -> dict:
-    """上次 skill 资产备份记录(时间/大小/链接);空=从未备份。"""
+    """上次备份记录 + 包内 manifest(详情口数据源);空=从未备份。"""
     _admin(request)
-    return request.app.state.skill_last()
+    rec = request.app.state.skill_last()
+    rec.setdefault("manifest", request.app.state.skill_manifest())
+    return rec
 
 
 @router.post("/api/skills/backup")
@@ -1799,6 +1801,33 @@ async def skill_backup_run(request: Request) -> dict:
     except Exception as e:
         raise HTTPException(502, f"备份失败:{e}") from e
     return {"ok": True, **rec}
+
+
+@router.post("/api/skills/restore-plan")
+async def skill_restore_plan(request: Request) -> dict:
+    """拉最新备份并与本地逐文件比对:backup_only/differs/same/local_only。"""
+    _admin(request)
+    try:
+        archive = await request.app.state.skill_fetch()
+        plan = request.app.state.skill_plan(archive)
+    except Exception as e:
+        raise HTTPException(502, f"比对失败:{e}") from e
+    return plan
+
+
+@router.post("/api/skills/restore")
+async def skill_restore(request: Request, body: dict) -> dict:
+    """只恢复勾选项;被覆盖的本地原件先快照(restore-snapshots/<ts>/)。"""
+    _admin(request)
+    paths = body.get("paths") or []
+    if not paths:
+        raise HTTPException(400, "未选择要恢复的文件")
+    try:
+        archive = await request.app.state.skill_fetch()
+        done = request.app.state.skill_restore(archive, paths)
+    except Exception as e:
+        raise HTTPException(502, f"恢复失败:{e}") from e
+    return {"ok": True, "restored": done}
 
 
 @router.get("/api/creds")

@@ -206,6 +206,10 @@ async def lifespan(app: FastAPI):
     import infrastructure.skill_backup as _sb
     app.state.skill_last = _sb.last_backup
     app.state.skill_backup = _sb.backup
+    app.state.skill_manifest = _sb.build_manifest
+    app.state.skill_fetch = _sb.fetch_backup
+    app.state.skill_plan = _sb.restore_plan
+    app.state.skill_restore = _sb.restore_selected
     app.state.build_info = read_git_info(str(Path(__file__).resolve().parents[3]))
     app.state.oss = OssAdmin()
     app.state.read_history = read_history  # web 历史端点读 CC 转录(组装根代持)
