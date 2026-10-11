@@ -67,6 +67,17 @@ class PwService:
         self._bg.append(asyncio.create_task(job()))
         return True, "started"
 
+    def stale(self) -> list[dict]:
+        return self._mgr.stale_revisions()
+
+    def clean_stale(self) -> tuple[int, str]:
+        """删全部升级残留(当前引用的绝不动);返回删除数与明细。"""
+        removed = []
+        for x in self._mgr.stale_revisions():
+            if self._mgr.uninstall_browser(x["name"], x["revision"]):
+                removed.append(f"{x['name']}-{x['revision']}")
+        return len(removed), ", ".join(removed) or "(无残留)"
+
     def uninstall_browser(self, name: str, revision: str) -> tuple[bool, str]:
         if self._busy:
             return False, "已有 Playwright 操作在进行中"

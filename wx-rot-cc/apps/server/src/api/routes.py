@@ -1887,6 +1887,21 @@ async def pw_install(request: Request, body: PwInstallIn) -> dict:
     return {"ok": True, "msg": f"已启动:{msg};进度看 /api/pw/status 的 last"}
 
 
+@router.get("/api/pw/stale")
+async def pw_stale(request: Request) -> dict:
+    """升级残留(已装但当前库不再引用的 chromium revision)。"""
+    _admin(request)
+    return {"stale": request.app.state.pw.stale()}
+
+
+@router.post("/api/pw/clean-stale")
+async def pw_clean_stale(request: Request) -> dict:
+    """一键清理升级残留(当前引用的绝不动)。"""
+    _admin(request)
+    n, detail = request.app.state.pw.clean_stale()
+    return {"ok": True, "removed": n, "detail": detail}
+
+
 @router.post("/api/pw/uninstall")
 async def pw_uninstall(request: Request, body: PwUninstallIn) -> dict:
     """删浏览器缓存目录(name-revision);库不提供卸载(pip 环境共用)。"""

@@ -2,6 +2,7 @@
 
 覆盖:库版本解析(current/可用列表)、浏览器缓存扫描、安装命令构造、
 headless 约定文件读写。"""
+import json as _j
 import json
 from pathlib import Path
 
@@ -22,7 +23,7 @@ def _mk(browsers: dict[str, list[str]], tmp: Path) -> Path:
 def mgr(tmp_path, monkeypatch):
     m = PwManager()
     m._cache_dir = _mk(
-        {"chromium": ["1234", "1243"], "chromium_headless_shell": ["1243"],
+        {"chromium": ["1234", "1243"], "chromium_headless_shell": ["1234", "1243"],
          "ffmpeg": ["1011"]},
         tmp_path,
     )
@@ -66,3 +67,19 @@ def test_headless约定读写(mgr):
     mgr.set_headless(False)
     assert json.loads(mgr._cfg.read_text(encoding="utf-8")) == {"headless": False}
     assert mgr.get_headless() is False
+
+
+def test_旧revision识别_当前引用的留下(mgr, tmp_path, monkeypatch):
+    """browsers.json 只登记 1243:1234 一代(含未登记的 headless_shell)判旧,
+    1243 判当前——判据 = drivers.json 登记,不看目录存在。"""
+    drv = tmp_path / "browsers.json"
+    drv.write_text(_j.dumps({"browsers": [
+        {"name": "chromium", "revision": "1243"},
+        {"name": "chromium-headless-shell", "revision": "1243"},
+    ]}), encoding="utf-8")
+    monkeypatch.setattr(mgr, "_drivers_json", drv)
+    old = mgr.stale_revisions()
+    names = {(x["name"], x["revision"]) for x in old}
+    assert ("chromium", "1234") in names
+    assert ("chromium_headless_shell", "1234") in names
+    assert all(r != "1243" for _, r in names)

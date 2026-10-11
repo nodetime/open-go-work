@@ -65,6 +65,9 @@ const pwHeadless = (headless: boolean) =>
     method: "POST",
     body: JSON.stringify({ headless }),
   })
+const pwStale = () => req<{ stale: { name: string; revision: string; size_mb: number }[] }>("api/pw/stale")
+const pwCleanStale = () =>
+  req<{ removed: number; detail: string }>("api/pw/clean-stale", { method: "POST" })
 const pwInstallDeps = (names: string[]) =>
   req<{ ok: boolean; msg: string }>("api/pw/install-deps", {
     method: "POST",
@@ -73,6 +76,7 @@ const pwInstallDeps = (names: string[]) =>
 
 export function PwCard() {
   const [st, setSt] = useState<PwStatus | null>(null)
+  const [stale, setStale] = useState<{ name: string; revision: string; size_mb: number }[]>([])
   const [pick, setPick] = useState("")
   const [msg, setMsg] = useState("")
   const timer = useRef<number | null>(null)
@@ -87,6 +91,9 @@ export function PwCard() {
         }
       })
       .catch((e: Error) => setMsg(e.message))
+    pwStale()
+      .then((r) => setStale(r.stale))
+      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -185,6 +192,36 @@ export function PwCard() {
           安装
         </Button>
       </div>
+
+      {/* 升级残留:已装但当前库不再引用(一键清,当前引用绝不动) */}
+      {stale.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-[11px]">
+          <span className="text-amber-600 dark:text-amber-400">
+            升级残留 {stale.length} 项({Math.round(stale.reduce((a, x) => a + x.size_mb, 0))} MB)
+          </span>
+          <span className="truncate font-mono text-[10px] text-muted-foreground/60">
+            {stale.map((x) => `${x.name}-${x.revision}`).join(" · ")}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto h-6 px-2 text-[11px]"
+            disabled={!!st?.busy}
+            onClick={() => {
+              if (!window.confirm(`清理 ${stale.length} 项升级残留(约 ${Math.round(stale.reduce((a, x) => a + x.size_mb, 0))} MB)?当前在用的不受影响。`))
+                return
+              pwCleanStale()
+                .then((r) => {
+                  setMsg(`已清理:${r.detail}`)
+                  setStale([])
+                })
+                .catch((e: Error) => setMsg(e.message))
+            }}
+          >
+            清理残留
+          </Button>
+        </div>
+      )}
 
       {/* 浏览器缓存 */}
       <div className="mt-3 border-t border-dashed border-border pt-3">

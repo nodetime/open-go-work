@@ -30,6 +30,32 @@ class PwManager:
         self._cfg = _HOME / ".config" / "wxrot" / "pw.json"
         # 库与浏览器用同一个解释器环境(技能脚本同款,非 venv)
         self._py = "/usr/bin/python3"
+        # playwright 库的版本清单(当前引用哪些 revision 的唯一真相)
+        self._drivers_json = (Path("~/.local/lib/python3.12/site-packages"
+                                   "/playwright/driver/package/browsers.json")
+                              .expanduser())
+
+    def _used_revisions(self) -> set[str]:
+        """当前库实际引用的 revision 集合(browsers.json 是唯一真相)。"""
+        try:
+            data = json.loads(self._drivers_json.read_text(encoding="utf-8"))
+            return {b["revision"] for b in data.get("browsers", [])
+                    if "chromium" in b.get("name", "")}
+        except Exception:
+            return set()
+
+    def stale_revisions(self) -> list[dict]:
+        """已装但当前库不再引用的 revision(升级残留,可安全删除)。"""
+        used = self._used_revisions()
+        out = []
+        for b in self.browser_status():
+            if b["family"] != "chromium":
+                continue
+            for rev in b["revisions"]:
+                if rev not in used:
+                    out.append({"name": b["name"], "revision": rev,
+                                "size_mb": round(b["size_mb"] / len(b["revisions"]), 1)})
+        return out
 
     # ---- 库(pip 用户级) ----------------------------------------------
     def current(self) -> str:
