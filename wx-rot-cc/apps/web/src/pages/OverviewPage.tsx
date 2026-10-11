@@ -3,6 +3,49 @@ import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
 import { fmtUptime } from "@/App"
 import { ArrowRight, FolderOpen } from "lucide-react"
+import { useEffect, useState } from "react"
+import { getKey } from "@/lib/api"
+
+interface Vitals {
+  wechat: "ok" | "bad"
+  oss: { state: "ok" | "invalid" | "blocked" | "unset" | "unknown"; detail: string }
+}
+
+/** 命脉灯(ADR-005):一进一出——微信通道/OSS 交付;红灯=断命脉。 */
+function VitalsBar() {
+  const [v, setV] = useState<Vitals | null>(null)
+  useEffect(() => {
+    const tick = () =>
+      fetch("api/vitals", { headers: { "X-Admin-Key": getKey() } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setV(d))
+        .catch(() => {})
+    tick()
+    const t = setInterval(tick, 30000) // 30s:OSS 探针后端还有 300s 缓存
+    return () => clearInterval(t)
+  }, [])
+  const lamps = [
+    { key: "微信通道", ok: v?.wechat === "ok", note: v?.wechat === "ok" ? "接单中" : "离线" },
+    { key: "OSS 交付", ok: v?.oss.state === "ok", note: v ? v.oss.state : "…" },
+  ]
+  return (
+    <div className="flex items-center gap-4">
+      {lamps.map((l) => (
+        <span key={l.key} className="flex items-center gap-1.5 text-[11px]" title={v?.oss.detail}>
+          <span
+            className={cn(
+              "size-2 rounded-full",
+              l.ok ? "bg-primary" : "bg-destructive animate-pulse"
+            )}
+          />
+          <span className={l.ok ? "text-muted-foreground" : "font-medium text-destructive"}>
+            {l.key} {l.ok ? "" : l.note}
+          </span>
+        </span>
+      ))}
+    </div>
+  )
+}
 
 /** 概览:仪表条 + 项目网格 + 最近消息。控制台的第一眼。 */
 export function OverviewPage({
@@ -35,6 +78,7 @@ export function OverviewPage({
               {status ? (running ? "一切正常" : "需要关注") : "连接中"}
             </h1>
           </div>
+          <div className="mt-1.5"><VitalsBar /></div>
           <p className="mt-1 text-[13px] text-muted-foreground">
             {status
               ? status.last_error

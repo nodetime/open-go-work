@@ -1830,6 +1830,14 @@ async def skill_restore(request: Request, body: dict) -> dict:
     return {"ok": True, "restored": done}
 
 
+@router.get("/api/vitals")
+async def vitals(request: Request) -> dict:
+    """命脉灯(ADR-005):微信(进)/OSS(出);OSS 探针带 TTL 缓存防轮询打爆。"""
+    _admin(request)
+    wechat = request.app.state.bridge.status().get("state", "offline")
+    return await request.app.state.vitals.snapshot_async(wechat)
+
+
 @router.get("/api/creds")
 async def creds_status(request: Request) -> dict:
     """凭证配置中心:三件凭证的掩码与状态(ADR-005 配置时层;值永不回传)。"""
