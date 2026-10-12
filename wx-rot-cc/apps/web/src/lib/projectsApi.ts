@@ -62,3 +62,33 @@ export async function deleteProject(projectId: number): Promise<void> {
     throw new Error(msg)
   }
 }
+
+/** 项目级 CC 计划目录:读(空=用全局 fallback)。 */
+export function fetchPlanDir(
+  projectId: number,
+): Promise<{ plan_dir: string; fallback: string }> {
+  return getJson(`api/projects/${projectId}/plan-dir`)
+}
+
+/** 写计划目录(相对项目根;空串=清除回退全局);非法路径后端 422。 */
+export async function savePlanDir(
+  projectId: number,
+  planDir: string,
+): Promise<{ ok: boolean; plan_dir: string }> {
+  const res = await fetch(`api/projects/${projectId}/plan-dir`, {
+    method: "PUT",
+    headers: { "X-Admin-Key": getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({ plan_dir: planDir }),
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      msg = (await res.json()).detail ?? msg
+    } catch {
+      /* 无 body 退状态码 */
+    }
+    throw new Error(msg)
+  }
+  return (await res.json()) as { ok: boolean; plan_dir: string }
+}

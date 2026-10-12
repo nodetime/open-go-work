@@ -206,6 +206,12 @@ class PlanItem(BaseModel):
     session_id: str | None
 
 
+class PlanDirIn(BaseModel):
+    """项目级计划目录:相对项目根的路径;空串=清除(回退全局)。"""
+
+    plan_dir: str = ""
+
+
 class ApprovalCreateIn(BaseModel):
     """桥提交:CC 的权限/计划/提问(tool_name + 原始 input)。"""
 

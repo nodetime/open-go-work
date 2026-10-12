@@ -156,6 +156,15 @@ async def lifespan(app: FastAPI):
     app.state.plan_service = PlanService(
         claude=process_message._claude, plans=plans,
         approvals=app.state.approvals)
+    # 项目级计划目录(CC plansDirectory 的项目设置口,组装根代持)
+    from infrastructure.project_prefs import (
+        GLOBAL_DEFAULT,
+        read_plan_dir,
+        write_plan_dir,
+    )
+    app.state.read_plan_dir = read_plan_dir
+    app.state.write_plan_dir = write_plan_dir
+    app.state.plan_dir_default = GLOBAL_DEFAULT
     app.state.make_browser = SafeFileBrowser  # 按项目 cwd 现建(routes 不见 infra)
     app.state.scan_usage = lambda: scan_usage(
         Path.home() / ".claude" / "projects")  # CC jsonl 转录:唯一真相含直连

@@ -12,12 +12,14 @@ import {
 } from "@/lib/packsApi"
 import {
   createProject,
+  fetchPlanDir,
+  savePlanDir,
   selectProject,
   type Project,
 } from "@/lib/projectsApi"
 import { fetchUsage, fmtTokens, type UsageRow } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
-import { Plus, Trash2, X } from "lucide-react"
+import { Pencil, Plus, Trash2, X } from "lucide-react"
 
 /** 项目:左列切换 + 右侧详情(技能包配置 + 项目流水)。 */
 export function ProjectsPage({
@@ -234,6 +236,12 @@ function ProjectDetail({
   const [packs, setPacks] = useState<SkillPack[]>([])
   const [records, setRecords] = useState<MessageRecord[]>([])
   const [delMsg, setDelMsg] = useState("")
+  // 项目级 CC 计划目录(plansDirectory):空=用全局 fallback;铅笔进编辑
+  const [planDir, setPlanDir] = useState("")
+  const [planFallback, setPlanFallback] = useState("")
+  const [planEditing, setPlanEditing] = useState(false)
+  const [planDraft, setPlanDraft] = useState("")
+  const [planMsg, setPlanMsg] = useState("")
 
   async function del() {
     if (
@@ -250,9 +258,26 @@ function ProjectDetail({
     }
   }
 
+  async function savePlan() {
+    try {
+      await savePlanDir(project.id, planDraft.trim())
+      setPlanEditing(false)
+      setPlanMsg("")
+      load()
+    } catch (e) {
+      setPlanMsg(e instanceof Error ? e.message : "保存失败") // 422 原因上屏
+    }
+  }
+
   const load = useCallback(() => {
     fetchProjectPacks(project.id).then(setPacks).catch(() => {})
     fetchMessages(undefined, project.id).then(setRecords).catch(() => {})
+    fetchPlanDir(project.id)
+      .then((r) => {
+        setPlanDir(r.plan_dir)
+        setPlanFallback(r.fallback)
+      })
+      .catch(() => {})
   }, [project.id])
 
   useEffect(load, [load])
@@ -329,6 +354,46 @@ function ProjectDetail({
           <div className="flex gap-2">
             <dt className="text-muted-foreground">联系人</dt>
             <dd className="truncate font-mono text-[11px]">{project.sender}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="text-muted-foreground">计划目录</dt>
+            <dd className="flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
+              {planEditing ? (
+                <>
+                  <Input
+                    className="h-6 w-40 text-[11px]"
+                    placeholder={planFallback}
+                    value={planDraft}
+                    onChange={(e) => setPlanDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void savePlan()
+                      if (e.key === "Escape") setPlanEditing(false)
+                    }}
+                  />
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => void savePlan()}>
+                    保存
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className={cn("truncate", !planDir && "text-muted-foreground/70")}>
+                    {planDir || `默认 ${planFallback}`}
+                  </span>
+                  <button
+                    className="shrink-0 opacity-50 transition-opacity hover:opacity-100"
+                    title="改计划目录(相对项目根;留空=回退全局默认)"
+                    onClick={() => {
+                      setPlanDraft(planDir)
+                      setPlanMsg("")
+                      setPlanEditing(true)
+                    }}
+                  >
+                    <Pencil className="size-3" strokeWidth={1.75} />
+                  </button>
+                </>
+              )}
+              {planMsg && <span className="shrink-0 font-sans text-[10px] text-destructive">{planMsg}</span>}
+            </dd>
           </div>
           <div className="flex gap-2">
             <dt className="text-muted-foreground">状态</dt>

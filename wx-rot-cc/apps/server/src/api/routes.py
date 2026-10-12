@@ -60,6 +60,7 @@ from api.schemas import (
     ModelsResponse,
     OssConfigIn,
     PackDetailItem,
+    PlanDirIn,
     PackMemberItem,
     PlanCreateIn,
     PlanItem,
@@ -747,6 +748,40 @@ async def file_delete(request: Request, project_id: int, path: str) -> dict:
 # 形态抄 Codex Review/Cursor SCM 的公共集:看 diff → 圈定提交/放弃 → 同步。
 # gitops 经 app.state 注入(routes 不见 infra);GitError 类也挂 state,
 # 精确捕获后 message 原样透传——它本就是面向用户措辞的。
+@router.get("/api/projects/{project_id}/plan-dir")
+async def project_plan_dir_get(request: Request, project_id: int) -> dict:
+    """项目级 CC 计划目录(plansDirectory);空=未设,用全局 fallback。"""
+    _admin(request)
+    project = next(
+        (p for p in request.app.state.projects.list_all() if p.id == project_id),
+        None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    return {
+        "plan_dir": request.app.state.read_plan_dir(project.cwd),
+        "fallback": getattr(request.app.state, "plan_dir_default",
+                            ".claude/plans"),  # 组装根代持(全局当前值)
+    }
+
+
+@router.put("/api/projects/{project_id}/plan-dir")
+async def project_plan_dir_put(
+    request: Request, project_id: int, body: PlanDirIn
+) -> dict:
+    """写项目 .claude/settings.json 的 plansDirectory;空串=清除回退全局。"""
+    _admin(request)
+    project = next(
+        (p for p in request.app.state.projects.list_all() if p.id == project_id),
+        None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    try:
+        request.app.state.write_plan_dir(project.cwd, body.plan_dir)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"ok": True, "plan_dir": request.app.state.read_plan_dir(project.cwd)}
+
+
 @router.delete("/api/projects/{project_id}")
 async def project_delete(request: Request, project_id: int) -> dict:
     """硬删项目:逐会话收口(库行+事件+转录+池进程)→ 删项目行 → rmtree 工作区。
