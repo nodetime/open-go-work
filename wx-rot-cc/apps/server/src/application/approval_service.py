@@ -17,9 +17,12 @@ _KEEP = 20  # 已决留最近 20 条(前端反馈「刚才批了什么」)
 class ApprovalService:
     """redact 为鸭子类型(str -> str,组装根注入 infrastructure 的脱敏)。"""
 
-    def __init__(self, *, redact=None, window_sec: float = 110.0) -> None:
+    def __init__(self, *, redact=None, window_sec: float = 110.0,
+                 auto_window_sec: float = 1800.0) -> None:
         self._redact = redact or (lambda s: s)
         self._window = window_sec
+        self._auto_window = auto_window_sec
+        self._auto_until = 0.0  # 计划获批后的执行段自动放行窗口
         self._ids = itertools.count(1)
         self._items: dict[int, dict] = {}
         self._events: dict[int, asyncio.Event] = {}
@@ -37,6 +40,10 @@ class ApprovalService:
             "decided_at": None,
             "verdict": None,
         }
+        # 计划获批后的执行段放行窗内:写操作等 permission 请求自动批
+        # (等效两段式的 acceptEdits;plan/question 永不自动),留痕不弹卡
+        if self._items[aid]["kind"] == "permission" and time.time() < self._auto_until:
+            self._settle(aid, "allow", "计划已获批,执行段自动放行")
         return aid
 
     async def await_verdict(self, aid: int) -> dict:
@@ -79,6 +86,9 @@ class ApprovalService:
             return None
         if verdict == "allow":
             self._settle(aid, "allow", message or "用户已批准")
+            if item["tool_name"] == "ExitPlanMode":
+                # 批准计划 = 授权执行该计划:开执行段自动放行窗
+                self._auto_until = time.time() + self._auto_window
         elif verdict == "deny":
             self._settle(aid, "deny", message or "用户已拒绝")
         elif verdict == "answer":

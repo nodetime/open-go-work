@@ -111,3 +111,31 @@ def test_已决列表有界():
     for i in range(30):
         svc.decide(svc.create("Write", {"file_path": f"/tmp/{i}"}), "deny")
     assert len(svc.list()) <= 20
+
+
+def test_计划获批后执行段自动放行():
+    async def main():
+        svc = _svc()
+        # 批准前:permission 照旧 pending
+        pre = svc.create("Write", {"file_path": "/tmp/pre"})
+        assert next(a for a in svc.list() if a["id"] == pre)["status"] == "pending"
+        # 批准计划 → 开放行窗
+        pid = svc.create("ExitPlanMode", {"plan": "# x"})
+        svc.decide(pid, "allow")
+        # 执行段写操作:立即 auto-approved,桥拿 allow 不等
+        w = svc.create("Write", {"file_path": "/tmp/post"})
+        v = await asyncio.wait_for(svc.await_verdict(w), timeout=1)
+        assert v["behavior"] == "allow" and "自动放行" in v["message"]
+        # question 永不自动:仍 pending
+        q = svc.create("AskUserQuestion", {"questions": []})
+        assert next(a for a in svc.list() if a["id"] == q)["status"] == "pending"
+
+    asyncio.run(main())
+
+
+def test_计划被拒不放行执行段():
+    svc = _svc()
+    pid = svc.create("ExitPlanMode", {"plan": "# x"})
+    svc.decide(pid, "deny")
+    w = svc.create("Write", {"file_path": "/tmp/x"})
+    assert next(a for a in svc.list() if a["id"] == w)["status"] == "pending"
