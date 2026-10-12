@@ -1776,6 +1776,26 @@ function TurnBubble({
   )
 }
 
+/** 剪贴板兜底:http+IP 访问无 navigator.clipboard(仅 secure context),
+ * 老路 textarea+execCommand 照样能复制。 */
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const ta = document.createElement("textarea")
+  ta.value = text
+  ta.style.position = "fixed"
+  ta.style.opacity = "0"
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    if (!document.execCommand("copy")) throw new Error("复制失败(浏览器拦截)")
+  } finally {
+    ta.remove()
+  }
+}
+
 /** 「复制最近 CC 调度全貌」:一键拿 argv/env(脱敏)/prompt/cwd 全文,
  * 排障时贴给谁都能复现 CLI 是怎么被调的。常驻消息流尾,低亮度不扰。 */
 function DispatchCopy() {
@@ -1793,10 +1813,10 @@ function DispatchCopy() {
         return
       }
       // 原样 JSON 直出:不拼格式,复制的就是调度的全部内容
-      await navigator.clipboard.writeText(JSON.stringify(dispatch, null, 2))
+      await copyText(JSON.stringify(dispatch, null, 2))
       setMsg("已复制 ✓")
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "复制失败")
+      setMsg(e instanceof Error && e.message ? e.message : "复制失败")
     }
     window.setTimeout(() => setMsg(""), 2500)
   }
