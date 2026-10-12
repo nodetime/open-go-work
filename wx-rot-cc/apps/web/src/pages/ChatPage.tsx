@@ -1792,14 +1792,8 @@ function DispatchCopy() {
         setMsg("还没有调度记录")
         return
       }
-      const text =
-        `# CC 调度全貌 ${dispatch.at}\n` +
-        `cwd: ${dispatch.cwd}\n\n` +
-        `## argv\n${(dispatch.argv as string[]).map((a) => JSON.stringify(a)).join(" \\\n")}\n\n` +
-        `## env(已脱敏)\n${Object.entries(dispatch.env as Record<string, string>)
-          .map(([k, v]) => `${k}=${v}`).join("\n")}\n\n` +
-        `## prompt\n${dispatch.prompt}`
-      await navigator.clipboard.writeText(text)
+      // 原样 JSON 直出:不拼格式,复制的就是调度的全部内容
+      await navigator.clipboard.writeText(JSON.stringify(dispatch, null, 2))
       setMsg("已复制 ✓")
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "复制失败")
