@@ -151,9 +151,13 @@ class ClaudeRunner(Protocol):
     - 工作区:cwd 锚定项目目录,不传落到全局默认工作区;
     - 模型路由:direct_model(env 直连)> model(网关别名)> 全局默认,互斥;
     - 权限:permission_mode 控制 CC 的工具审批面,通常 plan/acceptEdits;
+    - 热审批:supports_approval=True 的实现接受 approval=True,把 CC 的权限/
+      计划/提问经审批桥递给宿主裁决(specs/2026-10-12-hot-approval-design);
     - 事件流:recorder 传入则逐事件落账(text/thinking/tool_use/tool_result),
       None=不落(脚本/心跳等无会话上下文的调用零变化)。
     """
+
+    supports_approval: bool = False
 
     async def run(
         self,
@@ -166,6 +170,7 @@ class ClaudeRunner(Protocol):
         permission_mode: str | None = None,
         direct_model: str | None = None,
         recorder: TurnRecorder | None = None,
+        approval: bool = False,
     ) -> ClaudeResult:
         """执行并等待完成;失败语义由实现兜底,调用方不重试。
 
@@ -177,6 +182,7 @@ class ClaudeRunner(Protocol):
         - direct_model:env 直连模型值,只传 --model 不绑网关(存量零变化
           路径),与 model 同传时以 direct_model 为准;
         - permission_mode:透传 CC --permission-mode;
+        - approval:挂审批桥(仅 supports_approval=True 的实现认此参);
         - 超时抛 ClaudeTimeoutError(等待即惩罚,不重试)。
         """
         ...
@@ -312,6 +318,8 @@ class PlanStore(Protocol):
     def update_status(
         self, plan_id: int, status: str, result: str | None = None
     ) -> bool: ...
+    def update_text(self, plan_id: int, plan_text: str) -> bool: ...
+    def update_session(self, plan_id: int, session_id: str) -> bool: ...
     def complete(self, plan_id: int, status: str) -> None: ...
 
 

@@ -1,0 +1,86 @@
+"""approvals API:前端裁决口(admin key)+ 桥内部口(X-Bridge-Token)。
+
+内部口是桥(CC 子进程)的唯一入口:token 错 401;long-poll 等裁决,
+窗口尽自动 deny(降级链)。前端口与全站同鉴权。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.routes import router
+from application.approval_service import ApprovalService
+from config import Settings
+
+
+def _app(window: float = 110.0):
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.approvals = ApprovalService(window_sec=window)
+    app.state.bridge_token = "br1dge"
+    return TestClient(app, headers={"x-admin-key": "k"})
+
+
+def _post_approve(c: TestClient, tool="Write", inp=None) -> int:
+    r = c.post("/api/internal/approvals",
+               headers={"X-Bridge-Token": "br1dge"},
+               json={"tool_name": tool, "input": inp or {"file_path": "/tmp/a"}})
+    assert r.status_code == 200
+    return r.json()["id"]
+
+
+def test_桥提交_前端可见_裁决回桥():
+    c = _app()
+    aid = _post_approve(c, "ExitPlanMode", {"plan": "# 计划"})
+    items = c.get("/api/approvals").json()["approvals"]
+    assert items[0]["kind"] == "plan" and items[0]["status"] == "pending"
+    r = c.post(f"/api/approvals/{aid}/decide", json={"verdict": "allow"})
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    v = c.get(f"/api/internal/approvals/{aid}/verdict?wait=1",
+              headers={"X-Bridge-Token": "br1dge"}).json()
+    assert v["behavior"] == "allow"
+
+
+def test_桥token错_401():
+    c = _app()
+    r = c.post("/api/internal/approvals", headers={"X-Bridge-Token": "wrong"},
+               json={"tool_name": "Write", "input": {}})
+    assert r.status_code == 401
+    assert c.get("/api/internal/approvals/1/verdict",
+                 headers={"X-Bridge-Token": "wrong"}).status_code == 401
+
+
+def test_前端口要admin_key():
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.approvals = ApprovalService()
+    app.state.bridge_token = "br1dge"
+    c = TestClient(app)  # 无 key
+    assert c.get("/api/approvals").status_code == 401
+
+
+def test_重复裁决409_不存在404():
+    c = _app()
+    aid = _post_approve(c)
+    assert c.post(f"/api/approvals/{aid}/decide", json={"verdict": "deny"}).status_code == 200
+    assert c.post(f"/api/approvals/{aid}/decide", json={"verdict": "deny"}).status_code == 409
+    assert c.post("/api/approvals/999/decide", json={"verdict": "deny"}).status_code == 404
+
+
+def test_桥等待超时_自动deny():
+    c = _app(window=0.05)
+    aid = _post_approve(c)
+    v = c.get(f"/api/internal/approvals/{aid}/verdict?wait=1",
+              headers={"X-Bridge-Token": "br1dge"}).json()
+    assert v["behavior"] == "deny" and "未响应" in v["message"]
+
+
+def test_非法verdict_422():
+    c = _app()
+    aid = _post_approve(c)
+    assert c.post(f"/api/approvals/{aid}/decide",
+                  json={"verdict": "允许"}).status_code == 422

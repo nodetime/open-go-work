@@ -53,6 +53,7 @@ import {
   type PlanItem,
 } from "@/lib/plansApi"
 import { adoptServerTurns, type Turn } from "@/lib/turns"
+import { ApprovalCard } from "@/components/ApprovalCard"
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
 export function ChatPage({ projects }: { projects: Project[] }) {
@@ -1078,6 +1079,8 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       </div>
 
       <div className="min-w-0 pt-3">
+        {/* 热审批卡:桥递来的计划/提问/权限,人在场点一下即裁决(空队列不出场) */}
+        <ApprovalCard />
         <div className="mx-auto w-full max-w-3xl">
         {pending.length > 0 && (
           <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">

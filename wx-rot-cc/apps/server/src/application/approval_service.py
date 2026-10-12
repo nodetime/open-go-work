@@ -1,0 +1,116 @@
+"""热审批用例(specs/2026-10-12-hot-approval-design):内存审批表。
+
+桥(CC 子进程)提交权限请求 → 前端裁决(allow/deny/answer)→ 桥 long-poll
+取裁决;窗口内无人应答自动 deny(降级链:plan 段文本收尾 → 两段式接住)。
+纯内存:重启丢 pending → 桥取不到裁决自动超时,自洽,不入库。
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import time
+
+_KIND = {"ExitPlanMode": "plan", "AskUserQuestion": "question"}
+_KEEP = 20  # 已决留最近 20 条(前端反馈「刚才批了什么」)
+
+
+class ApprovalService:
+    """redact 为鸭子类型(str -> str,组装根注入 infrastructure 的脱敏)。"""
+
+    def __init__(self, *, redact=None, window_sec: float = 110.0) -> None:
+        self._redact = redact or (lambda s: s)
+        self._window = window_sec
+        self._ids = itertools.count(1)
+        self._items: dict[int, dict] = {}
+        self._events: dict[int, asyncio.Event] = {}
+
+    # ---- 桥侧 ------------------------------------------------------------
+    def create(self, tool_name: str, tool_input: dict) -> int:
+        aid = next(self._ids)
+        self._items[aid] = {
+            "id": aid,
+            "kind": _KIND.get(tool_name, "permission"),
+            "tool_name": tool_name,
+            "input": self._redact_json(tool_input or {}),
+            "status": "pending",
+            "created_at": time.time(),
+            "decided_at": None,
+            "verdict": None,
+        }
+        return aid
+
+    async def await_verdict(self, aid: int) -> dict:
+        """桥的 long-poll:窗口内等裁决;超时自动 deny「用户未响应」。"""
+        item = self._items.get(aid)
+        if item is None:
+            return {"behavior": "deny", "message": "审批记录不存在(服务可能重启)"}
+        if item["status"] == "pending":
+            ev = asyncio.Event()
+            self._events[aid] = ev
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=self._window)
+            except (TimeoutError, asyncio.TimeoutError):
+                if item["status"] == "pending":
+                    self._settle(aid, "deny", "审批超时(用户未响应),已自动拒绝")
+            finally:
+                self._events.pop(aid, None)
+        v = item["verdict"]
+        assert v is not None  # settle 后必有
+        return v
+
+    # ---- 前端侧 ----------------------------------------------------------
+    def list(self) -> list[dict]:
+        """新→旧;已决仅留最近 _KEEP 条(顺带清扫)。"""
+        done = [a for a in self._items.values() if a["status"] != "pending"]
+        if len(done) > _KEEP:
+            for a in sorted(done, key=lambda x: x["decided_at"] or 0)[:-_KEEP]:
+                self._items.pop(a["id"], None)
+        return sorted(
+            ({"verdict" if k == "verdict" else k: v for k, v in a.items()
+              if k != "verdict"} | {"verdict": a["verdict"]["behavior"]
+                                    if a["verdict"] else None}
+             for a in self._items.values()),
+            key=lambda x: -x["id"])
+
+    def decide(self, aid: int, verdict: str, message: str = "") -> dict | None:
+        """allow / deny / answer(answer=代答:deny 语义带答案 message)。"""
+        item = self._items.get(aid)
+        if item is None or item["status"] != "pending":
+            return None
+        if verdict == "allow":
+            self._settle(aid, "allow", message or "用户已批准")
+        elif verdict == "deny":
+            self._settle(aid, "deny", message or "用户已拒绝")
+        elif verdict == "answer":
+            self._settle(aid, "deny", message or "用户未作答")
+        else:
+            return None
+        return self._items[aid]["verdict"]
+
+    def last_verdict(self, tool_name: str) -> dict | None:
+        """该工具最近一次裁决(plan 热路径收尾判定「桥内批没批过」)。"""
+        for a in sorted(self._items.values(), key=lambda x: -x["id"]):
+            if a["tool_name"] == tool_name and a["verdict"] is not None:
+                return a["verdict"]
+        return None
+
+    # ---- 内部 ------------------------------------------------------------
+    def _settle(self, aid: int, behavior: str, message: str) -> None:
+        item = self._items[aid]
+        item["status"] = {"allow": "approved", "deny": "timeout"
+                          if message.startswith("审批超时") else "denied"}[behavior]
+        item["decided_at"] = time.time()
+        item["verdict"] = {"behavior": behavior, "message": message}
+        ev = self._events.get(aid)
+        if ev is not None:
+            ev.set()
+
+    def _redact_json(self, obj):
+        """深脱敏:字符串过 redact,容器递归(审批卡要展示参数全貌)。"""
+        if isinstance(obj, str):
+            return self._redact(obj)
+        if isinstance(obj, dict):
+            return {k: self._redact_json(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [self._redact_json(v) for v in obj]
+        return obj

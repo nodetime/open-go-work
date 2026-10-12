@@ -870,6 +870,26 @@ class SqlitePlanStore:
             session.commit()
             return True
 
+    def update_text(self, plan_id: int, plan_text: str) -> bool:
+        """方案文本回填(热审批降级两段式时,plan_text 从空占位填成方案)。"""
+        with Session(self._engine) as session:
+            row = session.get(PlanRequestRow, plan_id)
+            if row is None:
+                return False
+            row.plan_text = plan_text
+            session.commit()
+            return True
+
+    def update_session(self, plan_id: int, session_id: str) -> bool:
+        """CC 会话锚点回写(热路径后台拿到新 sid 时补,降级 resume 用)。"""
+        with Session(self._engine) as session:
+            row = session.get(PlanRequestRow, plan_id)
+            if row is None:
+                return False
+            row.session_id = session_id
+            session.commit()
+            return True
+
     @staticmethod
     def _to_domain(r: PlanRequestRow) -> PlanRequest:
         return PlanRequest(

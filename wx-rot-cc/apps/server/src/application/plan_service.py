@@ -3,10 +3,15 @@
 与微信版(process_message)共享 PlanStore 与 runner,但解耦回复通道:
 执行结果落 plan_request.result(Web 轮询取),不经过 iLink。批准即后台
 create_task,resume 出方案的同一 CC 会话并切 acceptEdits 可写执行。
+
+热审批(create_hot,specs/2026-10-12-hot-approval-design):plan 段直接
+挂审批桥——ExitPlanMode 递到 Web 审批卡,批准后同进程续跑(零 resume);
+桥内未批(超时/拒绝)自动降级为两段式 pending,approve 按钮老路接住。
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING
 
 from application.ports import ClaudeRunner, PlanStore
@@ -18,15 +23,31 @@ if TYPE_CHECKING:
 EXECUTE_PROMPT = (
     "计划已获用户批准,请按刚才的计划立即开始执行,完成后汇报改动与验证结果。"
 )
+# glm 在 plan 模式默认走内置计划文件不主动调 ExitPlanMode(2026-10-12 spike
+# 实证),热路径必须显式引导,否则桥收不到审批请求
+HOT_TAIL = (
+    "\n\n(工作方式:先只读调研并制定计划;计划写好后调用 ExitPlanMode 工具"
+    "提交计划等待批准——批准通过后立即按计划执行并汇报结果,不要等待口头确认。)"
+)
 
 
 class PlanService:
-    """create 同步出方案;approve 异步执行(RUF006 持任务引用防 GC)。"""
+    """create 同步出方案;approve/create_hot 异步执行(RUF006 持任务引用防 GC)。"""
 
-    def __init__(self, *, claude: ClaudeRunner, plans: PlanStore) -> None:
+    def __init__(self, *, claude: ClaudeRunner, plans: PlanStore,
+                 approvals=None, save_cc=None) -> None:
         self._claude = claude
         self._plans = plans
+        self._approvals = approvals
+        # 热路径后台拿到新 CC 会话时回写聊天会话锚点((db_id, cc_id) -> None)
+        self._save_cc = save_cc
         self._tasks: set[asyncio.Task[None]] = set()
+
+    @property
+    def hot_ok(self) -> bool:
+        """热审批可用:桥已接线 + runner 挂得动(approval 参数)。"""
+        return (self._approvals is not None
+                and bool(getattr(self._claude, "supports_approval", False)))
 
     async def create(
         self,
@@ -49,6 +70,59 @@ class PlanService:
         plan = self._plans.get(pid)
         assert plan is not None  # 刚创建,必在
         return plan
+
+    async def create_hot(
+        self,
+        *,
+        sender: str,
+        prompt: str,
+        packs: Sequence[str] = (),
+        cwd: str | None = None,
+        model: str | None = None,
+        direct_model: str | None = None,
+        session_id: str | None = None,
+        recorder=None,
+        db_session_id: int | None = None,
+    ) -> PlanRequest:
+        """热审批:先落库占位(running)再后台跑,前端轮询终态。"""
+        assert self._approvals is not None  # hot_ok 已在路由层把关
+        pid = self._plans.create_pending(sender, "", session_id, cwd)
+        self._plans.update_status(pid, "running")
+        t = asyncio.create_task(self._run_hot(
+            pid, prompt, packs=tuple(packs), cwd=cwd, model=model,
+            direct_model=direct_model, session_id=session_id,
+            recorder=recorder, db_session_id=db_session_id))
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+        plan = self._plans.get(pid)
+        assert plan is not None
+        return plan
+
+    async def _run_hot(self, pid: int, prompt: str, *, packs, cwd, model,
+                       direct_model, session_id, recorder,
+                       db_session_id: int | None = None) -> None:
+        try:
+            result = await self._claude.run(
+                prompt + HOT_TAIL, session_id=session_id, packs=packs, cwd=cwd,
+                model=model, direct_model=direct_model, permission_mode="plan",
+                recorder=recorder, approval=True,
+            )
+        except Exception as e:
+            self._plans.update_status(pid, "failed", f"{type(e).__name__}: {e}")
+            return
+        if result.session_id and result.session_id != session_id:
+            self._plans.update_session(pid, result.session_id)  # 降级 resume 兜底锚点
+            if db_session_id is not None and self._save_cc is not None:
+                # 聊天会话也锚上新 CC 会话:后续 chat 轮接得上 plan 上下文
+                with contextlib.suppress(Exception):
+                    self._save_cc(db_session_id, result.session_id)
+        verdict = self._approvals.last_verdict("ExitPlanMode") or {}
+        if verdict.get("behavior") == "allow":
+            self._plans.update_status(pid, "done", result.text)
+        else:
+            # 桥内未批(超时/拒绝):文本收尾即方案,降级两段式待批
+            self._plans.update_text(pid, result.text)
+            self._plans.update_status(pid, "pending")
 
     def approve(self, plan_id: int) -> PlanRequest | None:
         """pending → running 并后台执行;非 pending/不存在返回 None(路由转 409/404)。"""

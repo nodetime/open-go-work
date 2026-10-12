@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     # 池上限:每 CC 进程数百 MB 常驻,超限按最久空闲回收(内存护栏)
     cc_pool_max: int = 6
 
+    # 热审批桥(specs/2026-10-12-hot-approval-design):--mcp-config 指向的
+    # 桥挂载配置(server 启动时生成,见 infrastructure/approve_bridge.ensure_files)
+    approval_mcp_config: Path = Path(
+        "~/.config/wxrot/approve-mcp.json").expanduser()
+    # 审批窗口(秒):桥 long-poll 上限,窗口尽自动 deny 走两段式降级
+    approval_window_sec: float = 110.0
+
     # 长任务心跳间隔(秒):到点未完成就给微信推"还在干活";0 = 禁用
     heartbeat_interval_sec: int = 1800
 

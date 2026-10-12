@@ -22,6 +22,8 @@ from fastapi.responses import JSONResponse
 from httpx import HTTPError as HttpxHTTPError
 
 from api.schemas import (
+    ApprovalCreateIn,
+    ApprovalDecideIn,
     CCInstallIn,
     CCVersionStatus,
     CcLinkItem,
@@ -505,11 +507,21 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
         recorder.append(kind="prompt", text=f"/plan {text}", payload=text)
     svc: PlanService = request.app.state.plan_service
     try:
-        plan = await svc.create(
-            sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
-            model=model, direct_model=direct, session_id=session.cc_session_id,
-            recorder=recorder,
-        )
+        if body.hot and svc.hot_ok:
+            # 热审批:plan 段挂桥,ExitPlanMode 递 Web 审批卡;桥内未批
+            # (超时/拒绝)由服务自动降级回两段式 pending(approve 按钮老路)
+            plan = await svc.create_hot(
+                sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
+                model=model, direct_model=direct,
+                session_id=session.cc_session_id, recorder=recorder,
+                db_session_id=session.id,
+            )
+        else:
+            plan = await svc.create(
+                sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
+                model=model, direct_model=direct, session_id=session.cc_session_id,
+                recorder=recorder,
+            )
     except asyncio.CancelledError:
         # 与 chat 同款:半途 plan 轮诚实标记(发送方中断)
         if recorder:
@@ -556,6 +568,51 @@ async def plans_get(request: Request, plan_id: int) -> PlanItem:
     if plan is None:
         raise HTTPException(404, f"方案 {plan_id} 不存在")
     return _plan_item(plan)
+
+
+# ---------------------------------------------------------------- 热审批(桥↔前端)
+def _bridge_auth(request: Request) -> None:
+    """桥内部口:仅 X-Bridge-Token(组装根生成,与本机回环语义配套)。"""
+    if request.headers.get("X-Bridge-Token") != getattr(
+            request.app.state, "bridge_token", ""):
+        raise HTTPException(401, "桥凭证无效")
+
+
+@router.get("/api/approvals")
+async def approvals_list(request: Request) -> dict:
+    """前端审批卡数据源:新→旧;已决留最近若干条供「刚才批了什么」反馈。"""
+    _admin(request)
+    return {"approvals": request.app.state.approvals.list()}
+
+
+@router.post("/api/approvals/{aid}/decide")
+async def approvals_decide(request: Request, aid: int, body: ApprovalDecideIn) -> dict:
+    """裁决:allow 放行 / deny 拒绝 / answer 代答(AskUserQuestion 选项)。"""
+    _admin(request)
+    if body.verdict not in ("allow", "deny", "answer"):
+        raise HTTPException(422, "verdict 只认 allow / deny / answer")
+    svc = request.app.state.approvals
+    verdict = svc.decide(aid, body.verdict, body.message)
+    if verdict is not None:
+        item = next(a for a in svc.list() if a["id"] == aid)
+        return {"ok": True, "status": item["status"], "verdict": verdict}
+    if any(a["id"] == aid for a in svc.list()):  # 区分已决(409)与不存在(404)
+        raise HTTPException(409, "该请求已有裁决")
+    raise HTTPException(404, f"审批 {aid} 不存在")
+
+
+@router.post("/api/internal/approvals")
+async def bridge_create(request: Request, body: ApprovalCreateIn) -> dict:
+    """桥提交(CC 的权限/计划/提问进来);仅本机回环 + token 场景可达。"""
+    _bridge_auth(request)
+    return {"id": request.app.state.approvals.create(body.tool_name, body.input)}
+
+
+@router.get("/api/internal/approvals/{aid}/verdict")
+async def bridge_verdict(request: Request, aid: int, wait: float = 105.0) -> dict:
+    """桥 long-poll 裁决;窗口尽自动 deny(降级链:CC 文本收尾两段式接住)。"""
+    _bridge_auth(request)
+    return await request.app.state.approvals.await_verdict(aid)
 
 
 # ---------------------------------------------------------------- 文件(项目工作区)

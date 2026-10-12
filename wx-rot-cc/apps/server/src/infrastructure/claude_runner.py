@@ -235,6 +235,8 @@ class ClaudeCliRunner:
     参数组装、env 注入与失败分级,状态(会话 id)由调用方持久化。
     """
 
+    supports_approval = True  # 热审批桥已接(见 _approval_args)
+
     def __init__(self, settings: Settings, *, gateway: ModelGateway | None = None) -> None:
         self._s = settings
         self._gateway = gateway
@@ -350,6 +352,7 @@ class ClaudeCliRunner:
         permission_mode: str | None = None,
         direct_model: str | None = None,
         recorder=None,
+        approval: bool = False,
     ) -> ClaudeResult:
         """执行入口,唯一带重试语义的一层(参数契约见 ports.ClaudeRunner)。
 
@@ -361,7 +364,8 @@ class ClaudeCliRunner:
         """
         kw = dict(packs=packs, cwd=cwd, model=model,
                   permission_mode=permission_mode,
-                  direct_model=direct_model, recorder=recorder)
+                  direct_model=direct_model, recorder=recorder,
+                  approval=approval)
         try:
             return await self._dispatch(prompt, session_id, **kw)
         except ClaudeTimeoutError:
@@ -390,14 +394,29 @@ class ClaudeCliRunner:
             return await self._pooled_exec(prompt, session_id, **kw)
         return await self._exec(prompt, session_id, **kw)
 
+    def _approval_args(self) -> tuple[list[str], dict[str, str]]:
+        """热审批三件套+超时抬高(2026-10-12 spike 实证 CC 默认肯等完整
+        窗口;MCP_TIMEOUT 再垫 10 分钟,防 CC 升级收紧默认)。"""
+        return (
+            ["--strict-mcp-config",
+             "--mcp-config", str(self._s.approval_mcp_config),
+             "--permission-prompt-tool", "mcp__wxrot__approve"],
+            {"MCP_TIMEOUT": "600000"},
+        )
+
     def _assemble(
-        self, *, packs: Sequence[str], model: str | None, direct_model: str | None
+        self, *, packs: Sequence[str], model: str | None, direct_model: str | None,
+        approval: bool = False,
     ) -> tuple[list[str], dict[str, str] | None, list[str]]:
         """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。"""
         model_argv, env = self._model_args(model, direct_model)
         if self._s.zhipu_api_key:
             # 连接器 key 随行所有通道:插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开
             env = {**(env or {}), "ZHIPU_API_KEY": self._s.zhipu_api_key}
+        if approval:
+            a_argv, a_env = self._approval_args()
+            model_argv = model_argv + a_argv
+            env = {**(env or {}), **a_env}
         return model_argv, env, self._pack_dirs(packs)
 
     async def _spawn(
@@ -433,19 +452,22 @@ class ClaudeCliRunner:
         permission_mode: str | None = None,
         direct_model: str | None = None,
         recorder=None,
+        approval: bool = False,
     ) -> ClaudeResult:
         """池路径(ADR-004):复用长驻进程,写 stdin + FIFO 等 result。
 
-        指纹(model/权限/包/cwd)不同即换进程:空闲回收重起;忙时打断
+        指纹(model/权限/包/cwd/挂桥)不同即换进程:空闲回收重起;忙时打断
         当前轮——被打断的调用方走顶层"带会话失败 → one-shot 降级"自愈。
         首喂失败(进程立即退)同样上抛交顶层降级(D1)。
         """
         if not (prompt or "").strip():
             raise ClaudeFatalError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
         model_argv, env, pack_dirs = self._assemble(
-            packs=packs, model=model, direct_model=direct_model)
+            packs=packs, model=model, direct_model=direct_model,
+            approval=approval)
         workdir = cwd or str(self._s.claude_cwd)
-        fingerprint = (workdir, tuple(model_argv), permission_mode or "", tuple(pack_dirs))
+        fingerprint = (workdir, tuple(model_argv), permission_mode or "",
+                       tuple(pack_dirs), approval)
         async with self._pool_lock:
             session = self._pool.get(session_id)
             if session is not None and (session.closed or session.fingerprint != fingerprint):
@@ -608,6 +630,7 @@ class ClaudeCliRunner:
         permission_mode: str | None = None,
         direct_model: str | None = None,
         recorder=None,
+        approval: bool = False,
     ) -> ClaudeResult:
         """单次 subprocess 执行(无重试),干三件事:拼 argv、备 env、收结果。
 
@@ -627,7 +650,8 @@ class ClaudeCliRunner:
         if permission_mode:
             args += ["--permission-mode", permission_mode]
         model_argv, env, pack_dirs = self._assemble(
-            packs=packs, model=model, direct_model=direct_model)
+            packs=packs, model=model, direct_model=direct_model,
+            approval=approval)
         args += model_argv
         for d in pack_dirs:
             args += ["--plugin-dir", d]

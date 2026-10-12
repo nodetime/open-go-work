@@ -185,11 +185,15 @@ class UpstreamModelsResponse(BaseModel):
 
 
 class PlanCreateIn(BaseModel):
-    """Web 版 /plan:同步出方案存待审(按钮审批 + 轮询在独立端点)。"""
+    """Web 版 /plan:同步出方案存待审(按钮审批 + 轮询在独立端点)。
+
+    hot=True 走热审批(桥内批准同进程续跑);桥不可用自动落回同步两段式。
+    """
 
     project_id: int
     session_id: int | None = None
     text: str
+    hot: bool = True
 
 
 class PlanItem(BaseModel):
@@ -200,6 +204,20 @@ class PlanItem(BaseModel):
     plan_text: str
     result: str
     session_id: str | None
+
+
+class ApprovalCreateIn(BaseModel):
+    """桥提交:CC 的权限/计划/提问(tool_name + 原始 input)。"""
+
+    tool_name: str
+    input: dict = {}
+
+
+class ApprovalDecideIn(BaseModel):
+    """前端裁决:answer=代答(AskUserQuestion),message 为用户选择。"""
+
+    verdict: str  # allow / deny / answer
+    message: str = ""
 
 
 class FileEntryItem(BaseModel):

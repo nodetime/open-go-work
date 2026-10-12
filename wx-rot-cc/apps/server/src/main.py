@@ -143,7 +143,20 @@ async def lifespan(app: FastAPI):
     app.state.skill_packs = skill_packs
     app.state.gateway = gateway
     app.state.prober = HttpProber()
-    app.state.plan_service = PlanService(claude=process_message._claude, plans=plans)
+    # 热审批(specs/2026-10-12-hot-approval-design):桥两配置(幂等)+ 内存
+    # 审批表;redact 复用 runner 的脱敏(组装根可 import infra)
+    from application.approval_service import ApprovalService
+    from infrastructure.approve_bridge import ensure_files
+    from infrastructure.claude_runner import _redact
+    mcp_cfg, bridge_token = ensure_files(Path.home() / ".config" / "wxrot")
+    settings.approval_mcp_config = Path(mcp_cfg)  # runner 与本表同源一配置
+    app.state.approvals = ApprovalService(
+        redact=_redact, window_sec=settings.approval_window_sec)
+    app.state.bridge_token = bridge_token
+    app.state.plan_service = PlanService(
+        claude=process_message._claude, plans=plans,
+        approvals=app.state.approvals,
+        save_cc=lambda db_id, cc_id: sessions.save_cc_session(db_id, cc_id))
     app.state.make_browser = SafeFileBrowser  # 按项目 cwd 现建(routes 不见 infra)
     app.state.scan_usage = lambda: scan_usage(
         Path.home() / ".claude" / "projects")  # CC jsonl 转录:唯一真相含直连
