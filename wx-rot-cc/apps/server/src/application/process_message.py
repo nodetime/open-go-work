@@ -17,7 +17,7 @@ from pathlib import Path
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
 from application.rewind_service import RewindError, rewind_session
-from application.session_issuer import issue_session_id
+from application.session_issuer import issue_for_turn
 from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
@@ -180,15 +180,11 @@ class ProcessMessage:
         if recorder:
             recorder.begin()  # 开轮:事件流与外键链的锚点(recorder 已绑定会话)
             recorder.append(kind="prompt", text=prompt, payload=prompt)  # user 气泡数据源
-        # ADR-007 首轮平台派 id:锚点先行(spawn 前落库),败退 CC 自产。
-        # 存量线(已有 cc 锚)与不支持派生的 runner 走原路径,零变化。
-        new_sid = None
-        if (session.cc_session_id is None and self._transcript_exists is not None
-                and getattr(self._claude, "supports_session_id", False)):
-            new_sid = issue_session_id(project.cwd, self._transcript_exists)
-            if new_sid:
-                self._sessions.save_cc_session(session.id, new_sid,
-                                               origin="platform")
+        # ADR-007 首轮平台派 id:锚点先行(spawn 前落库),败退 CC 自产
+        # (公共编排,web 链 routes 同款——语义单点)
+        new_sid = issue_for_turn(
+            self._claude, self._sessions, session, project.cwd,
+            self._transcript_exists)
         result = await self._run_with_heartbeat(
             msg, session.cc_session_id, prompt, selection.packs, project.cwd,
             model=model, direct_model=direct, recorder=recorder,

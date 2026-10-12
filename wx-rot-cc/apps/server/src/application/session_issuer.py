@@ -21,3 +21,20 @@ def issue_session_id(cwd: str, transcript_exists) -> str | None:
         if not transcript_exists(cwd, sid):
             return sid
     return None
+
+
+def issue_for_turn(claude, sessions, session, cwd: str,
+                   transcript_exists) -> str | None:
+    """首轮平台派 id + 锚点先行(ADR-007);不满足条件零动作。
+
+    条件:该线无 cc 锚 + 预检已注入 + runner 支持出生证;派败(三连撞)
+    返回 None 落回 CC 自产。微信链(process_message)与 web 链(routes)
+    共用,语义单点。
+    """
+    if (session.cc_session_id is None and transcript_exists is not None
+            and getattr(claude, "supports_session_id", False)):
+        sid = issue_session_id(cwd, transcript_exists)
+        if sid:
+            sessions.save_cc_session(session.id, sid, origin="platform")
+            return sid
+    return None

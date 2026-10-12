@@ -99,6 +99,7 @@ from application.ports import (
     SessionStore,
 )
 from application.rewind_service import RewindError, rewind_session
+from application.session_issuer import issue_for_turn
 from application.schedule_service import ScheduleService
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, resolve_model
@@ -430,6 +431,10 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     if recorder:
         recorder.begin()
         recorder.append(kind="prompt", text=body.text, payload=body.text)
+    # ADR-007 首轮平台派 id(与微信链同款公共编排,锚点先行)
+    new_sid = issue_for_turn(
+        claude, sessions_store, session, project.cwd,
+        getattr(request.app.state, "transcript_exists", None))
     start = time.monotonic()
     # Workflow 外化(ADR-003):编排事件实时落 turn_event;工厂由 main
     # 注入(防腐层属 infra),缺失时 nullcontext 降级
@@ -447,6 +452,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
                 model=model,
                 direct_model=direct,
                 recorder=recorder,
+                **({"new_session_id": new_sid} if new_sid else {}),
             )
     except asyncio.CancelledError:
         # 客户端断开/服务关停:半途轮诚实标记,不留"发了没下文"的僵尸轮;
