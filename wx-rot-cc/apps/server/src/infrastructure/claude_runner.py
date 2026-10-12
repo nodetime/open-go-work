@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import signal
 import time
 from collections import deque
@@ -427,6 +428,7 @@ class ClaudeCliRunner:
         在调用处记而非 _spawn 内:测试替换 _spawn 时不丢快照。"""
         self._last_dispatch = {
             "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "command": " ".join(shlex.quote(a) for a in args),  # 原生命令行,顺序原样
             "argv": list(args),
             "env": self._redact_env(env or {}),
             "cwd": cwd,

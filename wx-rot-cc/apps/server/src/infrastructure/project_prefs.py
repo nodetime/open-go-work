@@ -50,6 +50,23 @@ def write_plan_dir(cwd: str, value: str) -> None:
     os.replace(tmp, f)
 
 
+def latest_plan_file(cwd: str) -> str | None:
+    """项目计划目录里最新的 .md(相对 cwd 路径);目录空/不存在 → None。
+
+    CC 写计划文件是事实上的产物(ExitPlanMode 前必写),取 mtime 最新
+    即当前会话的计划;目录用项目级 plansDirectory,未设回退全局默认。
+    """
+    rel = read_plan_dir(cwd) or GLOBAL_DEFAULT
+    d = Path(cwd) / rel
+    if not d.is_dir():
+        return None
+    try:
+        f = max(d.glob("*.md"), key=lambda x: x.stat().st_mtime)
+    except ValueError:  # 空目录
+        return None
+    return str(f.relative_to(cwd))
+
+
 def _validate(value: str) -> None:
     p = PurePosixPath(value)
     if p.is_absolute() or value.startswith("~"):

@@ -32,6 +32,9 @@ async def test_调度快照_含argv与prompt(tmp_path, monkeypatch):
     assert snap["prompt"] == "任务全文"
     assert any(a == "--output-format" for a in snap["argv"])
     assert snap["cwd"]  # 调度工作区
+    # 原生命令行:可直贴 shell 执行,顺序与 argv 一致
+    assert snap["command"].startswith("claude")
+    assert "--output-format" in snap["command"]
 
 
 @pytest.mark.asyncio()

@@ -42,6 +42,7 @@ import {
   Trash2,
   XCircle,
   Zap,
+  FileText,
   Maximize2,
 } from "lucide-react"
 import { fetchUsageContext, fmtTokens, type UsageContext } from "@/lib/usageApi"
@@ -1048,6 +1049,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           <MTurnBubble
             key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
             turn={t}
+            projectId={project?.id}
             onPlanAction={planAction}
             onRewind={rewindTo}
           />
@@ -1583,10 +1585,12 @@ const mdNoRemoteImages = {
 
 function TurnBubble({
   turn,
+  projectId,
   onPlanAction,
   onRewind,
 }: {
   turn: Turn
+  projectId?: number
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
   onRewind: (turnNo: number, text: string) => Promise<void>
 }) {
@@ -1757,6 +1761,7 @@ function TurnBubble({
       {turn.plan ? (
         <PlanCard
           plan={turn.plan}
+          projectId={projectId}
           onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
           onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
         />
@@ -1831,16 +1836,42 @@ function DispatchCopy() {
 }
 
 /** 方案卡片:/plan 的产出——方案正文 + 按钮审批,执行结果随轮询追加。 */
+const res404 = (r: Response) => r.status === 404
+
 function PlanCard({
   plan,
+  projectId,
   onApprove,
   onCancel,
 }: {
   plan: PlanItem
+  projectId?: number
   onApprove: () => void
   onCancel: () => void
 }) {
   const [viewer, setViewer] = useState(false)
+  // 计划文件直链:项目计划目录最新 md(CC 落盘的事实产物),点开即读
+  const [fileViewer, setFileViewer] = useState<{ name: string; body: string } | null>(null)
+  const [fileMsg, setFileMsg] = useState("")
+  const openPlanFile = async () => {
+    if (!projectId) return
+    setFileMsg("")
+    try {
+      const r = await fetch(`api/projects/${projectId}/latest-plan`, {
+        headers: { "X-Admin-Key": getKey() },
+      })
+      if (res404(r)) {
+        setFileMsg("暂无计划文件")
+        return
+      }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const { path } = (await r.json()) as { path: string }
+      const f = await fetchFile(projectId, path)
+      setFileViewer({ name: path.split("/").pop() || path, body: f.content })
+    } catch (e) {
+      setFileMsg(e instanceof Error ? e.message : "打开失败")
+    }
+  }
   const meta: Record<string, { tone: string; text: string }> = {
     pending: { tone: "text-accent-foreground", text: "📋 方案待审" },
     running: { tone: "text-muted-foreground", text: "🚀 执行中,完成后自动更新…" },
@@ -1860,6 +1891,16 @@ function PlanCard({
         >
           <Maximize2 className="size-3.5" strokeWidth={1.75} />
         </button>
+        {projectId && (
+          <button
+            className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-primary"
+            title="打开项目里的计划文件(md)"
+            onClick={() => void openPlanFile()}
+          >
+            <FileText className="size-3.5" strokeWidth={1.75} />
+          </button>
+        )}
+        {fileMsg && <span className="text-[10px] text-muted-foreground/70">{fileMsg}</span>}
       </div>
       <Markdown components={mdNoRemoteImages}>{plan.plan_text}</Markdown>
       {viewer && (
@@ -1867,6 +1908,13 @@ function PlanCard({
           title={`方案 · ${m.text.replace(/^[^\w\u4e00-\u9fff]+/, "")}`}
           body={plan.plan_text + (plan.result ? "\n\n---\n\n## 执行结果\n\n" + plan.result : "")}
           onClose={() => setViewer(false)}
+        />
+      )}
+      {fileViewer && (
+        <DocViewer
+          title={`📄 ${fileViewer.name}`}
+          body={fileViewer.body}
+          onClose={() => setFileViewer(null)}
         />
       )}
       {plan.status === "pending" && (

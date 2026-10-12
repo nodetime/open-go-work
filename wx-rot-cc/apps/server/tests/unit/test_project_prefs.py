@@ -84,3 +84,22 @@ def test_api_项目计划目录_读写():
         assert c.get("/api/projects/9/plan-dir").status_code == 404
         assert c.put("/api/projects/1/plan-dir",
                      json={"plan_dir": "../x"}).status_code == 422
+
+
+def test_最新计划文件_按mtime取且相对路径():
+    import time
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as d:
+        assert read_plan_dir.__module__  # noqa: B018(引用防误删)
+        from infrastructure.project_prefs import latest_plan_file
+        assert latest_plan_file(d) is None  # 无目录
+        dd = Path(d) / "docs" / "plans"
+        dd.mkdir(parents=True)
+        old = dd / "old.md"
+        old.write_text("old", encoding="utf-8")
+        time.sleep(0.05)
+        new = dd / "new.md"
+        new.write_text("new", encoding="utf-8")
+        # 项目级 plansDirectory 指到 docs/plans 才会被扫到
+        write_plan_dir(d, "docs/plans")
+        assert latest_plan_file(d) == "docs/plans/new.md"

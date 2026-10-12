@@ -757,6 +757,21 @@ async def file_delete(request: Request, project_id: int, path: str) -> dict:
 # 形态抄 Codex Review/Cursor SCM 的公共集:看 diff → 圈定提交/放弃 → 同步。
 # gitops 经 app.state 注入(routes 不见 infra);GitError 类也挂 state,
 # 精确捕获后 message 原样透传——它本就是面向用户措辞的。
+@router.get("/api/projects/{project_id}/latest-plan")
+async def project_latest_plan(request: Request, project_id: int) -> dict:
+    """项目计划目录最新的 md(方案卡「打开计划文件」链接的数据口)。"""
+    _admin(request)
+    project = next(
+        (p for p in request.app.state.projects.list_all() if p.id == project_id),
+        None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    rel = request.app.state.latest_plan_file(project.cwd)
+    if rel is None:
+        raise HTTPException(404, "该项目还没有计划文件")
+    return {"path": rel}
+
+
 @router.get("/api/projects/{project_id}/plan-dir")
 async def project_plan_dir_get(request: Request, project_id: int) -> dict:
     """项目级 CC 计划目录(plansDirectory);空=未设,用全局 fallback。"""
