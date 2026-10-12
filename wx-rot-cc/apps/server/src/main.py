@@ -110,6 +110,10 @@ async def lifespan(app: FastAPI):
             "启动补告 %d 条被重启打断的入站消息", len(stale_in))
     replier = LedgeredReplier(IlinkReplier(bridge), ledger)  # 发送出口自动落交付回执
     gateway = LitellmGateway(settings, models)
+    # ADR-007 平台派 id:转录预检注入(进程派生器/消息编排共用)——
+    # 必须在下方两处使用之前定义,先行引用会 UnboundLocalError 起不来
+    from infrastructure.transcript import transcript_path
+    _t_exists = lambda cwd, sid: Path(transcript_path(cwd, sid)).exists()  # noqa: E731
     process_message = ProcessMessage(
         policy=ReplyPolicy(
             max_chars=settings.max_reply_chars,
@@ -157,9 +161,6 @@ async def lifespan(app: FastAPI):
     app.state.plan_service = PlanService(
         claude=process_message._claude, plans=plans,
         approvals=app.state.approvals, transcript_exists=_t_exists)
-    # ADR-007 平台派 id:转录预检注入(进程派生器/消息编排共用)
-    from infrastructure.transcript import transcript_path
-    _t_exists = lambda cwd, sid: Path(transcript_path(cwd, sid)).exists()  # noqa: E731
     # 项目级计划目录(CC plansDirectory 的项目设置口,组装根代持)
     from infrastructure.project_prefs import (
         GLOBAL_DEFAULT,
