@@ -29,7 +29,8 @@ class HotClaude:
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None,
                   model=None, permission_mode=None, direct_model=None,
                   recorder=None, approval=False):
-        self.calls.append({"mode": permission_mode, "approval": approval})
+        self.calls.append({"mode": permission_mode, "approval": approval,
+                           "session_id": session_id})
         self.last_prompt = prompt
         # 模拟桥:ExitPlanMode 提交后用户点批准
         if approval and self.approve_in_bridge and self.approvals:
@@ -109,6 +110,7 @@ def test_桥内批准_done带执行结果():
         await _drain()
         assert claude.calls[0]["approval"] is True
         assert claude.calls[0]["mode"] == "plan"
+        assert claude.calls[0]["session_id"] is None  # 热线独立:新会话(模式粘滞所迫)
         rows = svc._plans.rows
         assert rows[1]["status"] == "done"
         assert "执行完毕" in rows[1]["result"]

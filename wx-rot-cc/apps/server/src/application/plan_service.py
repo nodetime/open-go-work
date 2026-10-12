@@ -11,7 +11,6 @@ create_task,resume 出方案的同一 CC 会话并切 acceptEdits 可写执行�
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import TYPE_CHECKING
 
 from application.ports import ClaudeRunner, PlanStore
@@ -35,12 +34,10 @@ class PlanService:
     """create 同步出方案;approve/create_hot 异步执行(RUF006 持任务引用防 GC)。"""
 
     def __init__(self, *, claude: ClaudeRunner, plans: PlanStore,
-                 approvals=None, save_cc=None) -> None:
+                 approvals=None) -> None:
         self._claude = claude
         self._plans = plans
         self._approvals = approvals
-        # 热路径后台拿到新 CC 会话时回写聊天会话锚点((db_id, cc_id) -> None)
-        self._save_cc = save_cc
         self._tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -80,18 +77,22 @@ class PlanService:
         cwd: str | None = None,
         model: str | None = None,
         direct_model: str | None = None,
-        session_id: str | None = None,
         recorder=None,
-        db_session_id: int | None = None,
     ) -> PlanRequest:
-        """热审批:先落库占位(running)再后台跑,前端轮询终态。"""
+        """热审批:独立新会话 + 后台跑,前端轮询终态。
+
+        CC 2.1.296 实测:permission mode 粘滞在会话上——default 老会话
+        --resume 时 --permission-mode plan 不生效(ExitPlanMode 不注入,
+        桥收不到审批请求)。热路径必须新开会话(plan 模式创建);也因此
+        不回写聊天会话锚点(chat 轮 resume 到 plan 会话会被粘滞成只读),
+        热任务自成一线,会话锚点只记在 plan_request 上供降级 resume。
+        """
         assert self._approvals is not None  # hot_ok 已在路由层把关
-        pid = self._plans.create_pending(sender, "", session_id, cwd)
+        pid = self._plans.create_pending(sender, "", None, cwd)
         self._plans.update_status(pid, "running")
         t = asyncio.create_task(self._run_hot(
             pid, prompt, packs=tuple(packs), cwd=cwd, model=model,
-            direct_model=direct_model, session_id=session_id,
-            recorder=recorder, db_session_id=db_session_id))
+            direct_model=direct_model, recorder=recorder))
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         plan = self._plans.get(pid)
@@ -99,23 +100,18 @@ class PlanService:
         return plan
 
     async def _run_hot(self, pid: int, prompt: str, *, packs, cwd, model,
-                       direct_model, session_id, recorder,
-                       db_session_id: int | None = None) -> None:
+                       direct_model, recorder) -> None:
         try:
             result = await self._claude.run(
-                prompt + HOT_TAIL, session_id=session_id, packs=packs, cwd=cwd,
+                prompt + HOT_TAIL, session_id=None, packs=packs, cwd=cwd,
                 model=model, direct_model=direct_model, permission_mode="plan",
                 recorder=recorder, approval=True,
             )
         except Exception as e:
             self._plans.update_status(pid, "failed", f"{type(e).__name__}: {e}")
             return
-        if result.session_id and result.session_id != session_id:
+        if result.session_id:
             self._plans.update_session(pid, result.session_id)  # 降级 resume 兜底锚点
-            if db_session_id is not None and self._save_cc is not None:
-                # 聊天会话也锚上新 CC 会话:后续 chat 轮接得上 plan 上下文
-                with contextlib.suppress(Exception):
-                    self._save_cc(db_session_id, result.session_id)
         verdict = self._approvals.last_verdict("ExitPlanMode") or {}
         if verdict.get("behavior") == "allow":
             self._plans.update_status(pid, "done", result.text)

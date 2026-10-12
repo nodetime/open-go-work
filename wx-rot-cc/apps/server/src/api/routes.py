@@ -508,20 +508,21 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
     svc: PlanService = request.app.state.plan_service
     try:
         if body.hot and svc.hot_ok:
-            # 热审批:plan 段挂桥,ExitPlanMode 递 Web 审批卡;桥内未批
-            # (超时/拒绝)由服务自动降级回两段式 pending(approve 按钮老路)
+            # 热审批:独立新会话(plan 模式创建,CC 模式粘滞所迫,见服务层
+            # 注释),ExitPlanMode 递 Web 审批卡;桥内未批(超时/拒绝)由服务
+            # 自动降级回两段式 pending(approve 按钮老路)
             plan = await svc.create_hot(
                 sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
-                model=model, direct_model=direct,
-                session_id=session.cc_session_id, recorder=recorder,
-                db_session_id=session.id,
+                model=model, direct_model=direct, recorder=recorder,
             )
-        else:
-            plan = await svc.create(
-                sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
-                model=model, direct_model=direct, session_id=session.cc_session_id,
-                recorder=recorder,
-            )
+            # 热线独立:plan 新 CC 会话不锚聊天会话(chat 轮 resume 到
+            # plan 会话会被粘滞成只读);时间线仍落本 db session(recorder)
+            return _plan_item(plan)
+        plan = await svc.create(
+            sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
+            model=model, direct_model=direct, session_id=session.cc_session_id,
+            recorder=recorder,
+        )
     except asyncio.CancelledError:
         # 与 chat 同款:半途 plan 轮诚实标记(发送方中断)
         if recorder:

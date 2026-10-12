@@ -155,8 +155,7 @@ async def lifespan(app: FastAPI):
     app.state.bridge_token = bridge_token
     app.state.plan_service = PlanService(
         claude=process_message._claude, plans=plans,
-        approvals=app.state.approvals,
-        save_cc=lambda db_id, cc_id: sessions.save_cc_session(db_id, cc_id))
+        approvals=app.state.approvals)
     app.state.make_browser = SafeFileBrowser  # 按项目 cwd 现建(routes 不见 infra)
     app.state.scan_usage = lambda: scan_usage(
         Path.home() / ".claude" / "projects")  # CC jsonl 转录:唯一真相含直连
