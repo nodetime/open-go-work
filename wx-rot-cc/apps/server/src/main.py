@@ -121,6 +121,7 @@ async def lifespan(app: FastAPI):
         sharer=OssShareSharer(),
         workflow_watch=watching_workflow,  # ADR-003:编排外化工厂(防腐层注入)
         rewind_transcript=transcript,  # /rewind:定位/计数/截断三函数(app.state 同款代持)
+        transcript_exists=_t_exists,  # ADR-007:平台派 id 的防撞预检
         ledger=ledger,
         projects=projects,
         sessions=sessions,
@@ -155,7 +156,10 @@ async def lifespan(app: FastAPI):
     app.state.bridge_token = bridge_token
     app.state.plan_service = PlanService(
         claude=process_message._claude, plans=plans,
-        approvals=app.state.approvals)
+        approvals=app.state.approvals, transcript_exists=_t_exists)
+    # ADR-007 平台派 id:转录预检注入(进程派生器/消息编排共用)
+    from infrastructure.transcript import transcript_path
+    _t_exists = lambda cwd, sid: Path(transcript_path(cwd, sid)).exists()  # noqa: E731
     # 项目级计划目录(CC plansDirectory 的项目设置口,组装根代持)
     from infrastructure.project_prefs import (
         GLOBAL_DEFAULT,

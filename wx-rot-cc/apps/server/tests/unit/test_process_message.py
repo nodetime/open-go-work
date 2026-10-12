@@ -113,8 +113,13 @@ class FakeSessions:
         return s
 
     def save_cc_session(
-        self, chat_session_id: int, cc_session_id: str, title_hint: str = ""
+        self, chat_session_id: int, cc_session_id: str, title_hint: str = "",
+        origin: str | None = None,
     ) -> None:
+        if not hasattr(self, "saved"):
+            self.saved = []
+        self.saved.append({"id": chat_session_id, "cc": cc_session_id,
+                           "origin": origin})
         r = self.rows.get(chat_session_id)
         if r:
             r["cc"] = cc_session_id
@@ -314,6 +319,7 @@ def make_use_case(
     env_vision_model: str = "",
     turn_events=None,
     rewind_transcript=None,
+    transcript_exists=None,
 ) -> tuple[
     ProcessMessage,
     FakeReplier,
@@ -343,6 +349,7 @@ def make_use_case(
         reply_session_tag=session_tag,
         turn_events=turn_events,
         rewind_transcript=rewind_transcript,
+        transcript_exists=transcript_exists,
     )
     return uc, replier, claude, sharer, ledger, projects
 
@@ -1170,3 +1177,54 @@ async def test_改名命令_超长截断64():
     await uc.execute(make_msg("第一问"))
     await uc.execute(make_msg("/改名 " + "长" * 70))
     assert len(sessions.rows[1]["title"]) == 64
+
+
+# ---- ADR-007:首轮平台派 id,锚点先行 ------------------------------------
+class SidClaude(FakeClaude):
+    """supports_session_id=True;记录 new_session_id 透传。"""
+
+    supports_session_id = True
+
+    async def run(self, prompt, session_id=None, **kw):
+        self.kw_list = getattr(self, "kw_list", []) + [kw]
+        extra = {k: v for k, v in kw.items() if k != "new_session_id"}
+        result = await super().run(prompt, session_id, **extra)
+        # 模拟 CC 真实行为:首建回显同 id(--session-id 语义)
+        if kw.get("new_session_id"):
+            result = ClaudeResult(text=result.text,
+                                  session_id=kw["new_session_id"])
+        return result
+
+
+async def test_首轮平台派id_锚点先行_origin_platform():
+    uc, replier, claude, _sh, _ld, _p = make_use_case(
+        claude=SidClaude(),
+        transcript_exists=lambda cwd, s: False)
+    sessions = uc._sessions
+    assert await uc.execute(make_msg("新任务")) == "replied"
+    kw = claude.kw_list[0]
+    sid = kw["new_session_id"]
+    assert sid and kw.get("session_id") is None
+    # 锚点先行:spawn 前会话行已带平台派 id,origin=platform
+    row = sessions.rows[sessions.pointer[1]]
+    assert row["cc"] == sid
+    # 先锚记录 origin=platform(尾部 result 回写是同 id 的普通覆盖,origin 不动)
+    assert any(x["origin"] == "platform" for x in sessions.saved)
+
+
+async def test_runner不支持或未注入_零变化():
+    uc, _r, claude, _s, _l, _p = make_use_case()  # FakeClaude 无 supports 属性
+    assert await uc.execute(make_msg("普通")) == "replied"
+    assert claude.session_ids[0] is None  # CC 自产老路径
+    row = uc._sessions.rows[1]
+    assert row["cc"].startswith("sess-")  # result 回写,存量语义
+
+
+async def test_派生三连撞_落回CC自产():
+    uc, _r, claude, _s, _l, _p = make_use_case(
+        claude=SidClaude(),
+        transcript_exists=lambda cwd, s: True)  # 恒"撞"
+    assert await uc.execute(make_msg("撞撞撞")) == "replied"
+    assert claude.kw_list[0].get("new_session_id") is None
+    row = uc._sessions.rows[1]
+    assert row["cc"].startswith("sess-")  # 落回 result 回写

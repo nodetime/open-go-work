@@ -95,3 +95,14 @@ def test_clear_all(store):
     store.create(1)
     store.clear_all()
     assert store.list_of(1) == []
+
+
+def test_sid_origin_存量默认cc_平台派可标(store):
+    """ADR-007 D6:会话 id 来源留痕——存量 'cc'(列默认),平台派生写 'platform'。"""
+    s = store.ensure_current(1, "线")
+    assert store.get(s.id).sid_origin == "cc"  # 建线默认:CC 自产语义
+    store.save_cc_session(s.id, "sid-cc1")     # 老路径不带 origin:仍 cc
+    assert store.get(s.id).sid_origin == "cc"
+    store.save_cc_session(s.id, "sid-p1", origin="platform")
+    got = store.get(s.id)
+    assert got.sid_origin == "platform" and got.cc_session_id == "sid-p1"

@@ -77,6 +77,7 @@ def test_全局含daily热力与会话明细(env):
     from infrastructure.db import make_engine
     from infrastructure.repositories import SqliteSessionStore
 
+    __import__("pathlib").Path("/tmp/t-usage-s.db").unlink(missing_ok=True)  # 固定路径残留库清一次(schema 随 ORM 演进)
     client, project = env
     # 给 s1 一个可映射的会话标题(经 chat_session 锚点)
     st = client.app.state

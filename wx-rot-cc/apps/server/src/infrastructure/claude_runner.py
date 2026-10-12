@@ -237,6 +237,7 @@ class ClaudeCliRunner:
     """
 
     supports_approval = True  # 热审批桥已接(见 _approval_args)
+    supports_session_id = True  # 平台派 id(--session-id 出生证,ADR-007)
 
     def __init__(self, settings: Settings, *, gateway: ModelGateway | None = None) -> None:
         self._s = settings
@@ -356,6 +357,7 @@ class ClaudeCliRunner:
         direct_model: str | None = None,
         recorder=None,
         approval: bool = False,
+        new_session_id: str | None = None,
     ) -> ClaudeResult:
         """执行入口,唯一带重试语义的一层(参数契约见 ports.ClaudeRunner)。
 
@@ -368,7 +370,7 @@ class ClaudeCliRunner:
         kw = dict(packs=packs, cwd=cwd, model=model,
                   permission_mode=permission_mode,
                   direct_model=direct_model, recorder=recorder,
-                  approval=approval)
+                  approval=approval, new_session_id=new_session_id)
         try:
             return await self._dispatch(prompt, session_id, **kw)
         except ClaudeTimeoutError:
@@ -387,15 +389,19 @@ class ClaudeCliRunner:
                 recorder.append(kind="prompt", text=prompt[:4000], payload=prompt)
             return await self._exec(prompt, None, **kw)
 
-    async def _dispatch(self, prompt: str, session_id: str | None, **kw):
+    async def _dispatch(self, prompt: str, session_id: str | None, *,
+                        new_session_id: str | None = None, **kw):
         """执行分派(ADR-004 D1/D8):带 sid 且开关开 → 长驻池;否则 one-shot。
 
         降级重跑(顶层 except 分支)显式走 _exec(None):新会话 one-shot,
         永不回池——降级链的终点必须是行为完全已知的路径。
         """
-        if self._s.cc_persistent and session_id:
-            return await self._pooled_exec(prompt, session_id, **kw)
-        return await self._exec(prompt, session_id, **kw)
+        sid = session_id or new_session_id  # 首建:平台派的 id 也是池键
+        if self._s.cc_persistent and sid:
+            return await self._pooled_exec(
+                prompt, sid, resuming=session_id is not None, **kw)
+        return await self._exec(prompt, session_id,
+                                new_session_id=new_session_id, **kw)
 
     def _approval_args(self) -> tuple[list[str], dict[str, str]]:
         """热审批三件套+超时抬高(2026-10-12 spike 实证 CC 默认肯等完整
@@ -462,6 +468,7 @@ class ClaudeCliRunner:
         prompt: str,
         session_id: str,
         *,
+        resuming: bool = True,
         packs: Sequence[str] = (),
         cwd: str | None = None,
         model: str | None = None,
@@ -472,7 +479,9 @@ class ClaudeCliRunner:
     ) -> ClaudeResult:
         """池路径(ADR-004):复用长驻进程,写 stdin + FIFO 等 result。
 
-        指纹(model/权限/包/cwd/挂桥)不同即换进程:空闲回收重起;忙时打断
+        首建(resuming=False,ADR-007)用 --session-id 出生证,续跑用
+        --resume 回程票,二者互斥;指纹(model/权限/包/cwd/挂桥/形态)
+        不同即换进程:空闲回收重起;忙时打断
         当前轮——被打断的调用方走顶层"带会话失败 → one-shot 降级"自愈。
         首喂失败(进程立即退)同样上抛交顶层降级(D1)。
         """
@@ -483,7 +492,7 @@ class ClaudeCliRunner:
             approval=approval)
         workdir = cwd or str(self._s.claude_cwd)
         fingerprint = (workdir, tuple(model_argv), permission_mode or "",
-                       tuple(pack_dirs), approval)
+                       tuple(pack_dirs), approval, resuming)
         async with self._pool_lock:
             session = self._pool.get(session_id)
             if session is not None and (session.closed or session.fingerprint != fingerprint):
@@ -496,7 +505,9 @@ class ClaudeCliRunner:
                     "--input-format", "stream-json",
                     "--output-format", "stream-json",
                     "--verbose",
-                    "--resume", session_id,
+                    # 出生证与回程票互斥(ADR-007:组合语义未文档化,规避)
+                    *(["--resume", session_id] if resuming
+                      else ["--session-id", session_id]),
                 ]
                 if permission_mode:
                     args += ["--permission-mode", permission_mode]
@@ -657,6 +668,7 @@ class ClaudeCliRunner:
         direct_model: str | None = None,
         recorder=None,
         approval: bool = False,
+        new_session_id: str | None = None,
     ) -> ClaudeResult:
         """单次 subprocess 执行(无重试),干三件事:拼 argv、备 env、收结果。
 
@@ -673,6 +685,8 @@ class ClaudeCliRunner:
         args = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
         if session_id:
             args += ["--resume", session_id]
+        elif new_session_id:
+            args += ["--session-id", new_session_id]
         if permission_mode:
             args += ["--permission-mode", permission_mode]
         model_argv, env, pack_dirs = self._assemble(

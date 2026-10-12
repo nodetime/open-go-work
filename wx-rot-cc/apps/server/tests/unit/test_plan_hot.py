@@ -146,3 +146,43 @@ def test_热路径prompt带ExitPlanMode引导():
         assert "ExitPlanMode" in claude.last_prompt
 
     asyncio.run(main())
+
+
+def test_热路径平台派id_预检注入即派():
+    """ADR-007:create_hot 独立线也平台派(transcript_exists 注入时)。"""
+    async def main():
+        approvals = ApprovalService(window_sec=1)
+        claude = HotClaude(approve_in_bridge=False)
+        claude.approvals = approvals
+        claude.supports_session_id = True
+        claude.new_sids = []
+        orig = claude.run
+
+        async def run2(prompt, session_id=None, **kw):
+            claude.new_sids.append(kw.get("new_session_id"))
+            return await orig(prompt, session_id, **{
+                k: v for k, v in kw.items() if k != "new_session_id"})
+
+        claude.run = run2
+        svc = PlanService(claude=claude, plans=FakePlans(), approvals=approvals,
+                          transcript_exists=lambda cwd, s: False)
+        await svc.create_hot(sender="web", prompt="任务X")
+        await _drain()
+        sid = claude.new_sids[0]
+        assert sid and claude.calls[0]["session_id"] is None
+        assert svc._plans.rows[1]["session_id"] == sid  # plan 行先锚
+
+    asyncio.run(main())
+
+
+def test_热路径未注入预检_零变化():
+    async def main():
+        approvals = ApprovalService(window_sec=1)
+        claude = HotClaude()
+        claude.approvals = approvals
+        svc = PlanService(claude=claude, plans=FakePlans(), approvals=approvals)
+        await svc.create_hot(sender="web", prompt="任务Y")
+        await _drain()
+        assert svc._plans.rows[1]["session_id"] in (None, "cc-hot-1")
+
+    asyncio.run(main())

@@ -122,6 +122,7 @@ class ChatSessionRow(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id"), index=True)
     title: Mapped[str] = mapped_column(String(64), default="")
     cc_session_id: Mapped[str | None] = mapped_column(String(128), default=None)
+    sid_origin: Mapped[str] = mapped_column(String(16), default="cc", server_default="cc")
     model_alias: Mapped[str | None] = mapped_column(String(64), default=None)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
@@ -319,14 +320,20 @@ class SqliteSessionStore:
         return self.get(s.id) or s
 
     def save_cc_session(
-        self, chat_session_id: int, cc_session_id: str, title_hint: str = ""
+        self, chat_session_id: int, cc_session_id: str, title_hint: str = "",
+        origin: str | None = None,
     ) -> None:
-        """回写 --resume 锚点;title 为空且首条时用 title_hint 截 20 字补题。"""
+        """回写 --resume 锚点;title 为空且首条时用 title_hint 截 20 字补题。
+
+        origin:None=不动(存量语义);'platform'=平台派生(ADR-007 D6 留痕)。
+        """
         with Session(self._engine) as session:
             row = session.get(ChatSessionRow, chat_session_id)
             if row is None:
                 return
             row.cc_session_id = cc_session_id
+            if origin is not None:
+                row.sid_origin = origin
             if not row.title and title_hint:
                 row.title = title_hint.strip()[:20]
             row.updated_at = datetime.now(UTC)
@@ -381,6 +388,7 @@ class SqliteSessionStore:
         return ChatSession(
             id=r.id, project_id=r.project_id, title=r.title,
             cc_session_id=r.cc_session_id, model_alias=r.model_alias,
+            sid_origin=r.sid_origin or "cc",
             # 时区纪律:出界面 ISO 带偏移(曾为 str(naive UTC) 脏值)
             updated_at=to_display(r.updated_at, "%Y-%m-%dT%H:%M:%S+08:00") or "",
         )

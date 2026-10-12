@@ -11,4 +11,5 @@ class ChatSession:
     title: str
     cc_session_id: str | None = None  # CC 转录 session id(--resume 锚点)
     model_alias: str | None = None  # 会话级模型覆盖;None = 跟随默认
+    sid_origin: str = "cc"  # id 签发者(ADR-007 D6):'cc' 自产 │ 'platform' 平台派
     updated_at: str = ""  # ISO 文本;API 展示用,领域逻辑不依赖

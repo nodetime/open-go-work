@@ -14,6 +14,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from application.ports import ClaudeRunner, PlanStore
+from application.session_issuer import issue_session_id
 from domain.plan import PlanRequest
 
 if TYPE_CHECKING:
@@ -34,10 +35,11 @@ class PlanService:
     """create 同步出方案;approve/create_hot 异步执行(RUF006 持任务引用防 GC)。"""
 
     def __init__(self, *, claude: ClaudeRunner, plans: PlanStore,
-                 approvals=None) -> None:
+                 approvals=None, transcript_exists=None) -> None:
         self._claude = claude
         self._plans = plans
         self._approvals = approvals
+        self._transcript_exists = transcript_exists  # ADR-007 派 id 防撞预检
         self._tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -88,11 +90,17 @@ class PlanService:
         热任务自成一线,会话锚点只记在 plan_request 上供降级 resume。
         """
         assert self._approvals is not None  # hot_ok 已在路由层把关
-        pid = self._plans.create_pending(sender, "", None, cwd)
+        # ADR-007:热审批独立线同样平台派 id(预检防撞,败退 CC 自产)
+        new_sid = None
+        if (self._transcript_exists is not None
+                and getattr(self._claude, "supports_session_id", False)):
+            new_sid = issue_session_id(cwd or "", self._transcript_exists)
+        pid = self._plans.create_pending(sender, "", new_sid, cwd)
         self._plans.update_status(pid, "running")
         t = asyncio.create_task(self._run_hot(
             pid, prompt, packs=tuple(packs), cwd=cwd, model=model,
-            direct_model=direct_model, recorder=recorder))
+            direct_model=direct_model, recorder=recorder,
+            new_session_id=new_sid))
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         plan = self._plans.get(pid)
@@ -100,12 +108,14 @@ class PlanService:
         return plan
 
     async def _run_hot(self, pid: int, prompt: str, *, packs, cwd, model,
-                       direct_model, recorder) -> None:
+                       direct_model, recorder,
+                       new_session_id: str | None = None) -> None:
         try:
             result = await self._claude.run(
                 prompt + HOT_TAIL, session_id=None, packs=packs, cwd=cwd,
                 model=model, direct_model=direct_model, permission_mode="plan",
                 recorder=recorder, approval=True,
+                **({"new_session_id": new_session_id} if new_session_id else {}),
             )
         except Exception as e:
             self._plans.update_status(pid, "failed", f"{type(e).__name__}: {e}")
