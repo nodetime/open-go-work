@@ -57,7 +57,7 @@ export function ApprovalCard() {
   if (pending.length === 0 && done.length === 0) return null
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-2 px-3">
+    <div className="w-full space-y-2">
       {pending.map((a) => {
         const meta = KIND_META[a.kind]
         const Icon = meta.icon
@@ -74,8 +74,8 @@ export function ApprovalCard() {
             </div>
 
             {a.kind === "plan" && <PlanBody a={a} />}
-            {a.kind === "question" && <QuestionBody a={a} onAnswer={(label) =>
-              decide(a.id, "answer", `用户已选择:${label}`)} />}
+            {a.kind === "question" && <QuestionBody a={a} onAnswer={(message) =>
+              decide(a.id, "answer", message)} />}
             {a.kind === "permission" && <PermissionBody a={a} />}
 
             {a.kind !== "question" && (
@@ -131,8 +131,10 @@ function PlanBody({ a }: { a: ApprovalItem }) {
   )
 }
 
-/** 提问选项:点击即代答(deny+message 语义,模型照选执行)。 */
-function QuestionBody({ a, onAnswer }: { a: ApprovalItem; onAnswer: (label: string) => void }) {
+/** 提问选项:点击即代答(deny+message 语义,模型照选执行)。
+ * 每题自动注入「其他」自由作答口——模型的选项不一定覆盖真实意图,
+ * 用户原话永远可达(工程注入,前端职责)。 */
+function QuestionBody({ a, onAnswer }: { a: ApprovalItem; onAnswer: (message: string) => void }) {
   interface Q { question: string; options: { label: string; description?: string }[] }
   const questions = Array.isArray(a.input.questions) ? (a.input.questions as Q[]) : []
   return (
@@ -140,17 +142,58 @@ function QuestionBody({ a, onAnswer }: { a: ApprovalItem; onAnswer: (label: stri
       {questions.map((q, i) => (
         <div key={i}>
           <p className="text-xs">{q.question}</p>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {q.options?.map((o) => (
               <Button key={o.label} variant="outline" size="sm" className="h-7 text-xs"
                 title={o.description}
-                onClick={() => onAnswer(o.label)}>
+                onClick={() => onAnswer(`用户已选择:${o.label}`)}>
                 {o.label}
               </Button>
             ))}
+            <OtherAnswer onAnswer={onAnswer} />
           </div>
         </div>
       ))}
+    </div>
+  )
+}
+
+/** 「其他」自由作答:点开输入,原话作为答案代答。 */
+function OtherAnswer({ onAnswer }: { onAnswer: (message: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState("")
+  const submit = () => {
+    const t = text.trim()
+    if (!t) return
+    onAnswer(`用户回答:${t}`)
+    setEditing(false)
+    setText("")
+  }
+  if (!editing) {
+    return (
+      <Button variant="ghost" size="sm" className="h-7 border border-dashed border-border text-xs text-muted-foreground"
+        title="选项都不合适?自己写答案"
+        onClick={() => setEditing(true)}>
+        ✍ 其他…
+      </Button>
+    )
+  }
+  return (
+    <div className="flex w-full items-center gap-1.5">
+      <input
+        autoFocus
+        className="h-7 flex-1 rounded-md border border-input bg-card px-2 text-xs outline-none focus:border-primary/50"
+        placeholder="你的回答…"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") submit()
+          if (e.key === "Escape") setEditing(false)
+        }}
+      />
+      <Button variant="outline" size="sm" className="h-7 text-xs" onClick={submit}>
+        提交
+      </Button>
     </div>
   )
 }

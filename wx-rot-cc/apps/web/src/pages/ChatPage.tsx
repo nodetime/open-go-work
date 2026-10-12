@@ -1064,6 +1064,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             <span className="text-muted-foreground/60">(长任务可能需要几分钟)</span>
           </div>
         )}
+        {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
+            它本就是对话的一环——AI 问→你答;空队列不出场 */}
+        <ApprovalCard />
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
         <div ref={endRef} />
         {hasNew && (
@@ -1081,8 +1084,6 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       </div>
 
       <div className="min-w-0 pt-3">
-        {/* 热审批卡:桥递来的计划/提问/权限,人在场点一下即裁决(空队列不出场) */}
-        <ApprovalCard />
         <div className="mx-auto w-full max-w-3xl">
         {pending.length > 0 && (
           <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">
