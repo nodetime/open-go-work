@@ -42,6 +42,7 @@ import {
   Trash2,
   XCircle,
   Zap,
+  Maximize2,
 } from "lucide-react"
 import { fetchUsageContext, fmtTokens, type UsageContext } from "@/lib/usageApi"
 import { fetchCommands, type CommandItem } from "@/lib/commandsApi"
@@ -54,6 +55,7 @@ import {
 } from "@/lib/plansApi"
 import { adoptServerTurns, type Turn } from "@/lib/turns"
 import { ApprovalCard } from "@/components/ApprovalCard"
+import { DocViewer } from "@/components/DocViewer"
 
 /** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
 export function ChatPage({ projects }: { projects: Project[] }) {
@@ -1780,6 +1782,7 @@ function PlanCard({
   onApprove: () => void
   onCancel: () => void
 }) {
+  const [viewer, setViewer] = useState(false)
   const meta: Record<string, { tone: string; text: string }> = {
     pending: { tone: "text-accent-foreground", text: "📋 方案待审" },
     running: { tone: "text-muted-foreground", text: "🚀 执行中,完成后自动更新…" },
@@ -1790,8 +1793,24 @@ function PlanCard({
   const m = meta[plan.status] ?? { tone: "text-muted-foreground", text: plan.status }
   return (
     <div className="w-full rounded-lg border border-border bg-card p-3.5">
-      <div className={cn("mb-2 text-[11px] font-medium", m.tone)}>{m.text}</div>
+      <div className={cn("mb-2 flex items-center gap-2 text-[11px] font-medium", m.tone)}>
+        {m.text}
+        <button
+          className="ml-auto rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-foreground"
+          title="全屏查看(方案+执行结果)"
+          onClick={() => setViewer(true)}
+        >
+          <Maximize2 className="size-3.5" strokeWidth={1.75} />
+        </button>
+      </div>
       <Markdown components={mdNoRemoteImages}>{plan.plan_text}</Markdown>
+      {viewer && (
+        <DocViewer
+          title={`方案 · ${m.text.replace(/^[^\w\u4e00-\u9fff]+/, "")}`}
+          body={plan.plan_text + (plan.result ? "\n\n---\n\n## 执行结果\n\n" + plan.result : "")}
+          onClose={() => setViewer(false)}
+        />
+      )}
       {plan.status === "pending" && (
         <div className="mt-3 flex items-center gap-2 border-t border-dashed border-border pt-2.5">
           <button

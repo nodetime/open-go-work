@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { DocViewer } from "@/components/DocViewer"
 import {
   decideApproval,
   listApprovals,
   type ApprovalItem,
 } from "@/lib/approvalsApi"
-import { Check, ChevronDown, FileText, HelpCircle, ShieldQuestion, X } from "lucide-react"
+import { Check, FileText, HelpCircle, ShieldQuestion, X } from "lucide-react"
 
 /** 聊天页:热审批卡——桥递来的 CC 计划/提问/权限,人在场即可点。
  *
@@ -29,7 +30,6 @@ const DONE_LABEL: Record<string, string> = {
 export function ApprovalCard() {
   const [items, setItems] = useState<ApprovalItem[]>([])
   const [msg, setMsg] = useState("")
-  const [expanded, setExpanded] = useState<Record<number, boolean>>({})
 
   const load = useCallback(() => {
     listApprovals()
@@ -73,8 +73,7 @@ export function ApprovalCard() {
               <span className="ml-auto text-[10px] text-muted-foreground/60">{meta.hint}</span>
             </div>
 
-            {a.kind === "plan" && <PlanBody a={a} expanded={!!expanded[a.id]}
-              onToggle={() => setExpanded((e) => ({ ...e, [a.id]: !e[a.id] }))} />}
+            {a.kind === "plan" && <PlanBody a={a} />}
             {a.kind === "question" && <QuestionBody a={a} onAnswer={(label) =>
               decide(a.id, "answer", `用户已选择:${label}`)} />}
             {a.kind === "permission" && <PermissionBody a={a} />}
@@ -107,29 +106,26 @@ export function ApprovalCard() {
   )
 }
 
-/** 计划正文:默认折叠头 60 行高,展开看全文。 */
-function PlanBody({ a, expanded, onToggle }: {
-  a: ApprovalItem; expanded: boolean; onToggle: () => void
-}) {
+/** 计划正文:默认首屏摘要,点开 DocViewer 沉浸读全文(markdown 渲染)。 */
+function PlanBody({ a }: { a: ApprovalItem }) {
   const plan = typeof a.input.plan === "string" ? a.input.plan : JSON.stringify(a.input)
+  const [viewer, setViewer] = useState(false)
+  const head = plan.split("\n").slice(0, 8).join("\n")
   return (
     <div className="mt-2">
-      <pre
-        className={
-          "overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed " +
-          (expanded ? "max-h-96" : "max-h-60")
-        }
-      >
-        {plan}
+      <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md border border-border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed">
+        {head}
+        {plan.length > head.length ? "\n…" : ""}
       </pre>
-      {plan.length > 1500 && (
-        <button
-          className="mt-1 flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-          onClick={onToggle}
-        >
-          <ChevronDown className={"size-3 transition-transform " + (expanded ? "rotate-180" : "")} strokeWidth={1.75} />
-          {expanded ? "收起" : "展开全文"}
-        </button>
+      <button
+        className="mt-1 flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+        onClick={() => setViewer(true)}
+      >
+        <FileText className="size-3" strokeWidth={1.75} />
+        查看完整计划
+      </button>
+      {viewer && (
+        <DocViewer title={`计划待批 · ${a.tool_name}`} body={plan} onClose={() => setViewer(false)} />
       )}
     </div>
   )
