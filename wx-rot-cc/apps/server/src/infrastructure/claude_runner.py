@@ -246,6 +246,8 @@ class ClaudeCliRunner:
         self._pool: dict[str, _PooledSession] = {}
         self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段
         self._sweeper_task: asyncio.Task | None = None
+        # 最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd):「复制调度全貌」用
+        self._last_dispatch: dict | None = None
 
     def pool_link(self, sid: str) -> dict | None:
         """当前会话与 CC 的长链接状态(ADR-004 池的观察口):
@@ -419,6 +421,18 @@ class ClaudeCliRunner:
             env = {**(env or {}), **a_env}
         return model_argv, env, self._pack_dirs(packs)
 
+    def _remember_dispatch(self, args, cwd, env, prompt: str) -> None:
+        """记最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd)。
+
+        在调用处记而非 _spawn 内:测试替换 _spawn 时不丢快照。"""
+        self._last_dispatch = {
+            "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "argv": list(args),
+            "env": self._redact_env(env or {}),
+            "cwd": cwd,
+            "prompt": prompt[:20000],
+        }
+
     async def _spawn(
         self, args: list[str], cwd: str, env: dict[str, str] | None
     ) -> asyncio.subprocess.Process:
@@ -487,6 +501,7 @@ class ClaudeCliRunner:
                 args += model_argv
                 for d in pack_dirs:
                     args += ["--plugin-dir", d]
+                self._remember_dispatch(args, workdir, env, prompt)
                 proc = await self._spawn(args, workdir, env)
                 session = _PooledSession(session_id, fingerprint, proc)
                 await session.start()
@@ -582,6 +597,15 @@ class ClaudeCliRunner:
                 raise
         return await self._settle_pooled(session, session_id, fut)
 
+    def last_dispatch(self) -> dict | None:
+        """最近一次 CC 调度快照(前端复制全貌用);尚未调度过为 None。"""
+        return self._last_dispatch
+
+    @staticmethod
+    def _redact_env(env: dict[str, str]) -> dict[str, str]:
+        """env 值逐个脱敏(密钥 mask,其余原样)。"""
+        return {k: _redact(v) for k, v in env.items()}
+
     def _model_args(
         self, model: str | None, direct_model: str | None
     ) -> tuple[list[str], dict[str, str] | None]:
@@ -655,6 +679,7 @@ class ClaudeCliRunner:
         args += model_argv
         for d in pack_dirs:
             args += ["--plugin-dir", d]
+        self._remember_dispatch(args, cwd or str(self._s.claude_cwd), env, prompt)
         proc = await self._spawn(args, cwd or str(self._s.claude_cwd), env)
         self._active[id(proc)] = proc
 

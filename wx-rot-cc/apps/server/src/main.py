@@ -180,6 +180,8 @@ async def lifespan(app: FastAPI):
     app.state.repo_name = repo_name_of  # 远端地址 → 缺省项目名
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
+    # 最近一次 CC 调度快照(argv/env 脱敏/prompt):「复制调度全貌」数据源
+    app.state.cc_dispatch = process_message._claude.last_dispatch
     app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)
     app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
     app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)

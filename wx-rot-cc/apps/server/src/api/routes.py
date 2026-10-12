@@ -572,6 +572,15 @@ async def plans_get(request: Request, plan_id: int) -> PlanItem:
     return _plan_item(plan)
 
 
+# ---------------------------------------------------------------- CC 调度全貌
+@router.get("/api/cc-dispatch")
+async def cc_dispatch(request: Request) -> dict:
+    """最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd)——「复制调度全貌」排障用。"""
+    _admin(request)
+    fn = getattr(request.app.state, "cc_dispatch", None)
+    return {"dispatch": fn() if fn else None}
+
+
 # ---------------------------------------------------------------- 热审批(桥↔前端)
 def _bridge_auth(request: Request) -> None:
     """桥内部口:仅 X-Bridge-Token(组装根生成,与本机回环语义配套)。"""

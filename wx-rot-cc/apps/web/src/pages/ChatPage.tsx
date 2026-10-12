@@ -1053,21 +1053,24 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           />
         ))}
         {busy && (
-          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            <span className="inline-flex gap-1">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="inline-flex shrink-0 gap-1">
               <Dot delay="0ms" />
               <Dot delay="160ms" />
               <Dot delay="320ms" />
             </span>
-            数字员工正在执行
-            <span className="tabular-nums">{busySec}s</span>
-            <span className="text-muted-foreground/60">(长任务可能需要几分钟)</span>
+            <span className="shrink-0">执行中</span>
+            <span className="shrink-0 tabular-nums">{busySec}s</span>
+            <span className="hidden truncate text-muted-foreground/60 sm:inline">
+              (长任务可能需要几分钟)
+            </span>
           </div>
         )}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
             它本就是对话的一环——AI 问→你答;空队列不出场 */}
         <ApprovalCard />
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
+        <DispatchCopy />
         <div ref={endRef} />
         {hasNew && (
           <button
@@ -1769,6 +1772,46 @@ function TurnBubble({
           <Markdown components={mdNoRemoteImages}>{turn.text}</Markdown>
         </div>
       )}
+    </div>
+  )
+}
+
+/** 「复制最近 CC 调度全貌」:一键拿 argv/env(脱敏)/prompt/cwd 全文,
+ * 排障时贴给谁都能复现 CLI 是怎么被调的。常驻消息流尾,低亮度不扰。 */
+function DispatchCopy() {
+  const [msg, setMsg] = useState("")
+  const copy = async () => {
+    try {
+      const res = await fetch("api/cc-dispatch", {
+        headers: { "X-Admin-Key": getKey() },
+      })
+      if (res.status === 401) throw new NeedKeyError()
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const { dispatch } = (await res.json()) as { dispatch: Record<string, unknown> | null }
+      if (!dispatch) {
+        setMsg("还没有调度记录")
+        return
+      }
+      const text =
+        `# CC 调度全貌 ${dispatch.at}\n` +
+        `cwd: ${dispatch.cwd}\n\n` +
+        `## argv\n${(dispatch.argv as string[]).map((a) => JSON.stringify(a)).join(" \\\n")}\n\n` +
+        `## env(已脱敏)\n${Object.entries(dispatch.env as Record<string, string>)
+          .map(([k, v]) => `${k}=${v}`).join("\n")}\n\n` +
+        `## prompt\n${dispatch.prompt}`
+      await navigator.clipboard.writeText(text)
+      setMsg("已复制 ✓")
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "复制失败")
+    }
+    window.setTimeout(() => setMsg(""), 2500)
+  }
+  return (
+    <div className="flex items-center justify-center gap-2 pt-1 text-[10px] text-muted-foreground/50">
+      <button className="transition-colors hover:text-foreground" onClick={() => void copy()}>
+        ⧉ 复制最近 CC 调度全貌
+      </button>
+      {msg && <span>{msg}</span>}
     </div>
   )
 }
