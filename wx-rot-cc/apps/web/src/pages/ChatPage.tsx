@@ -76,9 +76,33 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   // Codex 式并发发送:进行中仍可输入可发送(后端长驻池排队,ADR-004),
   // 计数归零才空闲——busy 从这里派生,不再一票锁死输入区
   const [inflight, setInflight] = useState(0)
-  // busy 不止本地 HTTP 在途:后台方案 running 也算——热 plan 秒回后界面
-  // 仍有执行指示与停止钮(「后台在跑,界面装死」是实报缺陷)
-  const busy = inflight > 0 || turns.some((t) => t.plan?.status === "running")
+  // busy 不止本地 HTTP 在途:后台方案 running 与微信链路任务都算——
+  // AI 活着界面就要有执行指示与停止钮;微信任务在服务端跑,只能问
+  // /api/im-busy(「微信发消息干活,网页装死没停止钮」是实报缺陷)
+  const [imBusy, setImBusy] = useState(false)
+  const [imTask, setImTask] = useState("")
+  useEffect(() => {
+    let alive = true
+    const tick = () =>
+      fetch("api/im-busy", { headers: { "X-Admin-Key": getKey() } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { busy?: boolean; running?: { text?: string }[] } | null) => {
+          if (!alive || !d) return
+          setImBusy(!!d.busy)
+          setImTask(d.running?.find((x) => x.text)?.text ?? "")
+        })
+        .catch(() => {})
+    tick()
+    const t = setInterval(tick, 3000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [])
+  const busy =
+    inflight > 0 ||
+    imBusy ||
+    turns.some((t) => t.plan?.status === "running")
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
@@ -1084,9 +1108,15 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             </span>
             <span className="shrink-0">执行中</span>
             <span className="shrink-0 tabular-nums">{busySec}s</span>
-            <span className="hidden truncate text-muted-foreground/60 sm:inline">
-              (长任务可能需要几分钟)
-            </span>
+            {imBusy && imTask ? (
+              <span className="hidden truncate text-muted-foreground/60 sm:inline">
+                (微信任务:{imTask})
+              </span>
+            ) : (
+              <span className="hidden truncate text-muted-foreground/60 sm:inline">
+                (长任务可能需要几分钟)
+              </span>
+            )}
           </div>
         )}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:

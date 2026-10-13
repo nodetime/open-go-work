@@ -825,3 +825,21 @@ def test_turns死轮标已中断_不再装执行中(env):
     blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
     assert len(blocks) == 1 and blocks[0]["steps"]  # 过程保留可查
     assert "⏹" in blocks[0]["reply"]  # 标已中断,不装执行中
+
+
+def test_im_busy_快照口_无挂载时安全空(env):
+    """未装配(单测 app)返回 busy=False——端点不因缺 lanes 炸。"""
+    client, _st, _f, _p, _e = env
+    r = client.get("/api/im-busy")
+    assert r.status_code == 200 and r.json()["busy"] is False
+
+
+def test_im_busy_在途任务报忙(env):
+    client, st, _f, project, _e = env
+    st.im_lanes = type("L", (), {"snapshot": lambda self: [
+        {"sender": "wxid_a", "text": "帮我查个东西", "running": True, "queued": 1, "sec": 12.3},
+        {"sender": "wxid_b", "text": "", "running": False, "queued": 2, "sec": 0},
+    ]})()
+    d = client.get("/api/im-busy").json()
+    assert d["busy"] is True  # 有 sender 在执行即忙(排队不计)
+    assert d["running"][0]["sender"] == "wxid_a"

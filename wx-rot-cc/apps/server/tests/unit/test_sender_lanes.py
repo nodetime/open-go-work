@@ -132,3 +132,36 @@ async def test_队列有界_满时丢新条并回执不静默():
     await asyncio.sleep(0.05)
     assert [t for _s, t in rec.order] == ["run", "q0", "q1", "q2"]  # overflow 未入队
     assert ack.texts == []
+
+
+async def test_snapshot_在途与排队_空闲不报():
+    """快照口:网页执行指示/停止钮看它知道 IM 任务活着(含摘要与秒数)。"""
+    from application.lanes import SenderLanes
+    from domain.message import InboundMessage
+
+    def m(sender="u1", text="任务A"):
+        return InboundMessage(sender=sender, text=text, context_token="t")
+
+    out: list[InboundMessage] = []
+    release = asyncio.Event()
+
+    async def emit(msg):
+        out.append(msg)
+        if msg.text == "任务A":
+            await release.wait()  # 卡住模拟长任务
+
+    async def ack(msg, text): ...
+
+    lanes = SenderLanes(emit=emit, ack=ack, busy_text="忙")
+    lanes.submit(m(text="任务A"))
+    await asyncio.sleep(0.05)
+    lanes.submit(m(text="排队B"))  # 同 sender 排队
+    lanes.submit(m(sender="u2", text="闲人"))  # 空 lane 立即完成
+    await asyncio.sleep(0.05)
+    snap = lanes.snapshot()
+    assert len(snap) == 1  # u1 在途;u2 已空闲不报
+    assert snap[0]["running"] is True and snap[0]["queued"] == 1
+    assert snap[0]["text"] == "任务A" and snap[0]["sec"] >= 0
+    release.set()
+    await asyncio.sleep(0.05)
+    assert lanes.snapshot() == []  # 全部收口

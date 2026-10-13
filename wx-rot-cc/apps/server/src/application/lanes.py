@@ -40,6 +40,7 @@ class SenderLanes:
         self._full_text = full_text
         self._queues: dict[str, asyncio.Queue[InboundMessage]] = {}
         self._since: dict[str, float] = {}  # sender -> 当前执行任务的起点
+        self._current: dict[str, str] = {}  # sender -> 当前执行消息摘要(快照展示用)
         self._tasks: set[asyncio.Task[None]] = set()  # 持引用防 GC(RUF006)
 
     def _spawn(self, coro) -> None:
@@ -72,7 +73,26 @@ class SenderLanes:
         while True:
             msg = await q.get()
             self._since[sender] = time.monotonic()
+            self._current[sender] = msg.text.replace("\n", " ")[:40]
             try:
                 await self._emit(msg)
             finally:
                 self._since.pop(sender, None)
+                self._current.pop(sender, None)
+
+    def snapshot(self) -> list[dict]:
+        """各 sender 在途/排队快照——网页执行指示与停止钮的数据口
+        (微信链路任务在服务端跑,前端 busy 必须看这里才知道 AI 活着)。"""
+        out: list[dict] = []
+        for sender, q in self._queues.items():
+            start = self._since.get(sender)
+            if start is None and q.empty():
+                continue  # 空闲 lane 不报
+            out.append({
+                "sender": sender,
+                "text": self._current.get(sender, ""),
+                "running": start is not None,
+                "queued": q.qsize(),
+                "sec": round(time.monotonic() - start, 1) if start else 0.0,
+            })
+        return out

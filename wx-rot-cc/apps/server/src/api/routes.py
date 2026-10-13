@@ -1025,6 +1025,21 @@ async def cc_link(request: Request, cc: str = Query(...)) -> CcLinkItem:
     return CcLinkItem(**link) if link else CcLinkItem(alive=False)
 
 
+@router.get("/api/im-busy")
+async def im_busy(request: Request) -> dict:
+    """IM 任务在途快照:微信链路任务在服务端跑,网页 busy/停止钮看这里。
+
+    busy=True 即有 sender 正在执行(排队不计);停止走 POST /api/abort。
+    """
+    _admin(request)
+    lanes = getattr(request.app.state, "im_lanes", None)
+    running = lanes.snapshot() if lanes else []
+    return {
+        "busy": any(r["running"] for r in running),
+        "running": running,
+    }
+
+
 # ---------------------------------------------------------------- 用量(token)
 def _usage_row(key: str, project_id: int | None, name: str, t) -> UsageRow:
     return UsageRow(

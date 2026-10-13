@@ -274,6 +274,9 @@ async def lifespan(app: FastAPI):
             queue_max=settings.lane_queue_max,
             full_text=settings.lane_full_text,
         )
+        # IM 任务在途快照挂 state:/api/im-busy 的数据口(网页 busy 与
+        # 停止钮联动——微信链路任务在前端不可见,只能问服务端)
+        app.state.im_lanes = lanes
 
         async def emit(m) -> None:
             lanes.submit(m)  # 薄包装:aggregator 的 emit 是 async 签名
