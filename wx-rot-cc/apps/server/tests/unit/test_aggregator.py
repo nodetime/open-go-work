@@ -1,4 +1,4 @@
-"""application 单测:MessageAggregator(附件开窗/文本收口/静默超时聚合)。"""
+"""application 单测:MessageAggregator(ADR-008 全消息合并窗口:固定 20s/上限 3 封轮/控制流直通)。"""
 import asyncio
 
 from application.aggregator import MessageAggregator
@@ -31,169 +31,165 @@ class Ack:
         self.sent.append(text)
 
 
-def make(window=0.06, hard=0.2, more="✓收到{summary}还有吗({window}s)"):
+def control(m: InboundMessage) -> bool:
+    """测试用控制流谓词:斜杠/纯数字/审批词(与 main 装配同款规则)。"""
+    t = m.text.strip()
+    return t.startswith("/") or t.isdigit() or t.lower() in {"批准", "取消", "approve"}
+
+
+def make(window=0.06, max_msgs=3, is_control=None):
     sink, ack = Sink(), Ack()
     agg = MessageAggregator(
         emit=sink,
         ack=ack,
         window_sec=window,
-        max_window_sec=hard,
-        ack_text="收到{kind},等你补充({window}s)",
-        more_text=more,
+        max_messages=max_msgs,
+        is_control=is_control,
+        ack_text="收到{kind},等你说完({window}s)",
+        full_text="收齐{n}条,开始处理→",
         auto_text="自动处理→",
     )
     return agg, sink, ack
 
 
-async def test_纯文本零延迟直通():
+async def test_纯文本也开窗_窗口期内不下发():
     agg, sink, ack = make()
     await agg.feed(msg("你好"))
-    assert len(sink.out) == 1  # 立即下发,不等待
-    assert sink.out[0].acked is False
-    assert ack.sent == []
-
-
-async def test_附件开窗回执含等待补充与窗口预告():
-    agg, sink, ack = make()
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
     await asyncio.sleep(0.01)
-    assert sink.out == []  # 窗口期内不下发
-    assert ack.sent == ["收到图片,等你补充(0.06s)"]  # {window} 已替换秒数
+    assert sink.out == []  # ADR-008:文本不再零延迟直通,入窗等补充
+    assert ack.sent == ["收到消息,等你说完(0.06s)"]  # 首条轻回执一次
+    assert sink.out == [] and not sink.out
 
 
-async def test_窗内文本到达立即收口合并():
-    agg, sink, ack = make()
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
-    await agg.feed(msg("这个报错怎么回事"))
-    await asyncio.sleep(0.01)
-    assert len(sink.out) == 1  # 文本收口:立即执行,不等窗口
-    m = sink.out[0]
-    assert m.attachments == ("/a.png",)
-    assert "这个报错怎么回事" in m.text
-    assert "Read" not in m.text or PLACEHOLDER not in m.text  # 占位文案被剔除
-    assert ack.sent == ["收到图片,等你补充(0.06s)"]  # 收口不发"自动处理"告知
-
-
-async def test_静默超时先告知自动处理再下发():
-    agg, sink, ack = make()
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
-    await asyncio.sleep(0.12)  # 超过 window
+async def test_窗内连发文本超时合并成一条():
+    agg, sink, _ack = make()
+    await agg.feed(msg("帮我看看这个"))
+    await asyncio.sleep(0.02)
+    await agg.feed(msg("报错是 ECONNREFUSED"))
+    await asyncio.sleep(0.08)  # 超固定窗口
     assert len(sink.out) == 1
-    assert sink.out[0].attachments == ("/a.png",)
-    assert sink.out[0].acked is True
-    assert ack.sent == ["收到图片,等你补充(0.06s)", "自动处理→"]  # 先告知再执行
+    assert "帮我看看这个" in sink.out[0].text
+    assert "报错是 ECONNREFUSED" in sink.out[0].text
+    assert sink.out[0].acked is True  # 开窗已回执,执行层不重复
 
 
-async def test_多附件与多语音合并():
+async def test_满三条立即封轮_不等超时():
+    agg, sink, ack = make()
+    await agg.feed(msg("第一条"))
+    await asyncio.sleep(0.01)
+    await agg.feed(msg("第二条"))
+    await asyncio.sleep(0.01)
+    await agg.feed(msg("第三条"))
+    await asyncio.sleep(0.01)
+    assert len(sink.out) == 1  # 第 3 条到达即收口
+    assert all(s in sink.out[0].text for s in ("第一条", "第二条", "第三条"))
+    assert ack.sent[-1] == "收齐3条,开始处理→"  # 封轮回执
+
+
+async def test_第四条起新一轮_自己再开窗():
+    agg, sink, ack = make()
+    for i in range(4):
+        await agg.feed(msg(f"第{i + 1}条"))
+        await asyncio.sleep(0.01)
+    assert len(sink.out) == 1  # 前 3 合一已发
+    assert "第4条" not in sink.out[0].text
+    await asyncio.sleep(0.08)  # 第 4 条的新窗超时
+    assert len(sink.out) == 2
+    assert sink.out[1].text == "第4条"
+    # 新轮也有自己的开窗回执
+    assert ack.sent[-2] == "收到消息,等你说完(0.06s)"
+
+
+async def test_控制词先冲刷窗口再直通_不被合并埋掉():
+    agg, sink, _ack = make(is_control=control)
+    await agg.feed(msg("这个方案看着行"))
+    await asyncio.sleep(0.01)
+    await agg.feed(msg("先别急着发"))
+    await asyncio.sleep(0.01)
+    await agg.feed(msg("批准"))  # 控制词:冲刷 + 直通
+    await asyncio.sleep(0.01)
+    assert len(sink.out) == 2
+    assert "这个方案看着行" in sink.out[0].text and "先别急着发" in sink.out[0].text
+    assert sink.out[1].text == "批准"  # 独立下发,没被合并埋进拼接文本
+    assert sink.out[1].acked is False  # 直通未开窗,执行层照常回执
+
+
+async def test_斜杠指令与纯数字同样直通():
+    agg, sink, _ack = make(is_control=control)
+    await agg.feed(msg("/切换"))
+    await asyncio.sleep(0.01)
+    await agg.feed(msg("2"))
+    await asyncio.sleep(0.01)
+    assert [m.text for m in sink.out] == ["/切换", "2"]  # 零延迟直通
+
+
+async def test_窗口无控制谓词时_控制词当普通消息():
+    """is_control 未注入(默认):一切消息入窗——谓词是装配期决策,不内建业务词表。"""
+    agg, sink, _ack = make()
+    await agg.feed(msg("批准"))
+    await asyncio.sleep(0.01)
+    assert sink.out == []
+
+
+async def test_固定窗口不因后续消息滑动续期():
+    agg, sink, _ack = make(window=0.08)
+    await asyncio.sleep(0.0)
+    await agg.feed(msg("首条"))
+    await asyncio.sleep(0.05)  # 窗口过半
+    await agg.feed(msg("半路补充"))  # 旧实现会续窗;固定窗口应仍按首条+0.08 收口
+    await asyncio.sleep(0.05)  # 首条后 0.10s > 0.08s:应已收口
+    assert len(sink.out) == 1
+    assert "半路补充" in sink.out[0].text
+
+
+async def test_单条消息超时自动下发():
+    agg, sink, ack = make()
+    await agg.feed(msg("就一句"))
+    await asyncio.sleep(0.09)
+    assert len(sink.out) == 1
+    assert sink.out[0].text == "就一句"
+    assert ack.sent == ["收到消息,等你说完(0.06s)", "自动处理→"]
+
+
+async def test_附件与文本混合窗内合并():
     agg, sink, _ack = make()
     await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
     await asyncio.sleep(0.02)
-    await agg.feed(msg(PLACEHOLDER, atts=("/b.jpg",)))
-    await asyncio.sleep(0.02)
-    await asyncio.sleep(0.2)  # 超硬上限兜底(滑动窗口也应被硬上限截断)
+    await agg.feed(msg("这是门头照"))
+    await asyncio.sleep(0.08)
     assert len(sink.out) == 1
-    assert sink.out[0].attachments == ("/a.png", "/b.jpg")
+    assert sink.out[0].attachments == ("/a.png",)
+    assert "这是门头照" in sink.out[0].text
+    assert PLACEHOLDER not in sink.out[0].text  # 占位文案被剔除
 
 
-async def test_硬上限强制收口():
-    agg, sink, _ack = make(window=0.06, hard=0.1)
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
-    for _ in range(4):  # 持续滑动续窗,逼近硬上限
-        await asyncio.sleep(0.04)
-        await agg.feed(msg(PLACEHOLDER, atts=(f"/x{_}.png",)))
-    await asyncio.sleep(0.12)
-    # 硬上限保证必下发;超限后新消息可开新窗,但附件一个不丢
-    assert 1 <= len(sink.out) <= 2
-    assert sum(len(m.attachments) for m in sink.out) == 5  # 首条+4 续窗全量到达
+async def test_语音与附件连续发_封轮或超时合并():
+    agg, sink, _ack = make()
+    await agg.feed(msg("语音A", voice=True))
+    await asyncio.sleep(0.01)
+    await agg.feed(msg(PLACEHOLDER, atts=("/b.jpg",)))
+    await asyncio.sleep(0.01)
+    await agg.feed(msg("语音C", voice=True))  # 第 3 条:封轮
+    await asyncio.sleep(0.01)
+    assert len(sink.out) == 1
+    assert sink.out[0].attachments == ("/b.jpg",)
+    assert "语音A" in sink.out[0].text and "语音C" in sink.out[0].text
 
 
 async def test_不同发送者互不干扰():
     agg, sink, _ack = make()
-    await agg.feed(msg(PLACEHOLDER, sender="u1", atts=("/a.png",)))
-    await agg.feed(msg("纯文本", sender="u2"))  # u2 的文本立即走
-    assert len(sink.out) == 1
-    assert sink.out[0].sender == "u2"
-    await asyncio.sleep(0.12)
-    assert sink.out[1].sender == "u1"
-
-
-async def test_语音单独发也开窗等补充():
-    agg, sink, ack = make()
-    await agg.feed(msg("帮我看看等下发的图", voice=True))
+    await agg.feed(msg("u1的话", sender="u1"))
     await asyncio.sleep(0.01)
-    assert sink.out == []  # 不直通:语音开窗,等图/后续补充
-    assert ack.sent == ["收到语音,等你补充(0.06s)"]  # {kind} 已替换
+    await agg.feed(msg("u2的话", sender="u2"))
+    await asyncio.sleep(0.09)  # 两窗独立超时
+    assert len(sink.out) == 2
+    assert {m.sender for m in sink.out} == {"u1", "u2"}
 
 
-async def test_语音先到图后到合并执行():
-    agg, sink, _ack = make()
-    await agg.feed(msg("图片里面是什么内容", voice=True))
-    await asyncio.sleep(0.02)
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
-    await asyncio.sleep(0.2)  # 超硬上限收口
-    assert len(sink.out) == 1
-    assert sink.out[0].attachments == ("/a.png",)
-    assert "图片里面是什么内容" in sink.out[0].text
-
-
-async def test_窗内语音不触发收口():
-    agg, sink, _ack = make()
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
-    await asyncio.sleep(0.02)
-    await agg.feed(msg("第一条语音转写", voice=True))
-    await asyncio.sleep(0.02)
-    assert sink.out == []  # 语音并入续窗,不下发(连发语音是常态)
-    await agg.feed(msg("打字收口"))  # 打字文本才触发收口
+async def test_窗口置零禁用_全部直通():
+    agg, sink, ack = make(window=0)
+    await agg.feed(msg("第一条"))
     await asyncio.sleep(0.01)
-    assert len(sink.out) == 1
-    assert "第一条语音转写" in sink.out[0].text
-
-
-async def test_连续语音静默超时自动执行():
-    agg, sink, ack = make()
-    await agg.feed(msg("语音A", voice=True))
-    await asyncio.sleep(0.02)
-    await agg.feed(msg("语音B", voice=True))
-    await asyncio.sleep(0.2)
-    assert len(sink.out) == 1
-    assert "语音A" in sink.out[0].text and "语音B" in sink.out[0].text
-    assert ack.sent[-1] == "自动处理→"
-
-
-async def test_窗内补充逐条点收带计数():
-    agg, sink, ack = make()
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
-    await asyncio.sleep(0.02)
-    await agg.feed(msg("这是门头照", voice=True))
-    await asyncio.sleep(0.01)
-    await agg.feed(msg(PLACEHOLDER, atts=("/report.pdf",)))
-    await asyncio.sleep(0.01)
-    # 开窗回执 + 两条点收(计数递增,含当前条)
-    assert ack.sent[0] == "收到图片,等你补充(0.06s)"
-    assert ack.sent[1] == "✓收到1 张图 + 1 条语音还有吗(0.06s)"
-    assert ack.sent[2] == "✓收到1 张图 + 1 个文件 + 1 条语音还有吗(0.06s)"
-    assert sink.out == []  # 仍在窗口内,不下发
-
-
-async def test_连发语音点收计数():
-    agg, _sink, ack = make()
-    await agg.feed(msg("语音A", voice=True))
-    await asyncio.sleep(0.02)
-    await agg.feed(msg("语音B", voice=True))
-    await asyncio.sleep(0.01)
-    assert ack.sent == [
-        "收到语音,等你补充(0.06s)",
-        "✓收到2 条语音还有吗(0.06s)",
-    ]
-
-
-async def test_点收关闭more为空():
-    agg, sink, ack = make(more="")
-    await agg.feed(msg(PLACEHOLDER, atts=("/a.png",)))
-    await asyncio.sleep(0.02)
-    await agg.feed(msg("语音补充", voice=True))
-    await asyncio.sleep(0.01)
-    assert ack.sent == ["收到图片,等你补充(0.06s)"]  # 只留开窗回执
-    await asyncio.sleep(0.2)
-    assert len(sink.out) == 1  # 聚合不受影响,语音文本与图合并
-    assert "语音补充" in sink.out[0].text
+    await agg.feed(msg("第二条"))
+    assert [m.text for m in sink.out] == ["第一条", "第二条"]  # 直通不合并
+    assert ack.sent == []

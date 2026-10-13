@@ -50,18 +50,16 @@ class Settings(BaseSettings):
     # 长任务心跳间隔(秒):到点未完成就给微信推"还在干活";0 = 禁用
     heartbeat_interval_sec: int = 1800
 
-    # 消息聚合窗(秒):语音/附件开窗等待补充,静默超时下发;0 = 禁用直通
-    aggregate_window_sec: float = 15.0
-    aggregate_max_sec: float = 45.0  # 滑动续窗的硬上限,保证必收口
+    # 消息聚合窗(ADR-008,秒):所有消息首条起固定开窗,静默超时下发;0 = 禁用直通
+    aggregate_window_sec: float = 20.0
+    aggregate_max_messages: int = 3  # 窗内条数上限:满即封轮,第 N+1 条起新轮
 
-    # 聚合开窗回执文案;{window} 替换为窗口秒数,{kind} 替换为 图片/语音/文件
+    # 聚合开窗回执文案(首条一次);{window} 替换为窗口秒数,{kind} 替换为 消息/图片/语音/文件
     aggregate_ack_text: str = (
-        "🤔 收到{kind},等你补充信息…\n({window} 秒内没新消息,我将自动开始处理)"
+        "✓ 收到{kind},等你说完\n({window} 秒内连发的消息会合并成一条处理)"
     )
-    # 窗内每条补充的逐条点收回执;{summary} 替换为累计描述(如 1 张图 + 1 条语音)
-    aggregate_more_text: str = (
-        "✓ 收到{summary}\n还有要补充的吗?没有的话我马上开始处理 ⏱{window} 秒"
-    )
+    # 满条数封轮的回执文案;{n} 替换为合并条数
+    aggregate_full_text: str = "✓ 收齐 {n} 条,开始处理 →"
     # 静默超时自动执行的告知文案;空 = 不发
     aggregate_auto_text: str = "⏳ 没等到补充,自动开始处理 →"
 

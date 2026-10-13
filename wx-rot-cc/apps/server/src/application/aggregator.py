@@ -1,15 +1,15 @@
-"""用例:消息聚合(附件/语音开窗 / 逐条点收 / 文本收口 / 静默超时)。
+"""用例:消息聚合(ADR-008 全消息合并窗口:固定 20s / 上限 3 封轮 / 控制流直通)。
 
-用户习惯「先甩图再补字、连发语音再配图」:每条消息立即执行会把意图打成两半。
-规则:
-  - 纯打字文本且无聚合窗 → 零延迟直通(聊天体验不降级)
-  - 语音/附件 → 开聚合窗并回执 ack_text(明确"在等你补充+超时会自动处理");
-    窗内每来一条同类消息都回 more_text 点收(带累计计数),像助理逐件确认,
-    再滑动续窗,硬上限保证必收口。语音不触发收口:微信习惯连发多条
-  - 窗口开着时来打字文本 → 立即收口合并下发(文字通常就是最后一句,不再回执)
-  - 静默超时/硬上限 → 先回 auto_text("自动开始处理")再下发,让起点可感知
-占位文案(纯附件消息的默认引导语)在合并时剔除,附件统一交给
-ProcessMessage 的 _compose_prompt 组装;语音的 SDK 转写文本作为用户意图保留。
+用户习惯把一句话拆成多条连发(先甩图再补字、一句一个回车):逐条执行会把意图
+打成两半。规则:
+  - 任何消息(文本/附件/语音)首条到达即开窗,首条轻回执一次(告知在等)
+  - 窗口从首条起算固定时长,不因后续消息滑动续期
+  - 窗内消息并入;满 max_messages(默认 3)条立即封轮合并下发
+  - 静默超时 → 先回 auto_text 再下发,起点可感知
+  - 控制流(斜杠指令/纯数字/审批词,谓词由组装根注入)先冲刷同 sender 窗口
+    保序,再零延迟直通——控制信号不能被窗口拖延,更不能被合并埋进拼接文本
+窗口关闭(window_sec<=0)时全部直通。占位文案(纯附件消息的默认引导语)在
+合并时剔除,附件统一交给 ProcessMessage 的 _compose_prompt 组装。
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 
 Emit = Callable[[InboundMessage], Awaitable[None]]
 Ack = Callable[[InboundMessage, str], Awaitable[None]]
+IsControl = Callable[[InboundMessage], bool]
 
 
 def _kind_of(msg: InboundMessage) -> str:
@@ -49,28 +50,6 @@ def _kind_of(msg: InboundMessage) -> str:
     return "附件"
 
 
-def _summarize(msgs: list[InboundMessage]) -> str:
-    """点收回执的累计描述,如「1 张图 + 2 条语音」。"""
-    imgs = files = voices = 0
-    for m in msgs:
-        if m.is_voice:
-            voices += 1
-            continue
-        for a in m.attachments:
-            if Path(a).suffix.lower() in IMAGE_EXTS:
-                imgs += 1
-            else:
-                files += 1
-    parts: list[str] = []
-    if imgs:
-        parts.append(f"{imgs} 张图")
-    if files:
-        parts.append(f"{files} 个文件")
-    if voices:
-        parts.append(f"{voices} 条语音")
-    return " + ".join(parts) if parts else "消息"
-
-
 @dataclass
 class _Pending:
     msgs: list[InboundMessage] = field(default_factory=list)
@@ -85,18 +64,20 @@ class MessageAggregator:
         *,
         emit: Emit,
         ack: Ack,
-        window_sec: float = 15.0,
-        max_window_sec: float = 45.0,
-        ack_text: str = "🤔 收到{kind},等你补充信息…\n({window} 秒内没新消息,我将自动开始处理)",
-        more_text: str = "✓ 收到{summary}\n还有要补充的吗?没有的话我马上开始处理 ⏱{window} 秒",
+        window_sec: float = 20.0,
+        max_messages: int = 3,
+        is_control: IsControl | None = None,
+        ack_text: str = "✓ 收到{kind},等你说完\n({window} 秒内连发的消息会合并成一条处理)",
+        full_text: str = "✓ 收齐 {n} 条,开始处理 →",
         auto_text: str = "⏳ 没等到补充,自动开始处理 →",
     ) -> None:
         self._emit = emit
         self._ack = ack
         self._window = window_sec
-        self._max = max_window_sec
+        self._max_messages = max(1, max_messages)
+        self._is_control = is_control or (lambda _msg: False)
         self._ack_text = ack_text
-        self._more_text = more_text
+        self._full_text = full_text
         self._auto_text = auto_text
         self._pending: dict[str, _Pending] = {}
 
@@ -105,51 +86,38 @@ class MessageAggregator:
             await self._emit(msg)
             return
 
+        if self._is_control(msg):  # 控制信号:冲刷保序 + 零延迟直通
+            await self._flush(msg.sender, note=None)
+            await self._emit(msg)
+            return
+
         pending = self._pending.get(msg.sender)
-        # 语音与附件同权:开窗/续窗等待补充;语音连发是常态,不触发收口
-        if msg.attachments or msg.is_voice:
-            if pending is None:
-                pending = _Pending(first_at=time.monotonic())
-                self._pending[msg.sender] = pending
-                if not pending.acked:  # 开窗回执:告知在等补充+超时自动处理
-                    with contextlib.suppress(Exception):
-                        await self._ack(
-                            msg,
-                            self._ack_text.format(
-                                window=f"{self._window:g}", kind=_kind_of(msg)
-                            ),
-                        )
-                    pending.acked = True
-            elif self._more_text:  # 逐条点收:每条补充都应答,像助理逐件确认
-                with contextlib.suppress(Exception):
-                    await self._ack(
-                        msg,
-                        self._more_text.format(
-                            window=f"{self._window:g}",
-                            summary=_summarize([*pending.msgs, msg]),
-                        ),
-                    )
-            pending.msgs.append(msg)
-            self._rearm(msg.sender, hard_flush=False)
+        if pending is None:  # 首条:开窗 + 轻回执一次
+            pending = _Pending(first_at=time.monotonic())
+            self._pending[msg.sender] = pending
+            with contextlib.suppress(Exception):
+                await self._ack(
+                    msg,
+                    self._ack_text.format(
+                        window=f"{self._window:g}", kind=_kind_of(msg)
+                    ),
+                )
+            pending.acked = True
+        pending.msgs.append(msg)
+        if len(pending.msgs) >= self._max_messages:  # 满 N 封轮,不等超时
+            await self._flush(
+                msg.sender, note=self._full_text.format(n=len(pending.msgs))
+            )
             return
+        self._rearm_fixed(msg.sender)
 
-        if pending is not None:  # 文本收口:立即合并下发
-            pending.msgs.append(msg)
-            await self._flush(msg.sender)
-            return
-
-        await self._emit(msg)  # 纯文本零延迟直通
-
-    def _rearm(self, sender: str, *, hard_flush: bool) -> None:
+    def _rearm_fixed(self, sender: str) -> None:
+        """固定窗口:定时器剩余 = window - 已等待(首条起算,绝不整体后移)。"""
         p = self._pending[sender]
         if p.timer:
             p.timer.cancel()
-        waited = time.monotonic() - p.first_at
-        if hard_flush or waited >= self._max:
-            p.timer = asyncio.create_task(self._sleep_flush(sender, 0))
-        else:
-            remain = min(self._window, self._max - waited)
-            p.timer = asyncio.create_task(self._sleep_flush(sender, remain))
+        remain = max(0.0, self._window - (time.monotonic() - p.first_at))
+        p.timer = asyncio.create_task(self._sleep_flush(sender, remain))
 
     async def _sleep_flush(self, sender: str, delay: float) -> None:
         try:
@@ -159,16 +127,19 @@ class MessageAggregator:
             if p is not None and p.msgs and self._auto_text:  # 超时告知:起点可感知
                 with contextlib.suppress(Exception):
                     await self._ack(p.msgs[0], self._auto_text)
-            await self._flush(sender)
+            await self._flush(sender, note=None)
         except asyncio.CancelledError:
             pass
 
-    async def _flush(self, sender: str) -> None:
+    async def _flush(self, sender: str, *, note: str | None) -> None:
         p = self._pending.pop(sender, None)
         if p is None or not p.msgs:
             return
         if p.timer:
             p.timer.cancel()
+        if note:  # 封轮回执(超时告知在 _sleep_flush 已发,不重复)
+            with contextlib.suppress(Exception):
+                await self._ack(p.msgs[-1], note)
         merged_atts = tuple(a for m in p.msgs for a in m.attachments)
         texts = [
             m.text for m in p.msgs if m.text and m.text not in ATTACHMENT_PLACEHOLDERS
@@ -178,6 +149,6 @@ class MessageAggregator:
             last,
             text="\n".join(texts) if texts else last.text,
             attachments=merged_atts,
-            acked=True,  # 开窗时已回执"思考中",ProcessMessage 不再重复 ack
+            acked=True,  # 开窗时已回执"等你说完",ProcessMessage 不再重复 ack
         )
         await self._emit(merged)

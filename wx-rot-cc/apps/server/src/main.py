@@ -18,10 +18,11 @@ from application.cc_version_service import CCVersionService
 from application.lanes import SenderLanes
 from application.ledgered_replier import LedgeredReplier
 from application.plan_service import PlanService
-from application.process_message import ProcessMessage
+from application.process_message import APPROVE_WORDS, CANCEL_WORDS, ProcessMessage
 from application.schedule_service import ScheduleService
 from config import Settings
 from domain.reply_policy import ReplyPolicy
+from infrastructure import transcript
 from infrastructure.build_info import read_git_info
 from infrastructure.cc_version import NpmCCVersionManager
 from infrastructure.claude_runner import ClaudeCliRunner
@@ -31,8 +32,6 @@ from infrastructure.gitops import GitError, GitOps, repo_name_of
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
-from infrastructure.workflow_watcher import nudge as workflow_nudge
-from infrastructure.workflow_watcher import watching_workflow
 from infrastructure.oss_admin import OssAdmin
 from infrastructure.oss_share import OssShareSharer
 from infrastructure.packs import read_dir_commands, read_pack_detail
@@ -55,13 +54,24 @@ from infrastructure.schedule_store import (
     engine_for as schedule_engine,
 )
 from infrastructure.script_runner import SubprocessScriptRunner
-from infrastructure import transcript
 from infrastructure.transcripts import delete_transcript, read_history
 from infrastructure.usage import scan_usage
+from infrastructure.workflow_watcher import nudge as workflow_nudge
+from infrastructure.workflow_watcher import watching_workflow
 
 # 应用层日志走 root handler 进 journald:uvicorn 只配自家 logger,
 # 不配这行,桥发送审计/调度触发等 LOG.info 会被无声丢弃。
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+
+# ADR-008 控制流谓词(组装根专属:aggregator 不内建业务词表)——斜杠指令、
+# 纯数字菜单、Plan 审批词是控制信号,直通不进合并窗口,更不能被埋进拼接文本
+_CONTROL_WORDS = APPROVE_WORDS | CANCEL_WORDS
+
+
+def _is_control_message(m) -> bool:
+    t = m.text.strip().lower()
+    return t.startswith("/") or (t.isdigit() and t != "") or t in _CONTROL_WORDS
+
 
 
 @asynccontextmanager
@@ -272,9 +282,10 @@ async def lifespan(app: FastAPI):
             emit=emit,
             ack=replier.reply,
             window_sec=settings.aggregate_window_sec,
-            max_window_sec=settings.aggregate_max_sec,
+            max_messages=settings.aggregate_max_messages,
+            is_control=_is_control_message,  # ADR-008:控制流直通,词表归组装根
             ack_text=settings.aggregate_ack_text,
-            more_text=settings.aggregate_more_text,
+            full_text=settings.aggregate_full_text,
             auto_text=settings.aggregate_auto_text,
         )
         while True:
@@ -335,7 +346,7 @@ if _web_dist.is_dir():
     from fastapi.staticfiles import StaticFiles
 
     @app.middleware("http")
-    async def _html_no_cache(request, call_next):  # noqa: ANN001
+    async def _html_no_cache(request, call_next):
         """html 不缓存(资源带 hash 自带缓存键):改版即生效,根治
         「线上已更新、用户浏览器还跑旧 index.html」的缓存幽灵。"""
         resp = await call_next(request)
