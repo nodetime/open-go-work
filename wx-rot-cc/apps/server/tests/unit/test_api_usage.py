@@ -89,3 +89,27 @@ def test_全局含daily热力与会话明细(env):
     assert p1["daily"][-1]["date"]  # 序列在
     assert any(x["cc_session_id"] == "s1" and x["title"] == "主线" for x in p1["sessions"])
     assert any(c["hour"] == 9 for c in body["heatmap"])  # tz+8:01Z → 9 点段
+
+
+def test_context带构成明细_历史估算与系统工具推算(env, tmp_path):
+    """弹卡数据口:history(转录估算)+ fixed(总量-历史)+ top5 轮次。"""
+
+    client, _project = env
+    app_state = client.app.state
+    sessions = app_state.sessions
+    s = sessions.ensure_current(app_state.projects.list_all()[0].id, "线")
+    sessions.save_cc_session(s.id, "cc-ctx", "t")
+    # 转录:两轮消息(中文为主,估算按字计)
+    def fake_read(cc, limit=60):
+        assert cc == "cc-ctx"
+        return [
+            {"role": "user", "text": "第一句话十个字啊", "ts": None},
+            {"role": "assistant", "text": "收到第一轮", "ts": None},
+            {"role": "user", "text": "第二句话也是十个字", "ts": None},
+        ]
+
+    app_state.read_history = fake_read
+    r = client.get("/api/usage/context", params={"cc": "cc-ctx"}).json()
+    assert r["history_tokens"] > 0
+    assert r["breakdown"] and r["breakdown"][0]["tokens"] >= r["breakdown"][-1]["tokens"]
+    assert r["fixed_tokens"] >= 0

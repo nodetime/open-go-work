@@ -27,7 +27,7 @@ import {
   saveFile,
   uploadFile,
 } from "@/lib/filesApi"
-import { Tip } from "@/components/charts"
+
 import { cn } from "@/lib/utils"
 import {
   ArrowUp,
@@ -256,6 +256,18 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     document.addEventListener("mousedown", close)
     return () => document.removeEventListener("mousedown", close)
   }, [modelMenu])
+
+  // 上下文弹卡(输入框右下角 Gauge,同款交互):点开看构成明细
+  const [ctxMenu, setCtxMenu] = useState(false)
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!ctxMenu) return
+    const close = (e: MouseEvent) => {
+      if (!ctxMenuRef.current?.contains(e.target as Node)) setCtxMenu(false)
+    }
+    document.addEventListener("mousedown", close)
+    return () => document.removeEventListener("mousedown", close)
+  }, [ctxMenu])
 
   // 历史恢复:选中会话变化即从服务端转录拉回;无选中清空。
   // 重置 histLimit 独立成 effect——放在加载 effect 里会自我重置:
@@ -1318,47 +1330,101 @@ export function ChatPage({ projects }: { projects: Project[] }) {
                   1
                 )) * 100
             )
+            // 构成(估算口径):历史消息 / 系统与工具(含技能包、MCP)
+            const hist = ctxUsage.history_tokens ?? 0
+            const fixed = ctxUsage.fixed_tokens ?? 0
+            const histPct = Math.round((hist / Math.max(hist + fixed, 1)) * 100)
             return (
-              <span className="group/tip relative flex shrink-0 cursor-default items-center gap-1 pr-1 text-[11px] tabular-nums text-muted-foreground">
-                <Gauge className="size-3.5" strokeWidth={1.75} />
-                {fmtTokens(ctxUsage.context_tokens)}
-                <Tip className="right-0 left-auto translate-x-0 w-52">
-                  <span className="block text-base font-semibold tabular-nums text-foreground">
-                    {ctxUsage.context_tokens.toLocaleString()}
-                    <span className="ml-1 text-[11px] font-normal text-muted-foreground">
-                      tokens 上下文
-                    </span>
-                  </span>
-                  <span className="mt-1 block font-mono text-[10px] text-muted-foreground">
-                    {ctxUsage.model || "—"}
-                  </span>
-                  <span className="my-1.5 block border-t border-dashed border-border" />
-                  <span className="flex justify-between">
-                    <span className="text-muted-foreground">本会话请求</span>
-                    <span className="tabular-nums">{ctxUsage.requests} 次</span>
-                  </span>
-                  <span className="flex justify-between">
-                    <span className="text-muted-foreground">输入</span>
-                    <span className="tabular-nums">{fmtTokens(ctxUsage.input_tokens)}</span>
-                  </span>
-                  <span className="flex justify-between">
-                    <span className="text-muted-foreground">输出</span>
-                    <span className="tabular-nums">{fmtTokens(ctxUsage.output_tokens)}</span>
-                  </span>
-                  <span className="mt-1.5 block">
-                    <span className="flex justify-between text-[10px] text-muted-foreground">
-                      <span>缓存命中</span>
-                      <span className="tabular-nums">{cachePct}%</span>
-                    </span>
-                    <span className="mt-0.5 block h-1 overflow-hidden rounded-full bg-muted">
-                      <span
-                        className="block h-full rounded-full bg-primary transition-[width] duration-500"
-                        style={{ width: `${cachePct}%` }}
-                      />
-                    </span>
-                  </span>
-                </Tip>
-              </span>
+              <div ref={ctxMenuRef} className="relative shrink-0">
+                {ctxMenu && (
+                  <div className="absolute bottom-full left-0 z-10 mb-2 w-64 rounded-lg border border-border bg-card py-2 shadow-lg">
+                    <div className="px-3">
+                      <span className="block text-base font-semibold tabular-nums text-foreground">
+                        {ctxUsage.context_tokens.toLocaleString()}
+                        <span className="ml-1 text-[11px] font-normal text-muted-foreground">
+                          tokens 上下文
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground">
+                        {ctxUsage.model || "—"}
+                      </span>
+                    </div>
+                    <span className="my-1.5 block border-t border-border" />
+                    <div className="px-3">
+                      <p className="mb-1 text-[10px] font-medium text-muted-foreground">
+                        构成(估算)
+                      </p>
+                      <div className="flex h-1.5 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className="block h-full bg-primary/80"
+                          style={{ width: `${histPct}%` }}
+                        />
+                        <span
+                          className="block h-full bg-muted-foreground/40"
+                          style={{ width: `${100 - histPct}%` }}
+                        />
+                      </div>
+                      <div className="mt-1.5 space-y-0.5 text-[11px]">
+                        <span className="flex justify-between">
+                          <span className="flex items-center gap-1 text-muted-foreground">
+                            <span className="size-1.5 rounded-full bg-primary/80" />
+                            历史消息
+                          </span>
+                          <span className="tabular-nums">{fmtTokens(hist)}({histPct}%)</span>
+                        </span>
+                        <span className="flex justify-between">
+                          <span className="flex items-center gap-1 text-muted-foreground">
+                            <span className="size-1.5 rounded-full bg-muted-foreground/40" />
+                            系统与工具
+                          </span>
+                          <span className="tabular-nums">{fmtTokens(fixed)}({100 - histPct}%)</span>
+                        </span>
+                      </div>
+                    </div>
+                    {ctxUsage.breakdown && ctxUsage.breakdown.length > 0 && (
+                      <div className="mt-1.5 border-t border-border px-3 pt-1.5">
+                        <p className="mb-1 text-[10px] font-medium text-muted-foreground">
+                          最大的轮次
+                        </p>
+                        {ctxUsage.breakdown.map((b, i) => (
+                          <span key={i} className="flex items-baseline justify-between gap-2 text-[11px]">
+                            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                              {b.label || "(空)"}
+                            </span>
+                            <span className="shrink-0 tabular-nums">{fmtTokens(b.tokens)}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="mt-1.5 border-t border-border px-3 pt-1.5">
+                      <span className="flex justify-between text-[11px]">
+                        <span className="text-muted-foreground">本会话请求</span>
+                        <span className="tabular-nums">{ctxUsage.requests} 次</span>
+                      </span>
+                      <span className="flex justify-between text-[11px]">
+                        <span className="text-muted-foreground">输入 / 输出</span>
+                        <span className="tabular-nums">
+                          {fmtTokens(ctxUsage.input_tokens)} / {fmtTokens(ctxUsage.output_tokens)}
+                        </span>
+                      </span>
+                      <span className="mt-1 flex justify-between text-[10px] text-muted-foreground">
+                        <span>缓存命中</span>
+                        <span className="tabular-nums">{cachePct}%</span>
+                      </span>
+                    </div>
+                  </div>
+                )}
+                <button
+                  title="上下文构成"
+                  aria-label="上下文构成"
+                  onClick={() => setCtxMenu((v) => !v)}
+                  className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <Gauge className="size-3.5" strokeWidth={1.75} />
+                  {fmtTokens(ctxUsage.context_tokens)}
+                  <ChevronDown className="size-3" strokeWidth={2} />
+                </button>
+              </div>
             )
           })()}
           <span className="ml-auto" />

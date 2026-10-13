@@ -313,8 +313,15 @@ class UsageResponse(BaseModel):
     heatmap: list[HeatCell] = []
 
 
+class ContextPartItem(BaseModel):
+    """上下文构成条目:轮次摘要 + 估算 token(弹卡明细列表用)。"""
+
+    label: str
+    tokens: int
+
+
 class UsageContextResponse(BaseModel):
-    """单会话:当前上下文占用 + 累计消耗(输入框右下角图标数据)。"""
+    """单会话:当前上下文占用 + 构成明细 + 累计消耗(上下文弹卡数据)。"""
 
     context_tokens: int
     requests: int
@@ -322,6 +329,9 @@ class UsageContextResponse(BaseModel):
     output_tokens: int
     cache_read: int
     model: str
+    history_tokens: int = 0  # 历史消息估算(转录文本)
+    fixed_tokens: int = 0  # 系统与工具推算(总量-历史,含技能包/MCP)
+    breakdown: list[ContextPartItem] = []  # 最大轮次 top5
 
 
 class PackMemberItem(BaseModel):

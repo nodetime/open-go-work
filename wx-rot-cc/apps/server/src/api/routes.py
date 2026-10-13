@@ -31,6 +31,7 @@ from api.schemas import (
     ChatOut,
     CommandItem,
     ContactItem,
+    ContextPartItem,
     CronCreateIn,
     CronJobItem,
     CronRunItem,
@@ -1140,13 +1141,25 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
     records = [r for r in request.app.state.scan_usage() if r.session_id == cc]
     total_in = sum(r.input_tokens for r in records)
     last_model = max(records, key=lambda r: r.ts, default=None)
+    ctx = context_of(request.app.state.scan_usage(), cc)
+    # 构成明细(估算):历史消息按转录文本估,系统与工具 = 总量-历史
+    history_tokens, top = 0, []
+    read_hist = getattr(request.app.state, "read_history", None)
+    if read_hist:
+        with contextlib.suppress(Exception):  # 转录缺损不炸指标主路径
+            from domain.usage import context_breakdown
+
+            history_tokens, top = context_breakdown(read_hist(cc, 200))
     return UsageContextResponse(
-        context_tokens=context_of(request.app.state.scan_usage(), cc),
+        context_tokens=ctx,
         requests=len(records),
         input_tokens=total_in,
         output_tokens=sum(r.output_tokens for r in records),
         cache_read=sum(r.cache_read for r in records),
         model=last_model.model if last_model else "",
+        history_tokens=history_tokens,
+        fixed_tokens=max(0, ctx - history_tokens),
+        breakdown=[ContextPartItem(label=l, tokens=t) for l, t in top],
     )
 
 

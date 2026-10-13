@@ -51,6 +51,10 @@ export interface UsageContext {
   output_tokens: number
   cache_read: number
   model: string
+  /** 构成明细(弹卡):历史估算 / 系统与工具推算 / 最大轮次 top5 */
+  history_tokens?: number
+  fixed_tokens?: number
+  breakdown?: { label: string; tokens: number }[]
 }
 
 async function getJson<T>(url: string): Promise<T> {

@@ -165,3 +165,29 @@ def context_of(records: list[UsageRecord], session_id: str) -> int:
     if last is None:
         return 0
     return last.input_tokens + last.cache_read + last.cache_creation
+
+
+def est_tokens(text: str) -> int:
+    """粗估 token(展示用,标注估算):CJK 按字计,其余按 4 字符/token。"""
+    cjk = sum(1 for ch in text if "一" <= ch <= "鿿")
+    return cjk + (len(text) - cjk) // 4
+
+
+def context_breakdown(history: list[dict]) -> tuple[int, list[tuple[str, int]]]:
+    """历史消息构成:总估算 + 最大轮次 top5(相邻 user/assistant 聚为一轮)。"""
+    turns: list[tuple[str, int]] = []
+    cur_label, cur_tokens = "", 0
+    for m in history:
+        text = str(m.get("text") or "")
+        t = est_tokens(text)
+        if str(m.get("role")) == "user":
+            if cur_tokens:
+                turns.append((cur_label, cur_tokens))
+            cur_label, cur_tokens = text[:24], t
+        else:
+            cur_tokens += t
+            if not cur_label:
+                cur_label = text[:24] or "(回复)"
+    if cur_tokens:
+        turns.append((cur_label, cur_tokens))
+    return sum(t for _, t in turns), sorted(turns, key=lambda x: -x[1])[:5]
