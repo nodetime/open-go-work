@@ -285,8 +285,6 @@ async def lifespan(app: FastAPI):
             max_messages=settings.aggregate_max_messages,
             is_control=_is_control_message,  # ADR-008:控制流直通,词表归组装根
             ack_text=settings.aggregate_ack_text,
-            full_text=settings.aggregate_full_text,
-            auto_text=settings.aggregate_auto_text,
         )
         while True:
             msg = await bridge.queue.get()

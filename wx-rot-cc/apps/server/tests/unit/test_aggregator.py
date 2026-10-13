@@ -46,8 +46,6 @@ def make(window=0.06, max_msgs=3, is_control=None):
         max_messages=max_msgs,
         is_control=is_control,
         ack_text="收到{kind},等你说完({window}s)",
-        full_text="收齐{n}条,开始处理→",
-        auto_text="自动处理→",
     )
     return agg, sink, ack
 
@@ -70,11 +68,11 @@ async def test_窗内连发文本超时合并成一条():
     assert len(sink.out) == 1
     assert "帮我看看这个" in sink.out[0].text
     assert "报错是 ECONNREFUSED" in sink.out[0].text
-    assert sink.out[0].acked is True  # 开窗已回执,执行层不重复
+    assert sink.out[0].merged_count == 2  # 执行层开工回执按条数报"收齐"
 
 
 async def test_满三条立即封轮_不等超时():
-    agg, sink, ack = make()
+    agg, sink, _ack = make()
     await agg.feed(msg("第一条"))
     await asyncio.sleep(0.01)
     await agg.feed(msg("第二条"))
@@ -83,7 +81,7 @@ async def test_满三条立即封轮_不等超时():
     await asyncio.sleep(0.01)
     assert len(sink.out) == 1  # 第 3 条到达即收口
     assert all(s in sink.out[0].text for s in ("第一条", "第二条", "第三条"))
-    assert ack.sent[-1] == "收齐3条,开始处理→"  # 封轮回执
+    assert sink.out[0].merged_count == 3
 
 
 async def test_第四条起新一轮_自己再开窗():
@@ -96,8 +94,9 @@ async def test_第四条起新一轮_自己再开窗():
     await asyncio.sleep(0.08)  # 第 4 条的新窗超时
     assert len(sink.out) == 2
     assert sink.out[1].text == "第4条"
-    # 新轮也有自己的开窗回执
-    assert ack.sent[-2] == "收到消息,等你说完(0.06s)"
+    assert sink.out[1].merged_count == 1
+    # 新轮也有自己的开窗回执(收口提示已退役,全程只有开窗一条)
+    assert ack.sent == ["收到消息,等你说完(0.06s)"] * 2
 
 
 async def test_控制词先冲刷窗口再直通_不被合并埋掉():
@@ -111,7 +110,7 @@ async def test_控制词先冲刷窗口再直通_不被合并埋掉():
     assert len(sink.out) == 2
     assert "这个方案看着行" in sink.out[0].text and "先别急着发" in sink.out[0].text
     assert sink.out[1].text == "批准"  # 独立下发,没被合并埋进拼接文本
-    assert sink.out[1].acked is False  # 直通未开窗,执行层照常回执
+    assert sink.out[1].merged_count == 1  # 直通:执行层照常回执
 
 
 async def test_斜杠指令与纯数字同样直通():
@@ -148,7 +147,9 @@ async def test_单条消息超时自动下发():
     await asyncio.sleep(0.09)
     assert len(sink.out) == 1
     assert sink.out[0].text == "就一句"
-    assert ack.sent == ["收到消息,等你说完(0.06s)", "自动处理→"]
+    assert sink.out[0].merged_count == 1
+    # 收口提示退役:全程只有开窗一条回执,开工确认归执行层
+    assert ack.sent == ["收到消息,等你说完(0.06s)"]
 
 
 async def test_附件与文本混合窗内合并():

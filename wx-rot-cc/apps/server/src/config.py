@@ -58,10 +58,8 @@ class Settings(BaseSettings):
     aggregate_ack_text: str = (
         "✓ 收到{kind},等你说完\n({window} 秒内连发的消息会合并成一条处理)"
     )
-    # 满条数封轮的回执文案;{n} 替换为合并条数
-    aggregate_full_text: str = "✓ 收齐 {n} 条,开始处理 →"
-    # 静默超时自动执行的告知文案;空 = 不发
-    aggregate_auto_text: str = "⏳ 没等到补充,自动开始处理 →"
+    # 开工回执(执行层,真正调 CC 的时点):合并轮文案"收齐 N 条"在
+    # process_message 内置,单条沿用 reply_policy.thinking_ack
 
     # 忙时回执:同 sender 上一条还在执行,新消息立即回此文案({min}=已执行分钟,不足 1 按 1);空 = 不发
     busy_ack_text: str = "⏳ 还在干上一个活({min} 分钟),这条已记录,完成即依次处理"

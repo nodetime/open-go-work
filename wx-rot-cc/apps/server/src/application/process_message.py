@@ -16,8 +16,6 @@ from pathlib import Path
 
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
-from application.rewind_service import RewindError, rewind_session
-from application.session_issuer import issue_for_turn
 from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
@@ -33,6 +31,8 @@ from application.ports import (
     SkillPackStore,
     TurnEventStore,
 )
+from application.rewind_service import RewindError, rewind_session
+from application.session_issuer import issue_for_turn
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed, split_workflow
 from domain.model_router import resolve_model
@@ -657,15 +657,20 @@ class ProcessMessage:
                 await self._reply_quietly(msg, self._policy.heartbeat_text(waited // 60))
 
     async def _acknowledge_quietly(self, msg: InboundMessage) -> None:
-        """立即回执"思考中":发送失败不阻断(回执是体验,处理是本职)。
+        """开工回执:消息真正开始处理时(排队转执行的时点)告知用户。
 
-        聚合消息(附件开窗时)已回执过,不重复——用户只会看到一条思考中。
+        聚合轮的开窗回执("等你说完")只覆盖窗口期;收口后必须有一条
+        "开始干活"的确认——否则从窗口关闭到回复之间是黑洞。合并轮按
+        条数报"收齐 N 条";单条/直通报思考中。typing 指示为辅,失败不阻断。
         """
-        if msg.acked:
-            return
+        text = (
+            f"🔧 收齐 {msg.merged_count} 条,开始处理"
+            if msg.merged_count > 1
+            else self._policy.thinking_ack
+        )
         with contextlib.suppress(Exception):
-            await self._replier.reply(msg, self._policy.thinking_ack)
-        with contextlib.suppress(Exception):  # typing 指示为辅,失败同样不阻断
+            await self._replier.reply(msg, text)
+        with contextlib.suppress(Exception):
             await self._replier.typing(msg)
 
     async def _reply_quietly(self, msg: InboundMessage, text: str) -> None:
