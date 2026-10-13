@@ -7,6 +7,8 @@ export interface PlanItem {
   plan_text: string
   result: string
   session_id: string | null
+  /** 聊天线库 id(create 响应专带):未选会话发起时锚定它,事件轮询才启动 */
+  chat_session_id?: number | null
 }
 
 export interface PlanCreateBody {

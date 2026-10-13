@@ -74,6 +74,16 @@ def test_创建方案_plan模式_锚点回填(env):
     assert cur.cc_session_id == body["session_id"]
 
 
+def test_建方案响应带回聊天线id_前端锚定轮询用(env):
+    """未传 session_id 时后端 ensure_current 建新线——响应必须带 chat_session_id,
+    前端锚定后 5s 事件轮询才会启动(热 plan 后台跑,轮询是事件流唯一上屏通道)。"""
+    client, st, _fake, project = env
+    r = client.post("/api/plans", json={"project_id": project.id, "text": "任务"})
+    assert r.status_code == 200
+    cur = st.sessions.ensure_current(project.id)
+    assert r.json()["chat_session_id"] == cur.id
+
+
 def test_建方案也落事件流_混合会话时间线不缺plan轮(env):
     client, st, fake, project = env
     r = client.post("/api/plans", json={"project_id": project.id, "text": "重构登录"})

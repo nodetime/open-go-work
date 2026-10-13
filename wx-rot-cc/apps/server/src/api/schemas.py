@@ -204,6 +204,9 @@ class PlanItem(BaseModel):
     plan_text: str
     result: str
     session_id: str | None
+    # 聊天线库 id(create 响应专带):未选会话发起时后端建了新线,前端
+    # 锚定它 5s 事件轮询才启动——热 plan 后台跑,轮询是流上屏唯一通道
+    chat_session_id: int | None = None
 
 
 class PlanDirIn(BaseModel):

@@ -76,11 +76,16 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   // Codex 式并发发送:进行中仍可输入可发送(后端长驻池排队,ADR-004),
   // 计数归零才空闲——busy 从这里派生,不再一票锁死输入区
   const [inflight, setInflight] = useState(0)
-  const busy = inflight > 0
+  // busy 不止本地 HTTP 在途:后台方案 running 也算——热 plan 秒回后界面
+  // 仍有执行指示与停止钮(「后台在跑,界面装死」是实报缺陷)
+  const busy = inflight > 0 || turns.some((t) => t.plan?.status === "running")
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
   const lastSessionRef = useRef<number | null>(null) // 区分切会话与翻页(翻页不清屏)
+  // /plan 未选会话发起:后端建新线,锚定后首载走 adopt(不清屏不替换,
+  // 保住乐观 plan 卡)——否则卡被顶掉,批准按钮与 running 轮询全丢
+  const anchorAdoptRef = useRef(false)
   const [hasNew, setHasNew] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   // 历史分页:默认最近 60 条,「加载更早」逐步翻(仅 legacy 转录路径;
@@ -244,11 +249,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     // 否则 feed 流触顶自动加载每页都白闪一次
     if (lastSessionRef.current !== sessionId) {
       lastSessionRef.current = sessionId
-      setTurns([])
-      // 翻页游标一并重置:旧会话的 oldest/more 带进新会话,切换瞬间的
-      // 触顶 scroll 会拿旧游标把新会话全量"翻页"前插——时间线整份翻倍
-      setTurnsMore({ oldest: null, more: false })
-      loadingRef.current = false // 上会话的触顶锁不带到新会话
+      if (!anchorAdoptRef.current) {
+        setTurns([])
+        // 翻页游标一并重置:旧会话的 oldest/more 带进新会话,切换瞬间的
+        // 触顶 scroll 会拿旧游标把新会话全量"翻页"前插——时间线整份翻倍
+        setTurnsMore({ oldest: null, more: false })
+        loadingRef.current = false // 上会话的触顶锁不带到新会话
+      }
     }
     // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
     // 空则回退 CC 转录(legacy 会话),转录路径支持 histLimit 翻页。
@@ -257,7 +264,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         if (!alive) return
         if (res.blocks.length > 0) {
           setHistMode("turns")
-          setTurns(turnsFromBlocks(res.blocks))
+          const blocks = turnsFromBlocks(res.blocks)
+          // plan 锚定新线:adopt 合并——整组替换会顶掉乐观 plan 卡(批准
+          // 按钮的载体);普通切会话仍是干净替换
+          setTurns(anchorAdoptRef.current
+            ? (prev) => adoptServerTurns(prev, blocks)
+            : blocks)
           setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
           fpRef.current = res.fingerprint
           loadingRef.current = false
@@ -273,6 +285,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         }
       })
       .catch(() => {})
+      .finally(() => {
+        anchorAdoptRef.current = false // 锚定只对首个响应生效
+      })
     return () => {
       alive = false
     }
@@ -686,6 +701,12 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     ])
     try {
       const plan = await createPlan({ project_id: projectId, session_id: sessionId, text: task })
+      // 未选会话发起:后端建了新线,锚定它——5s 事件轮询才启动(热 plan
+      // 后台跑,轮询是 jsonl 流唯一上屏通道);已有选中线则不动
+      if (sessionId == null && plan.chat_session_id != null) {
+        anchorAdoptRef.current = true
+        setSessionId(plan.chat_session_id)
+      }
       setTurns((t) => {
         // 竞态守卫:轮询已接回 plan 半轮(executing)时,卡片挂进该轮
         const last = t[t.length - 1]
@@ -1903,6 +1924,13 @@ function PlanCard({
         {fileMsg && <span className="text-[10px] text-muted-foreground/70">{fileMsg}</span>}
       </div>
       <Markdown components={mdNoRemoteImages}>{plan.plan_text}</Markdown>
+      {plan.status === "running" && (
+        <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground/80">
+          CC 正在后台调研与执行,过程步骤随事件流上屏;需要你决策时下方会出现
+          <span className="mx-0.5 text-amber-600 dark:text-amber-400">审批卡</span>
+          ——110 秒无人应答会自动拒绝,记得盯一下。
+        </p>
+      )}
       {viewer && (
         <DocViewer
           title={`方案 · ${m.text.replace(/^[^\w\u4e00-\u9fff]+/, "")}`}

@@ -475,10 +475,11 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
 
 
 # ---------------------------------------------------------------- 方案(/plan Web 版)
-def _plan_item(p) -> PlanItem:
+def _plan_item(p, chat_sid: int | None = None) -> PlanItem:
     return PlanItem(
         id=p.id, status=p.status, plan_text=p.plan_text,
         result=p.result, session_id=p.session_id,
+        chat_session_id=chat_sid,
     )
 
 
@@ -523,8 +524,9 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
                 model=model, direct_model=direct, recorder=recorder,
             )
             # 热线独立:plan 新 CC 会话不锚聊天会话(chat 轮 resume 到
-            # plan 会话会被粘滞成只读);时间线仍落本 db session(recorder)
-            return _plan_item(plan)
+            # plan 会话会被粘滞成只读);时间线仍落本 db session(recorder)。
+            # 响应带聊天线 id:未选会话发起时前端靠它锚定,轮询才启动
+            return _plan_item(plan, session.id)
         plan = await svc.create(
             sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
             model=model, direct_model=direct, session_id=session.cc_session_id,
@@ -537,7 +539,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
         raise
     if session.cc_session_id is None and plan.session_id:
         sessions_store.save_cc_session(session.id, plan.session_id, text[:20])
-    return _plan_item(plan)
+    return _plan_item(plan, session.id)
 
 
 @router.post("/api/plans/{plan_id}/approve", response_model=PlanItem)
