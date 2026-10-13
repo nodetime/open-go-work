@@ -25,8 +25,8 @@ from api.schemas import (
     ApprovalCreateIn,
     ApprovalDecideIn,
     CCInstallIn,
-    CCVersionStatus,
     CcLinkItem,
+    CCVersionStatus,
     ChatIn,
     ChatOut,
     CommandItem,
@@ -60,9 +60,9 @@ from api.schemas import (
     ModelsResponse,
     OssConfigIn,
     PackDetailItem,
-    PlanDirIn,
     PackMemberItem,
     PlanCreateIn,
+    PlanDirIn,
     PlanItem,
     ProbeResultOut,
     ProjectItem,
@@ -99,8 +99,8 @@ from application.ports import (
     SessionStore,
 )
 from application.rewind_service import RewindError, rewind_session
-from application.session_issuer import issue_for_turn
 from application.schedule_service import ScheduleService
+from application.session_issuer import issue_for_turn
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, resolve_model
 from domain.session import ChatSession
@@ -1454,6 +1454,31 @@ async def session_turns(
         group0 = turns.get(first, [])
         if not any(e.kind == "prompt" for e in group0):
             blocks = blocks[1:]
+    # 死轮甄别:重启/回收打断的轮不装执行中——判据双保险:停摆超时
+    # (180s,冷启动+排队余量)且线锚点池空闲。空壳轮(仅 prompt 无任何
+    # 后续,关停自愈重投的残影)整轮不出(否则成重复气泡孤儿);有过程
+    # 无回复的轮标「⏹ 已中断」。正在跑的轮(时间未到或池忙)照常转圈
+    claude = request.app.state.claude
+    sess = request.app.state.sessions.get(session_id)
+    cc_anchor = sess.cc_session_id if sess else None
+    pool_busy = bool(
+        cc_anchor and getattr(claude, "is_busy", None) and claude.is_busy(cc_anchor)
+    )
+    now_naive = datetime.now(UTC).replace(tzinfo=None)
+    kept: list[TurnBlockItem] = []
+    for b in blocks:
+        group = turns.get(b.turn_no, [])
+        last_at = group[-1].created_at if group else None
+        stale = bool(
+            last_at and (now_naive - last_at).total_seconds() > 180
+        )
+        if stale and not pool_busy:
+            if not b.steps and not b.reply:
+                continue  # 空壳死轮:不出块
+            if not b.reply:
+                b.reply = "⏹ 本轮已中断(服务重启或进程回收),过程步骤保留可查"
+        kept.append(b)
+    blocks = kept
     return TurnsResponse(
         fingerprint=evs[-1].seq, blocks=blocks,
         oldest_seq=evs[0].seq, has_more=len(evs) >= limit,

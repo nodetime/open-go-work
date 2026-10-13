@@ -115,7 +115,7 @@ class ProcessMessage:
         start = time.monotonic()
         try:
             # 立即回执:消息一到就告知用户已受理,再进入耗时执行
-            await self._acknowledge_quietly(msg)
+            await self._acknowledge_quietly(msg, in_id)
             # Plan 审批拦截:存在待审方案时,批准/取消词被劫持为审批动作
             if self._plans is not None:
                 word = msg.text.strip().lower()
@@ -656,21 +656,34 @@ class ProcessMessage:
                 waited += interval
                 await self._reply_quietly(msg, self._policy.heartbeat_text(waited // 60))
 
-    async def _acknowledge_quietly(self, msg: InboundMessage) -> None:
+    async def _acknowledge_quietly(self, msg: InboundMessage, in_id: int) -> None:
         """开工回执:消息真正开始处理时(排队转执行的时点)告知用户。
 
         聚合轮的开窗回执("等你说完")只覆盖窗口期;收口后必须有一条
         "开始干活"的确认——否则从窗口关闭到回复之间是黑洞。合并轮按
-        条数报"收齐 N 条";单条/直通报思考中。typing 指示为辅,失败不阻断。
+        条数报"收齐 N 条";单条/直通报思考中。
+        回执同样落流水(sending→replied,detail=ack):网页侧与 IM 同见。
+        发送失败不阻断(回执是体验,处理是本职)。
         """
         text = (
             f"🔧 收齐 {msg.merged_count} 条,开始处理"
             if msg.merged_count > 1
             else self._policy.thinking_ack
         )
-        with contextlib.suppress(Exception):
+        out_id = self._ledger.record_outbound(
+            in_reply_to=in_id, sender=msg.sender, text=text,
+            status="sending", sender_name=msg.sender_name, detail="ack",
+        )
+        token = current_outbound_id.set(out_id)
+        try:
             await self._replier.reply(msg, text)
-        with contextlib.suppress(Exception):
+        except Exception:
+            self._ledger.finish_outbound(out_id, status="failed")
+        else:
+            self._ledger.finish_outbound(out_id, status="replied")
+        finally:
+            current_outbound_id.reset(token)
+        with contextlib.suppress(Exception):  # typing 指示为辅,失败同样不阻断
             await self._replier.typing(msg)
 
     async def _reply_quietly(self, msg: InboundMessage, text: str) -> None:

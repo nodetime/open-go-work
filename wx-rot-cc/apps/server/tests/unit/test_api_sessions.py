@@ -6,7 +6,6 @@ always_on 包 + resolve_model)、messages 按 session 过滤、失效指针回�
 from __future__ import annotations
 
 import asyncio
-
 import json
 from pathlib import Path
 
@@ -660,6 +659,7 @@ def test_rewind端点_回滚成功(env):
     # 转录造在 transcript_path(项目 cwd, sid) 的真实落点,两轮人机各一行
     client, st, fake, project, _engine = env
     import json as _j
+
     from infrastructure.transcript import transcript_path
     sess = st.sessions.create(project.id, "回滚线")
     sid = "rewind-sid-01"
@@ -751,8 +751,9 @@ def test_删除项目_会话流水目录全清(env, tmp_path):
 
 def test_删除项目_当前项目拒绝(env):
     """sender 的 current 项目是通道命根(p1 之于微信),409 防呆。"""
-    from infrastructure.repositories import SenderStateRow
     from sqlalchemy.orm import Session as SASession
+
+    from infrastructure.repositories import SenderStateRow
     client, st, _fake, _p, engine = env
     p = st.projects.create("victim", "现役")
     with SASession(engine) as s:
@@ -771,3 +772,56 @@ def test_删除项目_忙线与不存在(env):
     assert client.delete(f"/api/projects/{p.id}").status_code == 409
     fake.busy_sids.clear()
     assert client.delete("/api/projects/9999").status_code == 404
+
+
+def test_turns空壳死轮不出块_正在跑的保留(env):
+    """关停自愈重投的残影(仅 prompt 无后续)停摆超时即整轮不出;
+    刚发起的轮(时间未到)照常出块转圈。"""
+    client, st, _fake, project, engine = env
+    from sqlalchemy import text as sql
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin(); rec.append(kind="prompt", text="被打断的话")
+    rec.begin(); rec.append(kind="prompt", text="正在跑的")
+    with engine.begin() as conn:  # 回拨第一轮:一小时前
+        conn.execute(sql(
+            "UPDATE turn_event SET created_at = datetime('now','-1 hour')"
+            " WHERE text='被打断的话'"))
+    prompts = [b["prompt"] for b in
+               client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]]
+    assert "被打断的话" not in prompts  # 空壳死轮:不出块
+    assert "正在跑的" in prompts  # 时间未到:照常出块(执行中)
+
+
+def test_turns空壳轮_忙线时不判死(env):
+    """线锚点池忙(排队/冷启动也可能只有 prompt)——不判死,轮保留。"""
+    client, st, fake, project, engine = env
+    from sqlalchemy import text as sql
+    s = st.sessions.ensure_current(project.id, "线")
+    st.sessions.save_cc_session(s.id, "cc-busy", "t")
+    fake.busy_sids.add("cc-busy")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin(); rec.append(kind="prompt", text="排队中的话")
+    with engine.begin() as conn:
+        conn.execute(sql(
+            "UPDATE turn_event SET created_at = datetime('now','-1 hour')"))
+    prompts = [b["prompt"] for b in
+               client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]]
+    assert "排队中的话" in prompts  # 忙线:不判死
+
+
+def test_turns死轮标已中断_不再装执行中(env):
+    """有过程无回复的停摆轮(reply 置 ⏹ 文本),不显示转圈假象。"""
+    client, st, _fake, project, engine = env
+    from sqlalchemy import text as sql
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="干活到一半被重启")
+    rec.append(kind="tool_use", tool="Bash", text="跑了些命令", payload="{}")
+    with engine.begin() as conn:
+        conn.execute(sql(
+            "UPDATE turn_event SET created_at = datetime('now','-1 hour')"))
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    assert len(blocks) == 1 and blocks[0]["steps"]  # 过程保留可查
+    assert "⏹" in blocks[0]["reply"]  # 标已中断,不装执行中

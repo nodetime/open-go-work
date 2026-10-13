@@ -370,7 +370,9 @@ async def test_正常短答案_先回思考中再回正文_并记双向流水():
     assert replier.replies == ["🤔 思考中…", "答案"]
     assert len(ledger.inbound) == 1 and ledger.inbound[0].sender == "wxid_test"
     assert ledger.annotations == [(1, 1, 1)]  # 入站回填:项目 1 的会话 1
-    out = ledger.outbound[0]
+    ack = ledger.outbound[0]  # 开工回执先落一行(detail=ack,网页同见)
+    assert ack["text"] == "🤔 思考中…" and ack["detail"] == "ack"
+    out = ledger.outbound[1]
     assert out["in_reply_to"] == 1 and out["status"] == "sending"  # 占位,终态在 finish
     assert ledger.finished[-1][1] == "replied"  # 两段式:发送成功补 replied
     assert out["text"] == "答案"
@@ -401,7 +403,7 @@ async def test_claude失败_回复错误提示_出站记failed():
     assert await uc.execute(make_msg()) == "failed"
     assert replier.replies[0] == "🤔 思考中…"
     assert replier.replies[1].startswith("❌")
-    assert ledger.outbound[0]["status"] == "failed"
+    assert ledger.outbound[-1]["status"] == "failed"
 
 
 async def test_项目会话接续_同项目复用_跨项目隔离():
@@ -650,7 +652,7 @@ async def test_升级零变化_无条目无env():
     anchor = sessions.current_of(1)  # 首条自动建线
     assert anchor is not None and anchor.cc_session_id == "sess-1"
     assert ledger.annotations == [(1, 1, 1)]  # 入站回填项目/会话维度
-    assert ledger.outbound[0]["session_id"] == 1
+    assert ledger.outbound[-1]["session_id"] == 1
     await uc.execute(make_msg("第二问"))
     assert claude.session_ids == [None, "sess-1"]  # resume 同线锚点 = 单槽位等价
     assert claude.models == [None, None]
