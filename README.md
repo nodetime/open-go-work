@@ -1,8 +1,17 @@
-# tech-research
+# NodeTime 工作区(monorepo)
 
-技术调研项目：新技术/框架/方案的评估笔记与结论沉淀。
+这个仓库是 [NodeTime](https://github.com/nodetime) 的主工作区——组织名的 **wx-rot-cc** 仓库实际托管整个 monorepo,项目本体在子目录里。
 
-## 目录约定
+## 🚀 主项目
 
-- `docs/` — 调研笔记（一题一文件，命名 `YYYY-MM-DD-主题.md`）
-- 模板：背景 → 候选方案对比 → 实验记录 → 结论与建议
+**→ [wx-rot-cc/](./wx-rot-cc/)** · 微信里的 Claude Code 数字员工平台
+
+一个微信号 + 一个 Web 控制台,背后是同一个数字员工:双通道对话、/plan 方案审批、技能包生态、模型网关、用量统计。定位、架构与能力总览见 **[wx-rot-cc/README.md](./wx-rot-cc/README.md)**,架构决策见 [wx-rot-cc/docs/adr/](./wx-rot-cc/docs/adr/)(ADR-001 ~ 008)。
+
+## 其余目录
+
+| 目录 | 说明 |
+|---|---|
+| `docs/` | 技术调研笔记(一题一文件,`YYYY-MM-DD-主题.md`:背景 → 候选对比 → 实验记录 → 结论) |
+| `reports/` | 调研报告归档 |
+| `wx-rot-cc/` | 主项目(后端 FastAPI + 前端 React,四层架构 + TDD) |
