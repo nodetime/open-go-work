@@ -462,9 +462,16 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         raise
     except ClaudeExecutionError as e:
         # 与 IM 链同语义:失败对用户可读,web 不再裸 500 Internal Server Error
+        text = str(e)
         if recorder:
-            recorder.append(kind="error", text=str(e)[:4000])
-        raise HTTPException(502, f"claude 执行失败:{e}") from e
+            recorder.append(kind="error", text=text[:4000])
+        if text.startswith("⏹"):
+            # 急停是用户动作:正常返回说明,不按执行失败报 502 吓人
+            return ChatOut(
+                reply=text, session_id=session.cc_session_id,
+                duration_sec=round(time.monotonic() - start, 2),
+            )
+        raise HTTPException(502, f"claude 执行失败:{text}") from e
     if result.session_id:
         sessions_store.save_cc_session(session.id, result.session_id, body.text[:20])
     return ChatOut(

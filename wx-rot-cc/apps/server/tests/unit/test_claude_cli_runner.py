@@ -449,7 +449,7 @@ async def test_信号杀死不降级重跑_急停即停(monkeypatch):
     """急停/OOM 强杀:被信号终止与负载无关也不该重跑,直抛确定性失败。"""
     calls, _ = make_runner(monkeypatch, [FakeProc(-9)])
     r = ClaudeCliRunner(settings())
-    with pytest.raises(ClaudeFatalError, match="信号"):
+    with pytest.raises(ClaudeFatalError, match="已停止"):
         await r.run("干活", session_id="s-1")
     assert len(calls) == 1  # 急停后绝不再起进程
 

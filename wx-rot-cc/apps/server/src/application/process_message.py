@@ -136,8 +136,11 @@ class ProcessMessage:
                 return "replied"
             return await self._run_turn(msg, in_id, start, parsed)
         except ClaudeExecutionError as e:
-            await self._reply_quietly(msg, f"❌ {e}")
-            self._record_failure(in_id, msg, start, str(e))
+            text = str(e)
+            # 急停类终止是用户动作不是故障:runner 给的 ⏹ 文案直用,不包 ❌
+            await self._reply_quietly(
+                msg, text if text.startswith(("⏹", "❌")) else f"❌ {text}")
+            self._record_failure(in_id, msg, start, text)
             return "failed"
         except Exception as e:
             await self._reply_quietly(msg, f"❌ 处理失败: {e}")

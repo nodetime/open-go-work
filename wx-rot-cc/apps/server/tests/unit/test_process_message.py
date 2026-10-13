@@ -1230,3 +1230,20 @@ async def test_派生三连撞_落回CC自产():
     assert claude.kw_list[0].get("new_session_id") is None
     row = uc._sessions.rows[1]
     assert row["cc"].startswith("sess-")  # 落回 result 回写
+
+
+async def test_急停终止回温和文案_不包错误号():
+    """用户点停止钮触发的强杀是动作不是故障:⏹ 文案直用,不再「❌ 信号N」。"""
+    from application.ports import ClaudeFatalError
+
+    class StopClaude(FakeClaude):
+        async def run(self, *a, **k):
+            raise ClaudeFatalError(
+                "⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,重发任务即可继续")
+
+    uc, replier, _claude, _s, ledger, _p = make_use_case(claude=StopClaude())
+    assert await uc.execute(make_msg()) == "failed"
+    stop = [t for t in replier.replies if t.startswith("⏹")]
+    assert stop, replier.replies  # 温和文案送达
+    assert not any("信号" in t or t.startswith("❌") for t in replier.replies)
+    assert ledger.outbound[-1]["status"] == "failed"  # 轮仍如实记失败(未完成)

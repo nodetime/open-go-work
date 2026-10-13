@@ -843,3 +843,24 @@ def test_im_busy_在途任务报忙(env):
     d = client.get("/api/im-busy").json()
     assert d["busy"] is True  # 有 sender 在执行即忙(排队不计)
     assert d["running"][0]["sender"] == "wxid_a"
+
+
+def test_chat急停强杀_回温和说明不报502(env):
+    """web 端在途被停止钮强杀:正常 200 + ⏹ 说明,不按执行失败吓人。"""
+    from application.ports import ClaudeFatalError
+    client, _st, fake, project, _e = env
+    fake.error = ClaudeFatalError(
+        "⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,重发任务即可继续")
+    r = client.post("/api/chat",
+                    json={"project_id": project.id, "text": "干活"})
+    assert r.status_code == 200
+    assert r.json()["reply"].startswith("⏹")
+
+
+def test_chat其他执行失败_仍502带原因(env):
+    from application.ports import ClaudeExecutionError
+    client, _st, fake, project, _e = env
+    fake.error = ClaudeExecutionError("boom")
+    r = client.post("/api/chat",
+                    json={"project_id": project.id, "text": "干活"})
+    assert r.status_code == 502 and "boom" in r.json()["detail"]

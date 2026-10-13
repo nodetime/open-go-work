@@ -756,8 +756,10 @@ class ClaudeCliRunner:
         if proc.returncode < 0:
             # 被信号终止 = 急停/OOM 等外部强杀(超时路径在 TimeoutError 分支
             # 先抛,走不到这里):与负载和会话都无关的确定终局,绝不降级重跑
+            # 用户视角这是动作结果不是故障:急停按钮/服务重启,历史都在
             raise ClaudeFatalError(
-                f"claude 被信号 {-proc.returncode} 终止(急停或系统强杀),不重试")
+                "⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,"
+                "重发任务即可继续")
         if proc.returncode != 0:
             detail = err_buf.decode(errors="replace").strip()[:300]
             raise ClaudeExecutionError(f"claude 退出码 {proc.returncode}: {detail or '无输出'}")
