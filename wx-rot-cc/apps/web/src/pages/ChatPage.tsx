@@ -2107,26 +2107,59 @@ function AttachRow({ prompt }: { prompt: string }) {
   )
 }
 
-function useAssetBlob(path: string): { url: string | null; miss: boolean } {
+function useAssetBlob(path: string): { url: string | null; source: string; miss: boolean } {
   const [url, setUrl] = useState<string | null>(null)
+  const [source, setSource] = useState("")
   const [miss, setMiss] = useState(false)
   useEffect(() => {
     let alive = true
     fetch(`api/asset?path=${encodeURIComponent(path)}`, {
       headers: { "X-Admin-Key": getKey() },
     })
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((b) => alive && setUrl(URL.createObjectURL(b)))
+      .then((r) =>
+        r.ok ? r.blob().then((b) => ({ b, src: r.headers.get("X-Attach-Source") || "" }))
+             : Promise.reject(new Error(`HTTP ${r.status}`)))
+      .then(({ b, src }) => {
+        if (!alive) return
+        setUrl(URL.createObjectURL(b))
+        setSource(src)
+      })
       .catch(() => alive && setMiss(true))
     return () => {
       alive = false
     }
   }, [path])
-  return { url, miss }
+  return { url, source, miss }
+}
+
+/** 全屏预览层(原型同款):大图 + 来源标注 + 点击遮罩关闭。 */
+function AttachOverlay({ url, source, onClose }: {
+  url: string; source: string; onClose: () => void
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6"
+      onClick={onClose}
+    >
+      <img src={url} alt="" className="max-h-[76vh] max-w-[88vw] rounded-xl shadow-2xl" />
+      <p className="mt-4 text-xs text-muted-foreground">
+        来源:
+        {source === "oss" ? (
+          <span className="ml-1 text-amber-500">☁ OSS 回源(30 天内可看)</span>
+        ) : (
+          <span className="ml-1 text-emerald-500">本地文件 · 零 OSS 流量</span>
+        )}
+      </p>
+      <button className="absolute top-4 right-5 text-2xl text-muted-foreground/80" onClick={onClose}>
+        ×
+      </button>
+    </div>
+  )
 }
 
 function AttachThumb({ path }: { path: string }) {
-  const { url, miss } = useAssetBlob(path)
+  const { url, source, miss } = useAssetBlob(path)
+  const [zoom, setZoom] = useState(false)
   if (miss)
     return (
       <div className="flex size-24 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border text-[10px] text-muted-foreground/70">
@@ -2135,13 +2168,28 @@ function AttachThumb({ path }: { path: string }) {
     )
   if (!url) return <div className="size-24 animate-pulse rounded-xl bg-muted/60" />
   return (
-    <img
-      src={url}
-      alt=""
-      title="点击查看大图"
-      className="size-24 cursor-zoom-in rounded-xl border border-border object-cover transition-colors hover:border-primary/50"
-      onClick={() => window.open(url, "_blank")}
-    />
+    <>
+      <div className="relative size-24">
+        <img
+          src={url}
+          alt=""
+          title="点击查看大图"
+          className="size-24 cursor-zoom-in rounded-xl border border-border object-cover transition-colors hover:border-primary/50"
+          onClick={() => setZoom(true)}
+        />
+        <span
+          className={
+            "absolute right-1 bottom-1 rounded-full px-1.5 py-px text-[9px] text-white " +
+            (source === "oss" ? "bg-amber-500/90" : "bg-black/60")
+          }
+        >
+          {source === "oss" ? "☁ OSS" : "本地"}
+        </span>
+      </div>
+      {zoom && (
+        <AttachOverlay url={url} source={source} onClose={() => setZoom(false)} />
+      )}
+    </>
   )
 }
 

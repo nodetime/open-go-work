@@ -1057,8 +1057,8 @@ async def asset_preview(request: Request, path: str = Query(...)) -> Response:
     tag = next((t for root, t in roots if _within(p, root)), None)
     if tag is None:
         raise HTTPException(404, "附件不在可访问范围")
-    if p.is_file():  # 态①:本地命中
-        return FileResponse(p)
+    if p.is_file():  # 态①:本地命中(来源头给前端做「本地」角标)
+        return FileResponse(p, headers={"X-Attach-Source": "local"})
     mirror = getattr(request.app.state, "attach_mirror", None)  # 态②:OSS 回源
     if mirror is not None:
         root = next(r for r, t in roots if t == tag)
@@ -1068,7 +1068,8 @@ async def asset_preview(request: Request, path: str = Query(...)) -> Response:
             import mimetypes
 
             media = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-            return StreamingResponse(obj, media_type=media)
+            return StreamingResponse(
+                obj, media_type=media, headers={"X-Attach-Source": "oss"})
     raise HTTPException(404, "附件已不可用(本地与 OSS 均无)")  # 态③
 
 
