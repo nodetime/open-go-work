@@ -58,8 +58,10 @@ class Bridge:
         settings: Settings,
         loop: asyncio.AbstractEventLoop,
         contacts: ContactStore | None = None,
+        attach_mirror=None,  # ADR-009 附件 OSS 镜像(可选,未注入则不双写)
     ) -> None:
         self.s = settings
+        self._mirror = attach_mirror
         self.loop = loop
         self._contacts = contacts
         self.queue: asyncio.Queue[InboundMessage] = asyncio.Queue(maxsize=100)
@@ -213,7 +215,10 @@ class Bridge:
                     renamed = saved.with_suffix(want)
                     saved.rename(renamed)
                     saved = renamed
-            return str(saved.resolve())  # 绝对路径:CC 的 cwd 与服务进程不同,相对路径会错位
+            local = saved.resolve()  # 绝对路径:CC 的 cwd 与服务进程不同,相对路径会错位
+            if self._mirror is not None:  # ADR-009:异步镜像 OSS(30 天),失败不阻塞
+                self._mirror.spawn_push(local, root=self.s.upload_root, tag="wx")
+            return str(local)
         except Exception as e:  # CDN 超时/解密失败等:丢附件不丢消息流
             LOG.warning("附件下载失败: %s", e)
             return None

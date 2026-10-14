@@ -103,7 +103,11 @@ async def lifespan(app: FastAPI):
     models = SqliteModelStore(engine)
     skill_packs = SqliteSkillPackStore(engine)
     plans = SqlitePlanStore(engine)
-    bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts)
+    from infrastructure.attachment_mirror import AttachmentMirror
+    attach_mirror = AttachmentMirror()
+    app.state.attach_mirror = attach_mirror  # 预览端点同款引用
+    bridge = Bridge(settings, asyncio.get_running_loop(), contacts=contacts,
+                    attach_mirror=attach_mirror)
     # 启动补告的推送部分:必须在 bridge 定义之后——stale_in 非空时
     # 先行引用未定义的 bridge 会 UnboundLocalError,进程起不来。
     if stale_in and bridge.bot is not None:

@@ -18,7 +18,7 @@ from typing import Annotated
 import qrcode
 import qrcode.image.svg
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from httpx import HTTPError as HttpxHTTPError
 
 from api.schemas import (
@@ -737,6 +737,11 @@ async def file_upload(
         _browser_of(request, project).save_bytes(dest, data)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
+    mirror = getattr(request.app.state, "attach_mirror", None)  # ADR-009 双写
+    if mirror is not None:
+        mirror.spawn_push(
+            Path(project.cwd) / dest, root=Path(project.cwd),
+            tag=Path(project.cwd).name)
     return {"ok": True, "path": dest}
 
 
@@ -1033,6 +1038,48 @@ async def cc_link(request: Request, cc: str = Query(...)) -> CcLinkItem:
     return CcLinkItem(**link) if link else CcLinkItem(alive=False)
 
 
+@router.get("/api/asset")
+async def asset_preview(request: Request, path: str = Query(...)) -> Response:
+    """附件预览三态(ADR-009):本地→字节直回(零 OSS 流量);本地无→OSS
+    内网代理流回(同源无 CORS);双无→404(前端 🧩 缺省)。路径白名单:
+    必须落在某项目工作区或微信附件根内,防任意文件读。
+    """
+    _admin(request)
+    p = Path(path)
+    if not p.is_absolute():
+        raise HTTPException(404, "附件路径须为绝对路径")
+    settings = request.app.state.settings
+    roots: list[tuple[Path, str]] = [
+        (Path(pr.cwd), Path(pr.cwd).name)
+        for pr in request.app.state.projects.list_all()
+    ]
+    roots.append((Path(settings.upload_root).resolve(), "wx"))
+    tag = next((t for root, t in roots if _within(p, root)), None)
+    if tag is None:
+        raise HTTPException(404, "附件不在可访问范围")
+    if p.is_file():  # 态①:本地命中
+        return FileResponse(p)
+    mirror = getattr(request.app.state, "attach_mirror", None)  # 态②:OSS 回源
+    if mirror is not None:
+        root = next(r for r, t in roots if t == tag)
+        key = mirror.derive_key(p, root=root, tag=tag)
+        obj = await asyncio.to_thread(mirror.fetch, key) if key else None
+        if obj is not None:
+            import mimetypes
+
+            media = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+            return StreamingResponse(obj, media_type=media)
+    raise HTTPException(404, "附件已不可用(本地与 OSS 均无)")  # 态③
+
+
+def _within(p: Path, root: Path) -> bool:
+    try:
+        p.resolve().relative_to(Path(root).resolve())
+        return True
+    except ValueError:
+        return False
+
+
 @router.get("/api/im-busy")
 async def im_busy(request: Request) -> dict:
     """IM 任务在途快照:微信链路任务在服务端跑,网页 busy/停止钮看这里。
@@ -1159,7 +1206,7 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
         model=last_model.model if last_model else "",
         history_tokens=history_tokens,
         fixed_tokens=max(0, ctx - history_tokens),
-        breakdown=[ContextPartItem(label=l, tokens=t) for l, t in top],
+        breakdown=[ContextPartItem(label=lbl, tokens=t) for lbl, t in top],
     )
 
 

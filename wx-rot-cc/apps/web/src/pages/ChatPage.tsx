@@ -56,6 +56,7 @@ import {
 } from "@/lib/plansApi"
 import { adoptServerTurns, type Turn } from "@/lib/turns"
 import { clipboardFiles } from "@/lib/clipboard"
+import { extractAttach } from "@/lib/attach"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { DocViewer } from "@/components/DocViewer"
 
@@ -1815,6 +1816,7 @@ function TurnBubble({
         >
           {turn.text}
         </p>
+        <AttachRow prompt={turn.text} />
         {menuOpen && (
           <div
             ref={menuRef}
@@ -2089,6 +2091,78 @@ function PlanCard({
         </div>
       )}
     </div>
+  )
+}
+
+/** 附件行(ADR-009):轮文本提取附件路径,图片缩略图(本地优先 fetch blob,
+ *  失败 🧩 缺省),文件 chip 点击取回打开。 */
+function AttachRow({ prompt }: { prompt: string }) {
+  const { images, files } = useMemo(() => extractAttach(prompt), [prompt])
+  if (!images.length && !files.length) return null
+  return (
+    <div className="mt-1.5 flex flex-wrap justify-end gap-1.5">
+      {images.map((pt) => <AttachThumb key={pt} path={pt} />)}
+      {files.map((pt) => <AttachFile key={pt} path={pt} />)}
+    </div>
+  )
+}
+
+function useAssetBlob(path: string): { url: string | null; miss: boolean } {
+  const [url, setUrl] = useState<string | null>(null)
+  const [miss, setMiss] = useState(false)
+  useEffect(() => {
+    let alive = true
+    fetch(`api/asset?path=${encodeURIComponent(path)}`, {
+      headers: { "X-Admin-Key": getKey() },
+    })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b) => alive && setUrl(URL.createObjectURL(b)))
+      .catch(() => alive && setMiss(true))
+    return () => {
+      alive = false
+    }
+  }, [path])
+  return { url, miss }
+}
+
+function AttachThumb({ path }: { path: string }) {
+  const { url, miss } = useAssetBlob(path)
+  if (miss)
+    return (
+      <div className="flex size-24 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border text-[10px] text-muted-foreground/70">
+        🧩 已过期
+      </div>
+    )
+  if (!url) return <div className="size-24 animate-pulse rounded-xl bg-muted/60" />
+  return (
+    <img
+      src={url}
+      alt=""
+      title="点击查看大图"
+      className="size-24 cursor-zoom-in rounded-xl border border-border object-cover transition-colors hover:border-primary/50"
+      onClick={() => window.open(url, "_blank")}
+    />
+  )
+}
+
+function AttachFile({ path }: { path: string }) {
+  const { url, miss } = useAssetBlob(path)
+  const name = path.split("/").pop() || path
+  if (miss)
+    return (
+      <span className="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-[11px] text-muted-foreground/50">
+        🧩 {name}(已过期)
+      </span>
+    )
+  return (
+    <button
+      title="点击打开/下载"
+      disabled={!url}
+      onClick={() => url && window.open(url, "_blank")}
+      className="flex items-center gap-1 rounded-full bg-black/15 px-2.5 py-1 text-[11px] transition-colors hover:bg-black/25 disabled:opacity-60"
+    >
+      📎 {name}
+    </button>
   )
 }
 

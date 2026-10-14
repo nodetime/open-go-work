@@ -101,3 +101,46 @@ def test_越界与不存在一律404(env):
     ]:
         assert getattr(client, method)(url, **kw).status_code == 404
     assert client.get("/api/projects/999/files").status_code == 404
+
+
+def test_asset预览三态_本地命中_白名单外404(tmp_path, monkeypatch):
+    """ADR-009:本地文件直回;白名单外(任意路径)404 防任意读。"""
+    import asyncio
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import router
+    from config import Settings
+    from infrastructure.db import make_engine
+    from infrastructure.repositories import SqliteProjectStore
+
+    engine = make_engine(f"sqlite:///{tmp_path}/t.db")
+    projects = SqliteProjectStore(engine, work_root=tmp_path / "work")
+    project = projects.create("wxid_t", "demo")
+    img = tmp_path / "work" / "p1" / "uploads" / "a.png"
+    img.parent.mkdir(parents=True, exist_ok=True)
+    img.write_bytes(b"\x89PNG fake")
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.projects = projects
+    client = TestClient(app, headers={"x-admin-key": "k"})
+    r = client.get("/api/asset", params={"path": str(img)})
+    assert r.status_code == 200 and r.content.startswith(b"\x89PNG")  # 态①本地
+    evil = tmp_path / "etc_passwd"
+    evil.write_text("x")
+    assert client.get("/api/asset", params={"path": str(evil)}).status_code == 404
+    assert client.get("/api/asset", params={
+        "path": str(img) + ".miss.png"}).status_code == 404  # 双无(无 mirror)
+
+
+def test_asset_derive_key_派生与白名单同源(tmp_path):
+    from infrastructure.attachment_mirror import AttachmentMirror
+
+    derive_key = AttachmentMirror.derive_key
+
+    root = tmp_path / "work" / "p1"
+    f = root / "uploads" / "x.png"
+    assert derive_key(f, root=root, tag="p1") == "attach/p1/uploads/x.png"
+    assert derive_key(tmp_path / "elsewhere", root=root, tag="p1") is None
