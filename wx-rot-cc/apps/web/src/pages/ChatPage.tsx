@@ -55,6 +55,7 @@ import {
   type PlanItem,
 } from "@/lib/plansApi"
 import { adoptServerTurns, type Turn } from "@/lib/turns"
+import { clipboardFiles } from "@/lib/clipboard"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { DocViewer } from "@/components/DocViewer"
 
@@ -517,14 +518,23 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     setPending([])
   }, [projectId])
 
-  /** 附件暂存(纯本地,不落服务器);同名同大小去重。 */
-  function stageFiles(files: FileList | null) {
+  /** 附件暂存(纯本地,不落服务器);同名同大小去重。
+   *  入口三合一:文件选择器 / 剪贴板粘贴 / 拖放——粘贴截图自动命名,
+   *  文本不拦截(默认进输入框,能粘多少粘多少)。 */
+  function stageFiles(files: FileList | File[] | null) {
     if (!files?.length) return
     setPending((prev) => {
       const known = new Set(prev.map((f) => `${f.name}:${f.size}`))
       return [...prev, ...Array.from(files).filter(
         (f) => !known.has(`${f.name}:${f.size}`))]
     })
+  }
+
+  /** 剪贴板/拖放的文件入暂存;超限就地提示(不吓人,其余照收)。 */
+  function stageFromDataTransfer(dt: DataTransfer | null) {
+    const { files, rejects } = clipboardFiles(dt)
+    if (files.length) stageFiles(files)
+    if (rejects.length) flashMsg(`没接住:${rejects.join("、")}`)
   }
 
   /** 发送时刻上传暂存附件:任一失败则整条消息不发(pending 保留可重试)。 */
@@ -1158,14 +1168,21 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             {/* 附件 chips:待发送列表,随消息发送;模型入口已挪进输入框右下角 */}
             {pending.map((f) => (
               <span key={`${f.name}:${f.size}`} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                📎 {f.name}
+                {/\.png|\.jpe?g|\.gif|\.webp|\.bmp$/i.test(f.name) ? "🖼" : f.name.endsWith(".txt") ? "📄" : "📎"} {f.name}
                 <button className="opacity-60 hover:opacity-100" onClick={() => setPending((p) => p.filter((x) => x !== f))}>×</button>
               </span>
             ))}
           </div>
         )}
         {/* 输入卡片分两层(学 Claude app):层1 textarea 独占整行,层2 工具条左右分区 */}
-        <div className="relative rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50">
+        <div
+          className="relative rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            stageFromDataTransfer(e.dataTransfer)
+          }}
+        >
         <div className="flex items-end gap-1">
           {/* 指令按钮:/ 显式入口(移动端无键盘也能开面板),点了往输入框插斜杠 */}
           {cmdOpen && cmdMatches.length > 0 && (
@@ -1233,6 +1250,14 @@ export function ChatPage({ projects }: { projects: Project[] }) {
             onChange={(e) => {
               setInput(e.target.value)
               setCmdClosed(false)
+            }}
+            onPaste={(e) => {
+              // 文件(截图/复制的文件)→ 暂存 chips;纯文本不拦截,默认进输入框
+              const { files } = clipboardFiles(e.clipboardData)
+              if (files.length) {
+                e.preventDefault()
+                stageFromDataTransfer(e.clipboardData)
+              }
             }}
             onKeyDown={(e) => {
               // 输入法组合期一律放行:组合中 Enter 是上屏不是发送,
