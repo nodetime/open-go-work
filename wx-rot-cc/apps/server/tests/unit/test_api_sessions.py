@@ -864,3 +864,23 @@ def test_chat其他执行失败_仍502带原因(env):
     r = client.post("/api/chat",
                     json={"project_id": project.id, "text": "干活"})
     assert r.status_code == 502 and "boom" in r.json()["detail"]
+
+
+def test_turns附件结构化透出_时间线缩略图数据源(env):
+    """ADR-009 修正:web 链 prompt 事件 payload 塞附件 JSON,turns 透出
+    attachments 字段——前端不再靠文本提取(原实现提取恒空,用户实报)。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="看图", payload='{"attachments": ["/w/p1/uploads/a.png"]}')
+    rec.append(kind="text", text="好")
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    by_prompt = {b["prompt"]: b for b in blocks}
+    assert by_prompt["看图"]["attachments"] == ["/w/p1/uploads/a.png"]
+    # 旧轮(payload 是纯文本)安全降级:空附件不炸
+    rec.begin()
+    rec.append(kind="prompt", text="旧格式", payload="旧格式")
+    rec.append(kind="text", text="好")
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    assert {b["prompt"]: b for b in blocks}["旧格式"]["attachments"] == []

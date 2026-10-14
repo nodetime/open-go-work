@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from pathlib import Path
 
@@ -182,7 +183,14 @@ class ProcessMessage:
         )
         if recorder:
             recorder.begin()  # 开轮:事件流与外键链的锚点(recorder 已绑定会话)
-            recorder.append(kind="prompt", text=prompt, payload=prompt)  # user 气泡数据源
+            # 附件结构化入 payload(ADR-009):text 保持注入全文(历史行为),
+            # 时间线缩略图走结构化字段不靠文本提取
+            recorder.append(
+                kind="prompt", text=prompt,
+                payload=json.dumps(
+                    {"attachments": list(msg.attachments)}
+                    if msg.attachments else {}),
+            )
         # ADR-007 首轮平台派 id:锚点先行(spawn 前落库),败退 CC 自产
         # (公共编排,web 链 routes 同款——语义单点)
         new_sid = issue_for_turn(

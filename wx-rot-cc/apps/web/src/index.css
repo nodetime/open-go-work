@@ -67,3 +67,12 @@ body {
   color: var(--foreground);
   font-feature-settings: "tnum";
 }
+
+/* 暂存 chips / 附件缩略图入场:轻弹入(上传暂存体验,ADR-009) */
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.86); }
+  to { opacity: 1; transform: scale(1); }
+}
+.animate-pop {
+  animation: pop-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}

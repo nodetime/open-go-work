@@ -431,7 +431,9 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     recorder = turn_events.recorder_for(session.id) if turn_events else None
     if recorder:
         recorder.begin()
-        recorder.append(kind="prompt", text=body.text, payload=body.text)
+        # 附件结构化入 payload(ADR-009):时间线缩略图不靠文本提取
+        recorder.append(kind="prompt", text=body.text,
+                        payload=json.dumps({"attachments": paths}))
     # ADR-007 首轮平台派 id(与微信链同款公共编排,锚点先行)
     new_sid = issue_for_turn(
         claude, sessions_store, session, project.cwd,
@@ -1502,6 +1504,9 @@ async def session_turns(
                 continue  # 回滚留痕只落账不渲染:被裁轮的空壳块会成假消息
             if e.kind == "prompt":
                 b.prompt = e.text
+                with contextlib.suppress(json.JSONDecodeError, TypeError):
+                    b.attachments = list(
+                        (json.loads(e.payload or "{}").get("attachments") or []))
             elif e.kind == "text":
                 b.reply = e.text  # 轮内最后一个 text 胜出=最终回复
                 # ISO 带偏移:前端 new Date 可靠解析(iOS 对非 ISO 格式月日会错乱)

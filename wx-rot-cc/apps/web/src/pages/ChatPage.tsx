@@ -1165,7 +1165,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       <div className="min-w-0 pt-3">
         <div className="mx-auto w-full max-w-3xl">
         {pending.length > 0 && (
-          <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto">
+          <div className="mb-1.5 flex animate-pop items-center gap-1.5 overflow-x-auto">
             {/* 附件 chips:待发送列表,随消息发送;模型入口已挪进输入框右下角 */}
             {pending.map((f) => (
               <span key={`${f.name}:${f.size}`} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
@@ -1531,7 +1531,8 @@ function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
   const out: Turn[] = []
   for (const b of blocks) {
     if (b.prompt)
-      out.push({ role: "user", text: b.prompt, turnNo: b.turn_no }) // 轮号随 user 气泡:长按回滚的锚点
+      out.push({ role: "user", text: b.prompt, turnNo: b.turn_no,
+                 attachments: b.attachments?.length ? b.attachments : undefined })
     const executing = !b.reply
     out.push({
       role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
@@ -1816,7 +1817,7 @@ function TurnBubble({
         >
           {turn.text}
         </p>
-        <AttachRow prompt={turn.text} />
+        <AttachRow prompt={turn.text} attachments={turn.attachments} />
         {menuOpen && (
           <div
             ref={menuRef}
@@ -2096,11 +2097,25 @@ function PlanCard({
 
 /** 附件行(ADR-009):轮文本提取附件路径,图片缩略图(本地优先 fetch blob,
  *  失败 🧩 缺省),文件 chip 点击取回打开。 */
-function AttachRow({ prompt }: { prompt: string }) {
-  const { images, files } = useMemo(() => extractAttach(prompt), [prompt])
+function AttachRow({ prompt, attachments }: {
+  prompt: string; attachments?: string[]
+}) {
+  // 结构化字段优先(ADR-009);旧轮兜底:微信链注入文本提取
+  const { images, files } = useMemo(
+    () => (attachments?.length
+      ? (() => {
+          const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i
+          return {
+            images: attachments.filter((x) => IMG.test(x)),
+            files: attachments.filter((x) => !IMG.test(x)),
+          }
+        })()
+      : extractAttach(prompt)),
+    [prompt, attachments],
+  )
   if (!images.length && !files.length) return null
   return (
-    <div className="mt-1.5 flex flex-wrap justify-end gap-1.5">
+    <div className="mt-1.5 flex animate-pop flex-wrap justify-end gap-1.5">
       {images.map((pt) => <AttachThumb key={pt} path={pt} />)}
       {files.map((pt) => <AttachFile key={pt} path={pt} />)}
     </div>
@@ -2162,7 +2177,7 @@ function AttachThumb({ path }: { path: string }) {
   const [zoom, setZoom] = useState(false)
   if (miss)
     return (
-      <div className="flex size-24 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border text-[10px] text-muted-foreground/70">
+      <div className="flex size-24 animate-pop flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border text-[10px] text-muted-foreground/70">
         🧩 已过期
       </div>
     )

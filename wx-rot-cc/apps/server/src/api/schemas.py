@@ -428,6 +428,7 @@ class TurnBlockItem(BaseModel):
 
     turn_no: int
     prompt: str = ""
+    attachments: list[str] = []  # 轮附件路径(结构化,ADR-009 时间线缩略图数据源)
     steps: list[TurnStepItem] = []  # 中间过程(thinking/工具往返;首末 text 除外)
     reply: str = ""  # 最终 assistant 文本(轮末 text)
     reply_at: str | None = None

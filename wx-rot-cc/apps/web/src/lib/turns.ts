@@ -18,6 +18,7 @@ export interface Turn {
   steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
   turnNo?: number // 轮号(事件流会话):增量合并的对齐键
   executing?: boolean // 进行中轮(事件流已有步骤、回复未落):渲染执行区
+  attachments?: string[] // 轮附件路径(结构化,ADR-009):时间线缩略图数据源
 }
 
 interface _Seg {

@@ -127,6 +127,7 @@ export interface TurnStep {
 }
 
 export interface TurnBlock {
+  attachments?: string[]
   turn_no: number
   prompt: string
   steps: TurnStep[]
