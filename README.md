@@ -12,6 +12,8 @@
 
 | 目录 | 说明 |
 |---|---|
+| `deploy/` | 单机部署资产(唯一事实来源):bootstrap / update / doctor 三脚本(Python 标准库)+ unit 模板 + env 样例 |
+| `.claude/skills/` | 仓库级技能:wxrot-deploy(部署指挥层,复用 deploy/ 脚本 + 架构/runbook/清单三份参考) |
 | `docs/` | 技术调研笔记(一题一文件,`YYYY-MM-DD-主题.md`:背景 → 候选对比 → 实验记录 → 结论) |
 | `reports/` | 调研报告归档 |
 | `wx-rot-cc/` | 主项目(后端 FastAPI + 前端 React,四层架构 + TDD) |

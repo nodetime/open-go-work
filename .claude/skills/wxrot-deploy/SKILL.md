@@ -1,0 +1,34 @@
+---
+name: wxrot-deploy
+description: wx-rot-cc 单机部署/升级/体检/排障。触发:部署 wx-rot-cc、新机安装、升级服务、发版、服务起不来、迁移机器、体检。脚本单一来源在 deploy/,本技能负责指挥与验证。
+---
+
+# wx-rot-cc 部署技能
+
+## 决策树(按诉求路由)
+
+| 诉求 | 动作 |
+|---|---|
+| 裸新机首次部署 | `python3 deploy/bootstrap.py`(幂等;先 `--dry-run` 走查更稳) |
+| 改了代码要发版 | `python3 deploy/update.py`(含验证关卡,失败自动吐 journal 尾部) |
+| 服务异常/起不来 | `python3 deploy/doctor.py` 定位 → 对照 references/runbook.md |
+| 迁移机器 | references/checklist.md 的「迁移」段:数据目录 + creds + unit 三件套 |
+| 想懂这套系统 | references/architecture.md(进程树/端口/数据流) |
+
+脚本统一经 `scripts/deployctl.py` 或直接调 `deploy/*.py`,两者等价——
+**可执行逻辑只在 deploy/,改脚本去那里改,本目录永不复制脚本**。
+
+## 铁律(执行时逐条自检,一条都不许省)
+
+1. **restart 后必须验证**:`/api/build` 的 commit == 目标 commit 且 `/health` 通——
+   `systemctl --user is-active` 显示 active **不算数**(旧进程也可能 active)。
+2. **CC 是服务子进程**:restart 会杀在途任务(优雅关停 120s 排干窗口)。
+   发版前确认没有在途轮,或告知用户会被标「⏹ 已中断」。
+3. **`.env` 只从 `deploy/env.example` 起草**:真实密钥永不回显、永不写进任何
+   会推送到第三方的产出;`data/` 整目录不入 git。
+4. **诊断不猜**:先 doctor 的 12 项客观数据,再 runbook 对照,最后才动配置。
+
+## 验证话术(向用户汇报时)
+
+上线确认三件套:目标 commit → 重启时刻 → build 指纹 + health 实测。
+缺任何一件都只能报「未验证」,不许说「应该好了」。
