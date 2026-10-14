@@ -87,7 +87,7 @@ class AttachmentMirror:
 
     async def push(self, local: Path, *, root: Path, tag: str) -> None:
         """异步双写:失败静默(镜像尽力而为,本地才是真相源)。"""
-        key = derive_key(local, root=root, tag=tag)
+        key = self.derive_key(local, root=root, tag=tag)
         if key is None or not self._ensure():
             return
         try:

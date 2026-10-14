@@ -1504,9 +1504,13 @@ async def session_turns(
                 continue  # 回滚留痕只落账不渲染:被裁轮的空壳块会成假消息
             if e.kind == "prompt":
                 b.prompt = e.text
-                with contextlib.suppress(json.JSONDecodeError, TypeError):
-                    b.attachments = list(
-                        (json.loads(e.payload or "{}").get("attachments") or []))
+                # 附件是增强字段:任何脏 payload 都不许打断时间线(P0 实报:
+                # payload 为 JSON 数组/数字时 .get 抛 AttributeError → 500)
+                with contextlib.suppress(Exception):
+                    parsed = json.loads(e.payload or "{}")
+                    vals = parsed.get("attachments") if isinstance(parsed, dict) else None
+                    if isinstance(vals, list):
+                        b.attachments = [str(x) for x in vals]
             elif e.kind == "text":
                 b.reply = e.text  # 轮内最后一个 text 胜出=最终回复
                 # ISO 带偏移:前端 new Date 可靠解析(iOS 对非 ISO 格式月日会错乱)

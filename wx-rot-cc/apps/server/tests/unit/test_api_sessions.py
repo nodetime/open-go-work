@@ -884,3 +884,18 @@ def test_turns附件结构化透出_时间线缩略图数据源(env):
     rec.append(kind="text", text="好")
     blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
     assert {b["prompt"]: b for b in blocks}["旧格式"]["attachments"] == []
+
+
+def test_turns脏payload不打断时间线(env):
+    """P0 回归(用户实报 turns 500):payload 为 JSON 数组/数字/垃圾串时,
+    附件解析静默降级,时间线照常返回。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    for payload in ('["a","b"]', "123", "垃圾串", '{"attachments": "不是列表"}'):
+        rec.begin()
+        rec.append(kind="prompt", text=f"轮{payload}", payload=payload)
+        rec.append(kind="text", text="答")
+    r = client.get(f"/api/sessions/{s.id}/turns")
+    assert r.status_code == 200
+    assert all(b["attachments"] == [] for b in r.json()["blocks"])
