@@ -14,44 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
     DRY, ROOT, SERVER, WEB, ensure_cmd, fail, home, node_bin_dir, ok,
-    run, step, unit_path, warn, which,
+    run, step, unit_path, warn,
 )
 
 PORT = 8300
-
-
-def install_uv() -> str:
-    from pathlib import Path as P
-
-    for cand in (which("uv"), str(home() / ".local" / "bin" / "uv")):
-        if cand and P(cand).exists():
-            ok(f"uv 已装:{cand}")
-            return cand
-    step("安装 uv(官方脚本,装到 ~/.local/bin)")
-    run(["sh", "-c",
-         "curl -LsSf https://astral.sh/uv/install.sh | sh"], check=True)
-    return str(home() / ".local" / "bin" / "uv")
-
-
-def install_node() -> str:
-    if Path(node_bin_dir() + "/node").exists() and node_bin_dir() != "/usr/bin":
-        return node_bin_dir()
-    if run(["which", "node"], check=False, capture=True) and not DRY:
-        return "/usr/bin"
-    step("安装 Node 22(nvm,用户级——claude CLI 挂 nvm 最稳)")
-    run(["sh", "-c",
-         'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash'])
-    warn("nvm 需重开 shell 或 source ~/.bashrc 后重跑本脚本(幂等会接着走)")
-    fail("请 source ~/.nvm/nvm.sh && nvm install 22 后重跑")
-
-
-def install_claude_cli(node_bin: str) -> None:
-    claude = Path(node_bin) / "claude"
-    if claude.exists():
-        ok(f"claude CLI 已装:{claude}")
-        return
-    step("安装 claude CLI(npm 全局,进 nvm bin)")
-    run(["sh", "-c", f"export PATH={node_bin}:$PATH && npm install -g @anthropic-ai/claude-code"])
 
 
 def backend() -> None:
@@ -102,10 +68,12 @@ def systemd_unit() -> None:
 def main() -> None:
     if DRY:
         warn("DRY-RUN 模式:只打印将执行的动作,零副作用")
-    step("① 依赖体检与补装")
-    install_uv()
-    node_bin = install_node()
-    install_claude_cli(node_bin)
+    step("① 依赖前置(检查+自动装,幂等;详见 deploy/deps.py)")
+    import deps
+
+    deps.ensure_uv()
+    deps.ensure_node()
+    deps.ensure_claude()
     step("② 后端装配")
     backend()
     step("③ 前端构建")

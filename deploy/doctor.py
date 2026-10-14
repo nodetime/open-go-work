@@ -34,16 +34,17 @@ def sysctl(*args: str) -> str:
 def main() -> None:
     print(f"wx-rot-cc 体检({SERVER})\n")
     # 1-3 依赖
+    import deps
+
     py = which("python3") or which("python")
     check("python3 ≥3.12", bool(py) and sys.version_info >= (3, 12),
           sys.version.split()[0] if py else "未找到")
-    uv_path = which("uv") or str(Path.home() / ".local" / "bin" / "uv")
-    check("uv", Path(uv_path).exists(), uv_path if Path(uv_path).exists() else "缺(跑 bootstrap 自动装)")
-    nb = node_bin_dir()
-    check("node/nvm bin", Path(nb, "node").exists() or which("node") is not None, nb)
-    claude = Path(nb, "claude")
-    check("claude CLI", claude.exists() or which("claude") is not None,
-          str(claude) if claude.exists() else "缺(bootstrap 自动装)")
+    uv_path = deps.detect_uv()
+    check("uv", bool(uv_path), uv_path or "缺 → python3 deploy/deps.py 自动装")
+    nb = deps.detect_node_bin()
+    check("node/nvm bin", bool(nb) and (Path(nb) / "node").exists(), nb or "缺 → python3 deploy/deps.py")
+    claude = deps.detect_claude()
+    check("claude CLI", bool(claude), claude or "缺 → python3 deploy/deps.py")
     # 4-5 装配
     check("后端 venv", (SERVER / ".venv" / "bin" / "python").exists(),
           "uv sync 产物")

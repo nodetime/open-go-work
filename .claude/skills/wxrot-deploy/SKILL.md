@@ -7,9 +7,13 @@ description: wx-rot-cc 单机部署/升级/体检/排障。触发:部署 wx-rot-
 
 ## 决策树(按诉求路由)
 
+**第 0 步(任何动作前)**:`python3 deploy/deps.py` —— 依赖检查,**缺什么直接装什么**
+(python3 ≥3.12 / uv / node 22 / claude CLI,幂等可重复;`--check` 只报告不装)。
+不要把「缺依赖」当结论报给用户——装完再继续。
+
 | 诉求 | 动作 |
 |---|---|
-| 裸新机首次部署 | `python3 deploy/bootstrap.py`(幂等;先 `--dry-run` 走查更稳) |
+| 裸新机首次部署 | 第 0 步依赖 → `python3 deploy/bootstrap.py`(幂等;先 `--dry-run` 走查更稳) |
 | 改了代码要发版 | `python3 deploy/update.py`(含验证关卡,失败自动吐 journal 尾部) |
 | 服务异常/起不来 | `python3 deploy/doctor.py` 定位 → 对照 references/runbook.md |
 | 迁移机器 | references/checklist.md 的「迁移」段:数据目录 + creds + unit 三件套 |

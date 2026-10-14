@@ -56,6 +56,11 @@ def verify(expected: str) -> None:
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
+    step("⓪ 依赖前置(缺则自动装,幂等)")
+    import deps
+
+    deps.ensure_uv()
+    deps.ensure_node()
     if "--skip-pull" not in sys.argv:
         step("① 拉取最新代码")
         run(["git", "-C", str(root), "pull", "--ff-only"])

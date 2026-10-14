@@ -3,7 +3,9 @@
 > 全部脚本 **Python 标准库实现**:裸机有 python3 即可跑,无 shell 方言依赖。
 > 数字员工视角的部署技能在 `.claude/skills/wxrot-deploy/`(指挥层,复用本目录脚本)。
 
-## 三条命令
+## 命令
+
+**第 0 步(前置)**:`python3 deploy/deps.py` —— 依赖检查+自动安装(缺则装,幂等;`--check` 只报告)
 
 | 场景 | 命令 |
 |---|---|
@@ -15,7 +17,8 @@
 
 ```
 deploy/
-├── bootstrap.py            # 新机:依赖(uv/nvm/claude CLI,只装缺)→ sync → env → build → unit → 起服
+├── deps.py                 # 依赖前置:检查+自动安装(python3/uv/node/claude CLI;bootstrap/update 内置调用)
+├── bootstrap.py            # 新机:依赖(经 deps)→ sync → env → build → unit → 起服
 ├── update.py               # 升级:pull → sync → build → restart → 验证(is-active 不算数)
 ├── doctor.py               # 体检:python/uv/node/claude/venv/env/unit/服务/端口/health/指纹/数据/凭据
 ├── _common.py              # 公共库(仅标准库)
