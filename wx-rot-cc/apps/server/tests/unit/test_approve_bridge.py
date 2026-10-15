@@ -43,7 +43,7 @@ def run_bridge(http, *reqs) -> list[dict]:
 
 def test_握手与工具声明():
     resp = run_bridge(FakeHttp(), {"method": "initialize", "id": 1})
-    assert resp[0]["result"]["serverInfo"]["name"] == "wxrot-approve"
+    assert resp[0]["result"]["serverInfo"]["name"] == "wxrot-pilot"
     resp = run_bridge(FakeHttp(), {"method": "tools/list", "id": 2})
     assert resp[0]["result"]["tools"][0]["name"] == "approve"
 

@@ -39,7 +39,7 @@ async def test_挂桥时argv三件套与超时抬高(tmp_path, monkeypatch):
     i = args.index("--mcp-config")
     assert args[i + 1].endswith("approve-mcp.json")
     j = args.index("--permission-prompt-tool")
-    assert args[j + 1] == "mcp__wxrot__approve"
+    assert args[j + 1] == "mcp__pilot__approve"
     assert seen[0]["env"]["MCP_TIMEOUT"] == "600000"
 
 

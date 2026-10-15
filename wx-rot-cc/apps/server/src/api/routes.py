@@ -1109,8 +1109,8 @@ async def mcp_servers(request: Request) -> dict:
     ]
     return {
         "servers": [{
-            "name": "wxrot",
-            "title": "热审批桥",
+            "name": "pilot",
+            "title": "Pilot · 审批通道",
             "description": "CC 子进程的权限/计划/提问经此递到网页审批卡;"
             "通道故障或超时(无人应答)自动拒绝,降级两段式兜底",
             "transport": "stdio · /usr/bin/python3(纯标准库,零依赖)",

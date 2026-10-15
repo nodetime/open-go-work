@@ -43,8 +43,11 @@ export function McpCard() {
           {info.servers.map((sv) => (
             <div key={sv.name} className="rounded-md border border-border/70 p-3">
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-medium text-primary">
-                  mcp__{sv.name}
+                <span
+                  className="text-xs font-medium text-primary"
+                  title={`工具全名 mcp__${sv.name}__approve`}
+                >
+                  {sv.title}
                 </span>
                 <span
                   className={

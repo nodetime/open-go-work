@@ -106,7 +106,7 @@ def test_mcp清单_健康与降级(tmp_path):
         app.state.approvals = ApprovalService()
         client = TestClient(app, headers={"x-admin-key": "k"})
         d = client.get("/api/mcp").json()
-        assert d["servers"][0]["name"] == "wxrot"
+        assert d["servers"][0]["name"] == "pilot"
         assert d["servers"][0]["status"] == want, (cfg_dir, d)
         assert d["servers"][0]["tools"][0]["name"] == "approve"
         assert isinstance(d["recent"], list)

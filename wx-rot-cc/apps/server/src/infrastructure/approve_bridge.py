@@ -60,7 +60,7 @@ def serve(lines, cfg: dict, http, send) -> None:
             send({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-06-18",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "wxrot-approve", "version": "1.0"}}})
+                "serverInfo": {"name": "wxrot-pilot", "version": "1.0"}}})
         elif method == "notifications/initialized":
             continue
         elif method == "tools/list":
@@ -136,7 +136,7 @@ def ensure_files(cfg_dir, *, port: int = 8300) -> tuple[str, str]:
             "token": token}), encoding="utf-8")
         os.chmod(bridge_cfg, 0o600)
     script = os.path.abspath(__file__)
-    mcp_cfg.write_text(json.dumps({"mcpServers": {"wxrot": {
+    mcp_cfg.write_text(json.dumps({"mcpServers": {"pilot": {
         "command": "/usr/bin/python3",  # 桥纯 stdlib:系统 python 即可,不绑 venv
         "args": [script]}}}), encoding="utf-8")
     return str(mcp_cfg), token

@@ -409,7 +409,7 @@ class ClaudeCliRunner:
         return (
             ["--strict-mcp-config",
              "--mcp-config", str(self._s.approval_mcp_config),
-             "--permission-prompt-tool", "mcp__wxrot__approve"],
+             "--permission-prompt-tool", "mcp__pilot__approve"],
             {"MCP_TIMEOUT": "600000"},
         )
 
