@@ -380,9 +380,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   }, [sessionId])
 
 
+  // 模式切换(CC 原生 Shift+Tab 同款):Plan 模式下任何消息都走「先方案
+  // 后执行」;批准即全权限跑(auto 窗)。徽标可点(手机无快捷键)。
+  const [planMode, setPlanMode] = useState(false)
   // 会话模式标记(输入框徽标数据源):有待批/执行中的 plan 即 Plan 工作流
   const planActive = turns.some(
     (t) => t.plan?.status === "pending" || t.plan?.status === "running")
+  const planOn = planMode || planActive
   const project = projects.find((p) => p.id === projectId) ?? null
   const sessions = projectId != null ? (sessionsMap[projectId] ?? []) : []
   const session = sessions.find((s) => s.id === sessionId) ?? null
@@ -674,8 +678,10 @@ export function ChatPage({ projects }: { projects: Project[] }) {
     const text = input.trim()
     if (!text || !project) return // busy 不再拦截:进行中发送=池内排队
     const planTask = text.match(/^\/plan\s+([\s\S]+)$/)
-    if (planTask) {
-      await sendPlan(project.id, sessionId ?? undefined, planTask[1].trim())
+    if (planTask || planMode) {
+      const task = planTask ? planTask[1].trim() : text
+      setPlanMode(false) // 一次方案流即回对话模式(像 CC 原生 plan→default)
+      await sendPlan(project.id, sessionId ?? undefined, task)
       return
     }
     const files = pending
@@ -1180,7 +1186,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
         )}
         {/* 输入卡片分两层(学 Claude app):层1 textarea 独占整行,层2 工具条左右分区 */}
         <div
-          className="relative rounded-2xl border border-input bg-card p-1.5 pl-2 focus-within:border-primary/50"
+          className={
+            "relative rounded-2xl border bg-card p-1.5 pl-2 focus-within:border-primary/50 transition-colors " +
+            (planMode ? "border-amber-500/60" : "border-input")}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
@@ -1248,7 +1256,7 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           <textarea
             ref={inputRef}
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none lg:max-h-72 lg:min-h-24"
-            placeholder="给数字员工派个活"
+            placeholder={planMode ? "Plan 模式:描述任务,先出方案,批准后执行…" : "给数字员工派个活"}
             rows={1}
             value={input}
             onChange={(e) => {
@@ -1267,6 +1275,11 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               // 输入法组合期一律放行:组合中 Enter 是上屏不是发送,
               // 方向键要留给候选窗翻页(手机+中文主场景)
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === "Tab" && e.shiftKey) {
+                e.preventDefault() // Shift+Tab:对话/Plan 模式切换(CC 原生同款)
+                setPlanMode((v) => !v)
+                return
+              }
               if (cmdOpen && cmdSel) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault()
@@ -1299,20 +1312,23 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           />
         </div>
         <div className="flex items-center gap-1 pt-0.5">
-          {/* 模式徽标:当前会话处于 Plan 工作流(待批/执行)还是普通对话 */}
-          <span
-            title={planActive
-              ? "Plan 工作流进行中:出方案/审批阶段,批准后才动手"
-              : "普通对话模式:说啥干啥"}
+          {/* 模式徽标(CC 原生 Shift+Tab 同款):点击或 Shift+Tab 切换;
+              Plan 工作流进行中(待批/执行)也亮起 */}
+          <button
+            type="button"
+            title={planOn ? "Plan 模式:先出方案,批准后全权限执行(Shift+Tab 切换)" : "普通对话模式(Shift+Tab 切到 Plan)"}
+            onClick={() => setPlanMode((v) => !v)}
             className={
-              "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium " +
-              (planActive
-                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                : "text-muted-foreground/70")
+              "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors " +
+              (planMode
+                ? "bg-amber-500/20 text-amber-600 ring-1 ring-amber-500/40 dark:text-amber-400"
+                : planActive
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : "text-muted-foreground/70 hover:text-foreground")
             }
           >
-            {planActive ? "📋 Plan" : "💬 对话"}
-          </span>
+            {planOn ? "📋 Plan" : "💬 对话"}
+          </button>
           {/* 模型切换(学 Claude app「⚡快速 ▾」):图标+当前档名,点开向上弹菜单 */}
           <div ref={modelMenuRef} className="relative shrink-0">
             {modelMenu && (
