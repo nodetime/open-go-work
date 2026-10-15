@@ -141,56 +141,81 @@ function QuestionBody({ a, onAnswer, onCancel }: {
   onAnswer: (message: string) => void
   onCancel: () => void
 }) {
-  interface Q { question: string; options: { label: string; description?: string }[] }
+  interface Q { question: string; header?: string; options: { label: string; description?: string }[] }
   const questions = Array.isArray(a.input.questions) ? (a.input.questions as Q[]) : []
-  const [picked, setPicked] = useState<string | null>(null)
-  const [custom, setCustom] = useState(false)
-  const [customText, setCustomText] = useState("")
-  const answer = custom ? `用户回答:${customText.trim()}` : picked ? `用户已选择:${picked}` : ""
-  const ready = custom ? !!customText.trim() : !!picked
+  const n = questions.length
+  // 每题独立状态(多题可各自作答):picked=选中选项;custom=走「其他」
+  const [picked, setPicked] = useState<(string | null)[]>([])
+  const [custom, setCustom] = useState<boolean[]>([])
+  const [customText, setCustomText] = useState<string[]>([])
+  const pick = (qi: number, label: string) => {
+    setPicked((p) => { const x = [...p]; x[qi] = label; return x })
+    setCustom((c) => { const x = [...c]; x[qi] = false; return x })
+  }
+  const goCustom = (qi: number) => {
+    setCustom((c) => { const x = [...c]; x[qi] = true; return x })
+    setPicked((p) => { const x = [...p]; x[qi] = null; return x })
+  }
+  const answered = (qi: number) =>
+    custom[qi] ? `用户回答:${(customText[qi] || "").trim()}` : picked[qi] ? `用户已选择:${picked[qi]}` : ""
+  const ready = questions.every((_, i) => !!answered(i))
+  const submitMsg = () =>
+    n === 1
+      ? answered(0)
+      : "用户已逐题回答:\n" + questions.map((q, i) =>
+          `${i + 1}. [${q.header || q.question.slice(0, 12)}] ${answered(i).replace(/^用户(已选择|回答):/, "")}`
+        ).join("\n")
   return (
-    <div className="mt-2 space-y-2">
-      {questions.map((q, i) => (
-        <div key={i}>
+    <div className="mt-2 space-y-2.5">
+      {questions.map((q, qi) => (
+        <div key={qi} className={n > 1 ? "rounded-md border border-border/60 p-2" : ""}>
+          {n > 1 && (
+            <p className="mb-1 text-[10px] font-medium text-muted-foreground/70">
+              问题 {qi + 1}/{n}{q.header ? ` · ${q.header}` : ""}
+            </p>
+          )}
           <p className="text-xs">{q.question}</p>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {q.options?.map((o) => (
-              <Button key={o.label} variant={picked === o.label && !custom ? "default" : "outline"}
+              <Button key={o.label}
+                variant={picked[qi] === o.label && !custom[qi] ? "default" : "outline"}
                 size="sm" className="h-7 text-xs" title={o.description}
-                onClick={() => { setPicked(o.label); setCustom(false) }}>
+                onClick={() => pick(qi, o.label)}>
                 {o.label}
               </Button>
             ))}
-            <Button variant={custom ? "default" : "ghost"} size="sm"
+            <Button variant={custom[qi] ? "default" : "ghost"} size="sm"
               className="h-7 border border-dashed border-border text-xs text-muted-foreground"
               title="选项都不合适?自己写答案"
-              onClick={() => setCustom(true)}>
+              onClick={() => goCustom(qi)}>
               ✍ 其他…
             </Button>
           </div>
-          {custom && (
+          {custom[qi] && (
             <input
               autoFocus
               className="mt-1.5 h-7 w-full rounded-md border border-input bg-card px-2 text-xs outline-none focus:border-primary/50"
               placeholder="你的回答…"
-              value={customText}
-              onChange={(e) => setCustomText(e.target.value)}
+              value={customText[qi] || ""}
+              onChange={(e) => setCustomText((t) => { const x = [...t]; x[qi] = e.target.value; return x })}
             />
           )}
         </div>
       ))}
       {ready && (
         <div className="flex items-center gap-1.5 border-t border-dashed border-border pt-2">
-          <Button size="sm" className="h-7 text-xs"
-            onClick={() => onAnswer(answer)}>
-            <Check className="size-3" strokeWidth={1.75} /> 提交
+          <Button size="sm" className="h-7 text-xs" onClick={() => onAnswer(submitMsg())}>
+            <Check className="size-3" strokeWidth={1.75} />
+            提交{n > 1 ? `(${n} 题)` : ""}
           </Button>
           <Button variant="outline" size="sm" className="h-7 text-xs"
-            onClick={() => { setPicked(null); setCustom(false); setCustomText(""); onCancel() }}>
+            onClick={() => {
+              setPicked([]); setCustom([]); setCustomText([]); onCancel()
+            }}>
             <X className="size-3" strokeWidth={1.75} /> 取消
           </Button>
           <span className="text-[10px] text-muted-foreground/60">
-            {custom ? "自由作答" : `已选:${picked}`}
+            {n > 1 ? "逐题已答,一次提交" : custom[0] ? "自由作答" : `已选:${picked[0]}`}
           </span>
         </div>
       )}
