@@ -1,0 +1,249 @@
+/** 模型页共享逻辑(desktop/mobile 同源,只分皮):
+ *  目录 CRUD、探测、上游同步、用量聚合与表单提交;两版 UI 只做渲染,禁止复制逻辑。 */
+import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  createModel,
+  deleteModel,
+  fetchModels,
+  fetchUpstream,
+  probeModel,
+  updateModel,
+  type ModelEntryItem,
+  type ModelPatchBody,
+  type ModelsResponse,
+  type ProbeResult,
+  type UpstreamResponse,
+} from "@/lib/modelsApi"
+import { fetchUsage, type UsageResponse } from "@/lib/usageApi"
+
+/** 探测状态:loading 或结果(按模型 id 存)。 */
+export type ProbeState = "loading" | ProbeResult
+
+/** 表单空态(新增/编辑共用;编辑态 api_key 恒从空开始)。 */
+export const EMPTY_FORM = {
+  alias: "",
+  litellm_model: "",
+  base_url: "",
+  api_key: "",
+  is_default: false,
+  is_vision: false,
+  enabled: true,
+  remark: "",
+}
+
+export type ModelFormState = typeof EMPTY_FORM
+
+/** 新增态预设:同步上游「+ 入库」时预填 alias/litellm_model/base_url/remark。 */
+export type ModelCreatePreset = Partial<ModelFormState>
+
+/** 网关状态文案映射:off 灰 / starting 琥珀 / running 松绿 / failed 红,随 GET 实时反映。 */
+export function gatewayInfo(gateway: ModelsResponse["gateway"] | undefined): {
+  state: string
+  dot: string
+  text: string
+} {
+  const state = gateway?.state ?? "off"
+  switch (state) {
+    case "starting":
+      return { state, dot: "var(--accent)", text: "启动中…" }
+    case "running":
+      return { state, dot: "var(--primary)", text: `运行中 · 127.0.0.1:${gateway?.port ?? ""}` }
+    case "failed":
+      return { state, dot: "var(--destructive)", text: "网关故障——CC 已降级直连" }
+    case "off":
+      return { state, dot: "var(--muted-foreground)", text: "未启用——添加并启用模型后自动上线" }
+    default:
+      return { state, dot: "var(--muted-foreground)", text: state }
+  }
+}
+
+/** 模型页主逻辑:tab 切换、目录加载、增删改、探测、上游同步。 */
+export function useModelsCatalog(onChanged?: () => void) {
+  const [tab, setTab] = useState<"models" | "usage">("models")
+  const [data, setData] = useState<ModelsResponse | null>(null)
+  const [editing, setEditing] = useState<ModelEntryItem | null>(null)
+  const [creating, setCreating] = useState<ModelCreatePreset | null>(null)
+  const [probing, setProbing] = useState<Record<number, ProbeState>>({})
+  const [upstream, setUpstream] = useState<UpstreamResponse | null>(null)
+  const [syncMsg, setSyncMsg] = useState("")
+
+  const load = useCallback(() => {
+    fetchModels().then(setData).catch(() => {})
+  }, [])
+  useEffect(load, [load])
+
+  const formOpen = creating != null || editing != null
+  const hasEnabled = data?.models.some((m) => m.enabled) ?? false
+
+  const closeForm = () => {
+    setCreating(null)
+    setEditing(null)
+  }
+  /** 打开新增表单(可带预填预设)。 */
+  const startCreate = (preset?: ModelCreatePreset) => {
+    setEditing(null)
+    setCreating(preset ?? {})
+  }
+  const startEdit = (m: ModelEntryItem) => {
+    setCreating(null)
+    setEditing(m)
+  }
+  const closeUpstream = () => setUpstream(null)
+
+  async function remove(m: ModelEntryItem) {
+    if (!confirm(`删除模型「${m.alias}」?密钥随行删除,不可恢复。`)) return
+    try {
+      await deleteModel(m.id)
+      if (editing?.id === m.id) closeForm()
+      load()
+      onChanged?.()
+    } catch {
+      /* 401 由全局轮询兜底 */
+    }
+  }
+
+  async function probe(m: ModelEntryItem) {
+    setProbing((p) => ({ ...p, [m.id]: "loading" }))
+    try {
+      const r = await probeModel(m.id)
+      setProbing((p) => ({ ...p, [m.id]: r }))
+    } catch (e) {
+      setProbing((p) => ({
+        ...p,
+        [m.id]: { ok: false, latency_ms: 0, detail: e instanceof Error ? e.message : "探测失败" },
+      }))
+    }
+  }
+
+  async function syncUpstream() {
+    setSyncMsg("同步中…")
+    setUpstream(null)
+    try {
+      setUpstream(await fetchUpstream())
+      setSyncMsg("")
+    } catch (e) {
+      setSyncMsg(e instanceof Error ? e.message : "同步失败")
+    }
+  }
+
+  /** 从上游面板一键入库:预填表单(密钥不回传,需手贴一次)。 */
+  function importFromUpstream(id: string) {
+    const baseUrl = upstream?.base_url ?? ""
+    setUpstream(null)
+    setEditing(null)
+    setCreating({
+      alias: id,
+      litellm_model: `anthropic/${id}`,
+      base_url: baseUrl,
+      remark: "自上游同步",
+    })
+  }
+
+  return {
+    tab,
+    setTab,
+    data,
+    hasEnabled,
+    editing,
+    creating,
+    probing,
+    upstream,
+    syncMsg,
+    formOpen,
+    closeForm,
+    closeUpstream,
+    startCreate,
+    startEdit,
+    reload: load,
+    remove,
+    probe,
+    syncUpstream,
+    importFromUpstream,
+  }
+}
+
+/** 用量视图逻辑:拉取 + 全局折线四维逐日聚合 + 项目下钻选中态。 */
+export function useUsageData() {
+  const [data, setData] = useState<UsageResponse | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
+  const load = useCallback(() => {
+    fetchUsage().then(setData).catch(() => {})
+  }, [])
+  useEffect(load, [load])
+
+  const projects = data?.projects ?? []
+  const total = data?.total
+  // 全局折线 = 各项目 daily 四维逐日求和(输入/输出/缓存读/缓存写各一线)
+  const daily = useMemo(() => {
+    const dims = ["input_tokens", "output_tokens", "cache_read", "cache_creation"] as const
+    const byDate = new Map<string, Record<string, number>>()
+    for (const p of projects)
+      for (const d of p.daily ?? []) {
+        const row = byDate.get(d.date) ?? { total: 0 }
+        for (const dim of dims) row[dim] = (row[dim] ?? 0) + (d[dim] ?? 0)
+        row.total += d.total
+        byDate.set(d.date, row)
+      }
+    return [...byDate.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([date, v]) => ({ date, ...v }))
+  }, [projects])
+  const cacheRate =
+    total && total.total > 0 ? Math.round((total.cache_read / total.total) * 100) : 0
+  const active = projects.find((p) => p.project_key === picked) ?? null
+
+  return { data, projects, total, daily, cacheRate, picked, setPicked, active }
+}
+
+/** 新增/编辑表单逻辑:字段状态 + 校验 + 提交(编辑态 api_key 留空=保持不变)。 */
+export function useModelForm(
+  editing: ModelEntryItem | null,
+  preset: ModelCreatePreset | undefined,
+  onDone: () => void,
+) {
+  const [f, setF] = useState<ModelFormState>(() =>
+    editing
+      ? { ...EMPTY_FORM, ...editing, api_key: "" } // api_key 不回传,编辑态恒从空开始
+      : { ...EMPTY_FORM, ...preset },
+  )
+  const [msg, setMsg] = useState("")
+  const set = <K extends keyof ModelFormState>(k: K, v: ModelFormState[K]) =>
+    setF((prev) => ({ ...prev, [k]: v }))
+
+  async function submit() {
+    if (!f.alias.trim() || !f.litellm_model.trim()) {
+      setMsg("别名与 litellm_model 都要填")
+      return
+    }
+    try {
+      if (editing) {
+        const body: ModelPatchBody = {
+          litellm_model: f.litellm_model.trim(),
+          base_url: f.base_url.trim(),
+          is_default: f.is_default,
+          is_vision: f.is_vision,
+          enabled: f.enabled,
+          remark: f.remark.trim(),
+        }
+        if (f.api_key) body.api_key = f.api_key // 空串即不变,不发
+        await updateModel(editing.id, body)
+      } else {
+        await createModel({
+          alias: f.alias.trim(),
+          litellm_model: f.litellm_model.trim(),
+          base_url: f.base_url.trim(),
+          api_key: f.api_key,
+          is_default: f.is_default,
+          is_vision: f.is_vision,
+          enabled: f.enabled,
+          remark: f.remark.trim(),
+        })
+      }
+      onDone()
+    } catch (e) {
+      setMsg(`${editing ? "保存" : "创建"}失败:${e instanceof Error ? e.message : "未知错误"}`)
+    }
+  }
+
+  return { f, set, msg, submit }
+}

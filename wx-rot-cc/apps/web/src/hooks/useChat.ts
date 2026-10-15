@@ -1,0 +1,1055 @@
+/** 对话页逻辑中枢(desktop/mobile 双版本共用,从 ChatPage 全量抽出):
+ *  会话/轮次加载与 5s 轮询、busy 派生、im-busy、planMode、发送/方案流、
+ *  附件暂存与上传、指令面板、模型切换、锚定 adopt……两版 UI 只做渲染,
+ *  禁止复制逻辑。 */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type {
+  ChangeEvent as ReactChangeEvent,
+  ClipboardEvent as ReactClipboardEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  UIEvent as ReactUIEvent,
+} from "react"
+import { getKey, NeedKeyError } from "@/lib/api"
+import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
+import {
+  createSession,
+  deleteSession,
+  fetchCcLink,
+  fetchSessionHistory,
+  fetchSessionTurns,
+  fetchSessions,
+  patchSession,
+  rewindSession,
+  type CcLink,
+  type ChatSession,
+  type TurnBlock,
+} from "@/lib/sessionsApi"
+import type { Project } from "@/lib/projectsApi"
+import {
+  fetchFile,
+  fetchFiles,
+  mkdir,
+  removeEntry,
+  saveFile,
+  uploadFile,
+} from "@/lib/filesApi"
+import { fetchUsageContext, type UsageContext } from "@/lib/usageApi"
+import { fetchCommands, type CommandItem } from "@/lib/commandsApi"
+import {
+  approvePlan,
+  cancelPlan,
+  createPlan,
+  getPlan,
+  type PlanItem,
+} from "@/lib/plansApi"
+import { adoptServerTurns, type Turn } from "@/lib/turns"
+import { clipboardFiles } from "@/lib/clipboard"
+
+export function useChat({ projects }: { projects: Project[] }) {
+  // 项目/会话跟视图(wxrot.view)同款持久:刷新/重进不回默认,停在原地
+  const [projectId, setProjectId] = useState<number | null>(() =>
+    numberOrNull(localStorage.getItem("wxrot.chatProject")))
+  const [sessionId, setSessionId] = useState<number | null>(() =>
+    numberOrNull(localStorage.getItem("wxrot.chatSession")))
+  const [sessionsMap, setSessionsMap] = useState<Record<number, ChatSession[]>>({})
+  const [models, setModels] = useState<ModelEntryItem[]>([])
+  const [turns, setTurns] = useState<Turn[]>([])
+  const [input, setInput] = useState("")
+  // 指令面板(/ 唤醒):项目可用指令清单 + 高亮行;Esc 关闭,输入变化重开
+  const [commands, setCommands] = useState<CommandItem[]>([])
+  const [cmdIdx, setCmdIdx] = useState(0)
+  const [cmdClosed, setCmdClosed] = useState(false)
+  // Codex 式并发发送:进行中仍可输入可发送(后端长驻池排队,ADR-004),
+  // 计数归零才空闲——busy 从这里派生,不再一票锁死输入区
+  const [inflight, setInflight] = useState(0)
+  // busy 不止本地 HTTP 在途:后台方案 running 与微信链路任务都算——
+  // AI 活着界面就要有执行指示与停止钮;微信任务在服务端跑,只能问
+  // /api/im-busy(「微信发消息干活,网页装死没停止钮」是实报缺陷)
+  const [imBusy, setImBusy] = useState(false)
+  const [imTask, setImTask] = useState("")
+  useEffect(() => {
+    let alive = true
+    const tick = () =>
+      fetch("api/im-busy", { headers: { "X-Admin-Key": getKey() } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { busy?: boolean; running?: { text?: string }[] } | null) => {
+          if (!alive || !d) return
+          setImBusy(!!d.busy)
+          setImTask(d.running?.find((x) => x.text)?.text ?? "")
+        })
+        .catch(() => {})
+    tick()
+    const t = setInterval(tick, 3000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [])
+  const busy =
+    inflight > 0 ||
+    imBusy ||
+    turns.some((t) => t.plan?.status === "running")
+  const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
+  // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
+  const nearBottomRef = useRef(true)
+  const lastSessionRef = useRef<number | null>(null) // 区分切会话与翻页(翻页不清屏)
+  // /plan 未选会话发起:后端建新线,锚定后首载走 adopt(不清屏不替换,
+  // 保住乐观 plan 卡)——否则卡被顶掉,批准按钮与 running 轮询全丢
+  const anchorAdoptRef = useRef(false)
+  const [hasNew, setHasNew] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  // 历史分页:默认最近 60 条,「加载更早」逐步翻(仅 legacy 转录路径;
+  // 轮次路径一次取全量,before_seq 分页留待后续)
+  const [histLimit, setHistLimit] = useState(60)
+  const [histMode, setHistMode] = useState<"turns" | "legacy">("legacy")
+  // 轮次路径的「加载更早」翻页游标(legacy 走 histLimit 重拉,两套不混)
+  const [turnsMore, setTurnsMore] = useState<{ oldest: number | null; more: boolean }>({
+    oldest: null,
+    more: false,
+  })
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const loadingRef = useRef(false) // 触顶自动加载的防抖(scroll 事件密集)
+  const [error, setError] = useState("")
+  const errTimerRef = useRef<number>(0) // 错误条自动消退计时器
+
+  /** 失败/提示消息:8s 自动消失——瞬时网络错误不许粘屏(手机端 "Load failed" 实报)。 */
+  function flashMsg(msg: string) {
+    setError(msg)
+    window.clearTimeout(errTimerRef.current)
+    errTimerRef.current = window.setTimeout(() => setError(""), 8000)
+  }
+  useEffect(() => () => window.clearTimeout(errTimerRef.current), [])
+
+  /** 异常文案:fetch 网络失败在 iOS Safari 是 TypeError "Load failed",翻成人话。 */
+  function errText(e: unknown, fallback: string): string {
+    if (e instanceof TypeError) return "网络波动,请重试"
+    return e instanceof Error && e.message ? e.message : fallback
+  }
+  const [copiedAnchor, setCopiedAnchor] = useState<string | null>(null)
+  const [filesOpen, setFilesOpen] = useState(false)
+  // 会话行内改名:编辑态只留输入框(点铅笔进入),Enter/blur 提交、Esc 取消
+  const [renaming, setRenaming] = useState<number | null>(null)
+  const [collapsed, setCollapsed] = useState<Record<number, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("wxrot.projCollapsed") ?? "{}")
+    } catch {
+      return {}
+    }
+  })
+  const toggleProject = (pid: number) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [pid]: !prev[pid] }
+      localStorage.setItem("wxrot.projCollapsed", JSON.stringify(next))
+      return next
+    })
+  }
+  const [ctxUsage, setCtxUsage] = useState<UsageContext | null>(null)
+  const endRef = useRef<HTMLDivElement>(null)
+  const sessionIdRef = useRef<number | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  // 项目落位:无选中或选中已被删(持久值过期)→ 回默认当前项目
+  useEffect(() => {
+    if (projects.length === 0) return
+    if (projectId == null || !projects.some((p) => p.id === projectId)) {
+      setProjectId((projects.find((p) => p.current) ?? projects[0]).id)
+    }
+  }, [projects, projectId])
+
+  // 持久跟写:选中项变化即落盘(会话过期由上面拉列表的 effect 兜底重选)
+  useEffect(() => {
+    projectId == null
+      ? localStorage.removeItem("wxrot.chatProject")
+      : localStorage.setItem("wxrot.chatProject", String(projectId))
+  }, [projectId])
+  useEffect(() => {
+    sessionId == null
+      ? localStorage.removeItem("wxrot.chatSession")
+      : localStorage.setItem("wxrot.chatSession", String(sessionId))
+  }, [sessionId])
+
+  // 拉取某项目会话列表并写回 map(失败静默,401 由全局轮询兜底)
+  function loadSessions(pid: number): Promise<ChatSession[]> {
+    return fetchSessions(pid)
+      .then((list) => {
+        setSessionsMap((prev) => ({ ...prev, [pid]: list }))
+        return list
+      })
+      .catch(() => [] as ChatSession[])
+  }
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId
+  }, [sessionId])
+
+  // 输入框随内容自动长高(上限内不滚);清空/发送后自然回落
+  useEffect(() => {
+    const el = inputRef.current
+    if (el) {
+      el.style.height = "auto"
+      el.style.height = `${el.scrollHeight}px`
+    }
+  }, [input])
+
+  // 两级树需要各项目的会话;当前项目另在切项目时刷新
+  useEffect(() => {
+    if (projects.length === 0) return
+    projects.forEach((p) => void loadSessions(p.id))
+  }, [projects])
+
+  // 切项目:刷新会话列表;选中会话不属于新项目时自动选其 current 线(无则 null)
+  useEffect(() => {
+    if (projectId == null) return
+    let alive = true
+    fetchSessions(projectId)
+      .then((list) => {
+        if (!alive) return
+        setSessionsMap((prev) => ({ ...prev, [projectId]: list }))
+        const cur = sessionIdRef.current
+        if (cur == null || !list.some((s) => s.id === cur)) {
+          setSessionId(list.find((s) => s.is_current)?.id ?? null)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [projectId])
+
+  // 模型下拉数据(一次取全,alias 只取 enabled 条目)。App 对已访问
+  // 视图保活不卸载:设置页改了模型目录,回对话页还是旧清单——下拉
+  // 聚焦时按节流重拉
+  const modelsFetchedAt = useRef(0)
+  const refreshModels = useCallback(() => {
+    if (Date.now() - modelsFetchedAt.current < 5000) return
+    modelsFetchedAt.current = Date.now()
+    fetchModels()
+      .then((r) => setModels(r.models))
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
+    refreshModels()
+  }, [refreshModels])
+
+  // 模型菜单(输入框内右下角,学 Claude app 的「⚡快速 ▾」):开合 + 点外收起
+  const [modelMenu, setModelMenu] = useState(false)
+  const modelMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!modelMenu) return
+    const close = (e: MouseEvent) => {
+      if (!modelMenuRef.current?.contains(e.target as Node)) setModelMenu(false)
+    }
+    document.addEventListener("mousedown", close)
+    return () => document.removeEventListener("mousedown", close)
+  }, [modelMenu])
+
+  // 上下文弹卡(输入框右下角 Gauge,同款交互):点开看构成明细
+  const [ctxMenu, setCtxMenu] = useState(false)
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!ctxMenu) return
+    const close = (e: MouseEvent) => {
+      if (!ctxMenuRef.current?.contains(e.target as Node)) setCtxMenu(false)
+    }
+    document.addEventListener("mousedown", close)
+    return () => document.removeEventListener("mousedown", close)
+  }, [ctxMenu])
+
+  // 历史恢复:选中会话变化即从服务端转录拉回;无选中清空。
+  // 重置 histLimit 独立成 effect——放在加载 effect 里会自我重置:
+  // 翻页 60→120 → effect 重跑置回 60 → 再重跑,翻页永不生效。
+  useEffect(() => {
+    setHistLimit(60)
+  }, [sessionId])
+  useEffect(() => {
+    if (sessionId == null) {
+      setTurns([])
+      return
+    }
+    let alive = true
+    // 翻页(histLimit 变化)不清屏:保留旧内容直到新数据回来,
+    // 否则 feed 流触顶自动加载每页都白闪一次
+    if (lastSessionRef.current !== sessionId) {
+      lastSessionRef.current = sessionId
+      if (!anchorAdoptRef.current) {
+        setTurns([])
+        // 翻页游标一并重置:旧会话的 oldest/more 带进新会话,切换瞬间的
+        // 触顶 scroll 会拿旧游标把新会话全量"翻页"前插——时间线整份翻倍
+        setTurnsMore({ oldest: null, more: false })
+        loadingRef.current = false // 上会话的触顶锁不带到新会话
+      }
+    }
+    // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
+    // 空则回退 CC 转录(legacy 会话),转录路径支持 histLimit 翻页。
+    fetchSessionTurns(sessionId)
+      .then(async (res) => {
+        if (!alive) return
+        if (res.blocks.length > 0) {
+          setHistMode("turns")
+          const blocks = turnsFromBlocks(res.blocks)
+          // plan 锚定新线:adopt 合并——整组替换会顶掉乐观 plan 卡(批准
+          // 按钮的载体);普通切会话仍是干净替换
+          setTurns(anchorAdoptRef.current
+            ? (prev) => adoptServerTurns(prev, blocks)
+            : blocks)
+          setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
+          fpRef.current = res.fingerprint
+          loadingRef.current = false
+          setLoadingEarlier(false)
+          return
+        }
+        setHistMode("legacy")
+        const h = await fetchSessionHistory(sessionId, histLimit)
+        if (alive) {
+          setTurns(legacyTurns(h))
+          loadingRef.current = false // legacy 触顶翻页的 loading 在此收口
+          setLoadingEarlier(false)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        anchorAdoptRef.current = false // 锚定只对首个响应生效
+      })
+    return () => {
+      alive = false
+    }
+  }, [sessionId, histLimit])
+
+  // 自动同步(chat-sync v1):页面可见时 5s 探测,fingerprint 变了才拉取;
+  // busy 也轮询——执行中过程可见(WorkBuddy 式),本地乐观 turn 由
+  // _adoptServerTurn 去重(相邻同文本 user 只留服务端那份)。
+  const fpRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (sessionId == null) return
+    fpRef.current = null // 切会话重置指纹(首载 effect 会回填)
+    let alive = true
+    const tick = () => {
+      if (document.visibilityState !== "visible") return
+      fetchSessionTurns(sessionId)
+        .then((res) => {
+          // 切会话瞬间的在途响应不许落新视图(串台 + 指纹污染)
+          if (!alive || sessionIdRef.current !== sessionId) return
+          if (res.blocks.length === 0) return
+          if (fpRef.current !== null && res.fingerprint === fpRef.current) return
+          fpRef.current = res.fingerprint
+          setTurns((prev) => adoptServerTurns(prev, turnsFromBlocks(res.blocks)))
+          if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
+        })
+        .catch(() => {})
+    }
+    const timer = window.setInterval(tick, 5000)
+    document.addEventListener("visibilitychange", tick)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", tick)
+    }
+  }, [sessionId])
+
+  // 执行计时:busy 期间每秒 +1,结束归零
+  useEffect(() => {
+    if (!busy) return
+    setBusySec(0)
+    const t = setInterval(() => setBusySec((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [busy])
+
+  // 自动滚动:仅贴底时跟随(读历史不被拽走);历史恢复/切换后先贴底一次
+  useEffect(() => {
+    if (nearBottomRef.current) endRef.current?.scrollIntoView({ behavior: "smooth" })
+  }, [turns, busy])
+  useEffect(() => {
+    nearBottomRef.current = true
+    endRef.current?.scrollIntoView()
+  }, [sessionId])
+
+  // 模式切换(CC 原生 Shift+Tab 同款):Plan 模式下任何消息都走「先方案
+  // 后执行」;批准即全权限跑(auto 窗)。徽标可点(手机无快捷键)。
+  const [planMode, setPlanMode] = useState(false)
+  // 会话模式标记(输入框徽标数据源):有待批/执行中的 plan 即 Plan 工作流
+  const planActive = turns.some(
+    (t) => t.plan?.status === "pending" || t.plan?.status === "running")
+  const planOn = planMode || planActive
+  const project = projects.find((p) => p.id === projectId) ?? null
+  const sessions = projectId != null ? (sessionsMap[projectId] ?? []) : []
+  const session = sessions.find((s) => s.id === sessionId) ?? null
+  const enabledModels = models.filter((m) => m.enabled)
+
+  // 文件栏数据源:当前项目工作区(useMemo 稳定引用,key 切换时重挂载归零)
+  const projectFileSource = useMemo(
+    () =>
+      projectId == null
+        ? null
+        : {
+            projectId, // 有它文件栏才出「仓库」tab(人类 git 操作)
+            files: (path: string) => fetchFiles(projectId, path),
+            file: (path: string) => fetchFile(projectId, path),
+            save: (path: string, content: string) => saveFile(projectId, path, content),
+            upload: (path: string, f: File) => uploadFile(projectId, path, f),
+            mkdir: (path: string) => mkdir(projectId, path),
+            remove: (path: string) => removeEntry(projectId, path),
+          },
+    [projectId]
+  )
+
+  // 上下文占用:锚点变化(切会话)或新一轮回复落定(turns 长度变)时刷新
+  const cc = session?.cc_session_id ?? null
+  useEffect(() => {
+    if (!cc) return setCtxUsage(null)
+    let alive = true
+    fetchUsageContext(cc)
+      .then((u) => alive && setCtxUsage(u))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [cc, turns.length])
+
+  // CC 长链接状态(ADR-004 池的观察口):5s 心跳,切会话即换锚重拉
+  const [ccLink, setCcLink] = useState<CcLink | null>(null)
+  useEffect(() => {
+    if (!cc) return setCcLink(null)
+    let alive = true
+    const tick = () => fetchCcLink(cc).then((l) => alive && setCcLink(l)).catch(() => {})
+    tick()
+    const t = setInterval(tick, 5000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [cc])
+
+  /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插,锚定视口。 */
+  async function loadEarlierTurns() {
+    if (sessionId == null || loadingRef.current || turnsMore.oldest == null) return
+    const sid = sessionId // 发起时刻的会话:响应回来时已切走则丢弃
+    const el = scrollRef.current
+    const prevHeight = el?.scrollHeight ?? 0
+    const prevTop = el?.scrollTop ?? 0
+    loadingRef.current = true
+    setLoadingEarlier(true)
+    try {
+      const res = await fetchSessionTurns(sid, 200, turnsMore.oldest)
+      if (sessionIdRef.current !== sid) return // 切会话竞态:旧响应不落新视图
+      if (res.blocks.length > 0) {
+        setTurns((prev) => [...turnsFromBlocks(res.blocks), ...prev])
+        setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
+        // 视口锚定:前插后把 scrollTop 补上插入的高度——用户看到的内容
+        // 不动,继续上滑才露出更早(否则视口跳到新页顶部)
+        requestAnimationFrame(() => {
+          if (el) el.scrollTop = el.scrollHeight - prevHeight + prevTop
+        })
+      } else {
+        setTurnsMore({ oldest: turnsMore.oldest, more: false })
+      }
+    } catch {
+      flashMsg("加载更早失败,再上滑重试")
+    } finally {
+      loadingRef.current = false
+      setLoadingEarlier(false)
+    }
+  }
+
+  /** 回滚后重拉当前会话轮次:整份替换,不走 mergeTurns——被裁掉的更早
+   *  轮必须从视图消失(前缀保留逻辑恰恰会把它留下来)。指纹回填,
+   *  5s 轮询不再重复拉。 */
+  const reloadTurns = useCallback(async () => {
+    const sid = sessionIdRef.current
+    if (sid == null) return
+    try {
+      const res = await fetchSessionTurns(sid)
+      if (sessionIdRef.current !== sid) return
+      if (res.blocks.length > 0) {
+        setHistMode("turns")
+        setTurns(turnsFromBlocks(res.blocks))
+        setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
+        fpRef.current = res.fingerprint
+      }
+    } catch {
+      /* 回滚已成功、仅刷新失败:5s 轮询兜底,不打扰 */
+    }
+  }, [])
+
+  /** 长按菜单触发的回滚:确认在 TurnBubble 侧;失败 409/404 detail 上屏。 */
+  const rewindTo = useCallback(
+    async (turnNo: number, text: string) => {
+      const sid = sessionIdRef.current
+      if (sid == null) return
+      try {
+        await rewindSession(sid, turnNo, text)
+        await reloadTurns()
+      } catch (e) {
+        flashMsg(errText(e, "回滚失败"))
+      }
+    },
+    [reloadTurns],
+  )
+
+  /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。 */
+  async function newSession() {
+    if (projectId == null) return
+    try {
+      const created = await createSession(projectId)
+      await loadSessions(projectId)
+      setSessionId(created.id)
+    } catch (e) {
+      flashMsg(errText(e, "新建会话失败"))
+    }
+  }
+
+  // ---- composer 能力:附件暂存 / 急停杀任务 / 模型左置 ----
+  // Codex 桌面端模式:选文件只进内存暂存,点发送才真正上传——不发=零上传
+  // 零孤儿(旧实现选完就落服务器,消息不发就留下孤儿文件)
+  const [pending, setPending] = useState<File[]>([]) // 暂存附件(未上传)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  // 并发期各请求自带 controller;急停全掐——服务端 abort 才是停止的真源
+  const abortsRef = useRef(new Set<AbortController>())
+  // 切项目清暂存:还没上传,清掉零残留
+  useEffect(() => {
+    setPending([])
+  }, [projectId])
+
+  /** 附件暂存(纯本地,不落服务器);同名同大小去重。
+   *  入口三合一:文件选择器 / 剪贴板粘贴 / 拖放——粘贴截图自动命名,
+   *  文本不拦截(默认进输入框,能粘多少粘多少)。 */
+  function stageFiles(files: FileList | File[] | null) {
+    if (!files?.length) return
+    setPending((prev) => {
+      const known = new Set(prev.map((f) => `${f.name}:${f.size}`))
+      return [...prev, ...Array.from(files).filter(
+        (f) => !known.has(`${f.name}:${f.size}`))]
+    })
+  }
+
+  /** 剪贴板/拖放的文件入暂存;超限就地提示(不吓人,其余照收)。 */
+  function stageFromDataTransfer(dt: DataTransfer | null) {
+    const { files, rejects } = clipboardFiles(dt)
+    if (files.length) stageFiles(files)
+    if (rejects.length) flashMsg(`没接住:${rejects.join("、")}`)
+  }
+
+  /** 发送时刻上传暂存附件:任一失败则整条消息不发(pending 保留可重试)。 */
+  async function uploadPending(pid: number): Promise<string[]> {
+    const paths: string[] = []
+    const failed: string[] = []
+    for (const f of pending) {
+      const fd = new FormData()
+      fd.append("file", f)
+      try {
+        const res = await fetch(`api/projects/${pid}/upload`, {
+          method: "POST",
+          headers: { "X-Admin-Key": getKey() },
+          body: fd,
+        })
+        if (res.status === 401) throw new NeedKeyError() // key 失效进 KeyGate
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const d = (await res.json()) as { path: string }
+        paths.push(d.path)
+      } catch (e) {
+        if (e instanceof NeedKeyError) throw e
+        failed.push(f.name) // 累积:多文件失败一次报全
+      }
+    }
+    if (failed.length) throw new Error(`附件上传失败:${failed.join("、")}`)
+    return paths
+  }
+
+  /** 急停:掐断本地请求 + 强杀服务端全部 claude 子进程。 */
+  async function killRunning() {
+    for (const c of abortsRef.current) c.abort()
+    try {
+      const res = await fetch("api/abort", {
+        method: "POST",
+        headers: { "X-Admin-Key": getKey() },
+      })
+      if (res.status === 401) throw new NeedKeyError()
+      if (!res.ok) throw new Error(`HTTP ${res.status}`) // 失败响应无 killed 字段,别谎报"没有任务"
+      const d = (await res.json()) as { killed: number }
+      flashMsg(d.killed > 0 ? `已强制停止 ${d.killed} 个任务` : "没有进行中的任务")
+    } catch (e) {
+      if (e instanceof NeedKeyError) throw e // 401 交给 KeyGate 流程
+      flashMsg("停止请求失败")
+    }
+  }
+
+  /** 会话级模型切换:空值 = 清除别名,跟随默认。 */
+  async function changeModel(alias: string) {
+    if (!session) return
+    try {
+      const updated = await patchSession(session.id, { model_alias: alias || null })
+      setSessionsMap((prev) => ({
+        ...prev,
+        [updated.project_id]: (prev[updated.project_id] ?? []).map((s) =>
+          s.id === updated.id ? updated : s
+        ),
+      }))
+    } catch (e) {
+      flashMsg(errText(e, "切换模型失败"))
+    }
+  }
+
+  // 轮询执行中的方案,终态落卡片(3s 一拍,running 清单空则不设拍)。
+  useEffect(() => {
+    const running = turns.filter((t) => t.plan?.status === "running")
+    if (running.length === 0) return
+    const timer = setInterval(() => {
+      for (const t of running) {
+        const pid = t.plan!.id
+        void getPlan(pid)
+          .then((p) =>
+            setTurns((prev) =>
+              prev.map((x) => (x.plan?.id === pid ? { ...x, plan: p } : x))
+            )
+          )
+          .catch(() => {}) /* 下拍再试 */
+      }
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [turns])
+
+  function patchPlan(pid: number, p: PlanItem) {
+    setTurns((prev) => prev.map((x) => (x.plan?.id === pid ? { ...x, plan: p } : x)))
+  }
+
+  /** 方案按钮动作:失败落页面提示(卡片态由成功响应更新)。 */
+  const planAction = useCallback(
+    async (pid: number, action: "approve" | "cancel") => {
+    try {
+      patchPlan(pid, action === "approve" ? await approvePlan(pid) : await cancelPlan(pid))
+    } catch (e) {
+      flashMsg(errText(e, "操作失败"))
+    }
+    },
+    [],
+  )
+
+  // 指令清单:项目挂载包的指令(全名 包:指令)+ 内置 /plan;面板按前缀过滤
+  useEffect(() => {
+    if (projectId == null) return
+    fetchCommands(projectId)
+      .then(setCommands)
+      .catch(() => setCommands([]))
+  }, [projectId])
+
+  const allCommands = useMemo(
+    () => [
+      { name: "plan", pack: "", description: "先出方案,批准后执行(审批流)" },
+      ...commands,
+    ],
+    [commands]
+  )
+  // 面板开 = 斜杠开头且未进参数阶段(出现空格即视为已在写参数)
+  const cmdOpen = input.startsWith("/") && !input.slice(1).includes(" ") && !cmdClosed
+  const cmdQuery = input.slice(1).toLowerCase()
+  const cmdMatches = useMemo(
+    () =>
+      cmdQuery
+        ? allCommands.filter(
+            (c) =>
+              c.name.toLowerCase().includes(cmdQuery) ||
+              c.description.toLowerCase().includes(cmdQuery)
+          )
+        : allCommands,
+    [allCommands, cmdQuery]
+  )
+  const cmdSel = cmdMatches.length ? cmdMatches[Math.min(cmdIdx, cmdMatches.length - 1)] : null
+  useEffect(() => setCmdIdx(0), [input])
+
+  async function send() {
+    const text = input.trim()
+    if (!text || !project) return // busy 不再拦截:进行中发送=池内排队
+    const planTask = text.match(/^\/plan\s+([\s\S]+)$/)
+    if (planTask || planMode) {
+      const task = planTask ? planTask[1].trim() : text
+      setPlanMode(false) // 一次方案流即回对话模式(像 CC 原生 plan→default)
+      await sendPlan(project.id, sessionId ?? undefined, task)
+      return
+    }
+    const files = pending
+    setInput("")
+    setPending([])
+    setError("")
+    setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
+    nearBottomRef.current = true // 自己发的消息:无条件跟随到底
+    setInflight((n) => n + 1)
+    const ctrl = new AbortController()
+    abortsRef.current.add(ctrl)
+    try {
+      // 发送时刻才上传附件(Codex 式):上传与消息同事务,任一失败整条不发
+      const attachments = await uploadPending(project.id)
+      const res = await fetch("api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
+        body: JSON.stringify({
+          project_id: project.id,
+          text,
+          attachments,
+          ...(sessionId != null ? { session_id: sessionId } : {}),
+        }),
+        signal: ctrl.signal,
+      })
+      if (res.status === 401) throw new NeedKeyError()
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const data = (await res.json()) as { reply: string; duration_sec: number }
+      setTurns((t) => {
+        // 竞态守卫:轮询可能已把本轮接回(executing 半轮)——回复落进
+        // 该轮,不再叠一条(叠了就是孤儿段,时间线双份)
+        const last = t[t.length - 1]
+        if (last?.role === "assistant" && last.turnNo != null && last.executing) {
+          return t.map((x) => (x === last
+            ? { ...x, text: data.reply, duration: data.duration_sec, executing: false }
+            : x))
+        }
+        return [...t, {
+          role: "assistant", text: data.reply, duration: data.duration_sec,
+          at: new Date().toISOString(),
+        }]
+      })
+      // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
+      void loadSessions(project.id)
+    } catch (e) {
+      setInput(text) // 失败还原输入:长指令不许丢
+      setPending(files) // 暂存附件还原:File 还在内存,零丢失零重传
+      // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
+      setTurns((prev) => {
+        const i = prev.findIndex(
+          (t) => t.role === "user" && t.turnNo == null && t.text === text)
+        return i >= 0 ? prev.filter((_, j) => j !== i) : prev
+      })
+      if (e instanceof Error && e.name === "AbortError") {
+        flashMsg("已强制停止") // 急停触发的中断不是失败,不吓人
+      } else {
+        flashMsg(errText(e, "发送失败"))
+      }
+    } finally {
+      abortsRef.current.delete(ctrl)
+      setInflight((n) => Math.max(0, n - 1))
+    }
+  }
+
+  /** /plan 出方案:assistant turn 换成方案卡片(按钮审批 + 轮询)。 */
+  async function sendPlan(projectId: number, sessionId: number | undefined, task: string) {
+    setInput("")
+    setError("")
+    setInflight((n) => n + 1)
+    setTurns((t) => [
+      ...t,
+      { role: "user" as const, text: `/plan ${task}`, at: new Date().toISOString() },
+    ])
+    try {
+      const plan = await createPlan({ project_id: projectId, session_id: sessionId, text: task })
+      // 未选会话发起:后端建了新线,锚定它——5s 事件轮询才启动(热 plan
+      // 后台跑,轮询是 jsonl 流唯一上屏通道);已有选中线则不动
+      if (sessionId == null && plan.chat_session_id != null) {
+        anchorAdoptRef.current = true
+        setSessionId(plan.chat_session_id)
+      }
+      setTurns((t) => {
+        // 竞态守卫:轮询已接回 plan 半轮(executing)时,卡片挂进该轮
+        const last = t[t.length - 1]
+        if (last?.role === "assistant" && last.turnNo != null && last.executing) {
+          return t.map((x) => (x === last ? { ...x, plan } : x))
+        }
+        return [...t, {
+          role: "assistant" as const, text: "", plan, at: new Date().toISOString(),
+        }]
+      })
+      void loadSessions(projectId) // 新线/锚点可能刚建,刷新左侧树
+    } catch (e) {
+      flashMsg(errText(e, "出方案失败"))
+    } finally {
+      setInflight((n) => Math.max(0, n - 1))
+    }
+  }
+
+  /** 点其他项目分组下的会话:连项目一起切;切项目 effect 会保留仍有效的选中。 */
+  function pickSession(target: ChatSession) {
+    if (target.project_id !== projectId) setProjectId(target.project_id)
+    setSessionId(target.id)
+  }
+
+  /** 删除会话(全清):确认后走 DELETE;删的是当前线则自动换到剩余首条。 */
+  async function removeSession(s: ChatSession) {
+    const name = s.title || "未命名"
+    if (
+      !window.confirm(
+        `删除会话「${name}」?消息、轮事件与 CC 转录将一并清除,不可恢复。`
+      )
+    )
+      return
+    try {
+      await deleteSession(s.id)
+    } catch (e) {
+      flashMsg(errText(e, "删除失败"))
+      return
+    }
+    const rest = await loadSessions(s.project_id)
+    if (sessionIdRef.current === s.id) {
+      setSessionId(rest[0]?.id ?? null) // 删的是当前线:自动换剩余首条
+    }
+  }
+
+  /** 行内改名提交:空值/未变视为取消;成功只改 sessionsMap 单条
+   * (header 会话名/移动端列表同源派生,不需要额外同步)。 */
+  async function commitRename(s: ChatSession, raw: string) {
+    setRenaming(null)
+    const title = raw.trim().slice(0, 64)
+    if (!title || title === s.title) return
+    try {
+      await patchSession(s.id, { title })
+      setSessionsMap((prev) => ({
+        ...prev,
+        [s.project_id]: (prev[s.project_id] ?? []).map((x) =>
+          x.id === s.id ? { ...x, title } : x
+        ),
+      }))
+    } catch (e) {
+      flashMsg(errText(e, "重命名失败"))
+    }
+  }
+
+  /** 双击复制会话锚点:clipboard API 优先,非安全上下文(http)退 execCommand。 */
+  async function copyAnchor(id: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(id)
+      } else {
+        const ta = document.createElement("textarea")
+        ta.value = id
+        ta.style.position = "fixed"
+        ta.style.opacity = "0"
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand("copy")
+        ta.remove()
+      }
+      setCopiedAnchor(id)
+      setTimeout(() => setCopiedAnchor((c) => (c === id ? null : c)), 1200)
+    } catch {
+      /* 复制失败静默:悬停 title 仍有全量可手抄 */
+    }
+  }
+
+  // ---- 事件接线(两版 UI 直接挂):textarea 三件套 + 消息流滚动 ----
+
+  /** 输入变化:同步 state 并重开指令面板(此前 Esc 关闭过)。 */
+  function handleInputChange(e: ReactChangeEvent<HTMLTextAreaElement>) {
+    setInput(e.target.value)
+    setCmdClosed(false)
+  }
+
+  /** 粘贴:文件(截图/复制的文件)→ 暂存 chips;纯文本不拦截,默认进输入框。 */
+  function handleInputPaste(e: ReactClipboardEvent<HTMLTextAreaElement>) {
+    const { files } = clipboardFiles(e.clipboardData)
+    if (files.length) {
+      e.preventDefault()
+      stageFromDataTransfer(e.clipboardData)
+    }
+  }
+
+  /** 键盘:输入法组合期一律放行(组合中 Enter 是上屏不是发送,方向键留给
+   *  候选窗翻页——手机+中文主场景);Shift+Tab 切 Plan 模式;面板开着时
+   *  ↑↓ 选择、Enter/Tab 补全、Esc 关闭;Enter 发送。 */
+  function handleInputKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key === "Tab" && e.shiftKey) {
+      e.preventDefault() // Shift+Tab:对话/Plan 模式切换(CC 原生同款)
+      setPlanMode((v) => !v)
+      return
+    }
+    if (cmdOpen && cmdSel) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault()
+        setCmdIdx((i) => (i + 1) % cmdMatches.length)
+        return
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault()
+        setCmdIdx((i) => (i - 1 + cmdMatches.length) % cmdMatches.length)
+        return
+      }
+      if (e.key === "Escape") {
+        setCmdClosed(true)
+        return
+      }
+      if (
+        (e.key === "Enter" || e.key === "Tab") &&
+        input !== `${cmdPrefix(cmdSel)}${cmdSel.name}`
+      ) {
+        e.preventDefault() // 未构成完整指令:先补全,再 Enter 才发送
+        setInput(`${cmdPrefix(cmdSel)}${cmdSel.name} `)
+        return
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault()
+      void send()
+    }
+  }
+
+  /** 消息流滚动:贴底探测(hasNew 浮钮的开关)+ feed 触顶自动加载更早
+   *  (iOS 橡皮筋拉动同样触发)。 */
+  function handleScroll(e: ReactUIEvent<HTMLDivElement>) {
+    const el = e.currentTarget
+    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+    if (nearBottomRef.current) setHasNew(false)
+    if (el.scrollTop < 60 && !loadingRef.current && !busy) {
+      if (histMode === "turns" && turnsMore.more) {
+        void loadEarlierTurns()
+      } else if (histMode === "legacy" && turns.length >= histLimit) {
+        loadingRef.current = true
+        setLoadingEarlier(true)
+        setHistLimit((l) => l + 60) // legacy:重拉更大窗口,数据回来关 loading
+      }
+    }
+  }
+
+  /** 「有新对话」浮钮:清提示并滚到底。 */
+  function jumpToBottom() {
+    setHasNew(false)
+    endRef.current?.scrollIntoView({ behavior: "smooth" })
+  }
+
+  /** 指令按钮(/ 显式入口,移动端无键盘也能开面板):往输入框插斜杠。 */
+  function openCmdPanel() {
+    setInput((v) => (v.startsWith("/") ? v : "/" + v))
+    setCmdClosed(false)
+  }
+
+  /** 选中指令/技能(面板点按或空态示例指令):整词写入输入框。 */
+  function typeCommand(text: string) {
+    setInput(text)
+    setCmdClosed(false)
+  }
+
+  return {
+    // 基础数据
+    projects,
+    project,
+    projectId,
+    setProjectId,
+    sessions,
+    sessionsMap,
+    session,
+    sessionId,
+    setSessionId,
+    // 模型
+    enabledModels,
+    refreshModels,
+    changeModel,
+    modelMenu,
+    setModelMenu,
+    modelMenuRef,
+    // 上下文弹卡
+    ctxUsage,
+    ctxMenu,
+    setCtxMenu,
+    ctxMenuRef,
+    // 消息流
+    turns,
+    histMode,
+    loadingEarlier,
+    scrollRef,
+    endRef,
+    handleScroll,
+    hasNew,
+    jumpToBottom,
+    // 输入与发送
+    input,
+    setInput,
+    inputRef,
+    handleInputChange,
+    handleInputPaste,
+    handleInputKeyDown,
+    send,
+    planMode,
+    setPlanMode,
+    planOn,
+    planActive,
+    // 附件
+    pending,
+    setPending,
+    stageFiles,
+    stageFromDataTransfer,
+    fileInputRef,
+    // 指令面板
+    cmdOpen,
+    cmdMatches,
+    cmdIdx,
+    setCmdIdx,
+    setCmdClosed,
+    cmdSel,
+    openCmdPanel,
+    typeCommand,
+    // 执行状态
+    busy,
+    busySec,
+    imBusy,
+    imTask,
+    error,
+    killRunning,
+    // 会话管理
+    newSession,
+    pickSession,
+    removeSession,
+    renaming,
+    setRenaming,
+    commitRename,
+    collapsed,
+    toggleProject,
+    rewindTo,
+    planAction,
+    // 长链接与锚点
+    ccLink,
+    copiedAnchor,
+    copyAnchor,
+    // 文件面板
+    filesOpen,
+    setFilesOpen,
+    projectFileSource,
+  }
+}
+
+/** 供 UI 引用的视图类型:Desktop/Mobile 的唯一 props。 */
+export type ChatView = ReturnType<typeof useChat>
+
+/** 补全前缀:指令 /、技能 #(点名包);项目级技能/连接器自动随行不在面板 */
+export function cmdPrefix(c: { kind?: string }): string {
+  return c.kind === "skill" ? "#" : "/"
+}
+
+/** localStorage 数字读回:缺失/脏值一律 null(持久过期让兜底逻辑接管)。 */
+function numberOrNull(v: string | null): number | null {
+  const n = Number(v)
+  return v != null && v !== "" && Number.isInteger(n) ? n : null
+}
+
+/** 轮次块 → 渲染 Turn[](纯函数,可单测)。 */
+function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
+  const out: Turn[] = []
+  for (const b of blocks) {
+    if (b.prompt)
+      out.push({ role: "user", text: b.prompt, turnNo: b.turn_no,
+                 attachments: b.attachments?.length ? b.attachments : undefined })
+    const executing = !b.reply
+    out.push({
+      role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
+      deliveries: !executing && b.deliveries.length ? b.deliveries : undefined,
+      steps: b.steps.length ? b.steps : undefined,
+      duration: b.duration_sec || undefined,
+      turnNo: b.turn_no,
+      executing,
+    })
+  }
+  return out
+}
+
+/** legacy 转录 → 渲染 Turn[](无步骤/无外键回执,时间对齐注入)。 */
+function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[] {
+  return h.map((m) => ({
+    role: m.role as "user" | "assistant",
+    text: m.text,
+    at: m.ts ?? undefined,
+    deliveries: m.deliveries,
+  }))
+}

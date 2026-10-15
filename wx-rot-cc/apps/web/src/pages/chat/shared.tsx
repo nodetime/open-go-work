@@ -1,0 +1,966 @@
+/** 对话页共用子组件(desktop/mobile 双版本同构部分):TurnBubble/
+ *  PlanCard/StepsDisclosure 等消息流件 + 输入卡浮层件。结构差异大的
+ *  布局(会话树/列表、header、输入卡组装)在各自版本文件里。 */
+import { memo, useEffect, useMemo, useRef, useState } from "react"
+import type { PointerEvent as ReactPointerEvent } from "react"
+import Markdown from "react-markdown"
+import { getKey, NeedKeyError } from "@/lib/api"
+import type { ModelEntryItem } from "@/lib/modelsApi"
+import type { TurnStep } from "@/lib/sessionsApi"
+import type { CommandItem } from "@/lib/commandsApi"
+import type { PlanItem } from "@/lib/plansApi"
+import type { UsageContext } from "@/lib/usageApi"
+import { fmtTokens } from "@/lib/usageApi"
+import { fetchFile } from "@/lib/filesApi"
+import type { Turn } from "@/lib/turns"
+import { cn } from "@/lib/utils"
+import { extractAttach, stripAttachInjection } from "@/lib/attach"
+import { DocViewer } from "@/components/DocViewer"
+import { CheckCircle2, Gauge, Maximize2, FileText, XCircle } from "lucide-react"
+import { cmdPrefix } from "@/hooks/useChat"
+
+const TOOL_ICONS: Array<[string, string]> = [
+  ["read", "🔍"], ["edit", "🖊"], ["write", "🖊"],
+  ["bash", "💻"], ["web", "🌐"],
+]
+
+/** 战役卡片(ADR-003 一期):workflow 轮的编排可视化。
+ *
+ * 数据源是 watcher 落的 turn_event steps:tool_use(tool=agent,payload 带
+ * {phase,label})= 代理启动;tool_result(text 以 "label:" 开头)= 该代理
+ * 完成。payload 是我们自己写的结构化 JSON(非 CC 格式,防腐层产物)。
+ */
+function WorkflowSteps({ steps, live }: { steps: TurnStep[]; live?: boolean }) {
+  const agents = steps.filter((s) => s.tool === "agent")
+  const results = steps.filter((s) => s.kind === "tool_result" && s.text)
+  // 配对键:agentId(watcher 落的 payload;result 侧是 journal 原文的 agentId)
+  const agentIdOf = (s: TurnStep): string => {
+    try {
+      const p = JSON.parse(s.payload || "{}")
+      return String(p.agent_id ?? p.agentId ?? "")
+    } catch {
+      return ""
+    }
+  }
+  const resultOf = (a: TurnStep) =>
+    results.find((r) => agentIdOf(r) && agentIdOf(r) === agentIdOf(a))
+  const phaseOf = (s: TurnStep): string => {
+    try {
+      return JSON.parse(s.payload || "{}").phase || ""
+    } catch {
+      return ""
+    }
+  }
+  const phases = [...new Set(agents.map(phaseOf).filter(Boolean))]
+  const doneCount = agents.filter((a) => resultOf(a)).length
+  const running = !!live && doneCount < agents.length
+  return (
+    <div className="mb-1.5 overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <Gauge className="size-3.5 shrink-0 text-primary/70" />
+        <span className="truncate">Workflow · {agents.length} 个代理</span>
+        <span className="tabular-nums">
+          {doneCount}/{agents.length}
+        </span>
+        {running && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />}
+      </div>
+      <div className="divide-y divide-border/60">
+        {(phases.length ? phases : [""]).map((ph) => (
+          <div key={ph} className="px-3 py-1.5">
+            {ph && <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">{ph}</div>}
+            <ul className="space-y-1">
+              {agents.filter((a) => phaseOf(a) === ph).map((a) => {
+                const done = !!resultOf(a)
+                const res = resultOf(a)
+                return (
+                  <li key={a.seq} className="text-xs">
+                    <div className="flex items-center gap-1.5">
+                      {done ? (
+                        <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      ) : running ? (
+                        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+                      ) : (
+                        <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" title="未见完成事件" />
+                      )}
+                      <span className={cn("truncate", done ? "text-foreground/80" : "text-foreground")}>
+                        {a.text.replace(/^\[[^\]]*\]\s*/, "")}
+                      </span>
+                    </div>
+                    {res && (
+                      <div className="mt-0.5 truncate pl-5 text-[11px] text-muted-foreground" title={res.text}>
+                        {res.text.slice(0, 90)}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
+function StepsDisclosure({ steps, duration, live }: {
+  steps: TurnStep[]; duration?: number; live?: boolean
+}) {
+  const [open, setOpen] = useState(!!live)
+  useEffect(() => {
+    if (live) setOpen(true) // 执行中实时展开:AI 干活的过程直接铺在人消息下面
+  }, [live])
+  if (steps.length === 0) return null
+  const icon = (k: string, tool: string): string => {
+    if (k === "thinking") return "🧠"
+    if (k === "tool_use") {
+      const hit = TOOL_ICONS.find(([prefix]) => tool.toLowerCase().startsWith(prefix))
+      return hit ? hit[1] : "⚙️"
+    }
+    return "📄"
+  }
+  return (
+    <div className="mb-1.5">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80"
+      >
+        <span className={cn("transition-transform", open && "rotate-90")}>▸</span>
+        ⚙️ {steps.length} 个步骤
+        {duration != null && duration > 0 && (
+          <span className="tabular-nums opacity-70">· {duration >= 60 ? `${Math.floor(duration / 60)}m${Math.round(duration % 60)}s` : `${Math.round(duration)}s`}</span>
+        )}
+      </button>
+      {open && (
+        <ol className="mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
+          {steps.map((st, i) => (
+            <StepRow key={st.seq ?? i} step={st} icon={icon(st.kind, st.tool)} />
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+/** 单个步骤行:点击展开详情(思考全文/命令入参/工具输出)。 */
+function StepRow({ step, icon: ic }: { step: TurnStep; icon: string }) {
+  const [open, setOpen] = useState(false)
+  const label = step.tool || (step.kind === "thinking" ? "思考" : "结果")
+  const detail = step.payload || step.text
+  return (
+    <li className="min-w-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full min-w-0 items-baseline gap-1.5 rounded px-1 py-0.5 text-left text-[11px] text-muted-foreground transition-colors hover:bg-muted/50 active:bg-muted"
+        title="点击查看详情"
+      >
+        <span className="shrink-0">{ic}</span>
+        <span className="shrink-0 font-medium">{label}</span>
+        <span className="truncate">{step.text || "…"}</span>
+        {detail && <span className="ml-auto shrink-0 opacity-60">{open ? "收起" : "详情"}</span>}
+      </button>
+      {open && detail && (
+        <pre className="mt-0.5 mb-1 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2 font-mono text-[10.5px] leading-relaxed text-foreground/80">
+          {detail}
+        </pre>
+      )}
+    </li>
+  )
+}
+
+/** 消息时间 IM 语感:当天只显 HH:mm,跨天补 M/d;悬停 title 看全量。 */
+function fmtMsgTime(at: Date): string {
+  const now = new Date()
+  const sameDay =
+    at.getFullYear() === now.getFullYear() &&
+    at.getMonth() === now.getMonth() &&
+    at.getDate() === now.getDate()
+  const hm = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`
+  return sameDay ? hm : `${at.getMonth() + 1}/${at.getDate()} ${hm}`
+}
+
+/** Markdown 渲染纪律:远程图片不自动加载——CC 回复可被注入内容影响,
+ * ![](https://…) 的自动请求会泄露管理员 IP/阅读时点。 */
+const mdNoRemoteImages = {
+  img: ({ alt }: { alt?: string }) => (
+    <span className="mx-0.5 rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
+      🖼 {alt || "图片"}(未自动加载)
+    </span>
+  ),
+}
+
+/** 消息双形态:你说的 = 微信式绿气泡(右,紧凑);它交付的 = 纸面文档(左,铺开)。 */
+function TurnBubble({
+  turn,
+  projectId,
+  onPlanAction,
+  onRewind,
+}: {
+  turn: Turn
+  projectId?: number
+  onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
+  onRewind: (turnNo: number, text: string) => Promise<void>
+}) {
+  const user = turn.role === "user"
+  const at = turn.at ? new Date(turn.at) : null
+  const [copied, setCopied] = useState(false)
+  // 长按/右键菜单(微信语感):手机 pointerdown 起 500ms,桌面 contextmenu;
+  // 锚定气泡下方,不遮目标行。点外关闭用 pointerdown——触屏松手后浏览器
+  // 合成的兼容 mousedown 会立刻误关(mousedown 同款模式在触摸端有此坑)。
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const pressTimer = useRef(0)
+  const pressOrigin = useRef<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    if (!menuOpen) return
+    const close = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false)
+    }
+    document.addEventListener("pointerdown", close)
+    return () => document.removeEventListener("pointerdown", close)
+  }, [menuOpen])
+  useEffect(() => () => window.clearTimeout(pressTimer.current), [])
+  function cancelPress() {
+    window.clearTimeout(pressTimer.current)
+    pressOrigin.current = null
+  }
+  function onBubblePointerDown(e: ReactPointerEvent) {
+    if (e.pointerType === "mouse") return // 桌面走右键,不抢按下
+    pressOrigin.current = { x: e.clientX, y: e.clientY }
+    window.clearTimeout(pressTimer.current)
+    window.setTimeout(() => setMenuOpen(true), 500)
+  }
+  function onBubblePointerMove(e: ReactPointerEvent) {
+    const o = pressOrigin.current
+    if (!o) return
+    const dx = e.clientX - o.x
+    const dy = e.clientY - o.y
+    if (dx * dx + dy * dy > 100) cancelPress() // 移动>10px:是滚动不是长按
+  }
+  async function doRewind() {
+    setMenuOpen(false)
+    if (turn.turnNo == null) return
+    if (!window.confirm("回滚到这条消息之前?之后的对话将移除,CC 将失忆(有自动备份)")) return
+    await onRewind(turn.turnNo, turn.text)
+  }
+  async function copyText(text: string, set: (v: boolean) => void) {
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+      else {
+        const ta = document.createElement("textarea")
+        ta.value = text
+        ta.style.position = "fixed"
+        ta.style.opacity = "0"
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand("copy")
+        ta.remove()
+      }
+      set(true)
+      setTimeout(() => set(false), 1200)
+    } catch {
+      /* 复制失败静默 */
+    }
+  }
+  if (user) {
+    return (
+      <div className="relative flex flex-col items-end">
+        {/* 消息还原保真:附件条在上(先发图)、文字气泡在下(后打字),
+            气泡文本剥注入段——只显示用户当时说的话(数据不动,仅渲染层) */}
+        <AttachRow prompt={turn.text} attachments={turn.attachments} />
+        <p
+          className="max-w-[85%] select-none whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
+          title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
+          onPointerDown={onBubblePointerDown}
+          onPointerMove={onBubblePointerMove}
+          onPointerUp={cancelPress}
+          onPointerCancel={cancelPress}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            cancelPress()
+            setMenuOpen(true)
+          }}
+        >
+          {stripAttachInjection(turn.text)}
+        </p>
+        {menuOpen && (
+          <div
+            ref={menuRef}
+            className="absolute top-full right-0 z-20 mt-1 w-40 rounded-lg border border-border bg-card py-1 shadow-lg"
+          >
+            {turn.turnNo != null && (
+              <button
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted active:bg-muted"
+                onClick={() => void doRewind()}
+              >
+                ⟲ 回滚到此刻
+              </button>
+            )}
+            <button
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted active:bg-muted"
+              onClick={() => {
+                setMenuOpen(false)
+                void copyText(turn.text, setCopied)
+              }}
+            >
+              {copied ? "已复制" : "复制文本"}
+            </button>
+          </div>
+        )}
+        {/* Codex 式消息时间:每条都有,气泡下方右对齐小字 */}
+        {at && (
+          <span
+            className="mt-0.5 pr-0.5 text-[10px] tabular-nums text-muted-foreground/60"
+            title={at.toLocaleString("zh-CN", { hour12: false })}
+          >
+            {fmtMsgTime(at)}
+          </span>
+        )}
+      </div>
+    )
+  }
+  return (
+    <div className="group/msg min-w-0">
+      {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名;右侧复制交付物 */}
+      <p className="mb-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-muted-foreground">
+        <span className="font-medium text-primary/80">数字员工</span>
+        {at && (
+          <span title={at.toLocaleString("zh-CN", { hour12: false })}>{fmtMsgTime(at)}</span>
+        )}
+        {turn.deliveries && turn.deliveries.length > 0 && (
+          <span
+            title={
+              "IM 送达:" +
+              turn.deliveries
+                .map((d) => `${d.channel} ${d.status}${d.delivered_at ? ` · ${d.delivered_at}` : ""}`)
+                .join("; ")
+            }
+            className={cn(
+              "inline-flex items-center gap-0.5 rounded-full px-1.5 font-medium",
+              turn.deliveries.every((d) => d.status === "sent")
+                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "bg-destructive/10 text-destructive",
+            )}
+          >
+            {turn.deliveries.every((d) => d.status === "sent") ? "💬已送达" : "💬投递失败"}
+          </span>
+        )}
+        {turn.duration != null && <span>{turn.duration}s</span>}
+        {!turn.plan && !turn.executing && (
+          <button
+            title="复制全文"
+            onClick={() => void copyText(turn.text, setCopied)}
+            className={cn(
+              "ml-auto rounded px-1 py-0.5 text-[10px] transition-opacity",
+              copied
+                ? "text-primary opacity-100"
+                : "opacity-50 hover:text-primary md:opacity-0 md:group-hover/msg:opacity-100"
+            )}
+          >
+            {copied ? "已复制" : "复制"}
+          </button>
+        )}
+      </p>
+      {turn.steps && turn.steps.some((s) => s.tool === "agent") ? (
+        <WorkflowSteps steps={turn.steps} live={turn.executing} />
+      ) : (
+        turn.steps && (
+          <StepsDisclosure steps={turn.steps} duration={turn.duration} live={turn.executing} />
+        )
+      )}
+      {turn.plan ? (
+        <PlanCard
+          plan={turn.plan}
+          projectId={projectId}
+          onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
+          onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
+        />
+      ) : turn.executing && !turn.text ? (
+        /* 进行中:typing 点(步骤在上方实时展开,这里只做活性指示) */
+        <div className="flex items-center gap-1 py-1" aria-label="执行中">
+          <span className="size-1.5 animate-pulse rounded-full bg-primary/70" />
+          <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:150ms]" />
+          <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:300ms]" />
+        </div>
+      ) : (
+        <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
+          <Markdown components={mdNoRemoteImages}>{turn.text}</Markdown>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export const MTurnBubble = memo(TurnBubble)
+
+/** 方案卡片:/plan 的产出——方案正文 + 按钮审批,执行结果随轮询追加。 */
+const res404 = (r: Response) => r.status === 404
+
+function PlanCard({
+  plan,
+  projectId,
+  onApprove,
+  onCancel,
+}: {
+  plan: PlanItem
+  projectId?: number
+  onApprove: () => void
+  onCancel: () => void
+}) {
+  const [viewer, setViewer] = useState(false)
+  // 计划文件直链:项目计划目录最新 md(CC 落盘的事实产物),点开即读
+  const [fileViewer, setFileViewer] = useState<{ name: string; body: string } | null>(null)
+  const [fileMsg, setFileMsg] = useState("")
+  const openPlanFile = async () => {
+    if (!projectId) return
+    setFileMsg("")
+    try {
+      const r = await fetch(`api/projects/${projectId}/latest-plan`, {
+        headers: { "X-Admin-Key": getKey() },
+      })
+      if (res404(r)) {
+        setFileMsg("暂无计划文件")
+        return
+      }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const { path } = (await r.json()) as { path: string }
+      const f = await fetchFile(projectId, path)
+      setFileViewer({ name: path.split("/").pop() || path, body: f.content })
+    } catch (e) {
+      setFileMsg(e instanceof Error && e.message ? e.message : "打开失败")
+    }
+  }
+  const meta: Record<string, { tone: string; text: string }> = {
+    pending: { tone: "text-accent-foreground", text: "📋 方案待审" },
+    running: { tone: "text-muted-foreground", text: "🚀 执行中,完成后自动更新…" },
+    done: { tone: "text-primary", text: "✅ 已执行" },
+    failed: { tone: "text-destructive", text: "❌ 执行失败" },
+    cancelled: { tone: "text-muted-foreground", text: "🗑 已取消" },
+  }
+  const m = meta[plan.status] ?? { tone: "text-muted-foreground", text: plan.status }
+  return (
+    <div className="w-full rounded-lg border border-border bg-card p-3.5">
+      <div className={cn("mb-2 flex items-center gap-2 text-[11px] font-medium", m.tone)}>
+        {m.text}
+        <button
+          className="ml-auto rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-foreground"
+          title="全屏查看(方案+执行结果)"
+          onClick={() => setViewer(true)}
+        >
+          <Maximize2 className="size-3.5" strokeWidth={1.75} />
+        </button>
+        {projectId && (
+          <button
+            className="rounded p-1 text-muted-foreground/60 transition-colors hover:text-primary"
+            title="打开项目里的计划文件(md)"
+            onClick={() => void openPlanFile()}
+          >
+            <FileText className="size-3.5" strokeWidth={1.75} />
+          </button>
+        )}
+        {fileMsg && <span className="text-[10px] text-muted-foreground/70">{fileMsg}</span>}
+      </div>
+      <Markdown components={mdNoRemoteImages}>{plan.plan_text}</Markdown>
+      {plan.status === "running" && (
+        <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground/80">
+          CC 正在后台调研与执行,过程步骤随事件流上屏;需要你决策时下方会出现
+          <span className="mx-0.5 text-amber-600 dark:text-amber-400">审批卡</span>
+          ——110 秒无人应答会自动拒绝,记得盯一下。
+        </p>
+      )}
+      {viewer && (
+        <DocViewer
+          title={`方案 · ${m.text.replace(/^[^\w一-鿿]+/, "")}`}
+          body={plan.plan_text + (plan.result ? "\n\n---\n\n## 执行结果\n\n" + plan.result : "")}
+          onClose={() => setViewer(false)}
+        />
+      )}
+      {fileViewer && (
+        <DocViewer
+          title={`📄 ${fileViewer.name}`}
+          body={fileViewer.body}
+          onClose={() => setFileViewer(null)}
+        />
+      )}
+      {plan.status === "pending" && (
+        <div className="mt-3 flex items-center gap-2 border-t border-dashed border-border pt-2.5">
+          <button
+            className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground transition-opacity hover:opacity-90 active:opacity-90"
+            onClick={onApprove}
+          >
+            <CheckCircle2 className="size-3.5" /> 批准执行
+          </button>
+          <button
+            className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            onClick={onCancel}
+          >
+            <XCircle className="size-3.5" /> 取消
+          </button>
+        </div>
+      )}
+      {(plan.status === "done" || plan.status === "failed") && plan.result && (
+        <div className="mt-3 border-t border-dashed border-border pt-2.5">
+          <div className="mb-1 text-[11px] text-muted-foreground">执行结果</div>
+          <Markdown components={mdNoRemoteImages}>{plan.result}</Markdown>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 附件行(ADR-009):轮文本提取附件路径,图片缩略图(本地优先 fetch blob,
+ *  失败 🧩 缺省),文件 chip 点击取回打开。 */
+function AttachRow({ prompt, attachments }: {
+  prompt: string; attachments?: string[]
+}) {
+  // 结构化字段优先(ADR-009);旧轮兜底:微信链注入文本提取
+  const { images, files } = useMemo(
+    () => (attachments?.length
+      ? (() => {
+          const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i
+          return {
+            images: attachments.filter((x) => IMG.test(x)),
+            files: attachments.filter((x) => !IMG.test(x)),
+          }
+        })()
+      : extractAttach(prompt)),
+    [prompt, attachments],
+  )
+  if (!images.length && !files.length) return null
+  return (
+    <div className="mt-1.5 flex animate-pop flex-wrap justify-end gap-1.5">
+      {images.map((pt) => <AttachThumb key={pt} path={pt} />)}
+      {files.map((pt) => <AttachFile key={pt} path={pt} />)}
+    </div>
+  )
+}
+
+function useAssetBlob(path: string): { url: string | null; source: string; miss: boolean } {
+  const [url, setUrl] = useState<string | null>(null)
+  const [source, setSource] = useState("")
+  const [miss, setMiss] = useState(false)
+  useEffect(() => {
+    let alive = true
+    fetch(`api/asset?path=${encodeURIComponent(path)}`, {
+      headers: { "X-Admin-Key": getKey() },
+    })
+      .then((r) =>
+        r.ok ? r.blob().then((b) => ({ b, src: r.headers.get("X-Attach-Source") || "" }))
+             : Promise.reject(new Error(`HTTP ${r.status}`)))
+      .then(({ b, src }) => {
+        if (!alive) return
+        setUrl(URL.createObjectURL(b))
+        setSource(src)
+      })
+      .catch(() => alive && setMiss(true))
+    return () => {
+      alive = false
+    }
+  }, [path])
+  return { url, source, miss }
+}
+
+/** 全屏预览层(原型同款):大图 + 来源标注 + 点击遮罩关闭。 */
+function AttachOverlay({ url, source, onClose }: {
+  url: string; source: string; onClose: () => void
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6"
+      onClick={onClose}
+    >
+      <img src={url} alt="" className="max-h-[76vh] max-w-[88vw] rounded-xl shadow-2xl" />
+      <p className="mt-4 text-xs text-muted-foreground">
+        来源:
+        {source === "oss" ? (
+          <span className="ml-1 text-amber-500">☁ OSS 回源(30 天内可看)</span>
+        ) : (
+          <span className="ml-1 text-emerald-500">本地文件 · 零 OSS 流量</span>
+        )}
+      </p>
+      <button className="absolute top-4 right-5 text-2xl text-muted-foreground/80" onClick={onClose}>
+        ×
+      </button>
+    </div>
+  )
+}
+
+function AttachThumb({ path }: { path: string }) {
+  const { url, source, miss } = useAssetBlob(path)
+  const [zoom, setZoom] = useState(false)
+  if (miss)
+    return (
+      <div className="flex size-24 animate-pop flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border text-[10px] text-muted-foreground/70">
+        🧩 已过期
+      </div>
+    )
+  if (!url) return <div className="size-24 animate-pulse rounded-xl bg-muted/60" />
+  return (
+    <>
+      <div className="relative size-24">
+        <img
+          src={url}
+          alt=""
+          title="点击查看大图"
+          className="size-24 cursor-zoom-in rounded-xl border border-border object-cover transition-colors hover:border-primary/50"
+          onClick={() => setZoom(true)}
+        />
+        <span
+          className={
+            "absolute right-1 bottom-1 rounded-full px-1.5 py-px text-[9px] text-white " +
+            (source === "oss" ? "bg-amber-500/90" : "bg-black/60")
+          }
+        >
+          {source === "oss" ? "☁ OSS" : "本地"}
+        </span>
+      </div>
+      {zoom && (
+        <AttachOverlay url={url} source={source} onClose={() => setZoom(false)} />
+      )}
+    </>
+  )
+}
+
+function AttachFile({ path }: { path: string }) {
+  const { url, miss } = useAssetBlob(path)
+  const name = path.split("/").pop() || path
+  if (miss)
+    return (
+      <span className="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-[11px] text-muted-foreground/50">
+        🧩 {name}(已过期)
+      </span>
+    )
+  return (
+    <button
+      title="点击打开/下载"
+      disabled={!url}
+      onClick={() => url && window.open(url, "_blank")}
+      className="flex items-center gap-1 rounded-full bg-black/15 px-2.5 py-1 text-[11px] transition-colors hover:bg-black/25 disabled:opacity-60"
+    >
+      📎 {name}
+    </button>
+  )
+}
+
+function Dot({ delay }: { delay: string }) {
+  return (
+    <span
+      className="size-1.5 animate-bounce rounded-full bg-primary/60 [animation-duration:1.2s]"
+      style={{ animationDelay: delay }}
+    />
+  )
+}
+
+/** 剪贴板兜底:http+IP 访问无 navigator.clipboard(仅 secure context),
+ * 老路 textarea+execCommand 照样能复制。 */
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const ta = document.createElement("textarea")
+  ta.value = text
+  ta.style.position = "fixed"
+  ta.style.opacity = "0"
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    if (!document.execCommand("copy")) throw new Error("复制失败(浏览器拦截)")
+  } finally {
+    ta.remove()
+  }
+}
+
+/** 「复制最近 CC 调度全貌」:一键拿 argv/env(脱敏)/prompt/cwd 全文,
+ * 排障时贴给谁都能复现 CLI 是怎么被调的。常驻消息流尾,低亮度不扰。 */
+export function DispatchCopy() {
+  const [msg, setMsg] = useState("")
+  const copy = async () => {
+    try {
+      const res = await fetch("api/cc-dispatch", {
+        headers: { "X-Admin-Key": getKey() },
+      })
+      if (res.status === 401) throw new NeedKeyError()
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const { dispatch } = (await res.json()) as { dispatch: Record<string, unknown> | null }
+      if (!dispatch) {
+        setMsg("还没有调度记录")
+        return
+      }
+      // 原样 JSON 直出:不拼格式,复制的就是调度的全部内容
+      await copyText(JSON.stringify(dispatch, null, 2))
+      setMsg("已复制 ✓")
+    } catch (e) {
+      setMsg(e instanceof Error && e.message ? e.message : "复制失败")
+    }
+    window.setTimeout(() => setMsg(""), 2500)
+  }
+  return (
+    <div className="flex items-center justify-center gap-2 pt-1 text-[10px] text-muted-foreground/50">
+      <button className="transition-colors hover:text-foreground active:text-foreground" onClick={() => void copy()}>
+        ⧉ 复制最近 CC 调度全貌
+      </button>
+      {msg && <span>{msg}</span>}
+    </div>
+  )
+}
+
+/** 执行中指示行(两版共用):typing 点 + 计时 + 微信任务提示。 */
+export function ExecIndicator({ busySec, imTask }: { busySec: number; imTask: string }) {
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <span className="inline-flex shrink-0 gap-1">
+        <Dot delay="0ms" />
+        <Dot delay="160ms" />
+        <Dot delay="320ms" />
+      </span>
+      <span className="shrink-0">执行中</span>
+      <span className="shrink-0 tabular-nums">{busySec}s</span>
+      {imTask ? (
+        <span className="min-w-0 truncate text-muted-foreground/60">(微信任务:{imTask})</span>
+      ) : (
+        <span className="min-w-0 truncate text-muted-foreground/60">(长任务可能需要几分钟)</span>
+      )}
+    </div>
+  )
+}
+
+/** 空状态工牌:数字员工的在场证明;示例指令即邀请行动。 */
+export function EmptyHero({ projectName, onSample }: {
+  projectName?: string; onSample: (s: string) => void
+}) {
+  return (
+    <div className="py-16 text-center">
+      <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">
+        微
+      </div>
+      <h2 className="mt-3 text-base font-semibold">数字员工 · {projectName}</h2>
+      <p className="mx-auto mt-1.5 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
+        它能读写项目工作区、跑命令、改代码——你在微信或这里说的话,背后是同一个它。
+      </p>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        {["/plan 重构登录页", "#copywriting 写个标题"].map((s) => (
+          <button
+            key={s}
+            onClick={() => onSample(s)}
+            className="rounded-full border border-border bg-card px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary active:border-primary/40 active:text-primary"
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** 「有新对话」浮钮:读历史时新消息到了,点按跳底。 */
+export function NewMsgsPill({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="sticky bottom-2 mx-auto mt-2 flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-lg active:scale-95"
+    >
+      ↓ 有新对话
+    </button>
+  )
+}
+
+/** 待发送附件 chips(输入卡上方,两版共用):随消息一起发出。 */
+export function PendingChips({ files, onRemove }: {
+  files: File[]; onRemove: (f: File) => void
+}) {
+  if (files.length === 0) return null
+  return (
+    <div className="mb-1.5 flex animate-pop items-center gap-1.5 overflow-x-auto">
+      {files.map((f) => (
+        <span key={`${f.name}:${f.size}`} className="flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+          {/\.png|\.jpe?g|\.gif|\.webp|\.bmp$/i.test(f.name) ? "🖼" : f.name.endsWith(".txt") ? "📄" : "📎"} {f.name}
+          <button className="px-0.5 opacity-60 hover:opacity-100 active:opacity-100" onClick={() => onRemove(f)}>×</button>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/** 指令面板浮层内容(两版共用):指令/技能分组清单,容器定位在各自输入卡。 */
+export function CmdPanel({ matches, idx, onPick }: {
+  matches: CommandItem[]
+  idx: number
+  onPick: (c: CommandItem) => void
+}) {
+  return (
+    <div className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
+      <p className="border-b border-border px-3 py-1.5 text-[10px] text-muted-foreground">
+        指令 / · 技能 # · ↑↓ 选择 · Enter/Tab 补全 · Esc 关闭
+      </p>
+      {(["command", "skill"] as const).map((kind) => {
+        const group = matches.filter((c) => (c.kind ?? "command") === kind)
+        if (!group.length) return null
+        return (
+          <div key={kind}>
+            <p className="bg-muted/40 px-3 py-1 text-[10px] font-medium text-muted-foreground">
+              {kind === "command" ? "指令 command" : "技能 skill(# 点名)"}
+            </p>
+            {group.map((c) => {
+              const i = matches.indexOf(c)
+              return (
+                <button
+                  key={`${kind}:${c.pack}:${c.name}`}
+                  className={cn(
+                    "flex w-full items-baseline gap-2 px-3 py-2 text-left",
+                    i === Math.min(idx, matches.length - 1)
+                      ? "bg-muted"
+                      : "hover:bg-muted/50 active:bg-muted/50"
+                  )}
+                  onClick={() => onPick(c)}
+                >
+                  <span className="shrink-0 font-mono font-medium text-primary">
+                    {cmdPrefix(c)}
+                    {c.name}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                    {c.description}
+                  </span>
+                  {c.pack && (
+                    <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {c.pack}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** 模型菜单内容(两版共用):默认档 + enabled 别名清单。 */
+export function ModelMenuList({ models, current, onPick }: {
+  models: ModelEntryItem[]
+  current?: string | null
+  onPick: (alias: string) => void
+}) {
+  return (
+    <div className="absolute bottom-full left-0 z-10 mb-2 w-48 rounded-lg border border-border bg-card py-1 shadow-lg">
+      <button
+        className={cn(
+          "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted active:bg-muted",
+          !current && "font-medium text-primary"
+        )}
+        onClick={() => onPick("")}
+      >
+        <span className="flex-1">默认模型</span>
+        <span className="text-[10px] text-muted-foreground">跟随项目</span>
+        {!current && <CheckCircle2 className="size-3.5" />}
+      </button>
+      {models.map((m) => (
+        <button
+          key={m.id}
+          className={cn(
+            "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted active:bg-muted",
+            current === m.alias && "font-medium text-primary"
+          )}
+          onClick={() => onPick(m.alias)}
+        >
+          <span className="flex-1">{m.alias}</span>
+          {current === m.alias && <CheckCircle2 className="size-3.5" />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** 上下文弹卡内容(两版共用):占用总量 + 构成(估算)+ 最大的轮次。 */
+export function CtxPopup({ usage }: { usage: UsageContext }) {
+  const cachePct = Math.round(
+    (usage.cache_read /
+      Math.max(
+        usage.input_tokens + usage.output_tokens + usage.cache_read,
+        1
+      )) * 100
+  )
+  // 构成(估算口径):历史消息 / 系统与工具(含技能包、MCP)
+  const hist = usage.history_tokens ?? 0
+  const fixed = usage.fixed_tokens ?? 0
+  const histPct = Math.round((hist / Math.max(hist + fixed, 1)) * 100)
+  return (
+    <div className="absolute bottom-full left-0 z-10 mb-2 w-64 rounded-lg border border-border bg-card py-2 shadow-lg">
+      <div className="px-3">
+        <span className="block text-base font-semibold tabular-nums text-foreground">
+          {usage.context_tokens.toLocaleString()}
+          <span className="ml-1 text-[11px] font-normal text-muted-foreground">
+            tokens 上下文
+          </span>
+        </span>
+        <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground">
+          {usage.model || "—"}
+        </span>
+      </div>
+      <span className="my-1.5 block border-t border-border" />
+      <div className="px-3">
+        <p className="mb-1 text-[10px] font-medium text-muted-foreground">
+          构成(估算)
+        </p>
+        <div className="flex h-1.5 overflow-hidden rounded-full bg-muted">
+          <span
+            className="block h-full bg-primary/80"
+            style={{ width: `${histPct}%` }}
+          />
+          <span
+            className="block h-full bg-muted-foreground/40"
+            style={{ width: `${100 - histPct}%` }}
+          />
+        </div>
+        <div className="mt-1.5 space-y-0.5 text-[11px]">
+          <span className="flex justify-between">
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-primary/80" />
+              历史消息
+            </span>
+            <span className="tabular-nums">{fmtTokens(hist)}({histPct}%)</span>
+          </span>
+          <span className="flex justify-between">
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-muted-foreground/40" />
+              系统与工具
+            </span>
+            <span className="tabular-nums">{fmtTokens(fixed)}({100 - histPct}%)</span>
+          </span>
+        </div>
+      </div>
+      {usage.breakdown && usage.breakdown.length > 0 && (
+        <div className="mt-1.5 border-t border-border px-3 pt-1.5">
+          <p className="mb-1 text-[10px] font-medium text-muted-foreground">
+            最大的轮次
+          </p>
+          {usage.breakdown.map((b, i) => (
+            <span key={i} className="flex items-baseline justify-between gap-2 text-[11px]">
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                {b.label || "(空)"}
+              </span>
+              <span className="shrink-0 tabular-nums">{fmtTokens(b.tokens)}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="mt-1.5 border-t border-border px-3 pt-1.5">
+        <span className="flex justify-between text-[11px]">
+          <span className="text-muted-foreground">本会话请求</span>
+          <span className="tabular-nums">{usage.requests} 次</span>
+        </span>
+        <span className="flex justify-between text-[11px]">
+          <span className="text-muted-foreground">输入 / 输出</span>
+          <span className="tabular-nums">
+            {fmtTokens(usage.input_tokens)} / {fmtTokens(usage.output_tokens)}
+          </span>
+        </span>
+        <span className="mt-1 flex justify-between text-[10px] text-muted-foreground">
+          <span>缓存命中</span>
+          <span className="tabular-nums">{cachePct}%</span>
+        </span>
+      </div>
+    </div>
+  )
+}

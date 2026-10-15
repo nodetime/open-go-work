@@ -1,0 +1,450 @@
+/** 文件栏/仓库面板桌面版:右侧窄侧栏(w-72)+ hover 增强与 group-hover 快捷位。
+ *  逻辑全在 ./shared(useFilePanel / useGitPane),此处只做渲染。 */
+import {
+  ArrowDownUp,
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  FilePlus2,
+  FileText,
+  FolderClosed,
+  FolderPlus,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from "lucide-react"
+import { cn } from "@/lib/utils"
+import {
+  DiffView,
+  MARK_STYLE,
+  fmtSize,
+  markBadge,
+  nestedRootShort,
+  useFilePanel,
+  useGitPane,
+  type FilePanelProps,
+  type GitPaneProps,
+} from "./shared"
+
+/** 文件栏桌面版:宿主页 flex 行尾的窄侧栏;tab 条(文件 [+ 仓库])+ 浏览/预览。 */
+export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
+  const fp = useFilePanel(source)
+  return (
+    <aside className="flex w-72 shrink-0 flex-col border-l border-border pl-3">
+      <input
+        ref={fp.fileInput}
+        type="file"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) void fp.doUpload(f)
+          e.target.value = ""
+        }}
+      />
+      {/* tab 条(Codex 风):文件 [+ 仓库] + 收起;仓库 tab 只在项目工作区出 */}
+      <div className="flex items-center gap-1 border-b border-border pb-1 text-[11px]">
+        <button
+          onClick={() => fp.setTab("files")}
+          className={cn(
+            "rounded-sm px-2 py-1 transition-colors",
+            fp.tab === "files"
+              ? "font-medium text-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          文件
+        </button>
+        {source?.projectId != null && (
+          <button
+            onClick={() => fp.setTab("git")}
+            className={cn(
+              "rounded-sm px-2 py-1 transition-colors",
+              fp.tab === "git"
+                ? "font-medium text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            仓库
+          </button>
+        )}
+        {onClose && (
+          <button
+            title="收起"
+            onClick={onClose}
+            className="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-3" />
+          </button>
+        )}
+      </div>
+      {fp.tab === "git" && source?.projectId != null ? (
+        <GitPaneDesktop projectId={source.projectId} onMsg={fp.setMsg} />
+      ) : (
+        <>
+          {/* 工具行:面包屑(预览态换「返回」)+ 增改图标 */}
+          <div className="flex items-center gap-0.5 px-1 py-1.5">
+            {fp.preview ? (
+              <button
+                className="flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                onClick={() => fp.setPreview(null)}
+              >
+                <ArrowLeft className="size-3" /> 返回
+              </button>
+            ) : (
+              <div className="scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[11px]">
+                <button
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  onClick={() => fp.setPath("")}
+                >
+                  根
+                </button>
+                {fp.crumbs.map((c, i) => (
+                  <span key={i} className="flex shrink-0 items-center">
+                    <ChevronRight className="size-2.5 text-muted-foreground/50" />
+                    <button
+                      className="text-muted-foreground hover:text-foreground"
+                      onClick={() => fp.setPath(fp.crumbs.slice(0, i + 1).join("/"))}
+                    >
+                      {c}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className={cn("flex items-center gap-0.5", !fp.preview && "ml-auto")}>
+              {!fp.preview && (
+                <>
+                  {source?.upload != null && (
+                    <IconBtn title="上传" onClick={() => fp.fileInput.current?.click()}>
+                      <Upload className="size-3" />
+                    </IconBtn>
+                  )}
+                  {source?.mkdir != null && (
+                    <IconBtn title="新建目录" onClick={fp.newFolder}>
+                      <FolderPlus className="size-3" />
+                    </IconBtn>
+                  )}
+                  <IconBtn title="新建文件" onClick={fp.newFile}>
+                    <FilePlus2 className="size-3" />
+                  </IconBtn>
+                  <IconBtn title="刷新" onClick={fp.load}>
+                    <RefreshCw className="size-3" />
+                  </IconBtn>
+                </>
+              )}
+            </div>
+          </div>
+
+          {fp.preview ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center gap-1 px-2 py-1.5">
+                <span
+                  className="truncate font-mono text-[11px] text-muted-foreground"
+                  title={fp.preview.path}
+                >
+                  {fp.preview.path}
+                  {fp.preview.content.truncated && "(前64KB)"}
+                </span>
+                <div className="ml-auto flex items-center gap-1">
+                  {fp.preview.content.encoding === "text" &&
+                    (fp.editing ? (
+                      <>
+                        <IconBtn title="保存" onClick={() => void fp.save()}>
+                          <Pencil className="size-3 text-primary" />
+                        </IconBtn>
+                        <button
+                          className="text-[11px] text-muted-foreground hover:text-foreground"
+                          onClick={() => fp.setEditing(false)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <IconBtn title="编辑" onClick={fp.startEdit}>
+                        <Pencil className="size-3" />
+                      </IconBtn>
+                    ))}
+                  <IconBtn
+                    title="删除"
+                    onClick={() => void fp.remove(fp.preview!.path.split("/").pop()!, false)}
+                  >
+                    <Trash2 className="size-3" />
+                  </IconBtn>
+                </div>
+              </div>
+              {fp.editing ? (
+                <textarea
+                  className="min-h-0 flex-1 resize-none rounded-md border border-input bg-transparent p-2 font-mono text-[11px] outline-none focus:border-primary/50"
+                  value={fp.draft}
+                  onChange={(e) => fp.setDraft(e.target.value)}
+                />
+              ) : fp.preview.content.encoding === "image" ? (
+                <div className="min-h-0 flex-1 overflow-auto p-2">
+                  <img
+                    src={fp.preview.content.content}
+                    alt={fp.preview.path}
+                    className="max-w-full rounded-md"
+                  />
+                </div>
+              ) : fp.preview.content.encoding === "binary" ? (
+                <p className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                  二进制({fmtSize(fp.preview.content.size)}),不预览
+                </p>
+              ) : (
+                <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-2 font-mono text-[11px] leading-relaxed">
+                  {fp.preview.content.content || "(空文件)"}
+                </pre>
+              )}
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto py-1">
+              {fp.entries.length === 0 && (
+                <p className="px-3 py-6 text-center text-[11px] text-muted-foreground">空目录</p>
+              )}
+              {fp.entries.map((e) => (
+                <div
+                  key={e.name}
+                  className="group flex items-center gap-1.5 rounded-sm px-2 py-1 hover:bg-muted/50"
+                >
+                  <button
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    onClick={() => (e.is_dir ? fp.setPath(fp.full(e.name)) : fp.open(e.name))}
+                  >
+                    {e.is_dir ? (
+                      <FolderClosed className="size-3.5 shrink-0 text-primary/70" />
+                    ) : (
+                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className={cn("truncate text-xs", e.is_dir && "font-medium")}>
+                      {e.name}
+                    </span>
+                  </button>
+                  <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/70 group-hover:hidden">
+                    {e.is_dir ? "" : fmtSize(e.size)}
+                  </span>
+                  <button
+                    className="hidden shrink-0 text-muted-foreground hover:text-destructive group-hover:block"
+                    title="删除"
+                    onClick={() => void fp.remove(e.name, e.is_dir)}
+                  >
+                    <Trash2 className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {/* 分支外共用:文件/仓库两 tab 的反馈都走这里(仓库 tab 的提交/推送回执) */}
+      {fp.msg && (
+        <p
+          className={cn(
+            "px-2 pb-1 text-[11px]",
+            fp.msg.startsWith("已") ? "text-muted-foreground" : "text-destructive"
+          )}
+        >
+          {fp.msg}
+        </p>
+      )}
+    </aside>
+  )
+}
+
+/** 仓库面板桌面版:分支行 + 改动清单(hover 出放弃)+ sticky 提交条(Enter 提交)。 */
+export function GitPaneDesktop({ projectId, onMsg }: GitPaneProps) {
+  const g = useGitPane(projectId, onMsg)
+
+  if (g.status && !g.status.is_repo) {
+    const nested = nestedRootShort(g.status)
+    return (
+      <p className="px-1 py-6 text-center text-xs leading-relaxed text-muted-foreground">
+        {nested ? (
+          <>
+            本项目目录嵌在外层仓库里
+            <span className="mx-1 font-mono text-[10px] text-muted-foreground/70">{nested}</span>
+            ,它的改动被外层忽略、不会出现在这里。
+            <br />
+            子目录里的独立仓库请用「从 Git 导入」单独建项目跟踪。
+          </>
+        ) : (
+          <>该项目不是 git 仓库——新建项目时选「从 Git 导入」即得仓库项目。</>
+        )}
+      </p>
+    )
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto py-2">
+      {/* 分支行:仓库选择(多仓才出)+ branch + ahead/behind + 同步 */}
+      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        {g.repos.length > 1 && (
+          <select
+            value={g.repo}
+            onChange={(e) => g.setRepo(e.target.value)}
+            title="选择仓库"
+            className="max-w-32 shrink-0 rounded-sm bg-muted/50 px-1 py-0.5 font-medium text-foreground outline-none transition-colors hover:bg-muted"
+          >
+            {g.repos.map((r) => (
+              <option key={r.path} value={r.path}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="truncate font-medium text-foreground">{g.status?.branch || "…"}</span>
+        {(g.status?.ahead ?? 0) > 0 && (
+          <span className="text-green-600 dark:text-green-400">↑{g.status!.ahead}</span>
+        )}
+        {(g.status?.behind ?? 0) > 0 && (
+          <span className="text-blue-600 dark:text-blue-400">↓{g.status!.behind}</span>
+        )}
+        <span className="ml-auto flex items-center gap-0.5">
+          <button
+            title="拉取(pull --ff-only)"
+            disabled={g.busy}
+            onClick={() => void g.sync("pull")}
+            className="rounded p-1 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+          >
+            <ArrowDownUp className="size-3.5 rotate-180" strokeWidth={1.75} />
+          </button>
+          <button
+            title="推送(push)"
+            disabled={g.busy}
+            onClick={() => void g.sync("push")}
+            className="rounded p-1 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+          >
+            <ArrowDownUp className="size-3.5" strokeWidth={1.75} />
+          </button>
+          <button
+            title="刷新"
+            onClick={g.load}
+            className="rounded p-1 transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.75} />
+          </button>
+        </span>
+      </div>
+
+      {/* 改动清单:圈选 → 提交/放弃;点行看 diff */}
+      {g.status?.entries.length ? (
+        <div className="space-y-0.5">
+          {g.status.entries.map((e) => (
+            <div key={e.path}>
+              <div
+                className={cn(
+                  "group/ge flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-[12px] transition-colors",
+                  g.diffOf === e.path ? "bg-muted" : "hover:bg-muted/50"
+                )}
+              >
+                <button
+                  onClick={() => g.toggle(e.path)}
+                  className={cn(
+                    "flex size-3.5 shrink-0 items-center justify-center rounded border transition-colors",
+                    g.selected.has(e.path)
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border hover:border-primary/50"
+                  )}
+                >
+                  {g.selected.has(e.path) && <Check className="size-2.5" strokeWidth={3} />}
+                </button>
+                <button
+                  onClick={() => g.openDiff(e)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                >
+                  <span
+                    className={cn("w-3 shrink-0 font-mono text-[10px] font-bold", MARK_STYLE[e.mark] ?? "")}
+                  >
+                    {markBadge(e.mark)}
+                  </span>
+                  <span className="truncate text-foreground/80">{e.path}</span>
+                </button>
+                <button
+                  title="放弃此文件改动"
+                  disabled={g.busy}
+                  onClick={() => void g.discard([e.path])}
+                  className="hidden rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-destructive/10 hover:text-destructive group-hover/ge:block"
+                >
+                  <X className="size-3" strokeWidth={2} />
+                </button>
+              </div>
+              {g.diffOf === e.path && (
+                <div className="px-1 pb-1.5">
+                  {e.mark === "?" ? (
+                    <p className="rounded-md border border-dashed border-border px-2 py-1.5 text-[11px] text-muted-foreground">
+                      新文件(未跟踪),提交后纳入仓库。
+                    </p>
+                  ) : (
+                    <DiffView diff={g.diff} />
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="flex items-center justify-center gap-1.5 py-6 text-[11px] text-muted-foreground">
+          <ChevronRight className="size-3" /> 工作区干净,没有待提交的改动
+        </p>
+      )}
+
+      {/* 提交条:圈选若干或全留空(smart commit 全量) */}
+      <div className="sticky bottom-0 mt-auto flex items-end gap-1.5 border-t border-border bg-background/95 pt-2 pb-1">
+        <textarea
+          value={g.msgDraft}
+          onChange={(e) => g.setMsgDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void g.commit()
+            }
+          }}
+          rows={1}
+          placeholder={
+            g.selected.size ? `提交勾选的 ${g.selected.size} 个文件…` : "提交信息(空勾选=全部改动)"
+          }
+          className="max-h-24 min-h-8 flex-1 resize-none rounded-md border border-input bg-card px-2 py-1.5 text-xs outline-none focus:border-primary/50"
+        />
+        <button
+          title="提交"
+          disabled={g.busy || !g.status?.entries.length}
+          onClick={() => void g.commit()}
+          className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40"
+        >
+          <Check className="size-4" strokeWidth={2} />
+        </button>
+        <button
+          title="放弃勾选的改动"
+          disabled={g.busy || !g.selected.size}
+          onClick={() => void g.discard([...g.selected])}
+          className="flex size-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground transition-colors hover:border-destructive/50 hover:text-destructive disabled:opacity-40"
+        >
+          <Undo2 className="size-3.5" strokeWidth={1.75} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** 桌面图标按钮(工具行/预览头部):紧凑 + hover 反馈。 */
+function IconBtn({
+  title,
+  onClick,
+  children,
+}: {
+  title: string
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      title={title}
+      onClick={onClick}
+      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+    >
+      {children}
+    </button>
+  )
+}

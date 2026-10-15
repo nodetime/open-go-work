@@ -1,0 +1,208 @@
+/** 项目页共享逻辑(desktop/mobile 同源,只分皮):
+ *  新建/git 导入表单、项目详情(技能包挂载/计划目录/流水/用量/删除);
+ *  两版 UI 只做渲染,禁止复制逻辑。 */
+import { useCallback, useEffect, useState } from "react"
+import { fetchMessages, type MessageRecord } from "@/lib/api"
+import { importProject } from "@/lib/gitApi"
+import {
+  createProject,
+  deleteProject,
+  fetchPlanDir,
+  savePlanDir,
+  selectProject,
+  type Project,
+} from "@/lib/projectsApi"
+import {
+  fetchProjectPacks,
+  grantPackToProject,
+  revokePackFromProject,
+  type SkillPack,
+} from "@/lib/packsApi"
+import { fetchUsage, type UsageRow } from "@/lib/usageApi"
+
+/** 页面入参(App.tsx 注入:项目列表 + 选中态 + 变更回调)。 */
+export interface ProjectsPageProps {
+  projects: Project[]
+  selected: number | null
+  onSelect: (id: number | null) => void
+  onChanged: () => void
+}
+
+/** 页面壳逻辑:新建区开关 + 当前项目派生 + sender 去重(表单预填用)。 */
+export function useProjectsPage(projects: Project[], selected: number | null) {
+  const [creating, setCreating] = useState(false)
+  const current = projects.find((p) => p.id === selected) ?? null
+  const senders = [...new Set(projects.map((p) => p.sender))]
+  return {
+    current,
+    senders,
+    creating,
+    toggleCreating: () => setCreating((v) => !v),
+    closeCreating: () => setCreating(false),
+  }
+}
+
+/** 新建项目表单逻辑:必填校验 + 创建。 */
+export function useNewProjectForm(senders: string[], onDone: () => void) {
+  const [sender, setSender] = useState(senders[0] ?? "")
+  const [name, setName] = useState("")
+  const [msg, setMsg] = useState("")
+
+  async function submit() {
+    if (!sender.trim() || !name.trim()) {
+      setMsg("联系人发送者与项目名都要填")
+      return
+    }
+    try {
+      await createProject(sender.trim(), name.trim())
+      onDone()
+    } catch (e) {
+      setMsg(e instanceof Error ? `创建失败:${e.message}` : "创建失败")
+    }
+  }
+
+  return { sender, setSender, name, setName, msg, submit }
+}
+
+/** git 导入表单逻辑:clone 到工作区,项目即仓库根——
+ *  接 GitHub 的自助版:贴 URL 即得可干活仓库,私仓凭据走本机 git 配置。 */
+export function useGitImportForm(onDone: () => void) {
+  const [url, setUrl] = useState("")
+  const [name, setName] = useState("")
+  const [branch, setBranch] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState("")
+
+  async function doImport() {
+    if (!url.trim()) return setMsg("仓库地址必填(https:// 或 git@)")
+    setBusy(true)
+    setMsg("拉取中,大仓库可能要一两分钟…")
+    try {
+      const r = await importProject({
+        url: url.trim(),
+        name: name.trim() || undefined,
+        branch: branch.trim() || undefined,
+      })
+      setMsg(`已导入「${r.project.name}」@ ${r.project.branch}`)
+      setTimeout(onDone, 600)
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "导入失败")
+      setBusy(false)
+      return
+    }
+    setBusy(false)
+  }
+
+  return { url, setUrl, name, setName, branch, setBranch, busy, msg, doImport }
+}
+
+/** 项目详情逻辑:技能包挂载、计划目录读写、消息流水、token 用量、删除/设为当前。 */
+export function useProjectDetail(project: Project, onChanged: () => void) {
+  const [packs, setPacks] = useState<SkillPack[]>([])
+  const [records, setRecords] = useState<MessageRecord[]>([])
+  const [delMsg, setDelMsg] = useState("")
+  // 项目级 CC 计划目录(plansDirectory):空=用全局 fallback;铅笔进编辑
+  const [planDir, setPlanDir] = useState("")
+  const [planFallback, setPlanFallback] = useState("")
+  const [planEditing, setPlanEditing] = useState(false)
+  const [planDraft, setPlanDraft] = useState("")
+  const [planMsg, setPlanMsg] = useState("")
+  // Token 消耗:项目详情一列(桌面 hover / 移动小字看输入输出缓存明细)
+  const [usage, setUsage] = useState<UsageRow | null>(null)
+
+  const load = useCallback(() => {
+    fetchProjectPacks(project.id).then(setPacks).catch(() => {})
+    fetchMessages(undefined, project.id).then(setRecords).catch(() => {})
+    fetchPlanDir(project.id)
+      .then((r) => {
+        setPlanDir(r.plan_dir)
+        setPlanFallback(r.fallback)
+      })
+      .catch(() => {})
+  }, [project.id])
+
+  useEffect(load, [load])
+
+  useEffect(() => {
+    let alive = true
+    fetchUsage()
+      .then((r) => {
+        if (alive) setUsage(r.projects.find((x) => x.project_id === project.id) ?? null)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [project.id])
+
+  async function del() {
+    if (
+      !window.confirm(
+        `删除项目「${project.name}」?\n全部会话、消息记录与工作区文件(含 repos 里的 git 仓库)将永久删除,不可恢复。`)
+    )
+      return
+    setDelMsg("删除中…")
+    try {
+      await deleteProject(project.id)
+      onChanged() // 列表刷新后 current 失效自动回到占位
+    } catch (e) {
+      setDelMsg(e instanceof Error ? e.message : "删除失败") // 409 原因上屏
+    }
+  }
+
+  /** 设为当前项目:切换 CC 会话归属。 */
+  async function setAsCurrent() {
+    await selectProject(project.id, project.sender)
+    onChanged()
+  }
+
+  /** 计划目录编辑:进入时以现值打底,留空=回退全局默认。 */
+  function startPlanEdit() {
+    setPlanDraft(planDir)
+    setPlanMsg("")
+    setPlanEditing(true)
+  }
+  const cancelPlanEdit = () => setPlanEditing(false)
+
+  async function savePlan() {
+    try {
+      await savePlanDir(project.id, planDraft.trim())
+      setPlanEditing(false)
+      setPlanMsg("")
+      load()
+    } catch (e) {
+      setPlanMsg(e instanceof Error ? e.message : "保存失败") // 422 原因上屏
+    }
+  }
+
+  /** 技能包挂载开关:已挂→摘除,未挂→授予。 */
+  async function toggle(pack: SkillPack) {
+    const owned = packs.some((p) => p.name === pack.name)
+    try {
+      if (owned) await revokePackFromProject(project.id, pack.name)
+      else await grantPackToProject(project.id, pack.name, false)
+      load()
+    } catch {
+      /* 401 由全局轮询兜底 */
+    }
+  }
+
+  return {
+    packs,
+    records,
+    usage,
+    delMsg,
+    planDir,
+    planFallback,
+    planEditing,
+    planDraft,
+    setPlanDraft,
+    planMsg,
+    del,
+    setAsCurrent,
+    startPlanEdit,
+    cancelPlanEdit,
+    savePlan,
+    toggle,
+  }
+}

@@ -1,0 +1,422 @@
+/** 对话页移动版(<768px):纵向堆叠单列——顶栏面包屑 + 「会话」按钮唤
+ *  全屏会话列表(替代桌面左树)+ 全宽消息流/输入卡/审批卡。逻辑全在
+ *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
+ *  点按)、长文本 truncate/break-all、密度收紧(延续 wxrot 设计语言)。 */
+import { useState } from "react"
+import { ArrowUp, ChevronDown, Gauge, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import { FilePanel } from "@/pages/FilePanel"
+import { ApprovalCard } from "@/components/ApprovalCard"
+import { cn } from "@/lib/utils"
+import { fmtTokens } from "@/lib/usageApi"
+import { cmdPrefix, type ChatView } from "@/hooks/useChat"
+import {
+  CmdPanel,
+  CtxPopup,
+  DispatchCopy,
+  EmptyHero,
+  ExecIndicator,
+  ModelMenuList,
+  MTurnBubble,
+  NewMsgsPill,
+  PendingChips,
+} from "./shared"
+
+export function Mobile({ chat }: { chat: ChatView }) {
+  // 会话列表开关:纯 UI 状态(全屏覆盖层),不进 shared 逻辑
+  const [sesOpen, setSesOpen] = useState(false)
+  const {
+    projects, sessionsMap, projectId, collapsed, toggleProject, sessionId,
+    pickSession, renaming, setRenaming, commitRename, removeSession, newSession,
+    project, session, ccLink, filesOpen, setFilesOpen,
+    scrollRef, handleScroll, loadingEarlier, turns, planAction, rewindTo,
+    busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
+    pending, setPending, input, setInput, planMode, cmdOpen, cmdMatches, cmdIdx,
+    inputRef, handleInputChange, handleInputPaste, handleInputKeyDown,
+    planOn, planActive, setPlanMode,
+    modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, enabledModels,
+    ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
+    fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send,
+    openCmdPanel, typeCommand, projectFileSource,
+  } = chat
+
+  /** 选会话(移动):切线即关列表回到消息流。 */
+  function pickAndClose(s: Parameters<typeof pickSession>[0]) {
+    pickSession(s)
+    setSesOpen(false)
+  }
+
+  return (
+    <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] flex-col">
+      {/* 顶栏:会话入口 + 面包屑 + 文件面板;CC 长链接状态点随行 */}
+      <header className="border-b border-border pb-2">
+        <div className="flex items-center gap-1">
+          <button
+            title="会话列表"
+            aria-label="会话列表"
+            onClick={() => setSesOpen(true)}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
+          >
+            <Menu className="size-4.5" strokeWidth={1.75} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm">
+              <span className="text-muted-foreground/70">{project?.name ?? "…"}</span>
+              <span className="mx-1 text-muted-foreground/40">/</span>
+              <span className="font-medium">{session?.title || "新对话"}</span>
+            </div>
+            {session?.cc_session_id && (
+              <div className="flex items-center gap-1">
+                <span
+                  className={
+                    "inline-block size-1.5 shrink-0 rounded-full " +
+                    (ccLink?.alive ? "bg-primary" : "bg-muted-foreground/30")
+                  }
+                  title={ccLink?.alive
+                    ? `CC 长链接:保持中${ccLink.busy ? "(处理中)" : `,空闲 ${ccLink.idle_sec}s`}`
+                    : "CC 长链接:已回收,下条消息冷启动重起"}
+                />
+                <span className="truncate font-mono text-[10px] text-muted-foreground/70">
+                  {session.cc_session_id.slice(0, 8)}
+                </span>
+              </div>
+            )}
+          </div>
+          <button
+            title="项目工作区文件"
+            aria-label="项目工作区文件"
+            onClick={() => setFilesOpen((v) => !v)}
+            className={cn(
+              "flex size-10 shrink-0 items-center justify-center rounded-full transition-colors",
+              filesOpen
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground active:bg-muted active:text-foreground"
+            )}
+          >
+            <PanelRight className="size-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      </header>
+
+      {/* 消息流:全宽纵向,feed 触顶自动加载更早 */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto py-4"
+      >
+        <div className="w-full space-y-5 px-2 pb-1">
+        {loadingEarlier && (
+          <div className="mx-auto flex items-center gap-1.5 py-1 text-[11px] text-muted-foreground">
+            <span className="size-1.5 animate-pulse rounded-full bg-primary" /> 加载更早…
+          </div>
+        )}
+        {turns.length === 0 && (
+          <EmptyHero projectName={project?.name} onSample={typeCommand} />
+        )}
+        {turns.map((t, i) => (
+          <MTurnBubble
+            key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
+            turn={t}
+            projectId={project?.id}
+            onPlanAction={planAction}
+            onRewind={rewindTo}
+          />
+        ))}
+        {busy && <ExecIndicator busySec={busySec} imTask={imTask} />}
+        {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里,全宽出场 */}
+        <ApprovalCard />
+        {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
+        <DispatchCopy />
+        <div ref={endRef} />
+        {hasNew && <NewMsgsPill onClick={jumpToBottom} />}
+        </div>
+      </div>
+
+      {/* 输入卡:全宽两层(textarea 整行 + 工具条),触控目标≥40px */}
+      <div className="min-w-0 pt-2">
+        <PendingChips files={pending} onRemove={(f) => setPending((p) => p.filter((x) => x !== f))} />
+        <div
+          className={
+            "relative rounded-2xl border bg-card p-1.5 pl-2 focus-within:border-primary/50 transition-colors " +
+            (planMode ? "border-amber-500/60" : "border-input")}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            // 拖放附件入暂存(触屏少见,iPad/分屏可用;与桌面同口)
+            e.preventDefault()
+            stageFromDataTransfer(e.dataTransfer)
+          }}
+        >
+        <div className="flex items-end gap-1">
+          {cmdOpen && cmdMatches.length > 0 && (
+            <CmdPanel
+              matches={cmdMatches}
+              idx={cmdIdx}
+              onPick={(c) => setInput(`${cmdPrefix(c)}${c.name} `)}
+            />
+          )}
+          <textarea
+            ref={inputRef}
+            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none"
+            placeholder={planMode ? "Plan 模式:描述任务,先出方案,批准后执行…" : "给数字员工派个活"}
+            rows={1}
+            value={input}
+            onChange={handleInputChange}
+            onPaste={handleInputPaste}
+            onKeyDown={handleInputKeyDown}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          {/* 指令面板入口:点按插斜杠(移动端无键盘) */}
+          <button
+            title="指令面板(/)"
+            aria-label="指令面板"
+            onClick={openCmdPanel}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-primary"
+          >
+            <SquareSlash className="size-4.5" strokeWidth={1.75} />
+          </button>
+          {/* 模式徽标(CC 原生同款;移动无快捷键,点按切换) */}
+          <button
+            type="button"
+            title={planOn ? "Plan 模式:先出方案,批准后执行" : "普通对话模式(点按切到 Plan)"}
+            onClick={() => setPlanMode((v) => !v)}
+            className={
+              "flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors " +
+              (planMode
+                ? "bg-amber-500/20 text-amber-600 ring-1 ring-amber-500/40 dark:text-amber-400"
+                : planActive
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : "text-muted-foreground/70 active:text-foreground")
+            }
+          >
+            {planOn ? "📋 Plan" : "💬 对话"}
+          </button>
+          {/* 模型切换:点开向上弹菜单(点按语义) */}
+          <div ref={modelMenuRef} className="relative shrink-0">
+            {modelMenu && (
+              <ModelMenuList
+                models={enabledModels}
+                current={session?.model_alias}
+                onPick={(alias) => {
+                  void changeModel(alias)
+                  setModelMenu(false)
+                }}
+              />
+            )}
+            <button
+              title={session?.model_alias ? `模型:${session.model_alias}` : "切换会话模型"}
+              aria-label="会话模型"
+              disabled={!session}
+              onFocus={refreshModels}
+              onClick={() => {
+                refreshModels()
+                setModelMenu((v) => !v)
+              }}
+              className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors active:bg-muted disabled:opacity-40"
+            >
+              <Zap className="size-3.5" strokeWidth={1.75} />
+              <span className="max-w-24 truncate">{session?.model_alias || "默认模型"}</span>
+              <ChevronDown className="size-3" strokeWidth={2} />
+            </button>
+          </div>
+          {ctxUsage && ctxUsage.requests > 0 && (
+            <div ref={ctxMenuRef} className="relative shrink-0">
+              {ctxMenu && <CtxPopup usage={ctxUsage} />}
+              <button
+                title="上下文构成"
+                aria-label="上下文构成"
+                onClick={() => setCtxMenu((v) => !v)}
+                className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted"
+              >
+                <Gauge className="size-3.5" strokeWidth={1.75} />
+                {fmtTokens(ctxUsage.context_tokens)}
+                <ChevronDown className="size-3" strokeWidth={2} />
+              </button>
+            </div>
+          )}
+          <span className="ml-auto" />
+          {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              stageFiles(e.target.files)
+              e.target.value = ""
+            }}
+          />
+          <button
+            title="上传附件"
+            aria-label="上传附件"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
+          >
+            <Plus className="size-4.5" strokeWidth={2.25} />
+          </button>
+          {busy && (
+            <button
+              title="强制停止任务"
+              aria-label="强制停止任务"
+              onClick={() => void killRunning()}
+              className="flex size-11 shrink-0 items-center justify-center rounded-full border border-destructive/50 text-destructive transition-colors active:bg-destructive active:text-destructive-foreground active:scale-95"
+            >
+              <Square className="size-3.5 fill-current" />
+            </button>
+          )}
+          {/* 圆形发送钮:44px 触控;进行中仍可发送(排队) */}
+          <button
+            title={busy ? "发送(排队执行)" : "发送"}
+            aria-label="发送"
+            className={cn(
+              "flex size-11 shrink-0 items-center justify-center rounded-full transition-colors",
+              input.trim()
+                ? "bg-primary text-primary-foreground active:opacity-90"
+                : "bg-muted text-muted-foreground"
+            )}
+            disabled={!input.trim()}
+            onClick={() => void send()}
+          >
+            <ArrowUp className="size-4.5" strokeWidth={2.25} />
+          </button>
+        </div>
+        </div>
+      </div>
+
+      {/* 全屏会话列表(替代桌面左树):项目分组 > 会话线,点按即切 */}
+      {sesOpen && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-background">
+          <div className="flex items-center gap-2 border-b border-border px-2 py-1.5">
+            <div className="min-w-0 flex-1 pl-1">
+              <h2 className="text-sm font-medium">会话</h2>
+              <p className="text-[10px] leading-tight text-muted-foreground/50">按项目分组</p>
+            </div>
+            <button
+              onClick={() => void newSession()}
+              disabled={projectId == null}
+              className="flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-3 text-[11px] text-muted-foreground transition-colors active:border-primary/40 active:text-primary disabled:opacity-40"
+            >
+              <Plus className="size-3.5" /> 新会话
+            </button>
+            <button
+              title="关闭"
+              aria-label="关闭会话列表"
+              onClick={() => setSesOpen(false)}
+              className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
+            >
+              <X className="size-5" strokeWidth={2} />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+            {projects.map((p) => {
+              const list = sessionsMap[p.id] ?? []
+              const isCur = projectId === p.id
+              const open = isCur || !collapsed[p.id] // 当前项目强制展开
+              return (
+                <div key={p.id}>
+                  <button
+                    onClick={() => toggleProject(p.id)}
+                    className="flex w-full items-center gap-1.5 rounded px-1 py-2 text-left text-xs transition-colors active:bg-muted"
+                  >
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground/50 transition-transform duration-200",
+                        !open && "-rotate-90"
+                      )}
+                    />
+                    <span className={cn("min-w-0 flex-1 truncate", isCur ? "font-medium text-foreground" : "text-muted-foreground")}>
+                      {p.name}
+                    </span>
+                    <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/50">
+                      {list.length}
+                    </span>
+                  </button>
+                  {open && (
+                    <div className="mt-0.5 space-y-0.5">
+                      {list.map((s) => (
+                        <div
+                          key={s.id}
+                          className={cn(
+                            "flex w-full items-center gap-1 rounded-lg px-2.5 py-2.5 text-left text-[13px] transition-colors",
+                            sessionId === s.id
+                              ? "bg-primary/10 font-medium text-primary"
+                              : "text-foreground/75 active:bg-muted/60"
+                          )}
+                        >
+                          {renaming === s.id ? (
+                            <input
+                              autoFocus
+                              defaultValue={s.title}
+                              maxLength={64}
+                              className="min-w-0 flex-1 rounded border border-input bg-background px-1.5 py-1 text-[13px] outline-none focus:border-primary/50"
+                              onBlur={(e) => void commitRename(s, e.target.value)}
+                              onKeyDown={(e) => {
+                                // 组合期放行:中文候选窗的 Enter 是上屏不是提交
+                                if (e.nativeEvent.isComposing) return
+                                if (e.key === "Enter") {
+                                  e.preventDefault()
+                                  void commitRename(s, e.currentTarget.value)
+                                }
+                                if (e.key === "Escape") setRenaming(null)
+                              }}
+                            />
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => pickAndClose(s)}
+                                className="flex min-w-0 flex-1 items-center gap-2 py-1"
+                              >
+                                <span
+                                  className={cn(
+                                    "size-1.5 shrink-0 rounded-full",
+                                    sessionId === s.id
+                                      ? "bg-primary"
+                                      : s.has_history
+                                        ? "bg-primary/40"
+                                        : "bg-border"
+                                  )}
+                                />
+                                <span className="truncate">{s.title || "未命名"}</span>
+                              </button>
+                              {/* 行内操作:桌面 hover 显隐,移动常显(点按语义) */}
+                              <button
+                                title="重命名"
+                                aria-label="重命名"
+                                onClick={() => setRenaming(s.id)}
+                                className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground/50 transition-colors active:bg-muted active:text-foreground"
+                              >
+                                <Pencil className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                              <button
+                                title="删除会话"
+                                aria-label="删除会话"
+                                onClick={() => void removeSession(s)}
+                                className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground/50 transition-colors active:bg-destructive/10 active:text-destructive"
+                              >
+                                <Trash2 className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                      {list.length === 0 && (
+                        <p className="px-2.5 py-2 text-[11px] text-muted-foreground/60">无会话</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {filesOpen && (
+        <FilePanel
+          key={project?.id ?? "none"}
+          source={projectFileSource}
+          onClose={() => setFilesOpen(false)}
+        />
+      )}
+    </div>
+  )
+}
