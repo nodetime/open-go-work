@@ -74,8 +74,9 @@ export function ApprovalCard() {
             </div>
 
             {a.kind === "plan" && <PlanBody a={a} />}
-            {a.kind === "question" && <QuestionBody a={a} onAnswer={(message) =>
-              decide(a.id, "answer", message)} />}
+            {a.kind === "question" && <QuestionBody a={a}
+              onAnswer={(message) => decide(a.id, "answer", message)}
+              onCancel={() => decide(a.id, "deny", "用户取消了本次提问")} />}
             {a.kind === "permission" && <PermissionBody a={a} />}
 
             {a.kind !== "question" && (
@@ -131,12 +132,22 @@ function PlanBody({ a }: { a: ApprovalItem }) {
   )
 }
 
-/** 提问选项:点击即代答(deny+message 语义,模型照选执行)。
- * 每题自动注入「其他」自由作答口——模型的选项不一定覆盖真实意图,
- * 用户原话永远可达(工程注入,前端职责)。 */
-function QuestionBody({ a, onAnswer }: { a: ApprovalItem; onAnswer: (message: string) => void }) {
+/** 提问两段式:点选项/填其他 → 只标记选中(高亮),底部浮出
+ *  「提交 / 取消」——提交才代答,取消发 CC 原生「用户取消」语义
+ *  (deny+message,模型知道是你反悔不是超时)。每题自动注入「其他」
+ *  自由作答口:模型的选项不一定覆盖真实意图,用户原话永远可达。 */
+function QuestionBody({ a, onAnswer, onCancel }: {
+  a: ApprovalItem
+  onAnswer: (message: string) => void
+  onCancel: () => void
+}) {
   interface Q { question: string; options: { label: string; description?: string }[] }
   const questions = Array.isArray(a.input.questions) ? (a.input.questions as Q[]) : []
+  const [picked, setPicked] = useState<string | null>(null)
+  const [custom, setCustom] = useState(false)
+  const [customText, setCustomText] = useState("")
+  const answer = custom ? `用户回答:${customText.trim()}` : picked ? `用户已选择:${picked}` : ""
+  const ready = custom ? !!customText.trim() : !!picked
   return (
     <div className="mt-2 space-y-2">
       {questions.map((q, i) => (
@@ -144,56 +155,45 @@ function QuestionBody({ a, onAnswer }: { a: ApprovalItem; onAnswer: (message: st
           <p className="text-xs">{q.question}</p>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {q.options?.map((o) => (
-              <Button key={o.label} variant="outline" size="sm" className="h-7 text-xs"
-                title={o.description}
-                onClick={() => onAnswer(`用户已选择:${o.label}`)}>
+              <Button key={o.label} variant={picked === o.label && !custom ? "default" : "outline"}
+                size="sm" className="h-7 text-xs" title={o.description}
+                onClick={() => { setPicked(o.label); setCustom(false) }}>
                 {o.label}
               </Button>
             ))}
-            <OtherAnswer onAnswer={onAnswer} />
+            <Button variant={custom ? "default" : "ghost"} size="sm"
+              className="h-7 border border-dashed border-border text-xs text-muted-foreground"
+              title="选项都不合适?自己写答案"
+              onClick={() => setCustom(true)}>
+              ✍ 其他…
+            </Button>
           </div>
+          {custom && (
+            <input
+              autoFocus
+              className="mt-1.5 h-7 w-full rounded-md border border-input bg-card px-2 text-xs outline-none focus:border-primary/50"
+              placeholder="你的回答…"
+              value={customText}
+              onChange={(e) => setCustomText(e.target.value)}
+            />
+          )}
         </div>
       ))}
-    </div>
-  )
-}
-
-/** 「其他」自由作答:点开输入,原话作为答案代答。 */
-function OtherAnswer({ onAnswer }: { onAnswer: (message: string) => void }) {
-  const [editing, setEditing] = useState(false)
-  const [text, setText] = useState("")
-  const submit = () => {
-    const t = text.trim()
-    if (!t) return
-    onAnswer(`用户回答:${t}`)
-    setEditing(false)
-    setText("")
-  }
-  if (!editing) {
-    return (
-      <Button variant="ghost" size="sm" className="h-7 border border-dashed border-border text-xs text-muted-foreground"
-        title="选项都不合适?自己写答案"
-        onClick={() => setEditing(true)}>
-        ✍ 其他…
-      </Button>
-    )
-  }
-  return (
-    <div className="flex w-full items-center gap-1.5">
-      <input
-        autoFocus
-        className="h-7 flex-1 rounded-md border border-input bg-card px-2 text-xs outline-none focus:border-primary/50"
-        placeholder="你的回答…"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") submit()
-          if (e.key === "Escape") setEditing(false)
-        }}
-      />
-      <Button variant="outline" size="sm" className="h-7 text-xs" onClick={submit}>
-        提交
-      </Button>
+      {ready && (
+        <div className="flex items-center gap-1.5 border-t border-dashed border-border pt-2">
+          <Button size="sm" className="h-7 text-xs"
+            onClick={() => onAnswer(answer)}>
+            <Check className="size-3" strokeWidth={1.75} /> 提交
+          </Button>
+          <Button variant="outline" size="sm" className="h-7 text-xs"
+            onClick={() => { setPicked(null); setCustom(false); setCustomText(""); onCancel() }}>
+            <X className="size-3" strokeWidth={1.75} /> 取消
+          </Button>
+          <span className="text-[10px] text-muted-foreground/60">
+            {custom ? "自由作答" : `已选:${picked}`}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

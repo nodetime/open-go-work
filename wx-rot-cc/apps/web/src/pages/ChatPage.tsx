@@ -380,6 +380,9 @@ export function ChatPage({ projects }: { projects: Project[] }) {
   }, [sessionId])
 
 
+  // 会话模式标记(输入框徽标数据源):有待批/执行中的 plan 即 Plan 工作流
+  const planActive = turns.some(
+    (t) => t.plan?.status === "pending" || t.plan?.status === "running")
   const project = projects.find((p) => p.id === projectId) ?? null
   const sessions = projectId != null ? (sessionsMap[projectId] ?? []) : []
   const session = sessions.find((s) => s.id === sessionId) ?? null
@@ -1296,6 +1299,20 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           />
         </div>
         <div className="flex items-center gap-1 pt-0.5">
+          {/* 模式徽标:当前会话处于 Plan 工作流(待批/执行)还是普通对话 */}
+          <span
+            title={planActive
+              ? "Plan 工作流进行中:出方案/审批阶段,批准后才动手"
+              : "普通对话模式:说啥干啥"}
+            className={
+              "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium " +
+              (planActive
+                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                : "text-muted-foreground/70")
+            }
+          >
+            {planActive ? "📋 Plan" : "💬 对话"}
+          </span>
           {/* 模型切换(学 Claude app「⚡快速 ▾」):图标+当前档名,点开向上弹菜单 */}
           <div ref={modelMenuRef} className="relative shrink-0">
             {modelMenu && (
