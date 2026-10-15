@@ -19,3 +19,9 @@ export function extractAttach(prompt: string): ExtractedAttach {
     files: parts.filter((p) => !IMG_RE.test(p)),
   }
 }
+
+/** 显示层净化:剥掉「(用户发来附件,请先用 Read…)」注入段——
+ *  user 气泡只显示用户当时说的话(数据不动,仅渲染层还原)。 */
+export function stripAttachInjection(text: string): string {
+  return text.replace(/\n?\(用户发来附件[\s\S]*?\)$/g, "").trimEnd()
+}

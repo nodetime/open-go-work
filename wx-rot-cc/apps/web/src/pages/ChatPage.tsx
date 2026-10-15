@@ -56,7 +56,7 @@ import {
 } from "@/lib/plansApi"
 import { adoptServerTurns, type Turn } from "@/lib/turns"
 import { clipboardFiles } from "@/lib/clipboard"
-import { extractAttach } from "@/lib/attach"
+import { extractAttach, stripAttachInjection } from "@/lib/attach"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { DocViewer } from "@/components/DocViewer"
 
@@ -1802,6 +1802,9 @@ function TurnBubble({
   if (user) {
     return (
       <div className="relative flex flex-col items-end">
+        {/* 消息还原保真:附件条在上(先发图)、文字气泡在下(后打字),
+            气泡文本剥注入段——只显示用户当时说的话(数据不动,仅渲染层) */}
+        <AttachRow prompt={turn.text} attachments={turn.attachments} />
         <p
           className="max-w-[85%] select-none whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
           title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
@@ -1815,9 +1818,8 @@ function TurnBubble({
             setMenuOpen(true)
           }}
         >
-          {turn.text}
+          {stripAttachInjection(turn.text)}
         </p>
-        <AttachRow prompt={turn.text} attachments={turn.attachments} />
         {menuOpen && (
           <div
             ref={menuRef}
