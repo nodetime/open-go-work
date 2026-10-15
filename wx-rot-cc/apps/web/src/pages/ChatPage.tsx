@@ -862,11 +862,14 @@ export function ChatPage({ projects }: { projects: Project[] }) {
       {/* 会话树(新语言):项目分组 > 会话线;锚点/「有历史」字样退场,圆点即状态 */}
       <aside className="hidden w-56 shrink-0 flex-col pr-5 lg:flex">
         <div className="flex items-center justify-between px-2 pb-2">
-          <h2 className="text-xs font-medium text-muted-foreground">会话</h2>
+          <div>
+            <h2 className="text-xs font-medium text-muted-foreground">会话</h2>
+            <p className="text-[10px] leading-tight text-muted-foreground/50">按项目分组</p>
+          </div>
           <button
             onClick={() => void newSession()}
             disabled={projectId == null}
-            className="flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
           >
             <Plus className="size-3" /> 新会话
           </button>
@@ -993,16 +996,13 @@ export function ChatPage({ projects }: { projects: Project[] }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
       <header className="border-b border-border pb-2">
-        {/* 第一行:会话名 + 桌面侧控件(模型/文件);锚点/双通道文案桌面专属 */}
+        {/* 面包屑:项目 / 会话(层级一眼可辨);口号降级为 title */}
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">
-              {session?.title || "新对话"}
-              {session && (
-                <span className="ml-1.5 hidden text-[11px] font-normal text-muted-foreground lg:inline">
-                  微信各走各线
-                </span>
-              )}
+            <div className="truncate text-sm">
+              <span className="text-muted-foreground/70">{project?.name ?? "…"}</span>
+              <span className="mx-1.5 text-muted-foreground/40">/</span>
+              <span className="font-medium">{session?.title || "新对话"}</span>
             </div>
             {session?.cc_session_id && (
               <>
@@ -1243,16 +1243,6 @@ export function ChatPage({ projects }: { projects: Project[] }) {
               })}
             </div>
           )}
-          <button
-            title="指令面板"
-            onClick={() => {
-              setInput((v) => (v.startsWith("/") ? v : "/" + v))
-              setCmdClosed(false)
-            }}
-            className="mb-0.5 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
-          >
-            <SquareSlash className="size-4.5" strokeWidth={1.75} />
-          </button>
           <textarea
             ref={inputRef}
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none lg:max-h-72 lg:min-h-24"
@@ -1312,6 +1302,17 @@ export function ChatPage({ projects }: { projects: Project[] }) {
           />
         </div>
         <div className="flex items-center gap-1 pt-0.5">
+          {/* 指令面板入口:收进工具条(不再独占正文列);键盘党直接打 /  */}
+          <button
+            title="指令面板(/)"
+            onClick={() => {
+              setInput((v) => (v.startsWith("/") ? v : "/" + v))
+              setCmdClosed(false)
+            }}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+          >
+            <SquareSlash className="size-4" strokeWidth={1.75} />
+          </button>
           {/* 模式徽标(CC 原生 Shift+Tab 同款):点击或 Shift+Tab 切换;
               Plan 工作流进行中(待批/执行)也亮起 */}
           <button

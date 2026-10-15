@@ -46,7 +46,7 @@ type View =
 const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "overview", label: "概览", icon: Gauge },
   { key: "chat", label: "对话", icon: Bot },
-  { key: "projects", label: "项目", icon: Workflow },
+  { key: "projects", label: "项目管理", icon: Workflow },
   { key: "messages", label: "消息", icon: MessageSquareText },
   { key: "packs", label: "插件", icon: Package },
   { key: "models", label: "模型", icon: Cpu },
