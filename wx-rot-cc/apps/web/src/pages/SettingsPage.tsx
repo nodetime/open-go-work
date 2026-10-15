@@ -6,6 +6,7 @@ import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
 import { OssCard } from "@/components/OssCard"
 import { CredsCard } from "@/components/CredsCard"
+import { McpCard } from "@/components/McpCard"
 import { PwCard } from "@/components/PwCard"
 import { SkillBackupCard } from "@/components/SkillBackupCard"
 import { fetchBuildInfo, logout, type BuildInfo, type StatusResponse } from "@/lib/api"
@@ -44,6 +45,8 @@ export function SettingsPage({
       </header>
 
       <CredsCard />
+
+      <McpCard />
 
       <section className="rounded-lg border border-border bg-card p-4">
         <div className="flex items-center justify-between gap-4">

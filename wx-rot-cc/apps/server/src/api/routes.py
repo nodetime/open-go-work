@@ -1083,6 +1083,49 @@ def _within(p: Path, root: Path) -> bool:
         return False
 
 
+@router.get("/api/mcp")
+async def mcp_servers(request: Request) -> dict:
+    """平台 MCP 服务清单(设置页板块):挂给 CC 子进程的服务、工具与健康。
+    现役:wxrot 热审批桥(权限/计划/提问递审批卡);扩展位:出站消息等。"""
+    _admin(request)
+    settings = request.app.state.settings
+    bridge_cfg = settings.approval_mcp_config.parent / "approve-bridge.json"
+    healthy = False
+    detail = ""
+    try:
+        cfg = json.loads(bridge_cfg.read_text(encoding="utf-8"))
+        healthy = bool(cfg.get("url") and cfg.get("token"))
+        detail = f"桥→主服务:{cfg.get('url', '?')}(token 已配)" if healthy else "配置不完整"
+    except FileNotFoundError:
+        detail = f"桥配置未生成({bridge_cfg}),首次热审批时自动生成"
+    except Exception as e:
+        detail = f"桥配置读取失败:{e}"
+    recent = [
+        {
+            "tool_name": a["tool_name"], "kind": a["kind"],
+            "status": a["status"], "at": a.get("decided_at") or a.get("created_at"),
+        }
+        for a in request.app.state.approvals.list()[:5]
+    ]
+    return {
+        "servers": [{
+            "name": "wxrot",
+            "title": "热审批桥",
+            "description": "CC 子进程的权限/计划/提问经此递到网页审批卡;"
+            "通道故障或超时(无人应答)自动拒绝,降级两段式兜底",
+            "transport": "stdio · /usr/bin/python3(纯标准库,零依赖)",
+            "status": "healthy" if healthy else "degraded",
+            "detail": detail,
+            "window_sec": settings.approval_window_sec,
+            "tools": [{
+                "name": "approve",
+                "description": "宿主审批:tool_name + input 提交,行为=allow/deny/answer",
+            }],
+        }],
+        "recent": recent,
+    }
+
+
 @router.get("/api/im-busy")
 async def im_busy(request: Request) -> dict:
     """IM 任务在途快照:微信链路任务在服务端跑,网页 busy/停止钮看这里。

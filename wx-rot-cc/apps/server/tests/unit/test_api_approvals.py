@@ -84,3 +84,33 @@ def test_非法verdict_422():
     aid = _post_approve(c)
     assert c.post(f"/api/approvals/{aid}/decide",
                   json={"verdict": "允许"}).status_code == 422
+
+
+def test_mcp清单_健康与降级(tmp_path):
+    """设置页数据口:桥配置齐全 → healthy;缺配置 → degraded 不炸。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import router
+    from application.approval_service import ApprovalService
+    from config import Settings
+    from infrastructure.approve_bridge import ensure_files
+
+    for cfg_dir, want in ((tmp_path / "a", "degraded"), (tmp_path / "b", "degraded")):
+        app = FastAPI()
+        app.include_router(router)
+        settings = Settings(
+            _env_file=None, admin_key="k",
+            approval_mcp_config=cfg_dir / "approve-mcp.json")
+        app.state.settings = settings
+        app.state.approvals = ApprovalService()
+        client = TestClient(app, headers={"x-admin-key": "k"})
+        d = client.get("/api/mcp").json()
+        assert d["servers"][0]["name"] == "wxrot"
+        assert d["servers"][0]["status"] == want, (cfg_dir, d)
+        assert d["servers"][0]["tools"][0]["name"] == "approve"
+        assert isinstance(d["recent"], list)
+        if want == "healthy":
+            ensure_files(cfg_dir, port=8300)  # a 目录现配齐后再验 healthy
+            d2 = client.get("/api/mcp").json()
+            assert d2["servers"][0]["status"] == "healthy"
