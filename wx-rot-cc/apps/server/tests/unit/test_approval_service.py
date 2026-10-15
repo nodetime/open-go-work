@@ -139,3 +139,36 @@ def test_计划被拒不放行执行段():
     svc.decide(pid, "deny")
     w = svc.create("Write", {"file_path": "/tmp/x"})
     assert next(a for a in svc.list() if a["id"] == w)["status"] == "pending"
+
+
+def test_结构判据_input带questions即question_抗命名变化():
+    """CC 新版可能把 AskUserQuestion 包装成 control_request 等新名字递来:
+    分类以结构为准(input.questions 列表),名字兜底——未知名字的问题
+    也要弹卡给人,绝不能落进 permission 在 auto 窗被无脑放行。"""
+
+    from application.approval_service import ApprovalService
+
+    svc = ApprovalService(window_sec=1.0)
+    aid = svc.create("control_request", {"questions": [
+        {"question": "用哪个方案?", "options": [{"label": "A"}, {"label": "B"}]}]})
+    item = svc.list()[0]
+    assert item["id"] == aid and item["kind"] == "question"  # 结构判据
+    assert item["status"] == "pending"  # 永不自动
+
+
+def test_auto窗只放行白名单写操作_未知请求弹卡问人():
+    """计划获批的自动放行窗只对显式执行工具生效;未知 tool_name
+    (control_request / 未来新工具)必须弹卡——「无脑 allow」的治根。"""
+    from application.approval_service import ApprovalService
+
+    svc = ApprovalService(window_sec=1.0)
+    # 模拟计划获批:借 allow 后的 auto 窗
+    plan_aid = svc.create("ExitPlanMode", {"plan": "x"})
+    svc.decide(plan_aid, "allow", "批")
+    # 白名单:Bash 在窗内自动放行(留痕不弹卡)
+    svc.create("Bash", {"command": "ls"}) in svc._items
+    assert svc.list()[0]["status"] == "approved"  # 自动放行留痕
+    # 未知工具:窗内也不自动——弹卡等人
+    aid2 = svc.create("control_request", {"whatever": 1})
+    item2 = next(a for a in svc.list() if a["id"] == aid2)
+    assert item2["status"] == "pending"

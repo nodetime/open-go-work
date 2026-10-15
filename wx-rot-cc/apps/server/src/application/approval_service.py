@@ -12,6 +12,22 @@ import time
 
 _KIND = {"ExitPlanMode": "plan", "AskUserQuestion": "question"}
 _KEEP = 20  # 已决留最近 20 条(前端反馈「刚才批了什么」)
+# 执行段自动放行白名单:显式写/执行工具。未知 tool_name(control_request
+# 等新版包装与未来新工具)永不自动——一律弹卡问人(用户实报「无脑 allow」)
+_AUTO_TOOLS = {
+    "Bash", "Write", "Edit", "MultiEdit", "NotebookEdit",
+    "WebFetch", "WebSearch", "KillShell", "BashOutput",
+}
+
+
+def _kind_of(tool_name: str, tool_input: dict) -> str:
+    """分类:结构判据优先于名字(抗命名变化——新版可能把提问包装成
+    control_request 等新名递来,questions/plan 结构是不会骗人的)。"""
+    if isinstance(tool_input.get("questions"), list) and tool_input["questions"]:
+        return "question"
+    if isinstance(tool_input.get("plan"), str):
+        return "plan"
+    return _KIND.get(tool_name, "permission")
 
 
 class ApprovalService:
@@ -30,19 +46,21 @@ class ApprovalService:
     # ---- 桥侧 ------------------------------------------------------------
     def create(self, tool_name: str, tool_input: dict) -> int:
         aid = next(self._ids)
+        redacted = self._redact_json(tool_input or {})
         self._items[aid] = {
             "id": aid,
-            "kind": _KIND.get(tool_name, "permission"),
+            "kind": _kind_of(tool_name, redacted),
             "tool_name": tool_name,
-            "input": self._redact_json(tool_input or {}),
+            "input": redacted,
             "status": "pending",
             "created_at": time.time(),
             "decided_at": None,
             "verdict": None,
         }
-        # 计划获批后的执行段放行窗内:写操作等 permission 请求自动批
-        # (等效两段式的 acceptEdits;plan/question 永不自动),留痕不弹卡
-        if self._items[aid]["kind"] == "permission" and time.time() < self._auto_until:
+        # 计划获批后的执行段放行窗内:白名单执行工具自动批(等效两段式的
+        # acceptEdits;plan/question/未知工具永不自动),留痕不弹卡
+        if (self._items[aid]["kind"] == "permission"
+                and tool_name in _AUTO_TOOLS and time.time() < self._auto_until):
             self._settle(aid, "allow", "计划已获批,执行段自动放行")
         return aid
 
@@ -56,7 +74,7 @@ class ApprovalService:
             self._events[aid] = ev
             try:
                 await asyncio.wait_for(ev.wait(), timeout=self._window)
-            except (TimeoutError, asyncio.TimeoutError):
+            except TimeoutError:
                 if item["status"] == "pending":
                     self._settle(aid, "deny", "审批超时(用户未响应),已自动拒绝")
             finally:
