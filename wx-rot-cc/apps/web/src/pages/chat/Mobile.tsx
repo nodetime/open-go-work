@@ -164,7 +164,8 @@ export function Mobile({ chat }: { chat: ChatView }) {
             onKeyDown={handleInputKeyDown}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+        <div className="flex flex-nowrap items-center gap-0.5 pt-0.5">
+          {/* 一行锁定:发送钮不许被挤下坠(用户实报孤行);超宽由各件收缩消化 */}
           {/* 指令面板入口:点按插斜杠(移动端无键盘) */}
           <button
             title="指令面板(/)"
@@ -211,10 +212,10 @@ export function Mobile({ chat }: { chat: ChatView }) {
                 refreshModels()
                 setModelMenu((v) => !v)
               }}
-              className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground transition-colors active:bg-muted disabled:opacity-40"
+              className="flex h-10 min-w-0 shrink items-center gap-0.5 rounded-full px-1.5 text-[11px] text-muted-foreground transition-colors active:bg-muted disabled:opacity-40"
             >
               <Zap className="size-3.5" strokeWidth={1.75} />
-              <span className="max-w-24 truncate">{session?.model_alias || "默认模型"}</span>
+              <span className="max-w-16 truncate">{session?.model_alias || "默认模型"}</span>
               <ChevronDown className="size-3" strokeWidth={2} />
             </button>
           </div>
