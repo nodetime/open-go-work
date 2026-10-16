@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -26,15 +27,25 @@ def _env(key: str) -> str:
 
 
 def _sh(cmd: list[str]) -> str:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+    """本机探针:输出异常时给占位(机器指标缺席不许打断晨报)。"""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:
+        return "?"
+
+
+SEND_RETRIES = ((0, 5), (1, 15), (2, 30))  # (第几次重试前等待秒): 吞掉服务重启窗口
 
 
 def collect() -> str:
     now = datetime.now()
-    mem = _sh(["free", "-h"]).splitlines()[1].split()[1:4]  # total used free
-    disk = _sh(["df", "-h", "/"]).splitlines()[1].split()  # ...
-    disk_used, disk_pct = disk[2], disk[4]
-    load1 = _sh(["cat", "/proc/loadavg"]).split()[0]
+    try:  # 探针输出形状异常(容器/精简系统)给占位,不打断晨报
+        mem = _sh(["free", "-h"]).splitlines()[1].split()[1:4]  # total used free
+        disk = _sh(["df", "-h", "/"]).splitlines()[1].split()
+        disk_used, disk_pct = disk[2], disk[4]
+        load1 = _sh(["cat", "/proc/loadavg"]).split()[0]
+    except Exception:
+        mem, disk_used, disk_pct, load1 = ["?", "?"], "?", "?", "?"
 
     status, projects = {}, 0
     try:
@@ -62,13 +73,24 @@ def collect() -> str:
 
 
 def send(text: str) -> None:
+    """推送(带重试):晨报常撞服务重启窗口(graceful 120s 排干),
+    三次递增重试吞掉抖动;全败才抛(退出 1 → 定时任务告警,语义正确)。"""
     key = _env("WXROT_ADMIN_KEY")
     qs = urllib.parse.urlencode({"to": TO, "text": text})
-    req = urllib.request.Request(
-        f"{BASE}/api/send?{qs}", method="POST", headers={"X-Admin-Key": key}
-    )
-    with urllib.request.urlopen(req, timeout=15) as r:
-        print(r.read().decode())
+    last: Exception | None = None
+    for attempt, wait in SEND_RETRIES:
+        if wait:
+            time.sleep(wait)
+        req = urllib.request.Request(
+            f"{BASE}/api/send?{qs}", method="POST", headers={"X-Admin-Key": key}
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                print(r.read().decode())
+            return
+        except Exception as e:  # noqa: BLE001 - 重试后仍失败才上抛告警
+            last = e
+    raise RuntimeError(f"晨报推送三次重试均失败:{last}")
 
 
 if __name__ == "__main__":
