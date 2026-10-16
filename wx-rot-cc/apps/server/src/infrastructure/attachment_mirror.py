@@ -57,8 +57,13 @@ class AttachmentMirror:
             return None
 
     def spawn_push(self, local: Path, *, root: Path, tag: str) -> None:
-        """fire-and-forget 双写:调用方一行,引用由本对象持有(RUF006)。"""
-        t = asyncio.create_task(self.push(local, root=root, tag=tag))
+        """fire-and-forget 双写:调用方一行,引用由本对象持有(RUF006)。
+        仅限 asyncio 线程调用;桥线程等无 loop 场景须由调用方回主 loop。"""
+        try:
+            t = asyncio.create_task(self.push(local, root=root, tag=tag))
+        except RuntimeError:  # 防御:无事件循环线程(镜像降级,绝不打断主链)
+            logger.warning("附件镜像 spawn 被拒(无事件循环线程): %s", local)
+            return
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
 

@@ -217,7 +217,11 @@ class Bridge:
                     saved = renamed
             local = saved.resolve()  # 绝对路径:CC 的 cwd 与服务进程不同,相对路径会错位
             if self._mirror is not None:  # ADR-009:异步镜像 OSS(30 天),失败不阻塞
-                self._mirror.spawn_push(local, root=self.s.upload_root, tag="wx")
+                # 本函数跑在 SDK 长轮询线程(无事件循环),create_task 会炸
+                # ——回主 loop 调度(与下方 queue 入队同款线程安全姿势)
+                self.loop.call_soon_threadsafe(
+                    lambda: self._mirror.spawn_push(
+                        local, root=self.s.upload_root, tag="wx"))
             return str(local)
         except Exception as e:  # CDN 超时/解密失败等:丢附件不丢消息流
             LOG.warning("附件下载失败: %s", e)
