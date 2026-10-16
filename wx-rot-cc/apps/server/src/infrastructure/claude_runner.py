@@ -177,9 +177,16 @@ class _PooledSession:
                 self._proc.kill()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self._proc.wait(), timeout=5)
+        # 文案分叉(急停温和化补漏):急停是用户动作,报「已停止」不许吓人
+        # (此前复用回收文案,用户实报误以为系统乱杀);非急停回收是可降级
+        # 中断,上游 run() 会自愈重跑,用户侧至多看到温和的 ⏹ 提示
+        msg = (
+            "⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,重发任务即可继续"
+            if fatal else
+            "⏹ 本轮被中断(会话回收/切换)——已自动重试,若未续上重发即可"
+        )
         self._fail_all(
-            f"会话 {self.sid[:8]} 进程已回收(空闲 TTL/超时/指纹切换)",
-            fatal=ClaudeFatalError if fatal else ClaudeExecutionError)
+            msg, fatal=ClaudeFatalError if fatal else ClaudeExecutionError)
         for t in (self._reader_task, self._err_task):
             if t is not None:
                 with contextlib.suppress(Exception):

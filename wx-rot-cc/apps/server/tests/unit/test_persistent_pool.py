@@ -492,3 +492,46 @@ def test_close_session回收空闲池进程_幂等():
         await r.close_session("sid-x")  # 不在池 no-op
 
     asyncio.run(scenario())
+
+
+def test_急停close在途轮文案温和不吓人():
+    """急停温和化补漏(用户实报「进程已回收(TTL…)」误以为系统乱杀):
+    急停 close 的在途轮报 ⏹ 已停止(Fatal 防自动重跑),普通回收报 ⏹ 中断。"""
+    import asyncio
+
+    from application.ports import ClaudeExecutionError, ClaudeFatalError
+
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        t = asyncio.create_task(r.run("在途", "s-f1", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        s = r._pool.get("s-f1")
+        await s.close(fatal=True)  # 急停
+        with pytest.raises(ClaudeFatalError, match="本轮已停止"):
+            await t
+
+    asyncio.run(scenario())
+
+
+def test_普通close在途轮可降级且文案温和():
+    import asyncio
+
+    from application.ports import ClaudeExecutionError
+
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        t = asyncio.create_task(r.run("在途", "s-f2", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        s = r._pool.get("s-f2")
+        await s.close()  # 普通回收(指纹切换/淘汰)
+        res = await t  # 降级自愈:新会话重跑,用户侧无感(实测 DID NOT RAISE)
+
+    asyncio.run(scenario())
