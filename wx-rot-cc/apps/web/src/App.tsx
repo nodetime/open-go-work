@@ -115,12 +115,13 @@ function viewFromPath(pathname: string): View {
   return PATH_VIEWS[pathname.split("/")[1] ?? ""] ?? savedView()
 }
 
-/** /chat/:projectId/s/:sessionId 解析;未带段为 null(由 useChat 落位兜底)。 */
-function chatRouteIds(pathname: string): { projectId: number | null; sessionId: number | null } {
-  const m = /^\/chat(?:\/(\d+))?(?:\/s\/(\d+))?/.exec(pathname)
+/** /chat/:projectId/s/:ccSessionId 解析;会话段用 cc_session_id(UUID,ADR-007
+ * 公开标识),不用库内自增行号——行号重建库即漂移且泄露内部计数。 */
+function chatRouteIds(pathname: string): { projectId: number | null; sessionCc: string | null } {
+  const m = /^\/chat(?:\/(\d+))?(?:\/s\/([A-Za-z0-9-]{8,64}))?/.exec(pathname)
   return {
     projectId: m && m[1] ? Number(m[1]) : null,
-    sessionId: m && m[2] ? Number(m[2]) : null,
+    sessionCc: (m && m[2]) || null,
   }
 }
 
@@ -175,10 +176,10 @@ export default function App() {
   // 子组件(ChatPage)的回写 effect 先于本组件任何 effect 执行,切走视图的
   // 那一拍若读到旧路径,会把用户刚 push 的 /projects 拽回 chat
   const syncChatRoute = useCallback(
-    (pid: number | null, sid: number | null) => {
+    (pid: number | null, cc: string | null) => {
       if (!location.pathname.startsWith("/chat")) return
       navigate(
-        pid == null ? "/chat" : `/chat/${pid}${sid == null ? "" : `/s/${sid}`}`,
+        pid == null ? "/chat" : `/chat/${pid}${cc == null ? "" : `/s/${cc}`}`,
         { replace: true },
       )
     },
@@ -291,7 +292,7 @@ export default function App() {
               <MChatPage
                 projects={projects}
                 routeProjectId={chatIds.projectId}
-                routeSessionId={chatIds.sessionId}
+                routeSessionCc={chatIds.sessionCc}
                 syncRoute={syncChatRoute}
               />
             )}

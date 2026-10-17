@@ -11,15 +11,15 @@ import { Mobile } from "./Mobile"
 export function ChatPage({
   projects,
   routeProjectId,
-  routeSessionId,
+  routeSessionCc,
   syncRoute,
 }: {
   projects: Project[]
   routeProjectId: number | null
-  routeSessionId: number | null
-  syncRoute: (pid: number | null, sid: number | null) => void
+  routeSessionCc: string | null
+  syncRoute: (pid: number | null, cc: string | null) => void
 }) {
-  const chat = useChat({ projects, routeProjectId, routeSessionId, syncRoute })
+  const chat = useChat({ projects, routeProjectId, routeSessionCc, syncRoute })
   const isMobile = useIsMobile()
   if (projects.length === 0) {
     return (

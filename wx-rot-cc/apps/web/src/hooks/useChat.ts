@@ -48,16 +48,16 @@ import { clipboardFiles } from "@/lib/clipboard"
 export function useChat({
   projects,
   routeProjectId,
-  routeSessionId,
+  routeSessionCc,
   syncRoute,
 }: {
   projects: Project[]
   /** URL 解析的项目参数(/chat/:pid),未带为 null。 */
   routeProjectId: number | null
   /** URL 解析的会话参数(/chat/:pid/s/:sid),未带为 null。 */
-  routeSessionId: number | null
+  routeSessionCc: string | null
   /** 选中项回写 URL(App 注入,replace 不刷历史;非 chat 视图时自动跳过)。 */
-  syncRoute: (pid: number | null, sid: number | null) => void
+  syncRoute: (pid: number | null, cc: string | null) => void
 }) {
   // 项目/会话跟视图(wxrot.view)同款持久:刷新/重进不回默认,停在原地
   const [projectId, setProjectId] = useState<number | null>(() =>
@@ -185,33 +185,52 @@ export function useChat({
   // 后退)采纳 URL 为初始选中;state 变(界面切换/兜底重选)replace 回写,
   // 地址栏始终有可复制的 /chat/:pid/s/:sid。单 effect 串行裁决,分居两个
   // effect 会同拍互搏(采纳与回写来回覆盖);双未变幂等跳过(StrictMode 重跑)
+  const pendingCcRef = useRef<string | null>(null) // URL 带的 cc 待列表到位后解析成行 id
   const prevSyncRef = useRef<{
-    urlPid: number | null; urlSid: number | null; pid: number | null; sid: number | null
+    urlPid: number | null; urlCc: string | null; pid: number | null; sid: number | null
   } | null>(null)
   useEffect(() => {
     const prev = prevSyncRef.current
     prevSyncRef.current = {
-      urlPid: routeProjectId, urlSid: routeSessionId, pid: projectId, sid: sessionId,
+      urlPid: routeProjectId, urlCc: routeSessionCc, pid: projectId, sid: sessionId,
     }
     // 首拍视作 URL 驱动(prev 空哨兵):直开深链采纳 URL,裸 /chat 落 state
     const urlChanged =
-      prev == null || prev.urlPid !== routeProjectId || prev.urlSid !== routeSessionId
+      prev == null || prev.urlPid !== routeProjectId || prev.urlCc !== routeSessionCc
     const stateChanged = prev != null && (prev.pid !== projectId || prev.sid !== sessionId)
     if (urlChanged) {
-      // URL 带参优先于 localStorage(深链/前进后退);会话不属于项目时,
-      // 由下方切项目 effect 拉列表校验后兜底回选项目默认线
+      // URL 带参优先于 localStorage(深链/前进后退)
       if (routeProjectId != null) setProjectId((p) => (p === routeProjectId ? p : routeProjectId))
-      if (routeSessionId != null) setSessionId((s) => (s === routeSessionId ? s : routeSessionId))
-      if (routeProjectId != null || routeSessionId != null) return // URL 带参:URL 即真相
+      if (routeSessionCc != null) {
+        // cc 是公开标识(UUID):列表已在则即时解析;不在则挂起,由切项目
+        // effect 拉列表后解析;解析不出(不属于该项目)兜底回选默认线
+        const list = sessionsMap[routeProjectId ?? projectId ?? -1]
+        const hit = list?.find((s) => s.cc_session_id === routeSessionCc)
+        if (hit) {
+          pendingCcRef.current = null
+          setSessionId((s) => (s === hit.id ? s : hit.id))
+        } else {
+          pendingCcRef.current = routeSessionCc
+        }
+        return // URL 带参:URL 即真相
+      }
+      if (routeProjectId != null) return
       // URL 无参(/chat 裸路径):落 state,走下方回写补齐地址栏
-    } else if (!stateChanged) {
-      return // 双未变幂等跳过(StrictMode 同拍重跑)
     }
-    // state 驱动或 URL 无参/半参:补齐地址栏;项目未定型(裸进等列表)先不动
-    if (projectId != null && (routeProjectId !== projectId || routeSessionId !== sessionId)) {
-      syncRoute(projectId, sessionId)
+    // 幂等出口:双未变且 URL 会话段已齐才早退;列表后到(裸进)时
+    // state 未变但 URL 缺 cc,须落进回写补齐,不能被「双未变」拦下
+    const ccNow =
+      sessionsMap[projectId ?? -1]?.find((s) => s.id === sessionId)?.cc_session_id ?? null
+    if (!stateChanged && routeSessionCc === ccNow) return
+    // state 驱动或 URL 无参/半参:补齐地址栏(会话段出 cc,行号不出门)。
+    // pendingCc 未决(深链已到、列表未到)时禁回写——此刻 cc 必为 null,
+    // 回写即把深链拍成无参路径(实测踩过:URL 被 clobber 成 /chat/1)
+    if (projectId != null && pendingCcRef.current == null) {
+      if (routeProjectId !== projectId || routeSessionCc !== ccNow) {
+        syncRoute(projectId, ccNow)
+      }
     }
-  }, [routeProjectId, routeSessionId, projectId, sessionId, syncRoute])
+  }, [routeProjectId, routeSessionCc, projectId, sessionId, sessionsMap, syncRoute])
 
   // 拉取某项目会话列表并写回 map(失败静默,401 由全局轮询兜底)
   function loadSessions(pid: number): Promise<ChatSession[]> {
@@ -250,6 +269,16 @@ export function useChat({
       .then((list) => {
         if (!alive) return
         setSessionsMap((prev) => ({ ...prev, [projectId]: list }))
+        // URL 挂起的 cc 在此解析(深链先到、列表后到);解析不出走默认线兜底
+        const want = pendingCcRef.current
+        if (want != null) {
+          const hit = list.find((s) => s.cc_session_id === want)
+          pendingCcRef.current = null
+          if (hit) {
+            setSessionId(hit.id)
+            return
+          }
+        }
         const cur = sessionIdRef.current
         if (cur == null || !list.some((s) => s.id === cur)) {
           setSessionId(list.find((s) => s.is_current)?.id ?? null)
