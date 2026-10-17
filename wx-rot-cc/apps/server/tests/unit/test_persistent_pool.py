@@ -556,3 +556,82 @@ def test_close_pool_fatal_关停在途轮报停不降级重跑():
         assert len(log.calls) == 1  # 没有降级二次起进程
 
     asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- P1-4/P1-6
+def test_旧会话收口挂住_不阻塞其他会话分派():
+    """P1-4:pool_lock 只护查池/占位/起进程;旧指纹会话的收口出锁
+    且不挡本调用后续 submit——其他 sender 的消息分派不被串行化。"""
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+
+        release = asyncio.Event()
+
+        class _StaleStub:
+            closed = False
+            fingerprint = "旧指纹"
+
+            async def close(self, **kw):
+                await release.wait()  # 模拟优雅收口最坏 15-30s
+
+        r._pool["sid-a"] = _StaleStub()  # type: ignore[assignment]
+        t = asyncio.create_task(r.run("新任务", "sid-a", cwd="/tmp"))
+        await asyncio.sleep(0.05)
+        # 收口还挂着,sid-a 的新轮必须已经喂上(不与 close 串行)
+        assert log.pool_procs, "新进程应已 spawn——旧会话收口不得串行化分派"
+        log.pool_procs[-1]._line(_assistant("好了"))
+        log.pool_procs[-1]._line(_result("答", sid="sid-a"))
+        res = await asyncio.wait_for(t, timeout=2)
+        assert res.text == "答好了" or res.text == "答" or "答" in res.text
+        release.set()  # 放行挂住的旧收口,收尾
+        await r.close_pool()
+        assert len(log.calls) == 1  # 收口挂住期间没有多起进程
+
+    asyncio.run(scenario())
+
+
+def test_sweep同批收口期间变忙的会话放回不误杀():
+    """P1-6:victims 收集后、逐个 close 的窗口内变忙——pop 后复查
+    idle,忙会话放回池留给下一轮,绝不打断在途轮。"""
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn, cc_idle_ttl_sec=100)
+        t = asyncio.create_task(r.run("忙", "sid-b", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        t2 = asyncio.create_task(r.run("闲", "sid-a", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        # pool_procs[0]=sid-b(在途),pool_procs[1]=sid-a:喂 sid-a 跑完变空闲
+        log.pool_procs[1]._line(_assistant("闲完"))
+        log.pool_procs[1]._line(_result("闲", sid="sid-a"))
+        await t2
+        import time as _t
+        r._pool["sid-a"].last_active = _t.monotonic() - 200
+        r._pool["sid-b"].last_active = _t.monotonic() - 200
+        # 注入:sid-a 的 close 被替换为「先让 sid-b 变忙再关自己」
+        orig_close = r._pool["sid-a"].close
+        sid_b = r._pool["sid-b"]
+
+        async def hooked_close(**kw):
+            from infrastructure.claude_runner import _PendingTurn
+            sid_b._pending.append(_PendingTurn(
+                future=asyncio.get_running_loop().create_future(),
+                recorder=_Rec(), prompt="插队"))
+            await orig_close(**kw)
+        r._pool["sid-a"].close = hooked_close  # type: ignore[method-assign]
+        n = await r._sweep_once()
+        assert n == 1  # 只收了 sid-a
+        assert "sid-b" in r._pool and sid_b._proc.signals == [], \
+            "窗口内变忙的 sid-b 必须放回且进程未被 SIGTERM"
+        sid_b._pending.clear()  # 撤掉注入的插队轮,喂完原轮后收尾
+        log.pool_procs[0]._line(_result("完成", sid="sid-b"))
+        await asyncio.wait_for(t, timeout=2)
+        await r.close_pool()
+
+    asyncio.run(scenario())

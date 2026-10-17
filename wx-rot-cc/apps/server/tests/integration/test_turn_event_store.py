@@ -24,6 +24,7 @@ def test_绑定记录器_begin后自动带上下文():
     assert rec.begin() == 1
     rec.append(kind="text", text="hi", payload="{}")
     rec.append(kind="tool_use", tool="Bash", text="pytest", payload="{}")
+    rec.flush()  # P1-7 新契约:工具类批量缓冲,断言前显式清盘
     evs = st.events_of(7)
     assert len(evs) == 2 and all(e.session_id == 7 and e.turn_no == 1 for e in evs)
 

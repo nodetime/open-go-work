@@ -462,12 +462,14 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         # 池路径若已喂入 stdin,CC 跑完的真实 result 会按事件顺序覆盖此标记
         if recorder:
             recorder.append(kind="text", text="⏹ 发送方中断,本轮已取消")
+        getattr(recorder, "flush", lambda: None)()  # P1-7:失败标记即时可见
         raise
     except ClaudeExecutionError as e:
         # 与 IM 链同语义:失败对用户可读,web 不再裸 500 Internal Server Error
         text = str(e)
         if recorder:
             recorder.append(kind="error", text=text[:4000])
+        getattr(recorder, "flush", lambda: None)()  # P1-7:失败标记即时可见
         if text.startswith("⏹"):
             # 急停是用户动作:正常返回说明,不按执行失败报 502 吓人
             return ChatOut(
@@ -546,6 +548,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
         # 与 chat 同款:半途 plan 轮诚实标记(发送方中断)
         if recorder:
             recorder.append(kind="text", text="⏹ 发送方中断,本轮已取消")
+        getattr(recorder, "flush", lambda: None)()  # P1-7:失败标记即时可见
         raise
     if session.cc_session_id is None and plan.session_id:
         sessions_store.save_cc_session(session.id, plan.session_id, text[:20])

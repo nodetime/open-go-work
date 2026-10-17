@@ -970,11 +970,24 @@ class SqliteTurnEventStore:
         self, session_id: int, turn_no: int, *, kind: str, tool: str = "",
         text: str = "", payload: str = "",
     ) -> None:
+        self.append_many(session_id, turn_no,
+                         [dict(kind=kind, tool=tool, text=text, payload=payload)])
+
+    def append_many(
+        self, session_id: int, turn_no: int, rows: list[dict],
+    ) -> None:
+        """批量落账(P1-7):一批一个事务、一次 max(seq),替代逐事件 fsync。"""
+        if not rows:
+            return
         with Session(self._engine) as s:
-            s.add(TurnEventRow(
-                session_id=session_id, turn_no=turn_no, seq=self._next_seq(s, session_id),
-                kind=kind, tool=tool[:64], text=text[:4000], payload=payload,
-            ))
+            seq = self._next_seq(s, session_id)
+            for r in rows:
+                s.add(TurnEventRow(
+                    session_id=session_id, turn_no=turn_no, seq=seq,
+                    kind=r["kind"], tool=r["tool"][:64], text=r["text"][:4000],
+                    payload=r["payload"],
+                ))
+                seq += 1
             s.commit()
 
     def bind_outbound(self, session_id: int, turn_no: int, outbound_id: int) -> None:
@@ -1025,11 +1038,23 @@ class SqliteTurnEventStore:
 
 
 class _BoundRecorder:
-    """TurnRecorder 协议实现:有状态,一次 run 一个;失败安全(落账不炸主流程)。"""
+    """TurnRecorder 协议实现:有状态,一次 run 一个;失败安全(落账不炸主流程)。
+
+    P1-7 批量缓冲:中间事件先积内存,阈值(20)或终态(prompt/result)
+    即刷——逐事件「SELECT max + INSERT + commit」的 fsync 在 CC 高速
+    输出时碎化卡顿事件循环。崩溃丢尾部缓冲的代价已接受(批次三 D3)。
+    """
+
+    _FLUSH_AT = 20
+    # 叙述类即时落(prompt/result/error 关键;text/thinking 低频高可见);
+    # 即时落会清空整个缓冲(顺带带走累积的工具事件)。
+    # 工具类(tool_use/tool_result)高频且 payload 重,只走批量。
+    _KINDS_NOW = frozenset({"prompt", "result", "error", "text", "thinking"})
 
     def __init__(self, store: SqliteTurnEventStore, session_id: int) -> None:
         self._store, self._session = store, session_id
         self._turn = 0
+        self._buf: list[dict] = []
 
     def begin(self) -> int:
         """开轮(recorder 已绑定会话,无参);失败安全,返回轮号(失败为 0)。
@@ -1037,6 +1062,7 @@ class _BoundRecorder:
         与 append/bind_outbound 的契约一致(落账失败不炸主流程):开不了轮
         就整轮不落账——_turn 归零后 append 全部跳过,宁缺毋假,也绝不混入旧轮。
         """
+        self.flush()  # 上轮遗留清盘,防混轮
         try:
             self._turn = self._store.begin_turn(self._session)
         except Exception:
@@ -1048,13 +1074,22 @@ class _BoundRecorder:
     def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
         if not self._turn:
             return  # 未 begin(异常路径):宁缺毋假
-        _quietly("turn_event append", lambda: self._store.append(
-            self._session, self._turn, kind=kind, tool=tool,
-            text=text, payload=payload))
+        self._buf.append(dict(kind=kind, tool=tool, text=text, payload=payload))
+        if kind in self._KINDS_NOW or len(self._buf) >= self._FLUSH_AT:
+            self.flush()
+
+    def flush(self) -> None:
+        """缓冲清盘:一批一个事务、一次 max(seq) 查询。失败安全。"""
+        if not self._turn or not self._buf:
+            return
+        rows, self._buf = self._buf, []
+        _quietly("turn_event flush",
+                 lambda: self._store.append_many(self._session, self._turn, rows))
 
     def bind_outbound(self, outbound_id: int) -> None:
         if not self._turn:
             return
+        self.flush()  # 回执绑定前清盘:视图可见性边界(轮答复已发出)
         _quietly("turn_event bind",
                  lambda: self._store.bind_outbound(self._session, self._turn, outbound_id))
 

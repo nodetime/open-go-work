@@ -253,7 +253,8 @@ class ClaudeCliRunner:
         self._last_degrade_log = 0.0  # 网关降级 ERROR 节流锚点
         # 长驻池(ADR-004):sid → _PooledSession;单写者,防 session 文件竞争
         self._pool: dict[str, _PooledSession] = {}
-        self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段
+        self._pool_lock = asyncio.Lock()
+        self._bg_closes: set[asyncio.Task] = set()  # P1-4 旧会话后台收口任务(持引用)  # 查池/起进程/submit 的原子段
         self._sweeper_task: asyncio.Task | None = None
         # 最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd):「复制调度全貌」用
         self._last_dispatch: dict | None = None
@@ -337,6 +338,11 @@ class ClaudeCliRunner:
         for sid in dict.fromkeys(victims):  # 去重保序
             session = self._pool.pop(sid, None)
             if session is None:
+                continue
+            if not session.closed and not session.idle:
+                # P1-6:收集后、前一个 close 的 await 窗口内变忙——放回
+                # 留给下一轮,绝不打断在途轮(打断=整轮降级重跑副作用)
+                self._pool[sid] = session
                 continue
             with contextlib.suppress(Exception):
                 await session.close()
@@ -504,11 +510,15 @@ class ClaudeCliRunner:
         workdir = cwd or str(self._s.claude_cwd)
         fingerprint = (workdir, tuple(model_argv), permission_mode or "",
                        tuple(pack_dirs), approval, resuming)
+        # P1-4:锁只护「查池+占位+起进程」(毫秒级);旧会话收口(最坏
+        # 15-30s)与 submit(管道拥塞可长挂)一律出锁——单会话的收尾
+        # 不得串行化其他 sender 的消息分派
+        stale: _PooledSession | None = None
         async with self._pool_lock:
             session = self._pool.get(session_id)
             if session is not None and (session.closed or session.fingerprint != fingerprint):
-                await session.close()  # 忙=打断(D3 简化:谁切换谁打断,自愈兜底)
                 self._pool.pop(session_id, None)
+                stale = session  # 忙=打断(D3 简化:谁切换谁打断,自愈兜底)
                 session = None
             if session is None:
                 args = [
@@ -530,13 +540,19 @@ class ClaudeCliRunner:
                 session = _PooledSession(session_id, fingerprint, proc)
                 await session.start()
                 self._pool[session_id] = session
-            try:
-                fut = await session.submit(prompt, recorder)
-            except ClaudeExecutionError:
-                # 首喂即败(CC 升级改输入协议的最可能表现):出池交顶层降级
+        if stale is not None:
+            # 旧会话后台收口(不挡新轮):持引用防 GC,done 自摘(RUF006)
+            _t = asyncio.create_task(stale.close())
+            self._bg_closes.add(_t)
+            _t.add_done_callback(self._bg_closes.discard)
+        try:
+            fut = await session.submit(prompt, recorder)  # 出锁:管道拥塞不串行化他人
+        except ClaudeExecutionError:
+            # 首喂即败(CC 升级改输入协议的最可能表现):出池交顶层降级
+            async with self._pool_lock:
                 if self._pool.get(session_id) is session:
                     self._pool.pop(session_id)
-                raise
+            raise
         return await self._settle_pooled(session, session_id, fut)
 
     async def _settle_pooled(

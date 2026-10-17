@@ -819,6 +819,7 @@ def test_turns死轮标已中断_不再装执行中(env):
     rec.begin()
     rec.append(kind="prompt", text="干活到一半被重启")
     rec.append(kind="tool_use", tool="Bash", text="跑了些命令", payload="{}")
+    rec.flush()  # P1-7:工具事件批量缓冲,视图断言前显式清盘
     with engine.begin() as conn:
         conn.execute(sql(
             "UPDATE turn_event SET created_at = datetime('now','-1 hour')"))
