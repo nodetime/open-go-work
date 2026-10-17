@@ -70,3 +70,17 @@ class TestThinkingAck:
     def test_回执文案可自定义(self):
         p = ReplyPolicy(max_chars=100, thinking_ack="稍等,想想…")
         assert p.thinking_ack == "稍等,想想…"
+
+
+# ---------------------------------------------------------------- 栅栏闭合
+def test_摘要头截断在代码块内部时_自动补闭合栅栏():
+    text = "前文\n```text\n" + "\n".join(f"line{i}" for i in range(200))
+    head = ReplyPolicy(max_chars=200).decide(text).head
+    assert head.count("```") % 2 == 0, "栅栏必须成偶,否则页脚链接被吞进代码块"
+
+
+def test_摘要头自身栅栏平衡时不画蛇添足():
+    text = "```python\nprint(1)\n```\n正文行" + "x" * 900
+    head = ReplyPolicy(max_chars=200).decide(text).head
+    assert not head.rstrip().endswith("```") or head.count("```") % 2 == 0
+    assert head.count("```") % 2 == 0

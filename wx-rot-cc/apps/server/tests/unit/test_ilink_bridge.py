@@ -161,3 +161,8 @@ def test_句中链接与已有链接语法不动():
 def test_非ASCII链接不动保持可复制():
     text = "https://nodetimetop.oss-cn-hongkong.aliyuncs.com/share/20261017/烤鸡指南"
     assert linkable_markdown(text) == text
+
+
+def test_未闭合栅栏内的裸链接不加方括号_避免字面链接语法():
+    text = "```text\n文件树\nhttps://a.example/x\n---\n📝 全文见:\nhttps://b.example/y"
+    assert linkable_markdown(text) == text  # 栅栏内一律原样

@@ -55,7 +55,15 @@ class ReplyPolicy:
         return answer_text[: self.max_chars] + "\n\n…(已截断;分享通道不可用)"
 
     def _head_of(self, text: str) -> str:
-        """摘要头:截到 head_chars 内,再回退到最后一个换行,不留半行。"""
+        """摘要头:截到 head_chars 内,再回退到最后一个换行,不留半行。
+
+        栅栏自愈:截断可能落在 ``` 代码块内部,留下未闭合栅栏——下游
+        (markdown 通道)会把之后所有内容连同分享链接吞成代码块。故
+        栅栏数为奇时补一行闭合,保证摘要在任何渲染器里形态自洽。
+        """
         head = text[: self._head_chars]
         cut = head.rfind("\n")
-        return head[:cut] if cut > 0 else head
+        head = head[:cut] if cut > 0 else head
+        if head.count("```") % 2:
+            head += "\n```"
+        return head

@@ -67,7 +67,8 @@ _FENCED_URLS = re.compile(
 def linkable_markdown(text: str) -> str:
     """出站防御:拆开只装链接的代码块;独立行 ASCII 裸链接转 [url](url)。
 
-    真代码块(非纯 URL 内容)、句中链接、既有 [x](y) 语法一律不动。
+    栅栏感知:栅栏(```)内的内容一律原样——代码块里的链接语法
+    只会显示成字面文本。真代码块、句中链接、既有 [x](y) 语法不动。
     """
 
     def _unwrap(m: "re.Match[str]") -> str:
@@ -75,8 +76,13 @@ def linkable_markdown(text: str) -> str:
 
     text = _FENCED_URLS.sub(_unwrap, text)
     lines = []
+    in_fence = False
     for line in text.split("\n"):
-        m = _ASCII_URL_LINE.match(line)
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            lines.append(line)
+            continue
+        m = None if in_fence else _ASCII_URL_LINE.match(line)
         lines.append(f"[{m.group(1)}]({m.group(1)})" if m else line)
     return "\n".join(lines)
 
