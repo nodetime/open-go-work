@@ -2,6 +2,8 @@
  *  PlanCard/StepsDisclosure 等消息流件 + 输入卡浮层件。结构差异大的
  *  布局(会话树/列表、header、输入卡组装)在各自版本文件里。 */
 import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { fmtMB } from "@/hooks/useSessionResources"
+import type { SessionResources } from "@/lib/resourcesApi"
 import type { PointerEvent as ReactPointerEvent } from "react"
 import Markdown from "react-markdown"
 import { getKey, NeedKeyError } from "@/lib/api"
@@ -960,6 +962,78 @@ export function CtxPopup({ usage }: { usage: UsageContext }) {
           <span>缓存命中</span>
           <span className="tabular-nums">{cachePct}%</span>
         </span>
+      </div>
+    </div>
+  )
+}
+
+/** 资源弹卡内容(两版共用,D1 口径=该会话 CC 进程树):
+ *  CPU/内存条 + 进程树表(降序)+ 空闲态「池已回收,最近值」。 */
+export function ResPanel({ data }: { data: SessionResources }) {
+  const cur = data.active ? data : data.last ?? null
+  if (!cur) {
+    return (
+      <div className="w-64 rounded-lg border border-border bg-card px-3 py-3 text-center text-xs text-muted-foreground">
+        尚无采样
+      </div>
+    )
+  }
+  const cpu = Math.min(100, cur.cpu_pct ?? 0)
+  const memPct = Math.min(100, ((cur.rss_mb ?? 0) / 4096) * 100)
+  return (
+    <div className="w-64 rounded-lg border border-border bg-card py-2 shadow-lg">
+      <div className="flex items-baseline justify-between px-3">
+        <span className="text-xs font-semibold text-foreground">会话资源</span>
+        {!data.active && (
+          <span className="text-[10px] text-muted-foreground">池已回收 · 最近值</span>
+        )}
+      </div>
+      <div className="mt-1.5 space-y-2 px-3">
+        <div>
+          <div className="flex justify-between text-[10px] text-muted-foreground">
+            <span>CPU</span>
+            <span className="tabular-nums text-foreground">{(cur.cpu_pct ?? 0).toFixed(1)}%</span>
+          </div>
+          <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full transition-all"
+              style={{
+                width: `${Math.max(2, cpu)}%`,
+                background: cpu > 60 ? "var(--destructive)" : "var(--primary)",
+              }}
+            />
+          </div>
+        </div>
+        <div>
+          <div className="flex justify-between text-[10px] text-muted-foreground">
+            <span>内存(进程树)</span>
+            <span className="tabular-nums text-foreground">{fmtMB(cur.rss_mb ?? 0)}</span>
+          </div>
+          <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary/70 transition-all"
+              style={{ width: `${Math.max(2, memPct)}%` }}
+            />
+          </div>
+        </div>
+      </div>
+      <span className="my-1.5 block border-t border-border" />
+      <div className="px-3">
+        <p className="mb-1 text-[10px] font-medium text-muted-foreground">进程树</p>
+        {(cur.procs ?? []).map((p) => (
+          <div
+            key={p.pid}
+            className="flex items-baseline justify-between py-0.5 font-mono text-[10px] text-muted-foreground"
+          >
+            <span className="max-w-28 truncate text-foreground">{p.cmd}</span>
+            <span className="tabular-nums">
+              {p.cpu.toFixed(1)}% · {fmtMB(p.mem_mb)}
+            </span>
+          </div>
+        ))}
+        <p className="mt-1 text-[10px] text-muted-foreground/60">
+          每 2s 刷新(打开时)
+        </p>
       </div>
     </div>
   )

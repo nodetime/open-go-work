@@ -602,6 +602,27 @@ async def cc_dispatch(request: Request) -> dict:
     return {"dispatch": fn() if fn else None}
 
 
+# ---------------------------------------------------------------- 会话资源
+@router.get("/api/sessions/{session_id}/resources")
+async def session_resources(request: Request, session_id: int) -> dict:
+    """当前会话 CC 进程树资源(CPU/内存,双窗采样离循环跑)。"""
+    _admin(request)
+    session = request.app.state.sessions.get(session_id)
+    if session is None:
+        raise HTTPException(404, "会话不存在")
+    cc = session.cc_session_id
+    if not cc:
+        return {"active": False, "last": None}
+    pid_fn = getattr(request.app.state, "cc_session_pid", None)
+    cr = getattr(request.app.state, "cc_resources", None)  # 组装根注入(红线:api 不碰 infra)
+    pid = pid_fn(cc) if pid_fn else None
+    if pid is None:  # 空闲:池已回收,给最近值(ring 缓存)
+        return {"active": False, "last": cr.last_sample(cc) if cr else None}
+    data = await asyncio.to_thread(cr.sample_tree, pid)
+    cr.remember(cc, data)
+    return {"active": True, **data}
+
+
 # ---------------------------------------------------------------- 热审批(桥↔前端)
 def _bridge_auth(request: Request) -> None:
     """桥内部口:仅 X-Bridge-Token(组装根生成,与本机回环语义配套)。"""

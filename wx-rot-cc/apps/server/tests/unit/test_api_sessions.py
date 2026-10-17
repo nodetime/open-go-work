@@ -900,3 +900,31 @@ def test_turns脏payload不打断时间线(env):
     r = client.get(f"/api/sessions/{s.id}/turns")
     assert r.status_code == 200
     assert all(b["attachments"] == [] for b in r.json()["blocks"])
+
+
+def test_会话资源端点_活动采样空闲给最近值(env, monkeypatch):
+    """资源监测:pid 在→采样(记忆);池回收→last(空闲态)。"""
+    import infrastructure.cc_resources as cr
+    from sqlalchemy import text as sql
+    client, st, _fake, project, engine = env
+    s = st.sessions.ensure_current(project.id, "线")
+    with engine.begin() as c:
+        c.execute(sql("UPDATE chat_session SET cc_session_id='cc-res-1' WHERE id=:i"),
+                  {"i": s.id})
+
+    calls = []
+    fake_sample = lambda pid, **kw: (calls.append(pid) or
+        {"cpu_pct": 9.5, "rss_mb": 100.0,
+         "procs": [{"pid": pid, "cmd": "claude", "cpu": 9.5, "mem_mb": 100.0}]})
+    client.app.state.cc_resources = cr  # 组装根同款注入
+    monkeypatch.setattr(cr, "sample_tree", fake_sample)
+    cr._LAST.clear()
+    client.app.state.cc_session_pid = lambda cc: 4321 if cc == "cc-res-1" else None
+
+    r = client.get(f"/api/sessions/{s.id}/resources")
+    assert r.status_code == 200 and r.json()["active"] is True and calls == [4321]
+
+    client.app.state.cc_session_pid = lambda cc: None  # 池回收 → 空闲态
+    r2 = client.get(f"/api/sessions/{s.id}/resources")
+    body = r2.json()
+    assert body["active"] is False and body["last"]["cpu_pct"] == 9.5

@@ -2,17 +2,19 @@
  *  消息流/输入卡)+ FilePanel 抽屉。逻辑全在 @/hooks/useChat,此处只渲染。
  *  移动分支已剥离(归 Mobile.tsx),保留桌面增强:双击复制锚点、hover
  *  行内改名/删除、Enter 发送提示等。 */
-import { ArrowUp, ChevronDown, Gauge, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, Gauge, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, Zap } from "lucide-react"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { cn } from "@/lib/utils"
 import { fmtTokens } from "@/lib/usageApi"
+import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import {
   CmdPanel,
   CtxPopup,
   DispatchCopy,
   EmptyHero,
+  ResPanel,
   ExecIndicator,
   ModelMenuList,
   MTurnBubble,
@@ -36,6 +38,8 @@ export function Desktop({ chat }: { chat: ChatView }) {
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send,
     openCmdPanel, typeCommand, projectFileSource,
   } = chat
+
+  const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
 
   return (
     <div className="flex h-[calc(100dvh-4.5rem)] gap-4">
@@ -357,6 +361,24 @@ export function Desktop({ chat }: { chat: ChatView }) {
                 <Gauge className="size-3.5" strokeWidth={1.75} />
                 {fmtTokens(ctxUsage.context_tokens)}
                 <ChevronDown className="size-3" strokeWidth={2} />
+              </button>
+            </div>
+          )}
+          {sessionId != null && (
+            <div className="relative shrink-0">
+              {resOpen && (
+                <div className="absolute bottom-full right-0 z-10 mb-2">
+                  <ResPanel data={resData ?? { active: false, last: null }} />
+                </div>
+              )}
+              <button
+                title="会话资源(CPU/内存)"
+                aria-label="会话资源"
+                onClick={() => resSetOpen((v) => !v)}
+                className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <Activity className="size-3.5" strokeWidth={1.75} />
+                {resSummary ?? "—"}
               </button>
             </div>
           )}

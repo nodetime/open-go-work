@@ -298,6 +298,13 @@ class ClaudeCliRunner:
                 await session.close(fatal=True)
         return n
 
+    def session_pid(self, cc_session_id: str) -> int | None:
+        """会话 → 活动池进程 pid(资源监测用);不在池/已闭 = None(空闲)。"""
+        s = self._pool.get(cc_session_id)
+        if s is None or s.closed:
+            return None
+        return s._proc.pid
+
     async def close_pool(self, *, fatal: bool = False) -> None:
         """优雅停机:全池 SIGTERM 收口(lifespan finally 调;开关关时池恒空)。
 
