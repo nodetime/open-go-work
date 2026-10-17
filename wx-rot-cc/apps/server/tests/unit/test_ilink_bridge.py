@@ -166,3 +166,49 @@ def test_非ASCII链接不动保持可复制():
 def test_未闭合栅栏内的裸链接不加方括号_避免字面链接语法():
     text = "```text\n文件树\nhttps://a.example/x\n---\n📝 全文见:\nhttps://b.example/y"
     assert linkable_markdown(text) == text  # 栅栏内一律原样
+
+
+# ---------------------------------------------------------------- P1-3 管道单点
+import asyncio
+from types import SimpleNamespace
+
+
+class _ExplodingContacts:
+    """save_token 抛错(模拟 database is locked),get_name 也炸。"""
+
+    def save_token(self, sender, token):
+        raise OSError("database is locked")
+
+    def get_name(self, sender):
+        raise OSError("database is locked")
+
+
+async def test_落库异常只丢token_消息照常入队(tmp_path):
+    """P1-3:旁路写库失败没资格杀死入站管道(token 库+SDK 双源自愈)。"""
+    s = Settings()
+    s = s.model_copy(update={"upload_root": tmp_path / "up"})
+    bridge = Bridge(s, asyncio.get_running_loop(), contacts=_ExplodingContacts())
+    bridge._on_message(sdk_msg(text="救我", context_token="tok"))
+
+    msg = await asyncio.wait_for(bridge.queue.get(), timeout=1)
+    assert msg.text == "救我"
+    assert msg.sender_name == ""  # get_name 炸了给空,不炸管道
+
+
+def test_单条消息处理异常只丢该条_bot循环不退():
+    """P1-3 根修:_on_message 整体异常降级为丢一条,不再退出 bot 循环。"""
+    s = Settings()
+    bridge = Bridge(s, asyncio.new_event_loop())
+    bridge.bot = SimpleNamespace(
+        messages=lambda: iter([object(), object()]))
+    calls = []
+
+    def fake_on_message(m):
+        calls.append(m)
+        if len(calls) == 1:
+            raise RuntimeError("意外炸了")
+
+    bridge._on_message = fake_on_message
+    bridge._bot_loop()
+    assert len(calls) == 2, "第一条炸了,第二条必须继续处理"
+    assert bridge.state != "error", "单条异常不得把 bot 置为 error"

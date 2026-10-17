@@ -1170,7 +1170,8 @@ async def usage(request: Request) -> UsageResponse:
     # 日序列终点与序列同一基准(+8):服务器为 UTC 时,北京 0-8 点的"今天"
     # 不能落在昨天
     today = to_display(now_utc(), "%Y-%m-%d")
-    records = request.app.state.scan_usage()
+    # P0 修复:全量扫转录是重活(实测 823ms 起),必须离循环(TTL 缓存在 usage 侧)
+    records = await asyncio.to_thread(request.app.state.scan_usage)
     projects_store: ProjectStore = request.app.state.projects
     by_dir = {p.cwd.rstrip("/").rsplit("/work/", 1)[-1]: p  # work/pN → 项目
               for p in projects_store.list_all() if "/work/" in p.cwd}
@@ -1231,10 +1232,12 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
     _admin(request)
     from domain.usage import context_of
 
-    records = [r for r in request.app.state.scan_usage() if r.session_id == cc]
+    # P0 修复:一次扫描复用两处(原实现连扫两次),并离事件循环
+    records_all = await asyncio.to_thread(request.app.state.scan_usage)
+    records = [r for r in records_all if r.session_id == cc]
     total_in = sum(r.input_tokens for r in records)
     last_model = max(records, key=lambda r: r.ts, default=None)
-    ctx = context_of(request.app.state.scan_usage(), cc)
+    ctx = context_of(records_all, cc)
     # 构成明细(估算):历史消息按转录文本估,系统与工具 = 总量-历史
     history_tokens, top = 0, []
     read_hist = getattr(request.app.state, "read_history", None)
@@ -1242,7 +1245,8 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
         with contextlib.suppress(Exception):  # 转录缺损不炸指标主路径
             from domain.usage import context_breakdown
 
-            history_tokens, top = context_breakdown(read_hist(cc, 200))
+            history_tokens, top = context_breakdown(
+                await asyncio.to_thread(read_hist, cc, 200))
     return UsageContextResponse(
         context_tokens=ctx,
         requests=len(records),

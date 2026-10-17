@@ -8,15 +8,33 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 from domain.usage import UsageRecord
 
 _WORK_P = re.compile(r"-work-p\d+$")
 
+# TTL 缓存(P0 修复):全量扫是 823ms 级重活,曾在事件循环上冻出全服停摆。
+# jsonl 为原地追加(不触发目录 mtime),故用时间窗而非 mtime 键——用量
+# 视图容忍分钟级滞后。调用方须在 to_thread 里跑首次扫描。
+_cache: dict[str, tuple[float, list[UsageRecord]]] = {}
+_TTL = 60.0
 
-def scan_usage(projects_root: Path) -> list[UsageRecord]:
+
+def scan_usage(projects_root: Path, *, ttl_sec: float = _TTL) -> list[UsageRecord]:
     root = Path(projects_root)
+    key = str(root)
+    now = time.monotonic()
+    hit = _cache.get(key)
+    if hit and now - hit[0] < ttl_sec:
+        return list(hit[1])  # 副本:防调用方原地改脏缓存
+    records = _scan_all(root)
+    _cache[key] = (now, records)
+    return list(records)
+
+
+def _scan_all(root: Path) -> list[UsageRecord]:
     if not root.is_dir():
         return []
     out: list[UsageRecord] = []

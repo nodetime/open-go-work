@@ -174,11 +174,19 @@ class Bridge:
             self._set(STATE_ERROR, note=str(e))
 
     def _bot_loop(self) -> None:
-        """不走 bot.run():它注册 signal 处理器仅主线程可用;直接迭代分发。"""
+        """不走 bot.run():它注册 signal 处理器仅主线程可用;直接迭代分发。
+
+        单条消息处理异常只丢该条(P1-3):旁路写库/解析炸掉没资格杀死
+        整条入站管道;只有 bot 协议层本身出错才退出循环置 error。
+        """
         assert self.bot is not None
         try:
             for sdk_msg in self.bot.messages():
-                self._on_message(sdk_msg)
+                try:
+                    self._on_message(sdk_msg)
+                except Exception as e:  # noqa: BLE001 - 单条降级,保活优先
+                    self.stats["failed"] += 1
+                    LOG.warning("on-message drop: %r", e)
         except Exception as e:
             self._set(STATE_ERROR, note=f"bot 退出: {e}")
 
@@ -201,16 +209,22 @@ class Bridge:
             )
         # TODO(群聊实测): iLink 群消息的 from_user/room 语义待真机验证后补齐
         sender = sdk_msg.from_user
-        if self._contacts and sdk_msg.context_token:
-            # token 随每条消息刷新落库:SDK 内存缓存重启即丢,库是自愈来源
-            self._contacts.save_token(sender, sdk_msg.context_token)
+        sender_name = ""
+        if self._contacts:
+            # 旁路写库/读备注失败只降级不炸管道(P1-3):token 库+SDK 双源
+            # 自愈,备注缺省空串——都没资格带崩消息入站。
+            if sdk_msg.context_token:
+                with contextlib.suppress(Exception):
+                    self._contacts.save_token(sender, sdk_msg.context_token)
+            with contextlib.suppress(Exception):
+                sender_name = self._contacts.get_name(sender) or ""
         msg = InboundMessage(
             is_voice=bool(getattr(sdk_msg, "is_voice", False)),
             attachments=(attachment,) if attachment else (),
             sender=sender,
             text=text.strip(),
             context_token=sdk_msg.context_token or "",
-            sender_name=self._contacts.get_name(sender) if self._contacts else "",
+            sender_name=sender_name,
         )
         self.stats["received"] += 1
         self.last_message_at = time.time()
