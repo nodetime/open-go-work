@@ -17,6 +17,7 @@ from pathlib import Path
 
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
+from tracectx import gen_trace, set_trace, trace_short
 from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
@@ -105,6 +106,7 @@ class ProcessMessage:
         self._env_vision_model = env_vision_model
 
     async def execute(self, msg: InboundMessage) -> str:
+        set_trace(msg.trace_id or gen_trace())  # T2:轮 trace 接管(contextvar)
         """处理一条消息,返回终态:"replied" | "failed" | "skipped"。
 
         分发顺序:过滤 → 受理回执 → Plan 审批劫持 → 回数字消费 →
@@ -140,11 +142,13 @@ class ProcessMessage:
             text = str(e)
             # 急停类终止是用户动作不是故障:runner 给的 ⏹ 文案直用,不包 ❌
             await self._reply_quietly(
-                msg, text if text.startswith(("⏹", "❌")) else f"❌ {text}")
+                msg, (text if text.startswith(("⏹", "❌")) else f"❌ {text}")
+                + (f"({trace_short()})" if trace_short() else ""))  # D3:报障短码
             self._record_failure(in_id, msg, start, text)
             return "failed"
         except Exception as e:
-            await self._reply_quietly(msg, f"❌ 处理失败: {e}")
+            await self._reply_quietly(
+                msg, f"❌ 处理失败: {e}" + (f"({trace_short()})" if trace_short() else ""))
             self._record_failure(in_id, msg, start, str(e))
             return "failed"
 

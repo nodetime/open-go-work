@@ -59,9 +59,16 @@ from infrastructure.usage import scan_usage
 from infrastructure.workflow_watcher import nudge as workflow_nudge
 from infrastructure.workflow_watcher import watching_workflow
 
-# 应用层日志走 root handler 进 journald:uvicorn 只配自家 logger,
-# 不配这行,桥发送审计/调度触发等 LOG.info 会被无声丢弃。
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+# T1:jsonl 双写(console→journald/容器 + data/logs/app.jsonl 按天切)
+# 取代 basicConfig;Settings 两级驱动(WXROT_LOG_LEVEL/LOG_FILE/RETAIN_DAYS)。
+from tracectx import TraceMiddleware, setup_logging
+
+setup_logging(
+    level=Settings().log_level,
+    log_file=(Path(Settings().db_path).parent / "logs" / "app.jsonl")
+    if Settings().log_file else None,
+    retain_days=Settings().log_retain_days,
+)
 
 # ADR-008 控制流谓词(组装根专属:aggregator 不内建业务词表)——斜杠指令、
 # 纯数字菜单、Plan 审批词是控制信号,直通不进合并窗口,更不能被埋进拼接文本
@@ -341,6 +348,9 @@ app = FastAPI(
     docs_url=None,  # 公网部署:关闭交互式 API 文档,减少攻击面
     redoc_url=None,
 )
+
+# T1:纯 ASGI trace 中间件(外带透传/自生成,响应头回写)
+app.add_middleware(TraceMiddleware)
 app.include_router(router)
 
 

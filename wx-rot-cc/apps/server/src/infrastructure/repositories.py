@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import cast
 
 from sqlalchemy import Engine, ForeignKey, Index, String, Text, UniqueConstraint, select
+
+from tracectx import cur_trace
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -933,6 +935,7 @@ class TurnEventRow(Base):
     text: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[str] = mapped_column(Text, default="")
     outbound_id: Mapped[int | None] = mapped_column(default=None, index=True)
+    trace_id: Mapped[str] = mapped_column(Text, default="")  # T2:轮 trace,时间线可查
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -985,7 +988,7 @@ class SqliteTurnEventStore:
                 s.add(TurnEventRow(
                     session_id=session_id, turn_no=turn_no, seq=seq,
                     kind=r["kind"], tool=r["tool"][:64], text=r["text"][:4000],
-                    payload=r["payload"],
+                    payload=r["payload"], trace_id=r.get("trace", ""),
                 ))
                 seq += 1
             s.commit()
@@ -1074,7 +1077,8 @@ class _BoundRecorder:
     def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
         if not self._turn:
             return  # 未 begin(异常路径):宁缺毋假
-        self._buf.append(dict(kind=kind, tool=tool, text=text, payload=payload))
+        self._buf.append(dict(kind=kind, tool=tool, text=text, payload=payload,
+                               trace=cur_trace()))
         if kind in self._KINDS_NOW or len(self._buf) >= self._FLUSH_AT:
             self.flush()
 

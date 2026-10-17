@@ -90,6 +90,11 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     c.execute("CREATE TABLE chat_session (id INTEGER PRIMARY KEY AUTOINCREMENT,"
               "project_id INTEGER, title VARCHAR(64), cc_session_id VARCHAR(128),"
               "model_alias VARCHAR(64), created_at DATETIME, updated_at DATETIME)")
+    # 真实 e008 库亦必有 turn_event(更早由 create_all 建立);e011 要 ALTER 它
+    c.execute("CREATE TABLE turn_event (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+              "session_id INTEGER, turn_no INTEGER, seq INTEGER, kind VARCHAR(16),"
+              "tool VARCHAR(64), text TEXT, payload TEXT, outbound_id INTEGER,"
+              "created_at DATETIME)")
     c.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
     c.execute("INSERT INTO alembic_version VALUES ('e008')")  # 旧库已升到 e008
     c.commit()
@@ -101,4 +106,4 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
-    assert version == "e010"  # head: e009(result) → e010(sid_origin)
+    assert version == "e011"  # head: e009(result) → e010(sid_origin) → e011(trace_id)

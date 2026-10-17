@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     # 定时脚本任务的白名单根目录(只按名引用,禁路径穿越)
     scripts_root: Path = Path("scripts")
 
+    # trace 日志(T1):级别 / 文件双写开关(容器形态可关,stdout-only) / 保留天数
+    log_level: str = "INFO"
+    log_file: bool = True
+    log_retain_days: int = 14
+
     # claude -p 单次任务超时(秒);4h:长任务放宽,期间由心跳推送安抚。
     # float:测试可用亚秒值触发超时路径
     claude_timeout: float = 14400

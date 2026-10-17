@@ -21,6 +21,7 @@ from weixin_ilink import WeixinBot
 from weixin_ilink import login as ilink_login
 
 from application.ports import ContactStore
+from tracectx import gen_trace
 from config import Settings
 from domain.message import InboundMessage
 
@@ -225,6 +226,7 @@ class Bridge:
             text=text.strip(),
             context_token=sdk_msg.context_token or "",
             sender_name=sender_name,
+            trace_id=gen_trace(),  # T2:跨线程交接走消息对象,零锁零竞态
         )
         self.stats["received"] += 1
         self.last_message_at = time.time()

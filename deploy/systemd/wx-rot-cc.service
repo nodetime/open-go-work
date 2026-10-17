@@ -11,7 +11,7 @@ After=network.target
 
 [Service]
 WorkingDirectory={{SERVER_DIR}}
-ExecStart={{UV_BIN}} run uvicorn --app-dir src main:app --host 0.0.0.0 --port {{PORT}} --timeout-graceful-shutdown 120
+ExecStart={{UV_BIN}} run uvicorn --app-dir src main:app --host 0.0.0.0 --port {{PORT}} --timeout-graceful-shutdown 120 --log-config uvicorn-logcfg.json
 # 崩溃自动拉起;优雅关停 120s = 在途轮排干窗口(CC 是子进程,不许秒杀)
 Restart=always
 RestartSec=3
