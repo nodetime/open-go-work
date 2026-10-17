@@ -41,7 +41,7 @@ export function BindCard({ state, onChange }: { state: string; onChange: () => v
         {waiting ? (
           <>
             <img
-              src={`api/login/qrcode.svg?t=${tick}`}
+              src={`/api/login/qrcode.svg?t=${tick}`}
               alt="登录二维码"
               className="size-56 rounded-lg border"
             />

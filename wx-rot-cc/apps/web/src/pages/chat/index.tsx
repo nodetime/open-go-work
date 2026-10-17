@@ -6,9 +6,20 @@ import { useChat } from "@/hooks/useChat"
 import { Desktop } from "./Desktop"
 import { Mobile } from "./Mobile"
 
-/** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。 */
-export function ChatPage({ projects }: { projects: Project[] }) {
-  const chat = useChat({ projects })
+/** 对话:网页指挥数字员工——项目 > 会话两级,与微信各走各线。
+ *  路由参数(/chat/:pid/s/:sid)由 App 解析透传,选中变化经 syncRoute 回写 URL。 */
+export function ChatPage({
+  projects,
+  routeProjectId,
+  routeSessionId,
+  syncRoute,
+}: {
+  projects: Project[]
+  routeProjectId: number | null
+  routeSessionId: number | null
+  syncRoute: (pid: number | null, sid: number | null) => void
+}) {
+  const chat = useChat({ projects, routeProjectId, routeSessionId, syncRoute })
   const isMobile = useIsMobile()
   if (projects.length === 0) {
     return (

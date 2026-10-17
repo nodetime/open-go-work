@@ -28,7 +28,7 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 
 /** 审批队列(pending 在前;已决留最近几条作反馈)。 */
 export function listApprovals(): Promise<{ approvals: ApprovalItem[] }> {
-  return send<{ approvals: ApprovalItem[] }>("GET", "api/approvals")
+  return send<{ approvals: ApprovalItem[] }>("GET", "/api/approvals")
 }
 
 /** 裁决:allow / deny / answer(代答,message 为用户选择)。 */
@@ -37,5 +37,5 @@ export function decideApproval(
   verdict: "allow" | "deny" | "answer",
   message = "",
 ): Promise<{ ok: boolean; status: string }> {
-  return send("POST", `api/approvals/${id}/decide`, { verdict, message })
+  return send("POST", `/api/approvals/${id}/decide`, { verdict, message })
 }

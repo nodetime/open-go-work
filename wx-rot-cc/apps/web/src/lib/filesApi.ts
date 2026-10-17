@@ -38,19 +38,19 @@ async function send(url: string, method: string, body?: unknown): Promise<void> 
 /** 目录列表(一层):目录在前、名称排序;path 为相对当前目录,空 = 根。 */
 export function fetchFiles(projectId: number, path: string): Promise<FileEntry[]> {
   const q = path ? `?path=${encodeURIComponent(path)}` : ""
-  return getJson<FileEntry[]>(`api/projects/${projectId}/files${q}`)
+  return getJson<FileEntry[]>(`/api/projects/${projectId}/files${q}`)
 }
 
 /** 读文件:text(64KB 截断)/ image(data URL)/ binary(只标识)。 */
 export function fetchFile(projectId: number, path: string): Promise<FileContent> {
   return getJson<FileContent>(
-    `api/projects/${projectId}/file?path=${encodeURIComponent(path)}`
+    `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`
   )
 }
 
 /** 编辑保存:父目录自动建;越界 404。 */
 export function saveFile(projectId: number, path: string, content: string): Promise<void> {
-  return send(`api/projects/${projectId}/file`, "PUT", { path, content })
+  return send(`/api/projects/${projectId}/file`, "PUT", { path, content })
 }
 
 /** 上传到 path 目录(空 = 根),同名覆盖,20MB 上限。 */
@@ -62,7 +62,7 @@ export async function uploadFile(
   const form = new FormData()
   form.append("path", path)
   form.append("file", file)
-  const res = await fetch(`api/projects/${projectId}/upload`, {
+  const res = await fetch(`/api/projects/${projectId}/upload`, {
     method: "POST",
     headers: { "X-Admin-Key": getKey() },
     body: form,
@@ -73,12 +73,12 @@ export async function uploadFile(
 
 /** 新建目录(parents 语义)。 */
 export function mkdir(projectId: number, path: string): Promise<void> {
-  return send(`api/projects/${projectId}/mkdir`, "POST", { path })
+  return send(`/api/projects/${projectId}/mkdir`, "POST", { path })
 }
 
 /** 删除:目录递归删(前端强确认);项目根不可删。 */
 export function removeEntry(projectId: number, path: string): Promise<void> {
-  return send(`api/projects/${projectId}/entry?path=${encodeURIComponent(path)}`, "DELETE")
+  return send(`/api/projects/${projectId}/entry?path=${encodeURIComponent(path)}`, "DELETE")
 }
 
 
@@ -87,19 +87,19 @@ export function removeEntry(projectId: number, path: string): Promise<void> {
 /** 插件目录列表(一层);技能/指令/专家等全部文件可见。 */
 export function fetchPackFiles(name: string, path: string): Promise<FileEntry[]> {
   const q = path ? `?path=${encodeURIComponent(path)}` : ""
-  return getJson<FileEntry[]>(`api/packs/${encodeURIComponent(name)}/files${q}`)
+  return getJson<FileEntry[]>(`/api/packs/${encodeURIComponent(name)}/files${q}`)
 }
 
 /** 读插件文件(文本 64KB 截断 / 图片 data URL / 二进制只标识)。 */
 export function fetchPackFile(name: string, path: string): Promise<FileContent> {
   return getJson<FileContent>(
-    `api/packs/${encodeURIComponent(name)}/file?path=${encodeURIComponent(path)}`
+    `/api/packs/${encodeURIComponent(name)}/file?path=${encodeURIComponent(path)}`
   )
 }
 
 /** 编辑插件文件(SKILL.md / 指令 / 专家定义可在线改)。 */
 export function savePackFile(name: string, path: string, content: string): Promise<void> {
-  return send(`api/packs/${encodeURIComponent(name)}/file`, "PUT", { path, content })
+  return send(`/api/packs/${encodeURIComponent(name)}/file`, "PUT", { path, content })
 }
 
 /** 上传资产到插件目录(同名覆盖,20MB 上限)。 */
@@ -109,7 +109,7 @@ export async function uploadPackFile(
   const form = new FormData()
   form.append("path", path)
   form.append("file", file)
-  const res = await fetch(`api/packs/${encodeURIComponent(name)}/upload`, {
+  const res = await fetch(`/api/packs/${encodeURIComponent(name)}/upload`, {
     method: "POST",
     headers: { "X-Admin-Key": getKey() },
     body: form,
@@ -120,12 +120,12 @@ export async function uploadPackFile(
 
 /** 插件内建目录。 */
 export function mkdirPack(name: string, path: string): Promise<void> {
-  return send(`api/packs/${encodeURIComponent(name)}/mkdir`, "POST", { path })
+  return send(`/api/packs/${encodeURIComponent(name)}/mkdir`, "POST", { path })
 }
 
 /** 删除插件内文件/目录(递归,前端强确认)。 */
 export function removePackEntry(name: string, path: string): Promise<void> {
   return send(
-    `api/packs/${encodeURIComponent(name)}/entry?path=${encodeURIComponent(path)}`, "DELETE"
+    `/api/packs/${encodeURIComponent(name)}/entry?path=${encodeURIComponent(path)}`, "DELETE"
   )
 }

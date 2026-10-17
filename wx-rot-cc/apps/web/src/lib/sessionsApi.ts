@@ -47,13 +47,13 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 /** 项目下会话列表(updated_at 倒序,is_current 为该项目当前线)。 */
 export function fetchSessions(projectId: number): Promise<ChatSession[]> {
-  return getJson<ChatSession[]>(`api/projects/${projectId}/sessions`)
+  return getJson<ChatSession[]>(`/api/projects/${projectId}/sessions`)
 }
 
 /** 新建对话线:只建不切,不动项目当前指针;返回新会话。 */
 export async function createSession(projectId: number, title = ""): Promise<ChatSession> {
   const q = title ? `?title=${encodeURIComponent(title)}` : ""
-  const res = await post(`api/projects/${projectId}/sessions${q}`)
+  const res = await post(`/api/projects/${projectId}/sessions${q}`)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return (await res.json()) as ChatSession
 }
@@ -63,7 +63,7 @@ export async function patchSession(
   sessionId: number,
   body: { title?: string; model_alias?: string | null }
 ): Promise<ChatSession> {
-  const res = await fetch(`api/sessions/${sessionId}`, {
+  const res = await fetch(`/api/sessions/${sessionId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
     body: JSON.stringify(body),
@@ -76,14 +76,14 @@ export async function patchSession(
 /** 切换项目的当前对话线(等价微信里 /会话 N)。 */
 export async function selectSession(projectId: number, sessionId: number): Promise<void> {
   const res = await post(
-    `api/projects/${projectId}/sessions/${sessionId}/select`
+    `/api/projects/${projectId}/sessions/${sessionId}/select`
   )
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
 /** 删除对话线(全清):库行+消息流水+轮事件+CC 转录;忙线返回 409 detail。 */
 export async function deleteSession(sessionId: number): Promise<void> {
-  const res = await fetch(`api/sessions/${sessionId}`, {
+  const res = await fetch(`/api/sessions/${sessionId}`, {
     method: "DELETE",
     headers: { "X-Admin-Key": getKey() },
   })
@@ -111,7 +111,7 @@ export interface HistoryMsg {
 
 export function fetchSessionHistory(sessionId: number, limit = 60) {
   return getJson<HistoryMsg[]>(
-    `api/sessions/${sessionId}/history?limit=${limit}`
+    `/api/sessions/${sessionId}/history?limit=${limit}`
   )
 }
 
@@ -148,7 +148,7 @@ export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: nu
   const q = beforeSeq != null
     ? `limit=${limit}&before_seq=${beforeSeq}`
     : `limit=${limit}`
-  return getJson<TurnsResponse>(`api/sessions/${sessionId}/turns?${q}`)
+  return getJson<TurnsResponse>(`/api/sessions/${sessionId}/turns?${q}`)
 }
 
 /** 回滚:anchorText 优先按消息文本定位截断点(轮号与转录天然可能错位——
@@ -158,7 +158,7 @@ export function rewindSession(
   turnNo: number,
   anchorText = ""
 ): Promise<{ ok: boolean; message: string }> {
-  return postJson(`api/sessions/${sessionId}/rewind`, {
+  return postJson(`/api/sessions/${sessionId}/rewind`, {
     turn_no: turnNo,
     anchor_text: anchorText,
   })
@@ -172,5 +172,5 @@ export interface CcLink {
 
 /** 当前会话与 CC 的长链接状态(ADR-004 池):5s 轮询的轻查询。 */
 export function fetchCcLink(ccSessionId: string): Promise<CcLink> {
-  return getJson<CcLink>(`api/cc-link?cc=${encodeURIComponent(ccSessionId)}`)
+  return getJson<CcLink>(`/api/cc-link?cc=${encodeURIComponent(ccSessionId)}`)
 }

@@ -83,30 +83,30 @@ async function errText(res: Response): Promise<string> {
 
 /** 模型目录 + 网关状态一屏取全(api_key 永不回传,has_key 仅表示已配置)。 */
 export function fetchModels(): Promise<ModelsResponse> {
-  return getJson<ModelsResponse>("api/models")
+  return getJson<ModelsResponse>("/api/models")
 }
 
 /** 新增模型条目;置默认/视觉位时收回旧行唯一位,后网关热重启。 */
 export function createModel(body: ModelCreateBody): Promise<ModelEntryItem> {
-  return sendJson<ModelEntryItem>("POST", "api/models", body)
+  return sendJson<ModelEntryItem>("POST", "/api/models", body)
 }
 
 /** 部分更新:只传要改的字段(显式 null 后端一律 422,不得发送);api_key 空串=不变。 */
 export function updateModel(id: number, body: ModelPatchBody): Promise<ModelEntryItem> {
-  return sendJson<ModelEntryItem>("PATCH", `api/models/${id}`, body)
+  return sendJson<ModelEntryItem>("PATCH", `/api/models/${id}`, body)
 }
 
 /** 删除模型条目(密钥随行删除,唯一的清 key 通道);后网关热重启。 */
 export async function deleteModel(id: number): Promise<void> {
-  await sendJson<{ ok: boolean }>("DELETE", `api/models/${id}`, {})
+  await sendJson<{ ok: boolean }>("DELETE", `/api/models/${id}`, {})
 }
 
 /** 探测单条可用性:直打上游(不依赖网关状态);只读,不动网关。 */
 export function probeModel(id: number): Promise<ProbeResult> {
-  return sendJson<ProbeResult>("POST", `api/models/${id}/probe`, {})
+  return sendJson<ProbeResult>("POST", `/api/models/${id}/probe`, {})
 }
 
 /** 拉上游最新模型列表:凭据取首个带凭据的启用条目;in_catalog 标注是否已入库。 */
 export function fetchUpstream(): Promise<UpstreamResponse> {
-  return getJson<UpstreamResponse>("api/models/upstream")
+  return getJson<UpstreamResponse>("/api/models/upstream")
 }

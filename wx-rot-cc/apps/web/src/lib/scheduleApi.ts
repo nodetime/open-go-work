@@ -54,23 +54,23 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
   return (await res.json()) as T
 }
 
-export const listJobs = () => send<CronJobItem[]>("GET", "api/schedule")
+export const listJobs = () => send<CronJobItem[]>("GET", "/api/schedule")
 
 /** 可绑定的受控脚本(登记脚本任务时的下拉源)。 */
-export const listScripts = () => send<ScriptItem[]>("GET", "api/schedule/scripts")
+export const listScripts = () => send<ScriptItem[]>("GET", "/api/schedule/scripts")
 
 export const createJob = (body: CronCreateBody) =>
-  send<CronJobItem>("POST", "api/schedule", body)
+  send<CronJobItem>("POST", "/api/schedule", body)
 
 export const toggleJob = (id: number, enabled: boolean) =>
-  send<CronJobItem>("POST", `api/schedule/${id}/toggle`, { enabled })
+  send<CronJobItem>("POST", `/api/schedule/${id}/toggle`, { enabled })
 
 export const deleteJob = (id: number) =>
-  send<{ ok: boolean }>("DELETE", `api/schedule/${id}`)
+  send<{ ok: boolean }>("DELETE", `/api/schedule/${id}`)
 
 export const listRuns = (id: number) =>
-  send<CronRunItem[]>("GET", `api/schedule/${id}/runs`)
+  send<CronRunItem[]>("GET", `/api/schedule/${id}/runs`)
 
 /** 立即执行一次(后台跑,历史照落)。 */
 export const runNow = (id: number) =>
-  send<{ ok: boolean; msg: string }>("POST", `api/schedule/${id}/run`)
+  send<{ ok: boolean; msg: string }>("POST", `/api/schedule/${id}/run`)

@@ -40,14 +40,17 @@ with sync_playwright() as p:
         pg = ctx.new_page()
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)[:100]))
+        # 首航只落 key 与项目(URL 路由化后 / 会重定向走,reload 不再回 /)
+        pg.goto(BASE + "/")
+        pg.wait_for_timeout(900)
+        pg.evaluate("k => localStorage.setItem('wxrot_key', k)", KEY)
+        pg.evaluate("pid => localStorage.setItem('wxrot.chatProject', pid)", "2")
+        pg.reload()
+        pg.wait_for_timeout(1800)
         for view in VIEWS:
-            pg.goto(BASE + "/")
-            pg.wait_for_timeout(900)
-            pg.evaluate(
-                "([k, v]) => { localStorage.setItem('wxrot_key', k); localStorage.setItem('wxrot.view', v); }",
-                [KEY, view])
-            pg.evaluate("pid => localStorage.setItem('wxrot.chatProject', pid)", "2")
-            pg.reload()
+            # URL 路由化:视图直达 /{view}(深链由服务端 SPA fallback 兜底),
+            # 不再靠 wxrot.view + reload 切视图
+            pg.goto(f"{BASE}/{view}")
             pg.wait_for_timeout(1800)
             m = pg.evaluate("""() => ({
               sw: document.scrollingElement.scrollWidth,

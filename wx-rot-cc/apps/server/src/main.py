@@ -398,4 +398,17 @@ if _web_dist.is_dir():
             resp.headers["Cache-Control"] = "no-cache"
         return resp
 
-    app.mount("/", StaticFiles(directory=str(_web_dist), html=True), name="web")
+    class _SpaStatic(StaticFiles):
+        """SPA fallback(R3):深链(/chat/2/s/17)非磁盘路径,一律回
+        index.html 交前端路由渲染;API 路由先注册,不受影响。"""
+
+        async def get_response(self, path: str, scope):
+            from starlette.exceptions import HTTPException as _HE
+            try:
+                return await super().get_response(path, scope)
+            except _HE as e:
+                if e.status_code != 404:
+                    raise
+                return await super().get_response("index.html", scope)
+
+    app.mount("/", _SpaStatic(directory=str(_web_dist), html=True), name="web")

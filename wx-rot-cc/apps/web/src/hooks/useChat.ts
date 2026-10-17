@@ -45,7 +45,20 @@ import {
 import { adoptServerTurns, type Turn } from "@/lib/turns"
 import { clipboardFiles } from "@/lib/clipboard"
 
-export function useChat({ projects }: { projects: Project[] }) {
+export function useChat({
+  projects,
+  routeProjectId,
+  routeSessionId,
+  syncRoute,
+}: {
+  projects: Project[]
+  /** URL 解析的项目参数(/chat/:pid),未带为 null。 */
+  routeProjectId: number | null
+  /** URL 解析的会话参数(/chat/:pid/s/:sid),未带为 null。 */
+  routeSessionId: number | null
+  /** 选中项回写 URL(App 注入,replace 不刷历史;非 chat 视图时自动跳过)。 */
+  syncRoute: (pid: number | null, sid: number | null) => void
+}) {
   // 项目/会话跟视图(wxrot.view)同款持久:刷新/重进不回默认,停在原地
   const [projectId, setProjectId] = useState<number | null>(() =>
     numberOrNull(localStorage.getItem("wxrot.chatProject")))
@@ -70,7 +83,7 @@ export function useChat({ projects }: { projects: Project[] }) {
   useEffect(() => {
     let alive = true
     const tick = () =>
-      fetch("api/im-busy", { headers: { "X-Admin-Key": getKey() } })
+      fetch("/api/im-busy", { headers: { "X-Admin-Key": getKey() } })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { busy?: boolean; running?: { text?: string }[] } | null) => {
           if (!alive || !d) return
@@ -167,6 +180,38 @@ export function useChat({ projects }: { projects: Project[] }) {
       ? localStorage.removeItem("wxrot.chatSession")
       : localStorage.setItem("wxrot.chatSession", String(sessionId))
   }, [sessionId])
+
+  // URL ↔ 选中会合(路由化):按「谁变了」判方向——URL 变(直开分享链/前进
+  // 后退)采纳 URL 为初始选中;state 变(界面切换/兜底重选)replace 回写,
+  // 地址栏始终有可复制的 /chat/:pid/s/:sid。单 effect 串行裁决,分居两个
+  // effect 会同拍互搏(采纳与回写来回覆盖);双未变幂等跳过(StrictMode 重跑)
+  const prevSyncRef = useRef<{
+    urlPid: number | null; urlSid: number | null; pid: number | null; sid: number | null
+  } | null>(null)
+  useEffect(() => {
+    const prev = prevSyncRef.current
+    prevSyncRef.current = {
+      urlPid: routeProjectId, urlSid: routeSessionId, pid: projectId, sid: sessionId,
+    }
+    // 首拍视作 URL 驱动(prev 空哨兵):直开深链采纳 URL,裸 /chat 落 state
+    const urlChanged =
+      prev == null || prev.urlPid !== routeProjectId || prev.urlSid !== routeSessionId
+    const stateChanged = prev != null && (prev.pid !== projectId || prev.sid !== sessionId)
+    if (urlChanged) {
+      // URL 带参优先于 localStorage(深链/前进后退);会话不属于项目时,
+      // 由下方切项目 effect 拉列表校验后兜底回选项目默认线
+      if (routeProjectId != null) setProjectId((p) => (p === routeProjectId ? p : routeProjectId))
+      if (routeSessionId != null) setSessionId((s) => (s === routeSessionId ? s : routeSessionId))
+      if (routeProjectId != null || routeSessionId != null) return // URL 带参:URL 即真相
+      // URL 无参(/chat 裸路径):落 state,走下方回写补齐地址栏
+    } else if (!stateChanged) {
+      return // 双未变幂等跳过(StrictMode 同拍重跑)
+    }
+    // state 驱动或 URL 无参/半参:补齐地址栏;项目未定型(裸进等列表)先不动
+    if (projectId != null && (routeProjectId !== projectId || routeSessionId !== sessionId)) {
+      syncRoute(projectId, sessionId)
+    }
+  }, [routeProjectId, routeSessionId, projectId, sessionId, syncRoute])
 
   // 拉取某项目会话列表并写回 map(失败静默,401 由全局轮询兜底)
   function loadSessions(pid: number): Promise<ChatSession[]> {
@@ -536,7 +581,7 @@ export function useChat({ projects }: { projects: Project[] }) {
       const fd = new FormData()
       fd.append("file", f)
       try {
-        const res = await fetch(`api/projects/${pid}/upload`, {
+        const res = await fetch(`/api/projects/${pid}/upload`, {
           method: "POST",
           headers: { "X-Admin-Key": getKey() },
           body: fd,
@@ -558,7 +603,7 @@ export function useChat({ projects }: { projects: Project[] }) {
   async function killRunning() {
     for (const c of abortsRef.current) c.abort()
     try {
-      const res = await fetch("api/abort", {
+      const res = await fetch("/api/abort", {
         method: "POST",
         headers: { "X-Admin-Key": getKey() },
       })
@@ -677,7 +722,7 @@ export function useChat({ projects }: { projects: Project[] }) {
     try {
       // 发送时刻才上传附件(Codex 式):上传与消息同事务,任一失败整条不发
       const attachments = await uploadPending(project.id)
-      const res = await fetch("api/chat", {
+      const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
         body: JSON.stringify({

@@ -33,20 +33,20 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 
 /** 出方案(只读 plan 模式,同步等 CC);返回 pending 方案。 */
 export function createPlan(body: PlanCreateBody): Promise<PlanItem> {
-  return send<PlanItem>("POST", "api/plans", body)
+  return send<PlanItem>("POST", "/api/plans", body)
 }
 
 /** 批准:后台 resume 同会话执行;返回 running 方案,终态靠轮询。 */
 export function approvePlan(id: number): Promise<PlanItem> {
-  return send<PlanItem>("POST", `api/plans/${id}/approve`)
+  return send<PlanItem>("POST", `/api/plans/${id}/approve`)
 }
 
 /** 取消:仅 pending 可(running 后端 409)。 */
 export function cancelPlan(id: number): Promise<PlanItem> {
-  return send<PlanItem>("POST", `api/plans/${id}/cancel`)
+  return send<PlanItem>("POST", `/api/plans/${id}/cancel`)
 }
 
 /** 轮询:终态(done/failed)时 result 带执行结果。 */
 export function getPlan(id: number): Promise<PlanItem> {
-  return send<PlanItem>("GET", `api/plans/${id}`)
+  return send<PlanItem>("GET", `/api/plans/${id}`)
 }

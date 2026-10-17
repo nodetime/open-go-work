@@ -54,7 +54,7 @@ export function CredsCard() {
   const [msg, setMsg] = useState("")
 
   const load = useCallback(() => {
-    req<{ creds: Cred[] }>("api/creds")
+    req<{ creds: Cred[] }>("/api/creds")
       .then((r) => setCreds(r.creds))
       .catch((e: Error) => setMsg(e.message))
   }, [])
@@ -64,7 +64,7 @@ export function CredsCard() {
     setTesting(name)
     setMsg("")
     try {
-      const r = await req<ProbeResult>(`api/creds/${name}/test`, { method: "POST" })
+      const r = await req<ProbeResult>(`/api/creds/${name}/test`, { method: "POST" })
       setProbes((p) => ({ ...p, [name]: r }))
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "测活失败")
@@ -76,7 +76,7 @@ export function CredsCard() {
   const save = async (name: string) => {
     setMsg("")
     try {
-      const r = await req<{ ok: boolean; msg: string }>(`api/creds/${name}`, {
+      const r = await req<{ ok: boolean; msg: string }>(`/api/creds/${name}`, {
         method: "POST",
         body: JSON.stringify({ value: draft }),
       })

@@ -66,12 +66,12 @@ async function getJson<T>(url: string): Promise<T> {
 
 /** 全局用量:各项目 + 合计(pN 自动映射项目名)。 */
 export function fetchUsage(): Promise<UsageResponse> {
-  return getJson<UsageResponse>("api/usage")
+  return getJson<UsageResponse>("/api/usage")
 }
 
 /** 单会话:当前上下文占用 + 累计消耗(输入框右下角图标)。 */
 export function fetchUsageContext(ccSessionId: string): Promise<UsageContext> {
-  return getJson<UsageContext>(`api/usage/context?cc=${encodeURIComponent(ccSessionId)}`)
+  return getJson<UsageContext>(`/api/usage/context?cc=${encodeURIComponent(ccSessionId)}`)
 }
 
 /** 千分位缩写:1234 → 1.2k,5678901 → 5.7m。 */

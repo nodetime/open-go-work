@@ -25,7 +25,7 @@ export function useVitals(): Vitals | null {
   const [v, setV] = useState<Vitals | null>(null)
   useEffect(() => {
     const tick = () =>
-      fetch("api/vitals", { headers: { "X-Admin-Key": getKey() } })
+      fetch("/api/vitals", { headers: { "X-Admin-Key": getKey() } })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && setV(d))
         .catch(() => {})

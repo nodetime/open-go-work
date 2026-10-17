@@ -49,27 +49,27 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T
 }
 
-const pwStatus = () => req<PwStatus>("api/pw/status")
+const pwStatus = () => req<PwStatus>("/api/pw/status")
 const pwInstall = (body: object) =>
-  req<{ ok: boolean; msg: string }>("api/pw/install", {
+  req<{ ok: boolean; msg: string }>("/api/pw/install", {
     method: "POST",
     body: JSON.stringify(body),
   })
 const pwUninstall = (name: string, revision: string) =>
-  req<{ ok: boolean }>("api/pw/uninstall", {
+  req<{ ok: boolean }>("/api/pw/uninstall", {
     method: "POST",
     body: JSON.stringify({ name, revision }),
   })
 const pwHeadless = (headless: boolean) =>
-  req<{ ok: boolean }>("api/pw/headless", {
+  req<{ ok: boolean }>("/api/pw/headless", {
     method: "POST",
     body: JSON.stringify({ headless }),
   })
-const pwStale = () => req<{ stale: { name: string; revision: string; size_mb: number }[] }>("api/pw/stale")
+const pwStale = () => req<{ stale: { name: string; revision: string; size_mb: number }[] }>("/api/pw/stale")
 const pwCleanStale = () =>
-  req<{ removed: number; detail: string }>("api/pw/clean-stale", { method: "POST" })
+  req<{ removed: number; detail: string }>("/api/pw/clean-stale", { method: "POST" })
 const pwInstallDeps = (names: string[]) =>
-  req<{ ok: boolean; msg: string }>("api/pw/install-deps", {
+  req<{ ok: boolean; msg: string }>("/api/pw/install-deps", {
     method: "POST",
     body: JSON.stringify({ names }),
   })

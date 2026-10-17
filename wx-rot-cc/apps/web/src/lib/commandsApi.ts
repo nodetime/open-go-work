@@ -10,7 +10,7 @@ export interface CommandItem {
 
 /** 项目可用指令(headless 下 CC 只认 包:指令 全名,这里直接给可发送形态)。 */
 export async function fetchCommands(projectId: number): Promise<CommandItem[]> {
-  const res = await fetch(`api/projects/${projectId}/commands`, {
+  const res = await fetch(`/api/projects/${projectId}/commands`, {
     headers: { "X-Admin-Key": getKey() },
   })
   if (res.status === 401) throw new NeedKeyError()

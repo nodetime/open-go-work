@@ -54,21 +54,21 @@ export function importProject(body: {
   name?: string
   branch?: string
 }): Promise<{ ok: boolean; project: { id: number; name: string; branch: string } }> {
-  return req("api/projects/import", { method: "POST", body: JSON.stringify(body) })
+  return req("/api/projects/import", { method: "POST", body: JSON.stringify(body) })
 }
 
 /** 可选仓库清单:项目根(若是仓库)+ repos/ 直属工作树。 */
 export function fetchGitRepos(pid: number): Promise<{ repos: GitRepo[] }> {
-  return req(`api/projects/${pid}/git/repos`)
+  return req(`/api/projects/${pid}/git/repos`)
 }
 
 export function fetchGitStatus(pid: number, repo = ""): Promise<GitStatus> {
-  return req(`api/projects/${pid}/git/status${qs({ repo })}`)
+  return req(`/api/projects/${pid}/git/status${qs({ repo })}`)
 }
 
 /** 单文件 diff(未跟踪文件返回空串,调用方标注「未跟踪」)。 */
 export function fetchGitDiff(pid: number, path: string, repo = ""): Promise<{ diff: string }> {
-  return req(`api/projects/${pid}/git/diff${qs({ path, repo })}`)
+  return req(`/api/projects/${pid}/git/diff${qs({ path, repo })}`)
 }
 
 /** 提交:paths 缺省 = 全部(smart commit,同 Cursor)。 */
@@ -78,7 +78,7 @@ export function gitCommit(
   paths?: string[],
   repo = ""
 ): Promise<{ summary: string }> {
-  return req(`api/projects/${pid}/git/commit${qs({ repo })}`, {
+  return req(`/api/projects/${pid}/git/commit${qs({ repo })}`, {
     method: "POST",
     body: JSON.stringify({ message, paths: paths ?? [] }),
   })
@@ -86,7 +86,7 @@ export function gitCommit(
 
 /** 放弃改动:跟踪文件还原 HEAD,未跟踪删除(不可恢复,前端强确认)。 */
 export function gitDiscard(pid: number, paths: string[], repo = ""): Promise<void> {
-  return req(`api/projects/${pid}/git/discard${qs({ repo })}`, {
+  return req(`/api/projects/${pid}/git/discard${qs({ repo })}`, {
     method: "POST",
     body: JSON.stringify({ paths }),
   })
@@ -98,7 +98,7 @@ export function gitSync(
   op: "push" | "pull",
   repo = ""
 ): Promise<{ summary: string }> {
-  return req(`api/projects/${pid}/git/sync${qs({ repo })}`, {
+  return req(`/api/projects/${pid}/git/sync${qs({ repo })}`, {
     method: "POST",
     body: JSON.stringify({ op }),
   })

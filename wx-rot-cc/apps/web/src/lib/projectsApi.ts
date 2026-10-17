@@ -27,19 +27,19 @@ async function post(url: string): Promise<Response> {
 
 export function fetchProjects(sender?: string): Promise<Project[]> {
   const q = sender ? `?sender=${encodeURIComponent(sender)}` : ""
-  return getJson<Project[]>(`api/projects${q}`)
+  return getJson<Project[]>(`/api/projects${q}`)
 }
 
 export async function createProject(sender: string, name: string): Promise<void> {
   const res = await post(
-    `api/projects?sender=${encodeURIComponent(sender)}&name=${encodeURIComponent(name)}`
+    `/api/projects?sender=${encodeURIComponent(sender)}&name=${encodeURIComponent(name)}`
   )
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
 export async function selectProject(projectId: number, sender: string): Promise<void> {
   const res = await post(
-    `api/projects/${projectId}/select?sender=${encodeURIComponent(sender)}`
+    `/api/projects/${projectId}/select?sender=${encodeURIComponent(sender)}`
   )
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
@@ -47,7 +47,7 @@ export async function selectProject(projectId: number, sender: string): Promise<
 /** 硬删项目:会话/流水/转录/池进程收口 + 工作区目录整体删除(不可恢复)。
  * 409 = 使用中(某通道当前项目)或有任务在跑。 */
 export async function deleteProject(projectId: number): Promise<void> {
-  const res = await fetch(`api/projects/${projectId}`, {
+  const res = await fetch(`/api/projects/${projectId}`, {
     method: "DELETE",
     headers: { "X-Admin-Key": getKey() },
   })
@@ -67,7 +67,7 @@ export async function deleteProject(projectId: number): Promise<void> {
 export function fetchPlanDir(
   projectId: number,
 ): Promise<{ plan_dir: string; fallback: string }> {
-  return getJson(`api/projects/${projectId}/plan-dir`)
+  return getJson(`/api/projects/${projectId}/plan-dir`)
 }
 
 /** 写计划目录(相对项目根;空串=清除回退全局);非法路径后端 422。 */
@@ -75,7 +75,7 @@ export async function savePlanDir(
   projectId: number,
   planDir: string,
 ): Promise<{ ok: boolean; plan_dir: string }> {
-  const res = await fetch(`api/projects/${projectId}/plan-dir`, {
+  const res = await fetch(`/api/projects/${projectId}/plan-dir`, {
     method: "PUT",
     headers: { "X-Admin-Key": getKey(), "Content-Type": "application/json" },
     body: JSON.stringify({ plan_dir: planDir }),

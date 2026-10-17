@@ -54,7 +54,7 @@ export function SkillBackupCard() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
 
   const load = useCallback(() => {
-    req<Rec>("api/skills/backup")
+    req<Rec>("/api/skills/backup")
       .then(setRec)
       .catch((e: Error) => setMsg(e.message))
   }, [])
@@ -64,7 +64,7 @@ export function SkillBackupCard() {
     setBusy("backup")
     setMsg("打包上传中…(秒级)")
     try {
-      const r = await req<Rec>("api/skills/backup", { method: "POST" })
+      const r = await req<Rec>("/api/skills/backup", { method: "POST" })
       setMsg(`已备份:${r.size_kb} KB,用时 ${r.cost_sec}s`)
       load()
     } catch (e) {
@@ -78,7 +78,7 @@ export function SkillBackupCard() {
     setBusy("plan")
     setMsg("拉取备份并比对…")
     try {
-      const r = await req<{ items: PlanItem[] }>("api/skills/restore-plan", { method: "POST" })
+      const r = await req<{ items: PlanItem[] }>("/api/skills/restore-plan", { method: "POST" })
       setPlan(r.items)
       setPicked(new Set(r.items.filter((i) => STATUS_UI[i.status].pick).map((i) => i.path)))
       setMsg(`比对完成:${r.items.length} 项`)
@@ -94,7 +94,7 @@ export function SkillBackupCard() {
     setBusy("restore")
     setMsg("恢复中…")
     try {
-      const r = await req<{ restored: number }>("api/skills/restore", {
+      const r = await req<{ restored: number }>("/api/skills/restore", {
         method: "POST",
         body: JSON.stringify({ paths: [...picked] }),
       })

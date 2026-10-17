@@ -415,7 +415,7 @@ function PlanCard({
     if (!projectId) return
     setFileMsg("")
     try {
-      const r = await fetch(`api/projects/${projectId}/latest-plan`, {
+      const r = await fetch(`/api/projects/${projectId}/latest-plan`, {
         headers: { "X-Admin-Key": getKey() },
       })
       if (res404(r)) {
@@ -541,7 +541,7 @@ function useAssetBlob(path: string): { url: string | null; source: string; miss:
   const [miss, setMiss] = useState(false)
   useEffect(() => {
     let alive = true
-    fetch(`api/asset?path=${encodeURIComponent(path)}`, {
+    fetch(`/api/asset?path=${encodeURIComponent(path)}`, {
       headers: { "X-Admin-Key": getKey() },
     })
       .then((r) =>
@@ -677,7 +677,7 @@ export function DispatchCopy() {
   const [msg, setMsg] = useState("")
   const copy = async () => {
     try {
-      const res = await fetch("api/cc-dispatch", {
+      const res = await fetch("/api/cc-dispatch", {
         headers: { "X-Admin-Key": getKey() },
       })
       if (res.status === 401) throw new NeedKeyError()

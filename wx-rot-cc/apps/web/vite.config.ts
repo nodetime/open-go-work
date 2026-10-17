@@ -9,9 +9,10 @@ const buildTime = new Date().toLocaleString("zh-CN", {
   timeZone: "Asia/Shanghai",
 })
 
-// base './':构建产物可部署在任意子路径(nginx 挂 /wxrot/ 等场景)
+// base '/':BrowserRouter 绝对路径路由,深链(/chat/2/s/17)刷新时相对
+// 解析 './assets' 会指向 /chat/2/s/assets 而 404——资产必须根绝对引用
 export default defineConfig({
-  base: "./",
+  base: "/",
   plugins: [react(), tailwindcss()],
   define: {
     __BUILD_TIME__: JSON.stringify(buildTime),

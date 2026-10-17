@@ -51,7 +51,7 @@ export function setKey(key: string): void {
 
 /** 账号密码登录,成功后保存发放的 key。 */
 export async function login(username: string, password: string): Promise<void> {
-  const res = await fetch("api/auth/login", {
+  const res = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ username, password }),
@@ -73,7 +73,7 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 export function fetchStatus(): Promise<StatusResponse> {
-  return getJson<StatusResponse>("api/status")
+  return getJson<StatusResponse>("/api/status")
 }
 
 export function fetchMessages(
@@ -83,13 +83,13 @@ export function fetchMessages(
   const q =
     (direction ? `&direction=${direction}` : "") +
     (projectId != null ? `&project_id=${projectId}` : "")
-  return getJson<MessageRecord[]>(`api/messages?limit=60${q}`)
+  return getJson<MessageRecord[]>(`/api/messages?limit=60${q}`)
 }
 
 /** 设置发送者备注名(空串=删除备注)。 */
 export async function renameContact(sender: string, name: string): Promise<void> {
   const res = await fetch(
-    `api/contacts?sender=${encodeURIComponent(sender)}&name=${encodeURIComponent(name)}`,
+    `/api/contacts?sender=${encodeURIComponent(sender)}&name=${encodeURIComponent(name)}`,
     { method: "POST", headers: { "X-Admin-Key": getKey() } }
   )
   if (res.status === 401) throw new NeedKeyError()
@@ -98,7 +98,7 @@ export async function renameContact(sender: string, name: string): Promise<void>
 
 /** 换绑:解绑当前微信号并清空会话;成功后引导到 /login 重新扫码。 */
 export async function logout(): Promise<{ ok: boolean; msg: string }> {
-  const res = await fetch("api/logout", {
+  const res = await fetch("/api/logout", {
     method: "POST",
     headers: { "X-Admin-Key": getKey() },
   })
@@ -108,7 +108,7 @@ export async function logout(): Promise<{ ok: boolean; msg: string }> {
 
 /** 启动扫码登录流程(未绑定/换绑后调用)。 */
 export async function startLogin(): Promise<{ ok: boolean; msg: string }> {
-  const res = await fetch("api/login/start", {
+  const res = await fetch("/api/login/start", {
     method: "POST",
     headers: { "X-Admin-Key": getKey() },
   })
@@ -134,7 +134,7 @@ export interface CCVersionStatus {
 
 /** 当前/最新版本与操作状态;探测失败的字段为空串。 */
 export async function ccVersionStatus(): Promise<CCVersionStatus> {
-  const res = await fetch("api/cc/version", { headers: { "X-Admin-Key": getKey() } })
+  const res = await fetch("/api/cc/version", { headers: { "X-Admin-Key": getKey() } })
   if (res.status === 401) throw new NeedKeyError()
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return (await res.json()) as CCVersionStatus
@@ -142,7 +142,7 @@ export async function ccVersionStatus(): Promise<CCVersionStatus> {
 
 /** 可安装版本(新 → 旧):升级/回退下拉源。 */
 export async function ccVersions(): Promise<string[]> {
-  const res = await fetch("api/cc/versions", { headers: { "X-Admin-Key": getKey() } })
+  const res = await fetch("/api/cc/versions", { headers: { "X-Admin-Key": getKey() } })
   if (res.status === 401) throw new NeedKeyError()
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return ((await res.json()) as { versions: string[] }).versions
@@ -150,7 +150,7 @@ export async function ccVersions(): Promise<string[]> {
 
 /** 后台安装指定版本(空 = 最新);装→验→败则自动回退。 */
 export async function ccInstall(version?: string): Promise<{ ok: boolean; msg: string }> {
-  const res = await fetch("api/cc/install", {
+  const res = await fetch("/api/cc/install", {
     method: "POST",
     headers: { "X-Admin-Key": getKey(), "Content-Type": "application/json" },
     body: JSON.stringify({ version: version ?? null }),
@@ -191,7 +191,7 @@ export async function req<T>(
 }
 
 export async function fetchBuildInfo(): Promise<BuildInfo> {
-  const res = await fetch("api/build", { headers: { "X-Admin-Key": getKey() } })
+  const res = await fetch("/api/build", { headers: { "X-Admin-Key": getKey() } })
   if (res.status === 401) throw new NeedKeyError()
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return (await res.json()) as BuildInfo
@@ -219,7 +219,7 @@ export interface OssConfig {
   endpoint: string
 }
 
-export const ossStatus = () => req<OssStatus>("GET", "api/oss/status")
-export const ossSave = (body: OssConfig) => req<{ ok: boolean }>("POST", "api/oss/config", body)
-export const ossInstall = () => req<{ ok: boolean; msg: string }>("POST", "api/oss/install")
-export const ossTest = () => req<{ ok: boolean; url: string; detail: string }>("POST", "api/oss/test")
+export const ossStatus = () => req<OssStatus>("GET", "/api/oss/status")
+export const ossSave = (body: OssConfig) => req<{ ok: boolean }>("POST", "/api/oss/config", body)
+export const ossInstall = () => req<{ ok: boolean; msg: string }>("POST", "/api/oss/install")
+export const ossTest = () => req<{ ok: boolean; url: string; detail: string }>("POST", "/api/oss/test")

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useState } from "react"
+import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
 import { ChatPage } from "@/pages/ChatPage"
 import { MessagesPage } from "@/pages/MessagesPage"
@@ -80,27 +81,61 @@ function sameStatus(a: StatusResponse | null, b: StatusResponse): boolean {
   return sameJson(norm(a), norm(b))
 }
 
-/** 布局壳:深松侧栏 + 纸面内容区;视图内 state 路由(零路由库依赖)。
+/** 布局壳:深松侧栏 + 纸面内容区。视图是 URL 的派生态(react-router),
+ *  保活渲染(visited + hidden)照旧——切 tab 不卸载、不重拉数据。
  *
- * 默认落在对话(Codex 口子习惯);记住上次访问的视图,localStorage 持久。
+ * / 与未知路径兜底读 localStorage 的上次视图(老用户与 device_matrix 无感);
+ * chat 三层路径 /chat/:pid/s/:sid 透传 ChatPage,选中项变化 replace 回写。
  */
 const VIEW_KEY = "wxrot.view"
 
-function initialView(): View {
+/** 视图 ↔ 英文路径:URL 首段即视图名,可直书可收藏。 */
+const VIEW_PATHS: Record<View, string> = {
+  overview: "/overview",
+  chat: "/chat",
+  projects: "/projects",
+  messages: "/messages",
+  packs: "/packs",
+  models: "/models",
+  schedules: "/schedules",
+  settings: "/settings",
+}
+const PATH_VIEWS: Record<string, View> = Object.fromEntries(
+  (Object.keys(VIEW_PATHS) as View[]).map((v) => [VIEW_PATHS[v].slice(1), v])
+)
+
+/** localStorage 上次视图:/ 兜底的数据源,默认对话(Codex 口子习惯)。 */
+function savedView(): View {
   const saved = localStorage.getItem(VIEW_KEY)
-  const keys = ["overview", "chat", "projects", "messages", "packs", "models", "settings"]
-  return (saved && keys.includes(saved) ? saved : "chat") as View
+  return saved && saved in PATH_VIEWS ? (saved as View) : "chat"
+}
+
+/** 视图派生自 URL 首段;/ 与未知路径暂取 savedView,随后 replace 收口。 */
+function viewFromPath(pathname: string): View {
+  return PATH_VIEWS[pathname.split("/")[1] ?? ""] ?? savedView()
+}
+
+/** /chat/:projectId/s/:sessionId 解析;未带段为 null(由 useChat 落位兜底)。 */
+function chatRouteIds(pathname: string): { projectId: number | null; sessionId: number | null } {
+  const m = /^\/chat(?:\/(\d+))?(?:\/s\/(\d+))?/.exec(pathname)
+  return {
+    projectId: m && m[1] ? Number(m[1]) : null,
+    sessionId: m && m[2] ? Number(m[2]) : null,
+  }
 }
 
 export default function App() {
-  const [view, setView] = useState<View>(initialView)
+  const location = useLocation()
+  const navigate = useNavigate()
+  // 视图不再是 state:URL 首段派生,刷新/分享/前进后退天然一致
+  const view = viewFromPath(location.pathname)
   const [status, setStatus] = useState<StatusResponse | null>(null)
   const [records, setRecords] = useState<MessageRecord[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [needKey, setNeedKey] = useState(false)
   const [projectId, setProjectId] = useState<number | null>(null)
   // 访问过即保活:切 tab 只切 hidden,不卸载——不重拉数据、图表动画不重放
-  const [visited, setVisited] = useState<Set<View>>(() => new Set([initialView()]))
+  const [visited, setVisited] = useState<Set<View>>(() => new Set([view]))
   const [moreOpen, setMoreOpen] = useState(false) // 移动端「更多」弹层
 
   const load = useCallback(() => {
@@ -122,12 +157,34 @@ export default function App() {
     return () => clearInterval(timer)
   }, [load])
 
+  // 路由落位:累加保活集合;/ 与未知路径 replace 到上次视图(写透的 wxrot.view)
+  useEffect(() => {
+    setVisited((prev) => (prev.has(view) ? prev : new Set(prev).add(view)))
+    const seg = location.pathname.split("/")[1] ?? ""
+    if (!(seg in PATH_VIEWS)) navigate(VIEW_PATHS[view], { replace: true })
+  }, [view, location.pathname, navigate])
+
+  // tab 切换 = push 导航(浏览器前进/后退可用);visited 照旧在落位 effect 累加
   const switchView = useCallback((v: View) => {
-    setView(v)
     setMoreOpen(false)
-    setVisited((prev) => (prev.has(v) ? prev : new Set(prev).add(v)))
-    localStorage.setItem(VIEW_KEY, v)
-  }, [])
+    localStorage.setItem(VIEW_KEY, v) // 写透:/ 兜底与 device_matrix 依赖它
+    navigate(VIEW_PATHS[v])
+  }, [navigate])
+
+  // chat 选中项回写 URL(replace,不刷历史)。守卫必须闭包最新 pathname:
+  // 子组件(ChatPage)的回写 effect 先于本组件任何 effect 执行,切走视图的
+  // 那一拍若读到旧路径,会把用户刚 push 的 /projects 拽回 chat
+  const syncChatRoute = useCallback(
+    (pid: number | null, sid: number | null) => {
+      if (!location.pathname.startsWith("/chat")) return
+      navigate(
+        pid == null ? "/chat" : `/chat/${pid}${sid == null ? "" : `/s/${sid}`}`,
+        { replace: true },
+      )
+    },
+    [navigate, location.pathname]
+  )
+  const chatIds = chatRouteIds(location.pathname)
 
   const openProject = useCallback((id: number) => {
     setProjectId(id)
@@ -230,7 +287,14 @@ export default function App() {
                 onChanged={load}
               />
             )}
-            {n.key === "chat" && <MChatPage projects={projects} />}
+            {n.key === "chat" && (
+              <MChatPage
+                projects={projects}
+                routeProjectId={chatIds.projectId}
+                routeSessionId={chatIds.sessionId}
+                syncRoute={syncChatRoute}
+              />
+            )}
             {n.key === "messages" && <MMessagesPage records={records} onChanged={load} />}
             {n.key === "packs" && <MPacksPage projects={projects} onChanged={load} />}
             {n.key === "models" && <MModelsPage onChanged={load} />}

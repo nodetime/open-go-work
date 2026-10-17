@@ -22,7 +22,7 @@ interface McpInfo {
 export function McpCard() {
   const [info, setInfo] = useState<McpInfo | null>(null)
   useEffect(() => {
-    fetch("api/mcp", { headers: { "X-Admin-Key": getKey() } })
+    fetch("/api/mcp", { headers: { "X-Admin-Key": getKey() } })
       .then((r) => (r.ok ? r.json() : null))
       .then(setInfo)
       .catch(() => setInfo(null))

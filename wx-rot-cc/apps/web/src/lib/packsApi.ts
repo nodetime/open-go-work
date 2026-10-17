@@ -23,11 +23,11 @@ async function mutate(url: string, method: "POST" | "DELETE"): Promise<void> {
 }
 
 export function fetchPackCatalog(): Promise<SkillPack[]> {
-  return getJson<SkillPack[]>("api/packs")
+  return getJson<SkillPack[]>("/api/packs")
 }
 
 export function fetchProjectPacks(projectId: number): Promise<SkillPack[]> {
-  return getJson<SkillPack[]>(`api/projects/${projectId}/packs`)
+  return getJson<SkillPack[]>(`/api/projects/${projectId}/packs`)
 }
 
 /** 给项目开通包;alwaysOn=true 时该项目每次执行都挂载。 */
@@ -37,14 +37,14 @@ export function grantPackToProject(
   alwaysOn: boolean
 ): Promise<void> {
   return mutate(
-    `api/projects/${projectId}/packs?pack=${encodeURIComponent(pack)}&always_on=${alwaysOn}`,
+    `/api/projects/${projectId}/packs?pack=${encodeURIComponent(pack)}&always_on=${alwaysOn}`,
     "POST"
   )
 }
 
 export function revokePackFromProject(projectId: number, pack: string): Promise<void> {
   return mutate(
-    `api/projects/${projectId}/packs?pack=${encodeURIComponent(pack)}`,
+    `/api/projects/${projectId}/packs?pack=${encodeURIComponent(pack)}`,
     "DELETE"
   )
 }
@@ -69,7 +69,7 @@ export interface PackDetail {
 
 /** 插件详情:manifest + 三分结构(技能 Skill / 指令 Command / 专家 Agent)。 */
 export async function fetchPackDetail(name: string): Promise<PackDetail> {
-  const res = await fetch(`api/packs/${encodeURIComponent(name)}/detail`, {
+  const res = await fetch(`/api/packs/${encodeURIComponent(name)}/detail`, {
     headers: { "X-Admin-Key": getKey() },
   })
   if (res.status === 401) throw new NeedKeyError()
