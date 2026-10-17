@@ -297,12 +297,16 @@ class ClaudeCliRunner:
                 await session.close(fatal=True)
         return n
 
-    async def close_pool(self) -> None:
-        """优雅停机:全池 SIGTERM 收口(lifespan finally 调;开关关时池恒空)。"""
+    async def close_pool(self, *, fatal: bool = False) -> None:
+        """优雅停机:全池 SIGTERM 收口(lifespan finally 调;开关关时池恒空)。
+
+        fatal=True 为关停语义(P1-5):在途轮报致命错误(run 顶层不降级
+        重跑、文案温和报停),杜绝「重启时降级再起 one-shot → 孤儿进程」。
+        """
         for sid in list(self._pool):
             session = self._pool.pop(sid)
             with contextlib.suppress(Exception):
-                await session.close()
+                await session.close(fatal=fatal)
         if self._sweeper_task is not None:
             self._sweeper_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

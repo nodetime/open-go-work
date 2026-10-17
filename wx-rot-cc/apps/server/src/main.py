@@ -317,7 +317,19 @@ async def lifespan(app: FastAPI):
         _close_pool = getattr(_claude_runner, "close_pool", None)
         if _close_pool is not None:
             with contextlib.suppress(Exception):
-                await _close_pool()
+                # P1-5/D1:关停走致命语义——在途轮温和报停不降级重跑,
+                # 杜绝「重启时降级再起 one-shot → 孤儿 CC 进程(最长 4h)」
+                await _close_pool(fatal=True)
+        # P1-5:lane/plan/oss/pw 的持引用后台任务统一取消排干,不留在途协程
+        bg: list[asyncio.Task] = []
+        for holder in ("im_lanes", "plan_service", "oss", "pw"):
+            obj = getattr(app.state, holder, None)
+            bg.extend(getattr(obj, "_tasks", []) or [])
+            bg.extend(getattr(obj, "_bg", []) or [])
+        for t_ in bg:
+            t_.cancel()
+        if bg:
+            await asyncio.gather(*bg, return_exceptions=True)
         schedule.shutdown()  # 调度器先于网关收尾
         await gateway.stop()
 

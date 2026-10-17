@@ -1512,7 +1512,8 @@ async def session_history(
     cc = session.cc_session_id if session else None
     if not cc:
         return []
-    hist = request.app.state.read_history(cc, limit)
+    hist = await asyncio.to_thread(  # P1-2:转录定位+解析离循环
+        request.app.state.read_history, cc, limit)
     return _attach_im_deliveries(request, hist, session_id)
 
 
@@ -2165,7 +2166,7 @@ async def cred_test(request: Request, name: str) -> dict:
 async def pw_status(request: Request) -> dict:
     """Playwright 运行时全景:库版本/可用版本/已装浏览器/headless 约定/busy。"""
     _admin(request)
-    return request.app.state.pw.status()
+    return await asyncio.to_thread(request.app.state.pw.status)  # P1-1:子进程查询离循环
 
 
 @router.post("/api/pw/install")
@@ -2188,7 +2189,7 @@ async def pw_install(request: Request, body: PwInstallIn) -> dict:
 async def pw_stale(request: Request) -> dict:
     """升级残留(已装但当前库不再引用的 chromium revision)。"""
     _admin(request)
-    return {"stale": request.app.state.pw.stale()}
+    return {"stale": await asyncio.to_thread(request.app.state.pw.stale)}  # P1-1
 
 
 @router.post("/api/pw/clean-stale")
@@ -2232,7 +2233,7 @@ async def cc_version_status(request: Request) -> CCVersionStatus:
     """当前/最新/操作状态;探测失败的字段为空串(不炸状态端点)。"""
     _admin(request)
     svc: CCVersionService = request.app.state.cc_version
-    return CCVersionStatus(**svc.status())
+    return CCVersionStatus(**await asyncio.to_thread(svc.status))  # P1-1:npm view 最坏 300s
 
 
 @router.get("/api/cc/versions")
@@ -2240,7 +2241,7 @@ async def cc_version_list(request: Request) -> dict:
     """可安装的版本(新 → 旧,近 30 个):升级/回退下拉源。"""
     _admin(request)
     svc: CCVersionService = request.app.state.cc_version
-    return {"versions": svc.versions()}
+    return {"versions": await asyncio.to_thread(svc.versions)}  # P1-1
 
 
 @router.post("/api/cc/install")

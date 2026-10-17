@@ -17,7 +17,11 @@ def _find_transcript(session_id: str, root: Path) -> Path | None:
     """转录按工作区目录分存,直接按 session 文件名全局搜,不猜编码规则。"""
     if not root.is_dir():
         return None
-    hits = list(root.glob(f"**/{session_id}.jsonl"))
+    # P1-2:我们管理的会话只落 -work-pN 目录(与 usage 扫描同判据),先
+    # 一层直查免全树递归(树大会到数百 ms);miss 再全树兜底防规则漂移
+    hits = list(root.glob(f"*-work-*/{session_id}.jsonl"))
+    if not hits:
+        hits = list(root.glob(f"**/{session_id}.jsonl"))
     return hits[0] if hits else None
 
 

@@ -93,12 +93,17 @@ class AttachmentMirror:
     async def push(self, local: Path, *, root: Path, tag: str) -> None:
         """异步双写:失败静默(镜像尽力而为,本地才是真相源)。"""
         key = self.derive_key(local, root=root, tag=tag)
-        if key is None or not self._ensure():
+        if key is None:
             return
+
+        def _upload() -> None:
+            # P1-8:_ensure 首启含 import oss2 与生命周期 HTTP,一并进线程
+            if not self._ensure():
+                return
+            self._bucket.put_object_from_file(key, str(local))
+
         try:
-            await asyncio.to_thread(
-                self._bucket.put_object_from_file, key, str(local)
-            )
+            await asyncio.to_thread(_upload)
         except Exception as e:
             logger.warning("附件镜像失败(%s): %s", key, str(e)[:200])
 

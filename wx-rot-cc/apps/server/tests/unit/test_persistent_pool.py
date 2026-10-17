@@ -535,3 +535,24 @@ def test_普通close在途轮可降级且文案温和():
         res = await t  # 降级自愈:新会话重跑,用户侧无感(实测 DID NOT RAISE)
 
     asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- P1-5 关停
+def test_close_pool_fatal_关停在途轮报停不降级重跑():
+    """P1-5/D1:关停走致命语义——在途轮温和报停(FatalError,文案「本轮已
+    停止」),run 顶层不降级重跑,杜绝重启时孤儿 one-shot 进程。"""
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        t = asyncio.create_task(r.run("在途", "sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        await r.close_pool(fatal=True)
+        from application.ports import ClaudeFatalError
+        with pytest.raises(ClaudeFatalError):
+            await t
+        assert len(log.calls) == 1  # 没有降级二次起进程
+
+    asyncio.run(scenario())
