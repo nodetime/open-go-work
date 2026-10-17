@@ -313,6 +313,22 @@ async def lifespan(app: FastAPI):
     _claude_runner = process_message._claude
     if hasattr(_claude_runner, "start_sweeper"):
         _claude_runner.start_sweeper()
+    # 启动自动迁移(2026-10-17 事故教训:代码带新列而库停在旧版,turn_event
+    # 全链炸、turns 视图空)。schema 漂移必须在启动口暴露,不许带病运行。
+    # 分支:老库(有 alembic_version)跑增量;新库走 stamp——迁移链只管
+    # 增量列、从不建全量表(表由上面各 Store 的 create_all 出最新版),
+    # 空库重放增量会撞 no such table。
+    from alembic import command
+    from alembic.config import Config
+    import sqlalchemy as sa
+    _root = Path(__file__).resolve().parents[1]
+    _cfg = Config(str(_root / "alembic.ini"))
+    _cfg.set_main_option("script_location", str(_root / "migrations"))
+    if sa.inspect(engine).has_table("alembic_version"):
+        command.upgrade(_cfg, "head")
+    else:
+        command.stamp(_cfg, "head")
+
     try:
         yield
     finally:

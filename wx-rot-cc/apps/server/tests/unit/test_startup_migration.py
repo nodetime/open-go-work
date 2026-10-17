@@ -1,0 +1,57 @@
+"""启动自动迁移:老库跑增量、新库盖戳(事故 2026-10-17 的结构性预防)。
+
+迁移链只管增量列、从不建全量表——表由应用层 create_all 建。故:
+有 alembic_version 的库 upgrade head 补列;没有的(新装/空库)说明
+schema 已是最新,重放增量只会撞 no such table,直接 stamp head。
+"""
+import sqlite3
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _cfg(db: Path) -> Config:
+    import os
+    os.environ["WXROT_DB_PATH"] = str(db)
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "migrations"))
+    return cfg
+
+
+def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
+    """事故复现:库 e010、代码带 e011,upgrade head 必须补上列。"""
+    db = tmp_path / "old.db"
+    c = sqlite3.connect(db)
+    c.executescript(
+        "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);"
+        "INSERT INTO alembic_version VALUES ('e010');"
+        "CREATE TABLE turn_event (id INTEGER PRIMARY KEY, session_id TEXT,"
+        " turn_no INTEGER, seq INTEGER, kind TEXT, tool TEXT, text TEXT,"
+        " payload TEXT, outbound_id INTEGER, created_at DATETIME);")
+    c.commit()
+    c.close()
+    command.upgrade(_cfg(db), "head")
+    c = sqlite3.connect(db)
+    ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
+    c.close()
+    assert ver == "e011" and "trace_id" in cols
+
+
+def test_新库无版本戳_启动stamp到head不动表(tmp_path):
+    """新装:各 Store create_all 已建最新表,stamp 只盖版本不重放增量。"""
+    db = tmp_path / "fresh.db"
+    c = sqlite3.connect(db)
+    c.execute(
+        "CREATE TABLE turn_event (id INTEGER PRIMARY KEY, trace_id TEXT);")
+    c.commit()
+    c.close()
+    command.stamp(_cfg(db), "head")
+    c = sqlite3.connect(db)
+    ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
+    c.close()
+    assert ver == "e011" and "trace_id" in cols
