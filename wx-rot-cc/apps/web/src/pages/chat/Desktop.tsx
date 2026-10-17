@@ -209,6 +209,24 @@ export function Desktop({ chat }: { chat: ChatView }) {
               </>
             )}
           </div>
+          {sessionId != null && (
+            <div className="relative shrink-0">
+              {resOpen && (
+                <div className="absolute right-0 top-full z-10 mt-2">
+                  <ResPanel data={resData ?? { active: false, last: null }} />
+                </div>
+              )}
+              <button
+                title="会话资源(CPU/内存)"
+                aria-label="会话资源"
+                onClick={() => resSetOpen((v) => !v)}
+                className="flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <Activity className="size-3.5" strokeWidth={1.75} />
+                {resSummary ?? "—"}
+              </button>
+            </div>
+          )}
           {/* 模型入口统一收进输入框右下角(⚡当前档 ▾);此处只留文件面板钮 */}
           <button
             title="项目工作区文件"
@@ -361,24 +379,6 @@ export function Desktop({ chat }: { chat: ChatView }) {
                 <Gauge className="size-3.5" strokeWidth={1.75} />
                 {fmtTokens(ctxUsage.context_tokens)}
                 <ChevronDown className="size-3" strokeWidth={2} />
-              </button>
-            </div>
-          )}
-          {sessionId != null && (
-            <div className="relative shrink-0">
-              {resOpen && (
-                <div className="absolute bottom-full right-0 z-10 mb-2">
-                  <ResPanel data={resData ?? { active: false, last: null }} />
-                </div>
-              )}
-              <button
-                title="会话资源(CPU/内存)"
-                aria-label="会话资源"
-                onClick={() => resSetOpen((v) => !v)}
-                className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <Activity className="size-3.5" strokeWidth={1.75} />
-                {resSummary ?? "—"}
               </button>
             </div>
           )}

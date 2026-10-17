@@ -85,6 +85,25 @@ export function Mobile({ chat }: { chat: ChatView }) {
               </div>
             )}
           </div>
+          {resOpen && (
+            <div className="fixed inset-0 z-40 bg-black/40" onClick={() => resSetOpen(false)} />
+          )}
+          {resOpen && sessionId != null && (
+            <div className="fixed inset-x-2 bottom-2 z-50">
+              <ResPanel data={resData ?? { active: false, last: null }} />
+            </div>
+          )}
+          {sessionId != null && (
+            <button
+              title="会话资源(CPU/内存)"
+              aria-label="会话资源"
+              onClick={() => resSetOpen(true)}
+              className="flex size-10 shrink-0 items-center justify-center gap-0.5 rounded-full text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted active:text-foreground"
+            >
+              <Activity className="size-4" strokeWidth={1.75} />
+              {resSummary ? resSummary.split(" · ")[0] : ""}
+            </button>
+          )}
           <button
             title="项目工作区文件"
             aria-label="项目工作区文件"
@@ -237,25 +256,6 @@ export function Mobile({ chat }: { chat: ChatView }) {
                 <ChevronDown className="size-3" strokeWidth={2} />
               </button>
             </div>
-          )}
-          {resOpen && (
-            <div className="fixed inset-0 z-40 bg-black/40" onClick={() => resSetOpen(false)} />
-          )}
-          {resOpen && sessionId != null && (
-            <div className="fixed inset-x-2 bottom-2 z-50">
-              <ResPanel data={resData ?? { active: false, last: null }} />
-            </div>
-          )}
-          {sessionId != null && (
-            <button
-              title="会话资源"
-              aria-label="会话资源"
-              onClick={() => resSetOpen(true)}
-              className="flex h-10 min-w-0 shrink items-center gap-0.5 rounded-full px-1.5 text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted"
-            >
-              <Activity className="size-3.5" strokeWidth={1.75} />
-              {resSummary ? resSummary.split(" · ")[0] : "—"}
-            </button>
           )}
           <span className="ml-auto" />
           {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
