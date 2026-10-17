@@ -2288,7 +2288,20 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
         except Exception as e:  # noqa: BLE001 - 解读失败降级原文
             error = str(e)[:200]
     else:
-        error = "模型网关未运行"
+        # 网关懒启动未开 → 直连默认模型(Anthropic 兼容,与 CC 直连同款)
+        entry = next((e for e in request.app.state.models.list_all()
+                      if e.enabled and e.api_key
+                      and (e.is_default or not e.is_vision)), None)
+        if entry is None:
+            error = "模型网关未运行且无可直连模型"
+        else:
+            try:
+                report = await asyncio.to_thread(
+                    ch.interpret_direct, section,
+                    base_url=entry.base_url, api_key=entry.api_key,
+                    model=entry.litellm_model)
+            except Exception as e:  # noqa: BLE001
+                error = f"直连解读失败: {str(e)[:160]}"
     return {"version": version, "raw": section, "report": report,
             "error": error}
 

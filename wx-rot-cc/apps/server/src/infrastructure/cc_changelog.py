@@ -72,3 +72,24 @@ def interpret(section: str, *, base_url: str, api_key: str, model: str) -> str:
     with urllib.request.urlopen(req, timeout=120) as r:
         data = json.loads(r.read())
     return data["choices"][0]["message"]["content"]
+
+
+def interpret_direct(section: str, *, base_url: str, api_key: str,
+                     model: str) -> str:
+    """Anthropic Messages 兼容直连(网关未启时的通道,与 CC 直连同款)。
+
+    model 传 litellm_model(如 anthropic/glm-5.3),此处剥 provider 前缀。
+    """
+    m = model.split("/", 1)[-1]
+    body = json.dumps({
+        "model": m, "max_tokens": 2000, "temperature": 0.2,
+        "system": "你是精炼的技术译解员,输出中文 markdown,不写前言后语。",
+        "messages": [{"role": "user", "content": _PROMPT.format(section=section)}],
+    }).encode()
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}/v1/messages", data=body, method="POST",
+        headers={"Content-Type": "application/json",
+                 "x-api-key": api_key, "anthropic-version": "2023-06-01"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        data = json.loads(r.read())
+    return "".join(b.get("text", "") for b in data.get("content", []))
