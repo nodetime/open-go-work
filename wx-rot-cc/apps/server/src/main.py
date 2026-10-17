@@ -128,13 +128,14 @@ async def lifespan(app: FastAPI):
     # 必须在下方两处使用之前定义,先行引用会 UnboundLocalError 起不来
     from infrastructure.transcript import transcript_path
     _t_exists = lambda cwd, sid: Path(transcript_path(cwd, sid)).exists()  # noqa: E731
+    claude_runner = ClaudeCliRunner(settings, gateway=gateway)
     process_message = ProcessMessage(
         policy=ReplyPolicy(
             max_chars=settings.max_reply_chars,
             thinking_ack=settings.thinking_ack,
             heartbeat_interval_sec=settings.heartbeat_interval_sec,
         ),
-        claude=ClaudeCliRunner(settings, gateway=gateway),
+        claude=claude_runner,
         replier=replier,
         sharer=OssShareSharer(),
         workflow_watch=watching_workflow,  # ADR-003:编排外化工厂(防腐层注入)
@@ -203,7 +204,7 @@ async def lifespan(app: FastAPI):
     app.state.process_message = process_message
     app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
     # 最近一次 CC 调度快照(argv/env 脱敏/prompt):「复制调度全貌」数据源
-    app.state.cc_dispatch = process_message._claude.last_dispatch
+    app.state.cc_dispatch = claude_runner.last_dispatch  # 具体类直取(组装根特权,端口不背这口锅)
     app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)
     app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
     app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)

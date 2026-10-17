@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import asyncio
 
+from application.ports import PwRuntime
+
 
 class PwService:
-    """mgr 为鸭子类型(infrastructure.pw_manager.PwManager,组装根注入)——
+    """mgr 为 Playwright 运行时端口(PwRuntime,组装根注入 infrastructure 实现)——
     架构红线:application 不得 import infrastructure。"""
 
-    def __init__(self, mgr) -> None:
+    def __init__(self, mgr: PwRuntime) -> None:
         self._mgr = mgr
         self._busy = False
         self._last: dict | None = None

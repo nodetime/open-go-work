@@ -10,6 +10,8 @@ import asyncio
 import itertools
 import time
 
+from application.ports import Redactor
+
 _KIND = {"ExitPlanMode": "plan", "AskUserQuestion": "question"}
 _KEEP = 20  # 已决留最近 20 条(前端反馈「刚才批了什么」)
 # 执行段自动放行白名单:显式写/执行工具。未知 tool_name(control_request
@@ -31,11 +33,11 @@ def _kind_of(tool_name: str, tool_input: dict) -> str:
 
 
 class ApprovalService:
-    """redact 为鸭子类型(str -> str,组装根注入 infrastructure 的脱敏)。"""
+    """redact 为脱敏端口(Redactor,组装根注入 infrastructure 实现)。"""
 
-    def __init__(self, *, redact=None, window_sec: float = 110.0,
+    def __init__(self, *, redact: Redactor | None = None, window_sec: float = 110.0,
                  auto_window_sec: float = 1800.0) -> None:
-        self._redact = redact or (lambda s: s)
+        self._redact: Redactor = redact or (lambda s: s)
         self._window = window_sec
         self._auto_window = auto_window_sec
         self._auto_until = 0.0  # 计划获批后的执行段自动放行窗口
