@@ -18,6 +18,8 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
+_access_log = logging.getLogger("http.access")
+
 from config import Settings
 
 _ctx: ContextVar[dict] = ContextVar("wxrot_trace", default={})
@@ -68,9 +70,13 @@ class TraceMiddleware:
         if not trace:
             trace = gen_trace()
         token = _ctx.set({"trace": trace})
+        status = 0
+        t0 = time.monotonic()
 
         async def send_wrapper(message):
+            nonlocal status
             if message["type"] == "http.response.start":
+                status = message["status"]
                 message.setdefault("headers", []).append(
                     (b"x-request-id", trace.encode("latin1")))
             await send(message)
@@ -78,6 +84,12 @@ class TraceMiddleware:
         try:
             await self.app(scope, receive, send_wrapper)
         finally:
+            # access 行由中间件自打(同任务上下文,trace 必带;uvicorn 原生
+            # access 在协议层回调,contextvar 不可见——logcfg 中已关)
+            _access_log.info(
+                "%s %s -> %d %.1fms",
+                scope.get("method", "?"), scope.get("path", "?"),
+                status, (time.monotonic() - t0) * 1000)
             _ctx.reset(token)
 
 

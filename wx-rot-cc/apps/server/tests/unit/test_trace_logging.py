@@ -71,3 +71,35 @@ def test_文件开关关闭时只有console(tmp_path):
     tl.setup_logging(level="INFO", log_file=None)
     assert not any(type(h).__name__ == "TimedRotatingFileHandler"
                    for h in logging.getLogger().handlers)
+
+
+def test_中间件自打access行带trace():
+    """直挂 handler 断言:与 capsys 流绑定解耦,不受套件顺序污染。"""
+    import logging as _lg
+    app = FastAPI()
+    app.add_middleware(tl.TraceMiddleware)
+
+    @app.get("/t")
+    def t():
+        return {"ok": True}
+
+    records: list = []
+
+    class _Cap(_lg.Handler):
+        def emit(self, r):
+            records.append(r)
+
+    h = _Cap()
+    h.setFormatter(tl.JsonFormatter())
+    lg = _lg.getLogger("http.access")
+    lg.disabled = False  # 免疫他测的 dictConfig(disable_existing_loggers)
+    lg.setLevel(_lg.INFO)
+    lg.propagate = True
+    lg.addHandler(h)
+    try:
+        TestClient(app).get("/t")
+    finally:
+        lg.removeHandler(h)
+    assert records, "中间件应打 access 行"
+    d = json.loads(h.format(records[0]))
+    assert d["trace"].startswith("trc_") and "/t" in d["msg"] and "200" in d["msg"]
