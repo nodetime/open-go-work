@@ -31,6 +31,16 @@ journalctl --user -u wx-rot-cc -n 50 --no-pager -o cat
 - 订阅/凭证问题:CC 自身报错看 turn_event 的 error 事件
 - 模型目录配了不通的网关条目:管理台「模型」页逐条 probe
 
+## 发版后 turns/时间线全空、日志报 no such column
+
+- 现象:界面看不到执行过程,`turn_event flush failed ... no such column: xxx`;turns 端点 500。
+- 根因:代码带了新列(migrations/ 有新 revision)但线上库停在旧版——发版时只 restart 没跑迁移。
+- 处理:`.venv/bin/python -m alembic upgrade head`(SERVER 目录下,env.py 从 Settings 取库地址);
+  SQLite 加列即时生效,无需再 restart。日志里 grep trace_id(新列)确认写入恢复。
+- 预防:铁律第 5 条(update.py 发版链);启动口另有 lifespan 自动迁移双保险
+  (老库 upgrade 增量/新库 stamp——**迁移链只管增量列,全量表由各 Store 的
+  create_all 建**,空库重放增量会撞 no such table,所以新库必须 stamp 不是 upgrade)。
+
 ## 数据要迁走 / 备份
 
 三件套 = `apps/server/data/`(整目录)+ `~/.config/wxrot/`(技能包等)

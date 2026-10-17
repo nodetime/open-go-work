@@ -31,6 +31,11 @@ description: wx-rot-cc 单机部署/升级/体检/排障。触发:部署 wx-rot-
 3. **`.env` 只从 `deploy/env.example` 起草**:真实密钥永不回显、永不写进任何
    会推送到第三方的产出;`data/` 整目录不入 git。
 4. **诊断不猜**:先 doctor 的 12 项客观数据,再 runbook 对照,最后才动配置。
+5. **带 DB schema 的改动(动了 ORM/migrations/)发版只走 `deploy/update.py`**:
+   它在 build 与 restart 之间固化了 `alembic upgrade head`。手动 systemctl
+   restart 会把「新代码要新列、旧库没有」直接推上线——2026-10-17 实案:
+   e011 加 trace_id 列后手动 restart,turn_event 全链炸、turns 视图空 3 分钟。
+   **迁移和重启是一件事,不是两件事。**
 
 ## 验证话术(向用户汇报时)
 
