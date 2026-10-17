@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""wx-rot-cc 升级发版:pull → 依赖 → 构建 → restart → 验证关卡。
+"""wx-rot-cc 升级发版:pull → 依赖 → 构建 → 迁移 → restart → 验证关卡。
 
 验证铁律(与部署纪律同源,固化进脚本):
   restart 后必须 build 指纹 == 目标 commit 且 /health 200——
   is-active 不算数;失败自动吐 journal 尾部免二次排查。
+  迁移先于 restart:新代码起手就要的列,旧库给不出(2026-10-17
+  615f49c 发版漏跑 e011,turn_event 落库断 3 分钟,实案)。
 用法:python3 deploy/update.py [--skip-pull]
 """
 from __future__ import annotations
@@ -39,8 +41,13 @@ def journal_tail(n: int = 25) -> str:
         return "(journalctl 不可用)"
 
 
+def migrate() -> None:
+    step("⑤ 数据库迁移(alembic upgrade head——schema 先于新代码就位)")
+    run(["uv", "run", "alembic", "upgrade", "head"], check=True, cwd=str(SERVER))
+
+
 def verify(expected: str) -> None:
-    step("⑤ 验证关卡(指纹 + health;is-active 不算数)")
+    step("⑦ 验证关卡(指纹 + health;is-active 不算数)")
     base = f"http://127.0.0.1:{PORT}"
     hdr = {"X-Admin-Key": admin_key()} if admin_key() else {}
     for i in range(20):  # 最多等 60s 起稳
@@ -67,10 +74,11 @@ def main() -> None:
     expected = target_commit()
     step(f"② 目标版本:{expected}")
     step("③ 后端依赖(uv sync)")
-    run(["uv", "sync", "--group", "dev"], check=True)
+    run(["uv", "sync", "--group", "dev"], check=True, cwd=str(SERVER))
     step("④ 前端构建")
     run(["npm", "run", "build", "--prefix", str(WEB)], check=True)
-    step("⑤ 重启服务(优雅关停 120s:在途轮排干,CC 是子进程)")
+    migrate()
+    step("⑥ 重启服务(优雅关停 120s:在途轮排干,CC 是子进程)")
     run(["systemctl", "--user", "restart", "wx-rot-cc"])
     verify(expected)
     warn("若在途任务被排干打断,相关轮次会标 ⏹ 已中断——用户重发即可")

@@ -15,6 +15,17 @@ WEB = ROOT / "wx-rot-cc" / "apps" / "web"
 DRY = "--dry-run" in sys.argv  # 全局干跑:只打印将执行的动作
 
 
+def _subprocess_env() -> dict:
+    """非交互 shell(SSH 脚本/cron)常缺 XDG_RUNTIME_DIR,连不上
+    systemd user bus——systemctl/--user 全线挂。缺则补 /run/user/<uid>。"""
+    env = dict(os.environ)
+    if not env.get("XDG_RUNTIME_DIR"):
+        runtime = f"/run/user/{os.getuid()}"
+        if Path(runtime).is_dir():
+            env["XDG_RUNTIME_DIR"] = runtime
+    return env
+
+
 def ok(msg: str) -> None:
     print(f"\033[32m✓\033[0m {msg}")
 
@@ -32,14 +43,15 @@ def step(msg: str) -> None:
     print(f"\033[1m== {msg}\033[0m")
 
 
-def run(cmd: list[str], *, check: bool = True, capture: bool = False):
+def run(cmd: list[str], *, check: bool = True, capture: bool = False, cwd=None):
     """执行命令;DRY 模式只打印。capture=True 返回 stdout 文本。"""
     shown = " ".join(str(c) for c in cmd)
     if DRY:
         print(f"\033[2m[dry-run] {shown}\033[0m")
         return ""
     r = subprocess.run(
-        cmd, check=False, capture_output=capture, text=True,
+        cmd, check=False, capture_output=capture, text=True, cwd=cwd,
+        env=_subprocess_env(),
     )
     if check and r.returncode != 0:
         err = getattr(r, "stderr", "") or ""

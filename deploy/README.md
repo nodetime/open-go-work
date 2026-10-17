@@ -19,7 +19,7 @@
 deploy/
 ├── deps.py                 # 依赖前置:检查+自动安装(python3/uv/node/claude CLI;bootstrap/update 内置调用)
 ├── bootstrap.py            # 新机:依赖(经 deps)→ sync → env → build → unit → 起服
-├── update.py               # 升级:pull → sync → build → restart → 验证(is-active 不算数)
+├── update.py               # 升级:pull → sync → build → 迁移 → restart → 验证(is-active 不算数)
 ├── doctor.py               # 体检:python/uv/node/claude/venv/env/unit/服务/端口/health/指纹/数据/凭据
 ├── _common.py              # 公共库(仅标准库)
 ├── env.example             # 全量配置键样例(31 键;真实 .env 永不入 git)
