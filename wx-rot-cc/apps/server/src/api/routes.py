@@ -2260,6 +2260,39 @@ async def cc_version_status(request: Request) -> CCVersionStatus:
     return CCVersionStatus(**await asyncio.to_thread(svc.status))  # P1-1:npm view 最坏 300s
 
 
+@router.get("/api/cc/changelog-interpret")
+async def cc_changelog_interpret(request: Request, version: str) -> dict:
+    """版本更新解读:GitHub 原文 + 网关 LLM 中文摘要(结构化三段)。
+
+    网关不可用/解读失败 → 只回原文(raw),前端照常可看(降级不废)。
+    """
+    _admin(request)
+    ch = getattr(request.app.state, "cc_changelog", None)
+    if ch is None:
+        raise HTTPException(503, "changelog 模块未注入")
+    try:
+        md = await asyncio.to_thread(ch.fetch_changelog)
+    except Exception as e:
+        raise HTTPException(502, f"CHANGELOG 拉取失败: {e}")
+    section = ch.extract_section(md, version)
+    if not section:
+        raise HTTPException(404, f"changelog 无版本 {version} 段")
+    gw = request.app.state.gateway
+    report, error = "", ""
+    if gw.state == "running":
+        try:
+            report = await asyncio.to_thread(
+                ch.interpret, section,
+                base_url=gw.base_url(), api_key=gw.api_key,
+                model=request.app.state.settings.claude_model)
+        except Exception as e:  # noqa: BLE001 - 解读失败降级原文
+            error = str(e)[:200]
+    else:
+        error = "模型网关未运行"
+    return {"version": version, "raw": section, "report": report,
+            "error": error}
+
+
 @router.get("/api/cc/versions")
 async def cc_version_list(request: Request) -> dict:
     """可安装的版本(新 → 旧,近 30 个):升级/回退下拉源。"""

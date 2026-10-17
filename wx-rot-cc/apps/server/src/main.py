@@ -214,7 +214,9 @@ async def lifespan(app: FastAPI):
     app.state.cc_dispatch = claude_runner.last_dispatch
     app.state.cc_session_pid = claude_runner.session_pid
     from infrastructure import cc_resources
-    app.state.cc_resources = cc_resources  # 会话资源端点三件套(采样/记忆/最近值)  # 会话资源监测:cc_sid → pid  # 具体类直取(组装根特权,端口不背这口锅)
+    app.state.cc_resources = cc_resources
+    from infrastructure import cc_changelog
+    app.state.cc_changelog = cc_changelog  # CC 更新解读:抓取/抽取/网关解读三件套  # 会话资源端点三件套(采样/记忆/最近值)  # 会话资源监测:cc_sid → pid  # 具体类直取(组装根特权,端口不背这口锅)
     app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)
     app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
     app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)

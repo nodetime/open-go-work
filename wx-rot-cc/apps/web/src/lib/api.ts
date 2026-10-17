@@ -141,6 +141,21 @@ export async function ccVersionStatus(): Promise<CCVersionStatus> {
 }
 
 /** 可安装版本(新 → 旧):升级/回退下拉源。 */
+export interface CcInterpret {
+  version: string
+  raw: string
+  report: string
+  error: string
+}
+
+export async function ccChangelogInterpret(version: string): Promise<CcInterpret> {
+  const res = await fetch(`/api/cc/changelog-interpret?version=${encodeURIComponent(version)}`,
+    { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
+  return (await res.json()) as CcInterpret
+}
+
 export async function ccVersions(): Promise<string[]> {
   const res = await fetch("/api/cc/versions", { headers: { "X-Admin-Key": getKey() } })
   if (res.status === 401) throw new NeedKeyError()

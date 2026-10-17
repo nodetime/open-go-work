@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
+  ccChangelogInterpret,
   ccInstall,
   ccVersionStatus,
   ccVersions,
   type CCVersionStatus,
+  type CcInterpret,
 } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { ArrowUpToLine, History, RefreshCw } from "lucide-react"
+import { ArrowUpToLine, History, RefreshCw, Sparkles } from "lucide-react"
+import Markdown from "react-markdown"
 
 /** 设置页:运行时 CC 引擎版本管理(检测/升级/回退,纯工程无 AI)。 */
 export function CCVersionCard() {
@@ -55,6 +58,19 @@ export function CCVersionCard() {
         .then(setVers)
         .catch((e: Error) => setMsg(e.message))
     }
+  }
+
+  const [interp, setInterp] = useState<CcInterpret | null>(null)
+  const [interpBusy, setInterpBusy] = useState(false)
+  const target = pick || st?.latest || ""
+  const runInterpret = () => {
+    if (!target || interpBusy) return
+    setInterpBusy(true)
+    setInterp(null)
+    ccChangelogInterpret(target)
+      .then(setInterp)
+      .catch((e: Error) => setMsg(e.message))
+      .finally(() => setInterpBusy(false))
   }
 
   const cur = st?.current ?? "—"
@@ -129,6 +145,16 @@ export function CCVersionCard() {
         >
           安装
         </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!target || interpBusy}
+          onClick={runInterpret}
+          title={`解读 ${target || "版本"} 更新内容(中文)`}
+        >
+          <Sparkles className="size-3.5" />
+          {interpBusy ? "解读中…" : "更新解读"}
+        </Button>
       </div>
 
       {st?.busy && (
@@ -137,6 +163,34 @@ export function CCVersionCard() {
         </p>
       )}
       {msg && !st?.busy && <p className="mt-2 text-xs text-muted-foreground">{msg}</p>}
+      {interp && (
+        <div className="mt-3 rounded-lg border border-border bg-background/60 p-3 text-sm">
+          <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+            <Sparkles className="size-3.5 text-primary" />
+            <span className="font-mono">{interp.version}</span> 更新解读
+            {interp.error && (
+              <span className="text-amber-600 dark:text-amber-400">
+                (模型解读不可用:{interp.error},以下为原文)
+              </span>
+            )}
+          </div>
+          {interp.report ? (
+            <div className="prose-sm max-w-none leading-relaxed [&_h2]:mt-3 [&_h2]:mb-1 [&_h2]:text-[13px] [&_h2]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_p]:my-1">
+              <Markdown>{interp.report}</Markdown>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">解读生成失败,见原文。</p>
+          )}
+          <details className="mt-2">
+            <summary className="cursor-pointer text-[11px] text-muted-foreground">
+              英文原文(changelog)
+            </summary>
+            <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-muted/50 p-2 font-mono text-[10px] leading-relaxed">
+              {interp.raw}
+            </pre>
+          </details>
+        </div>
+      )}
       {last && (
         <p
           className={cn(
