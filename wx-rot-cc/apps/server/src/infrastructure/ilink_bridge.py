@@ -48,8 +48,37 @@ class IlinkReplier:
     async def reply(self, msg: InboundMessage, text: str) -> None:
         bot = self._bridge.require_bot()
         await asyncio.to_thread(
-            bot.send_markdown, msg.sender, text, context_token=msg.context_token
+            bot.send_markdown, msg.sender, linkable_markdown(text),
+            context_token=msg.context_token,
         )
+
+
+# ---------------------------------------------------------------- 出站链接可点化
+# 背景(2026-10-17 用户实报):markdown 通道里 ``` 包裹的 URL 渲染成代码块,
+# 微信只给复制不给点击;独立行裸 ASCII 链接也未必自动可点。
+# 约定:凡 ASCII 链接一律以 [url](url) 可点形态送出;非 ASCII(如中文路径)
+# 链接微信本就不可点,保持原样可复制。
+_ASCII_URL_LINE = re.compile(r"^\s*(https?://[!-~]+)\s*$")
+_FENCED_URLS = re.compile(
+    r"```[a-zA-Z0-9]*[ \t]*\n((?:[ \t]*https?://[!-~]+[ \t]*\n?)+)\n?```"
+)
+
+
+def linkable_markdown(text: str) -> str:
+    """出站防御:拆开只装链接的代码块;独立行 ASCII 裸链接转 [url](url)。
+
+    真代码块(非纯 URL 内容)、句中链接、既有 [x](y) 语法一律不动。
+    """
+
+    def _unwrap(m: "re.Match[str]") -> str:
+        return "\n".join(l.strip() for l in m.group(1).splitlines() if l.strip())
+
+    text = _FENCED_URLS.sub(_unwrap, text)
+    lines = []
+    for line in text.split("\n"):
+        m = _ASCII_URL_LINE.match(line)
+        lines.append(f"[{m.group(1)}]({m.group(1)})" if m else line)
+    return "\n".join(lines)
 
 
 class Bridge:

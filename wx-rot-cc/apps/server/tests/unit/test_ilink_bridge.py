@@ -124,3 +124,40 @@ async def test_附件下载失败不炸且不影响后续消息(tmp_path):
     b._on_message(sdk_msg(text="下一条正常"))
     await asyncio.sleep(0)
     assert b.queue.qsize() == 1
+
+
+# ---------------------------------------------------------------- linkable_markdown
+from infrastructure.ilink_bridge import linkable_markdown
+
+
+def test_代码块包裹的纯链接被拆开成可点链接():
+    text = "拿去:\n```\nhttps://github.com/nodetime/sp-skills\n```"
+    assert linkable_markdown(text) == "拿去:\n[https://github.com/nodetime/sp-skills](https://github.com/nodetime/sp-skills)"
+
+
+def test_代码块多条链接逐条拆开():
+    text = "```\nhttps://a.example/x\nhttps://b.example/y\n```"
+    assert linkable_markdown(text) == (
+        "[https://a.example/x](https://a.example/x)\n[https://b.example/y](https://b.example/y)")
+
+
+def test_真正的代码块不动():
+    code = "```python\nimport os\nprint(os.getcwd())\n```"
+    assert linkable_markdown(code) == code
+
+
+def test_独立一行裸链接转可点():
+    text = "见下面:\nhttps://nodetimetop.oss-cn-hongkong.aliyuncs.com/share/20261017/chicken-demo\n完毕"
+    assert linkable_markdown(text) == (
+        "见下面:\n[https://nodetimetop.oss-cn-hongkong.aliyuncs.com/share/20261017/chicken-demo]"
+        "(https://nodetimetop.oss-cn-hongkong.aliyuncs.com/share/20261017/chicken-demo)\n完毕")
+
+
+def test_句中链接与已有链接语法不动():
+    text = "详见 https://a.example/x 文档\n[打开](https://b.example/y)"
+    assert linkable_markdown(text) == text
+
+
+def test_非ASCII链接不动保持可复制():
+    text = "https://nodetimetop.oss-cn-hongkong.aliyuncs.com/share/20261017/烤鸡指南"
+    assert linkable_markdown(text) == text
