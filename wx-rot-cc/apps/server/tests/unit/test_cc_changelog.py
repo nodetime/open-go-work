@@ -28,6 +28,60 @@ def test_抽取_末段与不存在():
     assert cc.extract_section(MD, "9.9.9") == ""
 
 
+def test_直连_max_tokens_须留足正文预算(monkeypatch):
+    """GLM 等思考型模型 thinking 先烧预算:2000 会全耗尽 → 正文 0 字。
+
+    实测(2026-10-18):max_tokens=2000 → stop_reason=max_tokens、仅空 thinking 块;
+    16000 → end_turn、正文 2766 字。此处锁下限,防回归。
+    """
+    import json as _json
+    captured = {}
+
+    class _Resp:
+        def read(self):
+            return _json.dumps(
+                {"content": [{"type": "text", "text": "## 报告"}]}).encode()
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def _urlopen(req, timeout=None):
+        captured["body"] = _json.loads(req.data.decode())
+        return _Resp()
+
+    monkeypatch.setattr(cc.urllib.request, "urlopen", _urlopen)
+    out = cc.interpret_direct("sec", base_url="https://p", api_key="k",
+                              model="anthropic/glm-x")
+    assert out == "## 报告"
+    assert captured["body"]["max_tokens"] >= 8000
+
+
+def test_端点_空正文不静默_给出error(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api.routes import router
+    from config import Settings
+
+    app = FastAPI(); app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    monkeypatch.setattr(cc, "fetch_changelog", lambda: MD)
+    app.state.cc_changelog = cc
+
+    class _Gw:
+        state = "running"
+        base_url = lambda self: "http://gw"
+        api_key = lambda self: "sk-x"
+    app.state.gateway = _Gw()
+    monkeypatch.setattr(cc, "interpret", lambda section, **kw: "")  # 空正文
+
+    b = TestClient(app).get(
+        "/api/cc/changelog-interpret?version=2.1.300",
+        headers={"X-Admin-Key": "k"}).json()
+    assert b["report"] == ""
+    assert b["error"]  # 不静默:用户能看到明确原因而非空白
+
+
 def test_端点_解读成功与网关降级(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

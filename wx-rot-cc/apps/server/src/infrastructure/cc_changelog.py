@@ -81,8 +81,9 @@ def interpret_direct(section: str, *, base_url: str, api_key: str,
     model 传 litellm_model(如 anthropic/glm-5.3),此处剥 provider 前缀。
     """
     m = model.split("/", 1)[-1]
+    # 思考型模型 thinking 先烧预算:2000 会截断到正文 0 字(实测),16000 稳出全文
     body = json.dumps({
-        "model": m, "max_tokens": 2000, "temperature": 0.2,
+        "model": m, "max_tokens": 16000, "temperature": 0.2,
         "system": "你是精炼的技术译解员,输出中文 markdown,不写前言后语。",
         "messages": [{"role": "user", "content": _PROMPT.format(section=section)}],
     }).encode()

@@ -2302,6 +2302,9 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
                     model=entry.litellm_model)
             except Exception as e:  # noqa: BLE001
                 error = f"直连解读失败: {str(e)[:160]}"
+    if not report and not error:
+        # 空正文不静默:截断/模型异常时用户要看到原因,而非空白报告
+        error = "模型未返回正文(输出疑似被截断,可稍后重试)"
     return {"version": version, "raw": section, "report": report,
             "error": error}
 
