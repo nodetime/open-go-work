@@ -73,7 +73,8 @@ export function ModelsMobile({ onChanged }: { onChanged?: () => void }) {
         <UsageView />
       ) : (
         <>
-          <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled} />
+          <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled}
+                      busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower} />
 
           {ctl.formOpen && (
             <ModelForm
@@ -330,11 +331,18 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 function GatewayBar({
   gateway,
   hasEnabled,
+  busy,
+  msg,
+  onPower,
 }: {
   gateway: ModelsResponse["gateway"] | undefined
   hasEnabled: boolean
+  busy: boolean
+  msg: string
+  onPower: (on: boolean) => void
 }) {
   const { state, dot, text } = gatewayInfo(gateway)
+  const canStart = state === "off" ? hasEnabled : state === "failed"
   return (
     <div className="rounded-lg border border-border bg-card px-3.5 py-2.5 text-[12px]">
       <div className="flex items-center gap-2">
@@ -352,15 +360,23 @@ function GatewayBar({
         >
           {text}
         </span>
+        {(canStart || state === "running") && (
+          <button
+            type="button"
+            disabled={busy || state === "starting"}
+            onClick={() => onPower(state !== "running")}
+            className="shrink-0 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+          >
+            {busy ? "处理中…" : state === "running" ? "停止" : "启动"}
+          </button>
+        )}
         <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
           <Cpu className="size-3" strokeWidth={1.75} />
           LiteLLM
         </span>
       </div>
-      {state === "off" && hasEnabled && (
-        <p className="mt-1.5 break-all font-mono text-[10px] text-muted-foreground">
-          litellm 未安装:cd apps/server && uv pip install -e ".[gateway]"
-        </p>
+      {msg && (
+        <p className="mt-1.5 break-all text-[10px] text-muted-foreground">{msg}</p>
       )}
     </div>
   )

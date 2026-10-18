@@ -106,6 +106,18 @@ export function probeModel(id: number): Promise<ProbeResult> {
   return sendJson<ProbeResult>("POST", `/api/models/${id}/probe`, {})
 }
 
+export type GatewayStatusDto = ModelsResponse["gateway"]
+
+/** 手动启动网关(幂等;start 要等健康检查,最长约 30s)。 */
+export function gatewayStart(): Promise<GatewayStatusDto> {
+  return sendJson<GatewayStatusDto>("POST", "/api/gateway/start", {})
+}
+
+/** 手动停止网关:CC 链路降级直连,解读类功能走直连通道。 */
+export function gatewayStop(): Promise<GatewayStatusDto> {
+  return sendJson<GatewayStatusDto>("POST", "/api/gateway/stop", {})
+}
+
 /** 拉上游最新模型列表:凭据取首个带凭据的启用条目;in_catalog 标注是否已入库。 */
 export function fetchUpstream(): Promise<UpstreamResponse> {
   return getJson<UpstreamResponse>("/api/models/upstream")

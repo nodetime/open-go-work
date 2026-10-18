@@ -73,8 +73,9 @@ def main() -> None:
         run(["git", "-C", str(root), "pull", "--ff-only"])
     expected = target_commit()
     step(f"② 目标版本:{expected}")
-    step("③ 后端依赖(uv sync)")
-    run(["uv", "sync", "--group", "dev"], check=True, cwd=str(SERVER))
+    step("③ 后端依赖(uv sync;gateway extra 必带——uv 精确同步,漏了会把 litellm 卸掉)")
+    run(["uv", "sync", "--group", "dev", "--extra", "gateway"],
+        check=True, cwd=str(SERVER))
     step("④ 前端构建")
     run(["npm", "run", "build", "--prefix", str(WEB)], check=True)
     migrate()

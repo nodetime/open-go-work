@@ -40,13 +40,27 @@ class FakeProber:
 
 
 class FakeGateway:
-    """网关替身:记录 restart 次数;state 恒 running。"""
+    """网关替身:记录 restart/start/stop 次数;state 可切换(初始 running)。"""
 
     def __init__(self) -> None:
         self.restarts = 0
+        self.starts = 0
+        self.stops = 0
+        self._state = "running"
 
     def state(self) -> str:
-        return "running"
+        return self._state
+
+    def is_running(self) -> bool:
+        return self._state == "running"
+
+    async def start(self) -> None:
+        self.starts += 1
+        self._state = "running"
+
+    async def stop(self) -> None:
+        self.stops += 1
+        self._state = "off"
 
     async def restart(self) -> None:
         self.restarts += 1
@@ -264,3 +278,23 @@ def test_上游列表_上游不可达_502(env):
     import httpx
     client.app.state.prober.error = httpx.ConnectError("refused")
     assert client.get("/api/models/upstream").status_code == 502
+
+
+def test_网关手动启停_幂等与状态回传(env):
+    """start 幂能(running 时 no-op)、stop 真停;端点回传 GatewayStatus 供前端刷新。"""
+    client, _models, gateway = env
+    # 初始 running:start 应幂等(不重复拉起)
+    r = client.post("/api/gateway/start")
+    assert r.status_code == 200
+    assert r.json() == {"state": "running", "port": 4600}
+    assert gateway.starts == 0  # 已在跑,no-op
+
+    r = client.post("/api/gateway/stop")
+    assert r.status_code == 200
+    assert r.json() == {"state": "off", "port": 4600}
+    assert gateway.stops == 1
+
+    # off → start 真启动(litellm 未装/无启用条目时服务端如实落 off,前端照实展示)
+    r = client.post("/api/gateway/start")
+    assert r.json()["state"] == "running"
+    assert gateway.starts == 1

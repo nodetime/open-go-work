@@ -6,6 +6,8 @@ import {
   deleteModel,
   fetchModels,
   fetchUpstream,
+  gatewayStart,
+  gatewayStop,
   probeModel,
   updateModel,
   type ModelEntryItem,
@@ -66,6 +68,8 @@ export function useModelsCatalog(onChanged?: () => void) {
   const [probing, setProbing] = useState<Record<number, ProbeState>>({})
   const [upstream, setUpstream] = useState<UpstreamResponse | null>(null)
   const [syncMsg, setSyncMsg] = useState("")
+  const [gwBusy, setGwBusy] = useState(false)
+  const [gwMsg, setGwMsg] = useState("")
 
   const load = useCallback(() => {
     fetchModels().then(setData).catch(() => {})
@@ -139,6 +143,23 @@ export function useModelsCatalog(onChanged?: () => void) {
     })
   }
 
+  /** 手动启/停网关:start 最长等 30s 健康检查;结束刷新目录与提示。 */
+  async function gwPower(on: boolean) {
+    setGwBusy(true)
+    setGwMsg("")
+    try {
+      const r = on ? await gatewayStart() : await gatewayStop()
+      if (on && r.state === "off") {
+        setGwMsg("启动未成功:litellm 未安装或无启用条目")
+      }
+    } catch (e) {
+      setGwMsg(e instanceof Error ? e.message : "操作失败")
+    } finally {
+      setGwBusy(false)
+      load()
+    }
+  }
+
   return {
     tab,
     setTab,
@@ -149,6 +170,8 @@ export function useModelsCatalog(onChanged?: () => void) {
     probing,
     upstream,
     syncMsg,
+    gwBusy,
+    gwMsg,
     formOpen,
     closeForm,
     closeUpstream,
@@ -159,6 +182,7 @@ export function useModelsCatalog(onChanged?: () => void) {
     probe,
     syncUpstream,
     importFromUpstream,
+    gwPower,
   }
 }
 

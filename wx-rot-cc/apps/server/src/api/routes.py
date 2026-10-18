@@ -1907,6 +1907,29 @@ async def models_list(request: Request) -> ModelsResponse:
     )
 
 
+def _gateway_status(request: Request) -> GatewayStatus:
+    return GatewayStatus(state=request.app.state.gateway.state(),
+                         port=request.app.state.settings.gateway_port)
+
+
+@router.post("/api/gateway/start", response_model=GatewayStatus)
+async def gateway_start(request: Request) -> GatewayStatus:
+    """手动启动网关(幂等:running 时 no-op;await 到状态结算,最长约 30s)。"""
+    _admin(request)
+    gw = request.app.state.gateway
+    if not gw.is_running():
+        await gw.start()
+    return _gateway_status(request)
+
+
+@router.post("/api/gateway/stop", response_model=GatewayStatus)
+async def gateway_stop(request: Request) -> GatewayStatus:
+    """手动停止网关:CC 消息链路将降级直连,解读类功能走直连通道。"""
+    _admin(request)
+    await request.app.state.gateway.stop()
+    return _gateway_status(request)
+
+
 @router.post("/api/models", response_model=ModelItem)
 async def models_create(request: Request, body: ModelCreateIn) -> ModelItem:
     """新增模型条目;置默认/视觉位时经 store 先清后置收回旧行,随后热重启网关。"""

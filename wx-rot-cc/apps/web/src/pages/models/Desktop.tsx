@@ -66,7 +66,8 @@ export function ModelsDesktop({ onChanged }: { onChanged?: () => void }) {
         <UsageView />
       ) : (
         <>
-          <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled} />
+          <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled}
+                      busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower} />
 
           {ctl.formOpen && (
             <ModelForm
@@ -347,11 +348,18 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 function GatewayBar({
   gateway,
   hasEnabled,
+  busy,
+  msg,
+  onPower,
 }: {
   gateway: ModelsResponse["gateway"] | undefined
   hasEnabled: boolean
+  busy: boolean
+  msg: string
+  onPower: (on: boolean) => void
 }) {
   const { state, dot, text } = gatewayInfo(gateway)
+  const canStart = state === "off" ? hasEnabled : state === "failed"
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-4 py-2.5 text-[13px]">
       <span
@@ -367,14 +375,22 @@ function GatewayBar({
       >
         {text}
       </span>
+      {(canStart || state === "running") && (
+        <button
+          type="button"
+          disabled={busy || state === "starting"}
+          onClick={() => onPower(state !== "running")}
+          className="rounded-md border border-border px-2 py-0.5 text-[12px] text-muted-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+        >
+          {busy ? "处理中…" : state === "running" ? "停止" : "启动"}
+        </button>
+      )}
       <span className="ml-auto flex items-center gap-1 text-[11px] text-muted-foreground">
         <Cpu className="size-3" strokeWidth={1.75} />
         LiteLLM 网关
       </span>
-      {state === "off" && hasEnabled && (
-        <span className="w-full font-mono text-[11px] text-muted-foreground">
-          litellm 未安装:cd apps/server &&amp; uv pip install -e ".[gateway]"
-        </span>
+      {msg && (
+        <span className="w-full text-[11px] text-muted-foreground">{msg}</span>
       )}
     </div>
   )
