@@ -80,7 +80,9 @@ class PwManager:
         """pip 装/升降级用户级 playwright;空版本=最新。返回命令输出尾部。"""
         args = [self._py, "-m", "pip", "install", "--user",
                 "--break-system-packages", "-q"]
-        args.append(f"playwright=={version}" if version else "playwright -U")
+        # 包名与 -U 必须是两个参数:拼一起 pip 报 Invalid requirement
+        args.append(f"playwright=={version}") if version else args.extend(
+            ["playwright", "-U"])
         return await _run_async(args)
 
     # ---- 浏览器(ms-playwright 缓存) -----------------------------------

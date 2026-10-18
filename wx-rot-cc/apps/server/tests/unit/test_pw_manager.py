@@ -83,3 +83,20 @@ def test_旧revision识别_当前引用的留下(mgr, tmp_path, monkeypatch):
     assert ("chromium", "1234") in names
     assert ("chromium_headless_shell", "1234") in names
     assert all(r != "1243" for _, r in names)
+
+
+async def test_装库命令_空版本包名与U是两个参数(monkeypatch, mgr):
+    """回归实案(2026-10-18):'playwright -U' 拼成单参数,pip 报
+    Invalid requirement: 'playwright -U'。包名与标志必须分家。"""
+    captured: list[list[str]] = []
+
+    async def fake_run(args):
+        captured.append(args)
+        return "ok"
+
+    monkeypatch.setattr("infrastructure.pw_manager._run_async", fake_run)
+    await mgr.install_lib("")
+    assert captured[0][-2:] == ["playwright", "-U"]
+
+    await mgr.install_lib("1.63.0")
+    assert captured[1][-1] == "playwright==1.63.0"
