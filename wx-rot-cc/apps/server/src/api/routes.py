@@ -889,6 +889,69 @@ async def project_delete(request: Request, project_id: int) -> dict:
     return {"ok": True}
 
 
+def _observability_state(request: Request, project, available: bool) -> dict:
+    base = request.app.state.settings.langfuse_base_url
+    return {
+        "available": available,
+        "enabled": project.observability_enabled,
+        "langfuse_project": (f"{project.id} · {project.name}"
+                             if project.langfuse_project_id else None),
+        "url": (f"{base}/project/{project.langfuse_project_id}/traces"
+                if project.langfuse_project_id else None),
+    }
+
+
+@router.get("/api/projects/{project_id}/observability")
+async def observability_status(request: Request, project_id: int) -> dict:
+    """项目观测状态:Langfuse 可用性 + 开关 + 关联项目与直达链接。"""
+    _admin(request)
+    project = request.app.state.projects.get_of(project_id)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    lf = getattr(request.app.state, "langfuse", None)
+    available = bool(lf) and await asyncio.to_thread(lf.probe)
+    return _observability_state(request, project, available)
+
+
+@router.post("/api/projects/{project_id}/observability")
+async def observability_toggle(request: Request, project_id: int,
+                               body: dict) -> dict:
+    """一键开关:开 = 建 Langfuse 项目(id·名称)+ 发密钥 + 写项目 env 段;
+    关 = 撤 env 段(Langfuse 侧项目与数据保留)。Langfuse 离线时 409 提示。"""
+    _admin(request)
+    lf = getattr(request.app.state, "langfuse", None)
+    if lf is None or not await asyncio.to_thread(lf.probe):
+        raise HTTPException(409, "Langfuse 不可用:未部署或未配置管理账号(.env 四项)")
+    projects = request.app.state.projects
+    project = projects.get_of(project_id)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    creds = request.app.state.creds  # 组装根代持(架构红线:api 不碰 infrastructure)
+    enabled = bool(body.get("enabled"))
+    if enabled:
+        if not project.langfuse_project_id:
+            lf_id = await asyncio.to_thread(
+                lf.create_project, f"{project.id} · {project.name}")
+            pk, sk = await asyncio.to_thread(lf.create_api_key, lf_id)
+            creds.write(f"langfuse:{project.id}:pk", pk)
+            creds.write(f"langfuse:{project.id}:sk", sk)
+            projects.set_observability(project_id, enabled=True,
+                                       langfuse_project_id=lf_id)
+        else:
+            projects.set_observability(project_id, enabled=True)
+        write_env = request.app.state.write_obs_env  # 同红线:组装注入
+        write_env(project.cwd, {
+            "TRACE_TO_LANGFUSE": "true",
+            "LANGFUSE_PUBLIC_KEY": creds.read(f"langfuse:{project.id}:pk"),
+            "LANGFUSE_SECRET_KEY": creds.read(f"langfuse:{project.id}:sk"),
+            "LANGFUSE_BASE_URL": request.app.state.settings.langfuse_base_url,
+        })
+    else:
+        projects.set_observability(project_id, enabled=False)
+        request.app.state.write_obs_env(project.cwd, None)
+    return _observability_state(request, projects.get_of(project_id), True)
+
+
 @router.post("/api/projects/import", response_model=None)
 async def projects_import(request: Request, body: GitImportIn) -> object:
     """git 远端导入建项目:检出到 work/p{id}(项目即仓库根),三流目录

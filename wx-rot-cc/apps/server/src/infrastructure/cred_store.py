@@ -10,6 +10,15 @@ from pathlib import Path
 
 _KNOWN = {"zhihu_zc0", "zhipu_key", "oss_ak", "oss_secret"}
 
+
+def _valid_name(name: str) -> bool:
+    """已知静态键,或 langfuse:{项目id}:pk|sk 动态族(项目级观测密钥)。"""
+    if name in _KNOWN:
+        return True
+    parts = name.split(":")
+    return (len(parts) == 3 and parts[0] == "langfuse"
+            and parts[1].isdigit() and parts[2] in ("pk", "sk"))
+
 # 外部同步锚点(测试可覆写;生产指向真实路径)
 _SERVER_ENV = Path(__file__).resolve().parents[1].parent / ".env"
 
@@ -58,8 +67,8 @@ def read_credential(name: str) -> str:
 
 
 def write_credential(name: str, value: str) -> None:
-    """写凭证(空值=清除);仅认已知键,防 JSON 被塞野字段。"""
-    if name not in _KNOWN:
+    """写凭证(空值=清除);仅认已知键与 langfuse 动态族,防 JSON 被塞野字段。"""
+    if not _valid_name(name):
         raise KeyError(f"未知凭证:{name}")
     data = _load()
     if value.strip():

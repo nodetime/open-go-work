@@ -254,6 +254,39 @@ def _project_env(cwd: str) -> dict[str, str]:
     return out
 
 
+_OBS_ENV_KEYS = ("TRACE_TO_LANGFUSE", "LANGFUSE_PUBLIC_KEY",
+                 "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL")
+
+
+def write_observability_env(cwd: str, values: dict[str, str] | None) -> None:
+    """项目 settings.json 的观测 env 段:values=None 撤四键;其余内容原样。
+
+    原子替换落盘;观测开关(项目级 Langfuse)的唯一写口。
+    """
+    p = Path(cwd) / ".claude" / "settings.json"
+    try:
+        data = json.loads(p.read_text("utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    env = data.get("env") or {}
+    for k in _OBS_ENV_KEYS:
+        env.pop(k, None)
+    if values:
+        env.update({k: str(v) for k, v in values.items()
+                    if k in _OBS_ENV_KEYS})
+    if env:
+        data["env"] = env
+    else:
+        data.pop("env", None)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                   encoding="utf-8")
+    tmp.replace(p)
+
+
 class ClaudeCliRunner:
     """ports.ClaudeRunner 的 subprocess 实现:每次调用起一个 claude -p 进程。
 

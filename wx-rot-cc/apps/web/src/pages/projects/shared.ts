@@ -7,9 +7,12 @@ import { importProject } from "@/lib/gitApi"
 import {
   createProject,
   deleteProject,
+  fetchObservability,
   fetchPlanDir,
   savePlanDir,
   selectProject,
+  toggleObservability,
+  type ObservabilityState,
   type Project,
 } from "@/lib/projectsApi"
 import {
@@ -188,6 +191,7 @@ export function useProjectDetail(project: Project, onChanged: () => void) {
   }
 
   return {
+    ...useObservability(project?.id ?? null),
     packs,
     records,
     usage,
@@ -205,4 +209,32 @@ export function useProjectDetail(project: Project, onChanged: () => void) {
     savePlan,
     toggle,
   }
+}
+
+/** 可观测开关逻辑:状态拉取 + 一键开关(离线置灰提示,不报错弹窗)。 */
+export function useObservability(projectId: number | null) {
+  const [state, setState] = useState<ObservabilityState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState("")
+
+  const load = useCallback(() => {
+    if (projectId == null) return
+    fetchObservability(projectId).then(setState).catch(() => setState(null))
+  }, [projectId])
+  useEffect(load, [load])
+
+  async function toggle() {
+    if (projectId == null || !state || busy) return
+    setBusy(true)
+    setMsg("")
+    try {
+      setState(await toggleObservability(projectId, !state.enabled))
+      setMsg(state.enabled ? "已关闭(历史数据保留)" : "已开启,下一轮对话起生效")
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "操作失败")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { obs: state, obsBusy: busy, obsMsg: msg, obsToggle: toggle }
 }

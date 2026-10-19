@@ -104,5 +104,12 @@ class Settings(BaseSettings):
     admin_user: str = "admin"
     admin_password: str = "admin123"
 
+    # Langfuse 观测(可选能力):管理账号/org 全配才可用;空 = 平台不启用
+    # 该能力,项目设置页显示离线提示而非报错
+    langfuse_base_url: str = "http://127.0.0.1:3000"
+    langfuse_admin_email: str = ""
+    langfuse_admin_password: str = ""
+    langfuse_org_id: str = ""
+
     # 前端构建产物目录(存在则由本服务托管;留空探测 ../web/dist)
     web_dist: Path | None = None

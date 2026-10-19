@@ -68,3 +68,23 @@ def test_oss读兼容oss_share_env(tmp_path, monkeypatch):
     envp.write_text("OSS_ACCESS_KEY_ID=LTAIlegacy\nOSS_SECRET_ACCESS_KEY=sklegacy\n", encoding="utf-8")
     assert read_credential("oss_ak") == "LTAIlegacy"
     assert read_credential("oss_secret") == "sklegacy"
+
+
+def test_langfuse动态键_读写清除(tmp_path, monkeypatch):
+    """langfuse:{项目id}:pk/sk 动态键族:白名单外的前缀拒绝,合法族可写读清。"""
+    import infrastructure.cred_store as cs
+    monkeypatch.setattr(cs, "_path", lambda: tmp_path / "credentials.json")
+
+    cs.write_credential("langfuse:3:pk", "pk-lf-abc")
+    cs.write_credential("langfuse:3:sk", "sk-lf-xyz")
+    assert cs.read_credential("langfuse:3:pk") == "pk-lf-abc"
+    assert cs.read_credential("langfuse:3:sk") == "sk-lf-xyz"
+
+    cs.write_credential("langfuse:3:pk", "")  # 空值=清除
+    assert cs.read_credential("langfuse:3:pk") == ""
+
+    import pytest
+    with pytest.raises(KeyError):
+        cs.write_credential("langfuse:3:other", "x")   # 族内只认 pk/sk 尾缀
+    with pytest.raises(KeyError):
+        cs.write_credential("foo:3:pk", "x")           # 非 langfuse 前缀拒绝

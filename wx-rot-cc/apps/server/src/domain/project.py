@@ -15,3 +15,6 @@ class Project:
     name: str
     cwd: str
     executor: str = "local"  # local | docker | remote(执行平面预留)
+    # 项目级 Langfuse 观测(非必开能力):关联的 Langfuse 项目与开关
+    langfuse_project_id: str | None = None
+    observability_enabled: bool = False

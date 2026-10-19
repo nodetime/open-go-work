@@ -92,3 +92,27 @@ export async function savePlanDir(
   }
   return (await res.json()) as { ok: boolean; plan_dir: string }
 }
+
+export interface ObservabilityState {
+  available: boolean
+  enabled: boolean
+  langfuse_project: string | null
+  url: string | null
+}
+
+export function fetchObservability(projectId: number): Promise<ObservabilityState> {
+  return getJson<ObservabilityState>(`/api/projects/${projectId}/observability`)
+}
+
+export async function toggleObservability(
+  projectId: number, enabled: boolean
+): Promise<ObservabilityState> {
+  const res = await fetch(`/api/projects/${projectId}/observability`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
+    body: JSON.stringify({ enabled }),
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
+  return (await res.json()) as ObservabilityState
+}

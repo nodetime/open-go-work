@@ -28,6 +28,7 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
     c.executescript(
         "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);"
         "INSERT INTO alembic_version VALUES ('e010');"
+        "CREATE TABLE project (id INTEGER PRIMARY KEY, sender TEXT, name TEXT," " cwd TEXT, executor TEXT, current_session_id INTEGER, created_at DATETIME);" +
         "CREATE TABLE turn_event (id INTEGER PRIMARY KEY, session_id TEXT,"
         " turn_no INTEGER, seq INTEGER, kind TEXT, tool TEXT, text TEXT,"
         " payload TEXT, outbound_id INTEGER, created_at DATETIME);")
@@ -38,7 +39,7 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
     ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
-    assert ver == "e011" and "trace_id" in cols
+    assert ver == "e012" and "trace_id" in cols
 
 
 def test_新库无版本戳_启动stamp到head不动表(tmp_path):
@@ -54,4 +55,4 @@ def test_新库无版本戳_启动stamp到head不动表(tmp_path):
     ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
-    assert ver == "e011" and "trace_id" in cols
+    assert ver == "e012" and "trace_id" in cols

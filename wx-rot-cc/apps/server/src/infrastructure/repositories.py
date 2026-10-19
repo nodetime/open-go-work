@@ -102,6 +102,11 @@ class ProjectRow(Base):
     # 指针语义由 store 层维护(失效允许、有回退),不加库级 FK 与迁移对齐
     # (e008 迁移即裸列;SQLite 补 FK 需重建表,代价大于收益)
     current_session_id: Mapped[int | None] = mapped_column(default=None)
+    # 项目级观测(e012):Langfuse 项目锚(id 不随改名变)+ 开关
+    langfuse_project_id: Mapped[str | None] = mapped_column(
+        String(64), default=None)
+    observability_enabled: Mapped[int] = mapped_column(
+        default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -252,7 +257,28 @@ class SqliteProjectStore:
 
     @staticmethod
     def _to_domain(r: ProjectRow) -> Project:
-        return Project(id=r.id, sender=r.sender, name=r.name, cwd=r.cwd, executor=r.executor)
+        return Project(id=r.id, sender=r.sender, name=r.name, cwd=r.cwd,
+                       executor=r.executor,
+                       langfuse_project_id=r.langfuse_project_id,
+                       observability_enabled=bool(r.observability_enabled))
+
+    def get_of(self, project_id: int) -> Project | None:
+        with Session(self._engine) as session:
+            row = session.get(ProjectRow, project_id)
+        return self._to_domain(row) if row else None
+
+    def set_observability(self, project_id: int, *, enabled: bool,
+                          langfuse_project_id: str | None = None) -> bool:
+        """项目级观测开关落库;langfuse_project_id 只在首次创建时写入(id 锚定)。"""
+        with Session(self._engine) as session:
+            row = session.get(ProjectRow, project_id)
+            if row is None:
+                return False
+            row.observability_enabled = 1 if enabled else 0
+            if langfuse_project_id and not row.langfuse_project_id:
+                row.langfuse_project_id = langfuse_project_id
+            session.commit()
+        return True
 
 
 class SqliteSessionStore:

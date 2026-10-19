@@ -170,6 +170,16 @@ async def lifespan(app: FastAPI):
     app.state.skill_packs = skill_packs
     app.state.gateway = gateway
     app.state.prober = HttpProber()
+    # 项目级 Langfuse 观测(可选能力):admin tRPC 客户端 + env 段写口
+    # (组装根代持;未配管理账号时 probe 恒 False,API 层优雅降级)
+    from infrastructure.langfuse_admin import LangfuseAdmin
+    from infrastructure.cred_store import CredStore
+    from infrastructure.claude_runner import write_observability_env
+    app.state.langfuse = LangfuseAdmin(
+        settings.langfuse_base_url, settings.langfuse_admin_email,
+        settings.langfuse_admin_password, settings.langfuse_org_id)
+    app.state.creds = CredStore()
+    app.state.write_obs_env = write_observability_env
     # 热审批(specs/2026-10-12-hot-approval-design):桥两配置(幂等)+ 内存
     # 审批表;redact 复用 runner 的脱敏(组装根可 import infra)
     from application.approval_service import ApprovalService

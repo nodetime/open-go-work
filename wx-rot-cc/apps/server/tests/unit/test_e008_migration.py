@@ -87,6 +87,8 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     c.execute("INSERT INTO plan_request (sender, plan_text, status, created_at)"
               " VALUES ('wxid_old', '旧方案', 'cancelled', '2026-09-01 00:00:00')")
     # 真实 e008 库必有 chat_session(e008 建);e010 要 ALTER 它
+    # 真实 e008 库亦必有 project(e001 起);e012 要 ALTER 它
+    c.execute("CREATE TABLE project (id INTEGER PRIMARY KEY, sender VARCHAR(64)," " name VARCHAR(32), cwd VARCHAR(256), executor VARCHAR(16)," " current_session_id INTEGER, created_at DATETIME)")
     c.execute("CREATE TABLE chat_session (id INTEGER PRIMARY KEY AUTOINCREMENT,"
               "project_id INTEGER, title VARCHAR(64), cc_session_id VARCHAR(128),"
               "model_alias VARCHAR(64), created_at DATETIME, updated_at DATETIME)")
@@ -106,4 +108,4 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
-    assert version == "e011"  # head: e009(result) → e010(sid_origin) → e011(trace_id)
+    assert version == "e012"  # head: …→ e011(trace_id) → e012(project 观测两列)

@@ -221,6 +221,50 @@ function ProjectDetail({
             <dd className="font-mono text-[11px]">{project.executor}</dd>
           </div>
           <div className="flex gap-2">
+            <dt className="text-muted-foreground">可观测</dt>
+            <dd className="flex min-w-0 flex-wrap items-center gap-2">
+              {d.obs == null ? (
+                <span className="text-muted-foreground/70">检测中…</span>
+              ) : !d.obs.available ? (
+                <span
+                  className="text-muted-foreground/70"
+                  title="平台未接 Langfuse 或管理账号未配置(server .env 四项)"
+                >
+                  Langfuse 离线
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={d.obsBusy}
+                    onClick={() => void d.obsToggle()}
+                    className={cn(
+                      "rounded-md border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-50",
+                      d.obs.enabled
+                        ? "border-primary/50 text-primary"
+                        : "border-border text-muted-foreground hover:border-primary hover:text-primary",
+                    )}
+                  >
+                    {d.obsBusy ? "处理中…" : d.obs.enabled ? "已开启" : "开启"}
+                  </button>
+                  {d.obs.enabled && d.obs.url && (
+                    <a
+                      href={d.obs.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="truncate font-mono text-[11px] text-primary hover:underline"
+                    >
+                      {d.obs.langfuse_project} ↗
+                    </a>
+                  )}
+                </>
+              )}
+              {d.obsMsg && (
+                <span className="font-sans text-[10px] text-muted-foreground">{d.obsMsg}</span>
+              )}
+            </dd>
+          </div>
+          <div className="flex gap-2">
             <dt className="text-muted-foreground">联系人</dt>
             <dd className="truncate font-mono text-[11px]">{project.sender}</dd>
           </div>
