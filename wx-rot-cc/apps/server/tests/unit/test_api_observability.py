@@ -84,6 +84,11 @@ def test_开启_离线409_在线全链(env):
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
     assert s["env"]["LANGFUSE_PUBLIC_KEY"] == "pk-lf-1"
     assert s["env"]["TRACE_TO_LANGFUSE"] == "true"
+    # CC 原生 OTLP 直打 v3(json 协议+鉴权头)一并写入
+    assert s["env"]["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/json"
+    assert s["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://lf/api/public/otel"
+    assert "authorization=Basic " in s["env"]["OTEL_EXPORTER_OTLP_HEADERS"]
+    assert s["env"]["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
 
 
 def test_开启幂等_已有锚不重建(env):

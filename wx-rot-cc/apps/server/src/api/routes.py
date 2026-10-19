@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import io
 import json
@@ -955,11 +956,24 @@ async def _observability_apply(request, project, enabled, lf, projects, creds) -
         else:
             projects.set_observability(project.id, enabled=True)
         write_env = request.app.state.write_obs_env  # 同红线:组装注入
+        pk = creds.read_credential(f"langfuse:{project.id}:pk")
+        sk = creds.read_credential(f"langfuse:{project.id}:sk")
+        b64 = base64.b64encode(f"{pk}:{sk}".encode()).decode()
+        base = request.app.state.settings.langfuse_base_url
         write_env(project.cwd, {
             "TRACE_TO_LANGFUSE": "true",
-            "LANGFUSE_PUBLIC_KEY": creds.read_credential(f"langfuse:{project.id}:pk"),
-            "LANGFUSE_SECRET_KEY": creds.read_credential(f"langfuse:{project.id}:sk"),
-            "LANGFUSE_BASE_URL": request.app.state.settings.langfuse_base_url,
+            "LANGFUSE_PUBLIC_KEY": pk,
+            "LANGFUSE_SECRET_KEY": sk,
+            "LANGFUSE_BASE_URL": base,
+            # CC 原生 OTLP 直打 v3(json):四件套+Beta+鉴权头
+            "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+            "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+            "OTEL_TRACES_EXPORTER": "otlp",
+            "OTEL_METRICS_EXPORTER": "none",
+            "OTEL_LOGS_EXPORTER": "none",
+            "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+            "OTEL_EXPORTER_OTLP_ENDPOINT": f"{base}/api/public/otel",
+            "OTEL_EXPORTER_OTLP_HEADERS": f"authorization=Basic {b64}",
         })
     else:
         projects.set_observability(project.id, enabled=False)

@@ -254,12 +254,20 @@ def _project_env(cwd: str) -> dict[str, str]:
     return out
 
 
-_OBS_ENV_KEYS = ("TRACE_TO_LANGFUSE", "LANGFUSE_PUBLIC_KEY",
-                 "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL")
+_OBS_ENV_KEYS = (
+    # hook 路(SDK 4.x 捡 OTEL_EXPORTER_OTLP_* 直打,同源双保险)
+    "TRACE_TO_LANGFUSE", "LANGFUSE_PUBLIC_KEY",
+    "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL",
+    # CC 原生 OTLP 路(v3 实测 http/json 才落库;protobuf 被 v4/v3 双拒)
+    "CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
+    "OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER",
+    "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_HEADERS",
+)
 
 
 def write_observability_env(cwd: str, values: dict[str, str] | None) -> None:
-    """项目 settings.json 的观测 env 段:values=None 撤四键;其余内容原样。
+    """项目 settings.json 的观测 env 段:values=None 撤全部观测键;其余原样。
 
     原子替换落盘;观测开关(项目级 Langfuse)的唯一写口。
     """
