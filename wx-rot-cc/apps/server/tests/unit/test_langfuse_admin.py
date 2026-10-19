@@ -56,7 +56,7 @@ def test_建项目_发key_tRPC全链():
                 "id": "prj-9", "name": "p1 · 测试"}}}})
         if request.url.path == "/api/trpc/projectApiKeys.create":
             return httpx.Response(200, json={"result": {"data": {"json": {
-                "publicKey": "pk-lf-x", "displaySecretKey": "sk-lf-y"}}}})
+                "publicKey": "pk-lf-x", "displaySecretKey": "sk-lf-...y", "secretKey": "sk-lf-y"}}}})
         return httpx.Response(404)
 
     a = _admin(httpx.MockTransport(handler))

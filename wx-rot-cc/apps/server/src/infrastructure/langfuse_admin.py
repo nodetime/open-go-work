@@ -47,7 +47,8 @@ class LangfuseAdmin:
     def create_api_key(self, project_id: str) -> tuple[str, str]:
         """签发项目级密钥对(明文 sk 仅此一次返回,调用方负责入库)。"""
         d = self._trpc("projectApiKeys.create", {"projectId": project_id})
-        return d["publicKey"], d["displaySecretKey"]
+        # displaySecretKey 是掩码(sk-lf-...xxxx);secretKey 才是仅此一次的明文
+        return d["publicKey"], d["secretKey"]
 
     def rename_project(self, project_id: str, name: str) -> None:
         self._trpc("projects.update", {"projectId": project_id, "name": name})
