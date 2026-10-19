@@ -20,6 +20,7 @@ import re
 import shlex
 import signal
 import time
+from pathlib import Path
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -234,6 +235,23 @@ class _PooledSession:
         for t in turns:
             if not t.future.done():
                 t.future.set_exception(fatal(msg))
+
+
+def _project_env(cwd: str) -> dict[str, str]:
+    """项目 .claude/settings.json 的 env 段 → 进程 env(项目自描述透传)。
+
+    缺文件/坏 JSON/无 env 段一律空 dict;标量转 str,嵌套结构剔除。
+    """
+    try:
+        data = json.loads(
+            (Path(cwd) / ".claude" / "settings.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in (data.get("env") or {}).items():
+        if isinstance(v, (str, int, float, bool)):
+            out[k] = str(v)
+    return out
 
 
 class ClaudeCliRunner:
@@ -468,7 +486,14 @@ class ClaudeCliRunner:
     async def _spawn(
         self, args: list[str], cwd: str, env: dict[str, str] | None
     ) -> asyncio.subprocess.Process:
-        """起 claude 子进程(one-shot 与池共用;测试注入点)。"""
+        """起 claude 子进程(one-shot 与池共用;测试注入点)。
+
+        项目 .claude/settings.json 的 env 段自动合并(CC 启动期变量如 OTEL
+        exporter 读的是进程 env,settings 块自身注入时机太晚——2026-10-19 实案)。
+        """
+        merged = _project_env(cwd)
+        if env:
+            merged.update(env)  # 调用方显式 env 优先(网关切换等)
         try:
             return await asyncio.create_subprocess_exec(
                 *args,
@@ -476,7 +501,7 @@ class ClaudeCliRunner:
                 stdin=asyncio.subprocess.PIPE,  # 池进程的喂食通道(one-shot 不读,无害)
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env={**os.environ, **env} if env else None,  # 合并 os.environ:PATH 等不丢
+                env={**os.environ, **merged} if merged else None,  # 合并 os.environ:PATH 等不丢
                 # 行缓冲上限 16MB:stream-json 的单行事件可能很大(整份工具输出
                 # 一行 JSON),默认 64KB 会抛 "Separator is not found"
                 limit=16 * 1024 * 1024,
