@@ -45,9 +45,8 @@ def env(tmp_path: Path, monkeypatch):
                                   langfuse_base_url="http://lf")
     app.state.projects = projects
     app.state.langfuse = lf
-    from infrastructure.cred_store import CredStore
     from infrastructure.claude_runner import write_observability_env
-    app.state.creds = CredStore()
+    app.state.creds = cs  # 组装根注入的是模块本身(函数风格)
     app.state.write_obs_env = write_observability_env
     client = TestClient(app, headers={"x-admin-key": "k"})
     return client, projects, p, lf, tmp_path

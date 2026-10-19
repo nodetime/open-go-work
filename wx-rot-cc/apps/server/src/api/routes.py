@@ -933,8 +933,8 @@ async def observability_toggle(request: Request, project_id: int,
             lf_id = await asyncio.to_thread(
                 lf.create_project, f"{project.id} · {project.name}")
             pk, sk = await asyncio.to_thread(lf.create_api_key, lf_id)
-            creds.write(f"langfuse:{project.id}:pk", pk)
-            creds.write(f"langfuse:{project.id}:sk", sk)
+            creds.write_credential(f"langfuse:{project.id}:pk", pk)
+            creds.write_credential(f"langfuse:{project.id}:sk", sk)
             projects.set_observability(project_id, enabled=True,
                                        langfuse_project_id=lf_id)
         else:
@@ -942,8 +942,8 @@ async def observability_toggle(request: Request, project_id: int,
         write_env = request.app.state.write_obs_env  # 同红线:组装注入
         write_env(project.cwd, {
             "TRACE_TO_LANGFUSE": "true",
-            "LANGFUSE_PUBLIC_KEY": creds.read(f"langfuse:{project.id}:pk"),
-            "LANGFUSE_SECRET_KEY": creds.read(f"langfuse:{project.id}:sk"),
+            "LANGFUSE_PUBLIC_KEY": creds.read_credential(f"langfuse:{project.id}:pk"),
+            "LANGFUSE_SECRET_KEY": creds.read_credential(f"langfuse:{project.id}:sk"),
             "LANGFUSE_BASE_URL": request.app.state.settings.langfuse_base_url,
         })
     else:
