@@ -273,6 +273,19 @@ function ProjectDetailMobile({
                       {d.obs.langfuse_project} ↗
                     </a>
                   )}
+                  {d.obs.enabled && d.obs.langfuse_project && (
+                    <button
+                      type="button"
+                      disabled={d.obsBusy}
+                      onClick={() => {
+                        if (window.confirm("删除 Langfuse 观测项目与密钥?数据不可恢复,可重新开启"))
+                          void d.obsDelete()
+                      }}
+                      className="shrink-0 rounded-md border border-destructive/40 px-2 py-0.5 text-[11px] text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                      删除
+                    </button>
+                  )}
                 </>
               )}
               {d.obsMsg && (

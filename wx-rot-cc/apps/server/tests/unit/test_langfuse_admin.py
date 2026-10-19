@@ -79,3 +79,29 @@ def test_tRPC报错_上抛带原因():
     a = _admin(httpx.MockTransport(handler))
     with pytest.raises(RuntimeError, match="orgId"):
         a.create_project("x")
+
+
+def test_删项目_已删容忍():
+    state = {"deleted": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/csrf":
+            return httpx.Response(200, json=CSRF,
+                                  headers={"Set-Cookie": "csrf=1"})
+        if request.url.path == "/api/auth/callback/credentials":
+            return httpx.Response(200, json={"url": "/"},
+                                  headers={"Set-Cookie": "session-token=s1"})
+        if request.url.path == "/api/trpc/projects.delete":
+            if state["deleted"]:  # 已删/无权:Langfuse 同报 not a member(HTTP 401)
+                return httpx.Response(401, json={"error": {"json": {
+                    "message": "User is not a member of this project",
+                    "code": -32001,
+                    "data": {"code": "UNAUTHORIZED", "httpStatus": 401}}}})
+            state["deleted"] = True
+            assert '"projectId":"prj-9"' in request.read().decode()
+            return httpx.Response(200, json={"result": {"data": {"json": True}}})
+        return httpx.Response(404)
+
+    a = _admin(httpx.MockTransport(handler))
+    assert a.delete_project("prj-9") is True
+    assert a.delete_project("prj-9") is False  # 容忍,不炸

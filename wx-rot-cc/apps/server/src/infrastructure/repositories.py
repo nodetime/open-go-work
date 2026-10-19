@@ -280,6 +280,17 @@ class SqliteProjectStore:
             session.commit()
         return True
 
+    def clear_observability(self, project_id: int) -> bool:
+        """一键删除:撤开关并清锚(下次开启重建全新 Langfuse 项目)。"""
+        with Session(self._engine) as session:
+            row = session.get(ProjectRow, project_id)
+            if row is None:
+                return False
+            row.observability_enabled = 0
+            row.langfuse_project_id = None
+            session.commit()
+        return True
+
 
 class SqliteSessionStore:
     """chat_session 表:微信端指针语义(ensure_current),Web 端显式携带。"""

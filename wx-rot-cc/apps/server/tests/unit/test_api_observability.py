@@ -19,6 +19,7 @@ class FakeLangfuse:
         self.online = online
         self.created: list[str] = []
         self.keys: dict[str, tuple[str, str]] = {}
+        self.deleted: list[str] = []
 
     def probe(self) -> bool:
         return self.online
@@ -30,6 +31,10 @@ class FakeLangfuse:
     def create_api_key(self, project_id: str) -> tuple[str, str]:
         self.keys[project_id] = (f"pk-{project_id}", f"sk-{project_id}")
         return self.keys[project_id]
+
+    def delete_project(self, project_id: str) -> bool:
+        self.deleted.append(project_id)
+        return True
 
 
 @pytest.fixture()
@@ -99,3 +104,29 @@ def test_关闭_撤env段_保留Langfuse项目(env):
     import json as j
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
     assert "LANGFUSE_PUBLIC_KEY" not in s.get("env", {})
+
+
+def test_一键删除_全链清除_重开重建(env):
+    client, projects, p, lf, _ = env
+    lf.online = False
+    assert client.delete(f"/api/projects/{p.id}/observability").status_code == 409
+
+    lf.online = True
+    client.post(f"/api/projects/{p.id}/observability", json={"enabled": True})
+    r = client.delete(f"/api/projects/{p.id}/observability")
+    assert r.status_code == 200, r.text
+    assert lf.deleted == ["lf-1"]  # 远端项目删了
+    assert cs.read_credential(f"langfuse:{p.id}:pk") == ""  # 密钥清了
+    np = projects.get_of(p.id)
+    assert np.observability_enabled is False
+    assert np.langfuse_project_id is None  # 锚清零
+    import json as j
+    s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
+    assert "LANGFUSE_PUBLIC_KEY" not in s.get("env", {})
+    assert r.json()["langfuse_project"] is None
+
+    # 重开:锚已清 → 建全新项目(修复"已存在"半失败的路径)
+    client.post(f"/api/projects/{p.id}/observability", json={"enabled": True})
+    assert len(lf.created) == 2
+    np = projects.get_of(p.id)
+    assert np.langfuse_project_id == "lf-2"

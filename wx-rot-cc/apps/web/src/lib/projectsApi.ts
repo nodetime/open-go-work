@@ -116,3 +116,16 @@ export async function toggleObservability(
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
   return (await res.json()) as ObservabilityState
 }
+
+/** 一键删除:Langfuse 项目 + 密钥 + env 段全链清除(可重开)。 */
+export async function deleteObservability(
+  projectId: number
+): Promise<ObservabilityState> {
+  const res = await fetch(`/api/projects/${projectId}/observability`, {
+    method: "DELETE",
+    headers: { "X-Admin-Key": getKey() },
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
+  return (await res.json()) as ObservabilityState
+}

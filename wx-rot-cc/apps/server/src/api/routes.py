@@ -890,7 +890,9 @@ async def project_delete(request: Request, project_id: int) -> dict:
 
 
 def _observability_state(request: Request, project, available: bool) -> dict:
-    base = request.app.state.settings.langfuse_base_url
+    # 浏览器从公网点开链接,优先公网地址;base_url 仅本机回环可达
+    settings = request.app.state.settings
+    base = settings.langfuse_public_url or settings.langfuse_base_url
     return {
         "available": available,
         "enabled": project.observability_enabled,
@@ -963,6 +965,35 @@ async def _observability_apply(request, project, enabled, lf, projects, creds) -
         projects.set_observability(project.id, enabled=False)
         request.app.state.write_obs_env(project.cwd, None)
     return _observability_state(request, projects.get_of(project.id), True)
+
+
+@router.delete("/api/projects/{project_id}/observability")
+async def observability_delete(request: Request, project_id: int) -> dict:
+    """一键删除:Langfuse 项目 + 密钥 + env 段 + 锚全链清除,可随时重开。
+    先删远端(失败即止,本地不动,可重试),再清本地。"""
+    _admin(request)
+    lf = getattr(request.app.state, "langfuse", None)
+    if lf is None or not await asyncio.to_thread(lf.probe):
+        raise HTTPException(409, "Langfuse 不可用:无法删除远端观测项目")
+    projects = request.app.state.projects
+    if projects.get_of(project_id) is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    creds = request.app.state.creds
+    import logging as _logging
+    try:
+        project = projects.get_of(project_id)
+        if project.langfuse_project_id:
+            await asyncio.to_thread(lf.delete_project, project.langfuse_project_id)
+        creds.write_credential(f"langfuse:{project_id}:pk", "")  # 空值=清除
+        creds.write_credential(f"langfuse:{project_id}:sk", "")
+        request.app.state.write_obs_env(project.cwd, None)
+        projects.clear_observability(project_id)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        _logging.getLogger(__name__).exception("观测删除失败")
+        raise HTTPException(500, f"观测删除失败:{type(e).__name__}: {e}") from e
+    return _observability_state(request, projects.get_of(project_id), True)
 
 
 @router.post("/api/projects/import", response_model=None)

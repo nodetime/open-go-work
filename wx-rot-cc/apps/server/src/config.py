@@ -107,6 +107,8 @@ class Settings(BaseSettings):
     # Langfuse 观测(可选能力):管理账号/org 全配才可用;空 = 平台不启用
     # 该能力,项目设置页显示离线提示而非报错
     langfuse_base_url: str = "http://127.0.0.1:3000"
+    # 浏览器直达地址(「可观测 ↗」链接用);空=回落 base_url(仅本机可达时够用)
+    langfuse_public_url: str = ""
     langfuse_admin_email: str = ""
     langfuse_admin_password: str = ""
     langfuse_org_id: str = ""

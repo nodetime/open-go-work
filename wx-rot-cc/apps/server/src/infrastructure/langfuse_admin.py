@@ -53,6 +53,16 @@ class LangfuseAdmin:
     def rename_project(self, project_id: str, name: str) -> None:
         self._trpc("projects.update", {"projectId": project_id, "name": name})
 
+    def delete_project(self, project_id: str) -> bool:
+        """删 Langfuse 项目;已删/无权(Langfuse 同报 not a member)容忍为已删。"""
+        try:
+            self._trpc("projects.delete", {"projectId": project_id})
+            return True
+        except RuntimeError as e:
+            if "not a member" in str(e):
+                return False
+            raise
+
     # ---- 内部 -----------------------------------------------------------
     def _login(self) -> None:
         csrf = self._client.get(f"{self._base}/api/auth/csrf").json()

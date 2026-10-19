@@ -6,6 +6,7 @@ import { fetchMessages, type MessageRecord } from "@/lib/api"
 import { importProject } from "@/lib/gitApi"
 import {
   createProject,
+  deleteObservability,
   deleteProject,
   fetchObservability,
   fetchPlanDir,
@@ -236,5 +237,20 @@ export function useObservability(projectId: number | null) {
       setBusy(false)
     }
   }
-  return { obs: state, obsBusy: busy, obsMsg: msg, obsToggle: toggle }
+
+  /** 一键删除:远端 Langfuse 项目与密钥一并清除,锚清零可随时重开。 */
+  async function remove() {
+    if (projectId == null || busy) return
+    setBusy(true)
+    setMsg("")
+    try {
+      setState(await deleteObservability(projectId))
+      setMsg("已删除(Langfuse 项目与密钥一并清除,可重新开启)")
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "删除失败")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { obs: state, obsBusy: busy, obsMsg: msg, obsToggle: toggle, obsDelete: remove }
 }
