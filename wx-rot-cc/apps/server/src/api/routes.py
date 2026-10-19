@@ -928,6 +928,19 @@ async def observability_toggle(request: Request, project_id: int,
         raise HTTPException(404, f"项目 {project_id} 不存在")
     creds = request.app.state.creds  # 组装根代持(架构红线:api 不碰 infrastructure)
     enabled = bool(body.get("enabled"))
+    # 观测链涉及外部服务(tRPC/凭证/env 写),异常带原文返回——不留裸 500
+    import logging as _logging
+    try:
+        return await _observability_apply(
+            request, project, enabled, lf, projects, creds)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        _logging.getLogger(__name__).exception("观测开关失败")
+        raise HTTPException(500, f"观测开关失败:{type(e).__name__}: {e}") from e
+
+
+async def _observability_apply(request, project, enabled, lf, projects, creds) -> dict:
     if enabled:
         if not project.langfuse_project_id:
             lf_id = await asyncio.to_thread(
