@@ -255,12 +255,9 @@ def _project_env(cwd: str) -> dict[str, str]:
 
 
 _OBS_ENV_KEYS = (
-    # hook 路(SDK 4.x 捡 OTEL_EXPORTER_OTLP_* 直打,同源双保险)
+    # hook 路(langfuse SDK 4.x 经 OTel 标准变量直打 v3;LANGFUSE_* 为 SDK 常规配置)
     "TRACE_TO_LANGFUSE", "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL",
-    # CC 原生 OTLP 路(v3 实测 http/json 才落库;protobuf 被 v4/v3 双拒)
-    "CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
-    "OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER",
     "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_HEADERS",
 )
