@@ -948,10 +948,10 @@ async def _observability_apply(request, project, enabled, lf, projects, creds) -
             pk, sk = await asyncio.to_thread(lf.create_api_key, lf_id)
             creds.write_credential(f"langfuse:{project.id}:pk", pk)
             creds.write_credential(f"langfuse:{project.id}:sk", sk)
-            projects.set_observability(project_id, enabled=True,
+            projects.set_observability(project.id, enabled=True,
                                        langfuse_project_id=lf_id)
         else:
-            projects.set_observability(project_id, enabled=True)
+            projects.set_observability(project.id, enabled=True)
         write_env = request.app.state.write_obs_env  # 同红线:组装注入
         write_env(project.cwd, {
             "TRACE_TO_LANGFUSE": "true",
@@ -960,9 +960,9 @@ async def _observability_apply(request, project, enabled, lf, projects, creds) -
             "LANGFUSE_BASE_URL": request.app.state.settings.langfuse_base_url,
         })
     else:
-        projects.set_observability(project_id, enabled=False)
+        projects.set_observability(project.id, enabled=False)
         request.app.state.write_obs_env(project.cwd, None)
-    return _observability_state(request, projects.get_of(project_id), True)
+    return _observability_state(request, projects.get_of(project.id), True)
 
 
 @router.post("/api/projects/import", response_model=None)
