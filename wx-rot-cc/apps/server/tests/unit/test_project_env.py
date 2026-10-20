@@ -42,7 +42,7 @@ def test_非字符串值转字符串_嵌套结构剔除(tmp_path):
 
 
 def test_观测env段_写入与撤除_保留无关内容(tmp_path):
-    """写入只动观测四键;撤除清四键;其他 env 键与 hooks 原样保留。"""
+    """写入只动观测八键;撤除清八键;其他 env 键与 hooks 原样保留。"""
     from infrastructure.claude_runner import write_observability_env
     import time
     (tmp_path / ".claude").mkdir()
@@ -52,18 +52,22 @@ def test_观测env段_写入与撤除_保留无关内容(tmp_path):
     }), encoding="utf-8")
 
     write_observability_env(str(tmp_path), {
-        "TRACE_TO_LANGFUSE": "true", "LANGFUSE_PUBLIC_KEY": "pk-x",
-        "LANGFUSE_SECRET_KEY": "sk-x", "LANGFUSE_BASE_URL": "http://127.0.0.1:3000",
+        "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "OTEL_TRACES_EXPORTER": "otlp",
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:3000/api/public/otel",
+        "OTEL_EXPORTER_OTLP_HEADERS": "authorization=Basic eA==",
     })
     d = json.loads((tmp_path / ".claude" / "settings.json").read_text("utf-8"))
-    assert d["env"]["TRACE_TO_LANGFUSE"] == "true"
-    assert d["env"]["LANGFUSE_PUBLIC_KEY"] == "pk-x"
+    assert d["env"]["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
+    assert d["env"]["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/json"
+    assert "TRACE_TO_LANGFUSE" not in d["env"]   # 旧 hook 键顺带被清
     assert d["env"]["KEEP_ME"] == "1"          # 无关键保留
     assert d["hooks"]["Stop"] == [{"hooks": []}]  # hooks 保留
 
     write_observability_env(str(tmp_path), None)  # 撤除
     d = json.loads((tmp_path / ".claude" / "settings.json").read_text("utf-8"))
-    assert "LANGFUSE_PUBLIC_KEY" not in d["env"]
-    assert "TRACE_TO_LANGFUSE" not in d["env"]
+    assert "CLAUDE_CODE_ENABLE_TELEMETRY" not in d["env"]
+    assert "OTEL_EXPORTER_OTLP_PROTOCOL" not in d["env"]
     assert d["env"] == {"KEEP_ME": "1"}
     assert "hooks" in d
