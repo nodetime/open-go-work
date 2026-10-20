@@ -72,7 +72,7 @@ export function SettingsDesktop({ status, onChanged }: SettingsProps) {
       <BuildCard />
 
       <p className="text-center text-[11px] text-muted-foreground/60">
-        wx-rot-cc · 微信个人号的 Claude Code 数字员工 · iLink 官方通道
+        wx-rot-cc · 微信个人号的数字员工 · iLink 官方通道
         <br />build {buildTime}
       </p>
     </div>

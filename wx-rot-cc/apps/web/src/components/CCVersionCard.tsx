@@ -82,7 +82,7 @@ export function CCVersionCard() {
     <section className="rounded-lg border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <div className="text-sm font-medium">运行时引擎(claude)</div>
+          <div className="text-sm font-medium">运行时引擎</div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             当前 <span className="font-mono">{cur}</span>
             {behind ? (
