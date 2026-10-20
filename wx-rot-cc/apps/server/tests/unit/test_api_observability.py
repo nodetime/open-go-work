@@ -78,17 +78,17 @@ def test_开启_离线409_在线全链(env):
     assert lf.created == [f"{p.id} · {p.name}"]  # 建项目名 = id · 名称
     np = projects.get_of(p.id)
     assert np.observability_enabled and np.langfuse_project_id == "lf-1"
-    # 密钥入凭证中心 + 项目 settings env 段写入
+    # 密钥入凭证中心 + 项目 settings env 段写入(原生 OTLP,无 hook 键)
     assert cs.read_credential(f"langfuse:{p.id}:pk") == "pk-lf-1"
     import json as j
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
-    assert s["env"]["LANGFUSE_PUBLIC_KEY"] == "pk-lf-1"
-    assert s["env"]["TRACE_TO_LANGFUSE"] == "true"
-    # hook 专用直打配置(json 协议+鉴权头);CC 原生遥测总闸不注入
+    assert "TRACE_TO_LANGFUSE" not in s["env"]
+    # 原生 OTLP 直打配置(json 协议+鉴权头);hook 已下,无 LANGFUSE_* 残留
     assert s["env"]["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/json"
     assert s["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://lf/api/public/otel"
     assert "authorization=Basic " in s["env"]["OTEL_EXPORTER_OTLP_HEADERS"]
-    assert "CLAUDE_CODE_ENABLE_TELEMETRY" not in s["env"]
+    assert s["env"]["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
+    assert "LANGFUSE_PUBLIC_KEY" not in s["env"]
 
 
 def test_开启幂等_已有锚不重建(env):

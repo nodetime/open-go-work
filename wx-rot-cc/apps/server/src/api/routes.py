@@ -961,12 +961,12 @@ async def _observability_apply(request, project, enabled, lf, projects, creds) -
         b64 = base64.b64encode(f"{pk}:{sk}".encode()).decode()
         base = request.app.state.settings.langfuse_base_url
         write_env(project.cwd, {
-            "TRACE_TO_LANGFUSE": "true",
-            "LANGFUSE_PUBLIC_KEY": pk,
-            "LANGFUSE_SECRET_KEY": sk,
-            "LANGFUSE_BASE_URL": base,
-            # hook 专用:SDK 4.x 经 OTel 标准变量直打 v3(json+鉴权头);
-            # 不注 CLAUDE_CODE_* 遥测总闸——原生 OTLP 路关闭,只留 hook 一路
+            # CC 原生 OTLP 直打 v3:树最细(interaction/llm_request/tool),零脚本维护
+            "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+            "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+            "OTEL_TRACES_EXPORTER": "otlp",
+            "OTEL_METRICS_EXPORTER": "none",
+            "OTEL_LOGS_EXPORTER": "none",
             "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
             "OTEL_EXPORTER_OTLP_ENDPOINT": f"{base}/api/public/otel",
             "OTEL_EXPORTER_OTLP_HEADERS": f"authorization=Basic {b64}",
