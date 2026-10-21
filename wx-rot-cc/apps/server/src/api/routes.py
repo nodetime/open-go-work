@@ -891,16 +891,18 @@ async def project_delete(request: Request, project_id: int) -> dict:
 
 
 def _observability_state(request: Request, project, available: bool) -> dict:
-    # 浏览器从公网点开链接,优先公网地址;base_url 仅本机回环可达
+    # 浏览器从公网点开链接,优先公网地址;base_url 仅本机回环可达。
+    # 采集基座=LoongSuite Pilot(机器级),数据统一回灌 collector 项目
     settings = request.app.state.settings
     base = settings.langfuse_public_url or settings.langfuse_base_url
+    col = settings.langfuse_collector_project_id
     return {
         "available": available,
         "enabled": project.observability_enabled,
-        "langfuse_project": (f"{project.id} · {project.name}"
-                             if project.langfuse_project_id else None),
-        "url": (f"{base}/project/{project.langfuse_project_id}/traces"
-                if project.langfuse_project_id else None),
+        "langfuse_project": ("wxrot-collector"
+                             if col and project.observability_enabled else None),
+        "url": (f"{base}/project/{col}/traces"
+                if col and project.observability_enabled else None),
     }
 
 
@@ -919,8 +921,8 @@ async def observability_status(request: Request, project_id: int) -> dict:
 @router.post("/api/projects/{project_id}/observability")
 async def observability_toggle(request: Request, project_id: int,
                                body: dict) -> dict:
-    """一键开关:开 = 建 Langfuse 项目(id·名称)+ 发密钥 + 写项目 env 段;
-    关 = 撤 env 段(Langfuse 侧项目与数据保留)。Langfuse 离线时 409 提示。"""
+    """一键开关(基座=LoongSuite Pilot,机器级采集统一回灌 Langfuse collector):
+    开 = 写归因注入 env 段(wxrot.project 标);关 = 撤 env。离线时 409 提示。"""
     _admin(request)
     lf = getattr(request.app.state, "langfuse", None)
     if lf is None or not await asyncio.to_thread(lf.probe):
@@ -945,31 +947,13 @@ async def observability_toggle(request: Request, project_id: int,
 
 async def _observability_apply(request, project, enabled, lf, projects, creds) -> dict:
     if enabled:
-        if not project.langfuse_project_id:
-            lf_id = await asyncio.to_thread(
-                lf.create_project, f"{project.id} · {project.name}")
-            pk, sk = await asyncio.to_thread(lf.create_api_key, lf_id)
-            creds.write_credential(f"langfuse:{project.id}:pk", pk)
-            creds.write_credential(f"langfuse:{project.id}:sk", sk)
-            projects.set_observability(project.id, enabled=True,
-                                       langfuse_project_id=lf_id)
-        else:
-            projects.set_observability(project.id, enabled=True)
-        write_env = request.app.state.write_obs_env  # 同红线:组装注入
-        pk = creds.read_credential(f"langfuse:{project.id}:pk")
-        sk = creds.read_credential(f"langfuse:{project.id}:sk")
-        b64 = base64.b64encode(f"{pk}:{sk}".encode()).decode()
-        base = request.app.state.settings.langfuse_base_url
-        write_env(project.cwd, {
-            # CC 原生 OTLP 直打 v3:树最细(interaction/llm_request/tool),零脚本维护
-            "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-            "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
-            "OTEL_TRACES_EXPORTER": "otlp",
-            "OTEL_METRICS_EXPORTER": "none",
-            "OTEL_LOGS_EXPORTER": "none",
-            "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
-            "OTEL_EXPORTER_OTLP_ENDPOINT": f"{base}/api/public/otel",
-            "OTEL_EXPORTER_OTLP_HEADERS": f"authorization=Basic {b64}",
+        # 采集基座=LoongSuite Pilot(机器级 hooks+daemon,统一回灌 collector);
+        # 开启仅做归因注入:该项目的 CC span 打 wxrot.project 标,Langfuse 内可按项目过滤
+        projects.set_observability(project.id, enabled=True)
+        request.app.state.write_obs_env(project.cwd, {
+            "LOONGSUITE_PILOT_SPAN_ATTRIBUTES":
+                f"wxrot.project={project.id},wxrot.project_name={project.name},"
+                f"gen_ai.user.id=wxrot-project-{project.id}",
         })
     else:
         projects.set_observability(project.id, enabled=False)

@@ -109,6 +109,8 @@ class Settings(BaseSettings):
     langfuse_base_url: str = "http://127.0.0.1:3000"
     # 浏览器直达地址(「可观测 ↗」链接用);空=回落 base_url(仅本机可达时够用)
     langfuse_public_url: str = ""
+    # LoongSuite Pilot 回灌的 Langfuse 集中项目 id(采集基座机器级,所有项目归此池)
+    langfuse_collector_project_id: str = ""
     langfuse_admin_email: str = ""
     langfuse_admin_password: str = ""
     langfuse_org_id: str = ""
