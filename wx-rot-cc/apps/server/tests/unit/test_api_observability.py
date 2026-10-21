@@ -47,8 +47,7 @@ def env(tmp_path: Path, monkeypatch):
     app = FastAPI()
     app.include_router(router)
     app.state.settings = Settings(_env_file=None, admin_key="k",
-                                  langfuse_base_url="http://lf",
-                                  langfuse_collector_project_id="col-9")
+                                  langfuse_base_url="http://lf")
     app.state.projects = projects
     app.state.langfuse = lf
     from infrastructure.claude_runner import write_observability_env
@@ -65,7 +64,7 @@ def test_GET状态_离线可用性如实(env):
     assert b["available"] is False and b["enabled"] is False
 
 
-def test_开启_离线409_在线写归因注入(env):
+def test_开启_离线409_在线全链(env):
     client, projects, p, lf, _ = env
     lf.online = False
     r = client.post(f"/api/projects/{p.id}/observability",
@@ -76,44 +75,43 @@ def test_开启_离线409_在线写归因注入(env):
     r = client.post(f"/api/projects/{p.id}/observability",
                     json={"enabled": True})
     assert r.status_code == 200, r.text
-    assert lf.created == []  # Pilot 基座:不再建 Langfuse 项目
+    assert lf.created == [f"{p.id} · {p.name}"]  # 建项目名 = id · 名称
     np = projects.get_of(p.id)
-    assert np.observability_enabled and np.langfuse_project_id is None
+    assert np.observability_enabled and np.langfuse_project_id == "lf-1"
+    # 密钥入凭证中心 + 项目 settings env 段写入(原生 OTLP,无 hook 键)
+    assert cs.read_credential(f"langfuse:{p.id}:pk") == "pk-lf-1"
     import json as j
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
-    # 归因注入:该项目的 span 打 wxrot.project 标;直打旧键全无
-    assert f"wxrot.project={p.id}" in s["env"]["LOONGSUITE_PILOT_SPAN_ATTRIBUTES"]
-    assert "OTEL_EXPORTER_OTLP_PROTOCOL" not in s["env"]
-    assert "CLAUDE_CODE_ENABLE_TELEMETRY" not in s["env"]
-    # 状态返回指向集中 collector 项目
-    assert r.json()["langfuse_project"] == "wxrot-collector"
-    assert r.json()["url"].endswith("/project/col-9/traces")
+    assert "TRACE_TO_LANGFUSE" not in s["env"]
+    # 原生 OTLP 直打配置(json 协议+鉴权头);hook 已下,无 LANGFUSE_* 残留
+    assert s["env"]["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/json"
+    assert s["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://lf/api/public/otel"
+    assert "authorization=Basic " in s["env"]["OTEL_EXPORTER_OTLP_HEADERS"]
+    assert s["env"]["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1"
     assert "LANGFUSE_PUBLIC_KEY" not in s["env"]
 
 
-def test_开启幂等_重复开不炸(env):
-    client, projects, p, lf, _ = env
+def test_开启幂等_已有锚不重建(env):
+    client, _projects, p, lf, _ = env
     for _ in range(2):
         client.post(f"/api/projects/{p.id}/observability",
                     json={"enabled": True})
-    assert lf.created == []  # 幂等:基座机器级,重复开不建远端
+    assert len(lf.created) == 1  # 二开不再建项目
 
 
-def test_关闭_写禁上报键(env):
+def test_关闭_撤env段_保留Langfuse项目(env):
     client, projects, p, lf, _ = env
     client.post(f"/api/projects/{p.id}/observability", json={"enabled": True})
-    r = client.post(f"/api/projects/{p.id}/observability", json={"enabled": False})
-    assert r.json()["enabled"] is False and r.json()["langfuse_project"] is None
+    client.post(f"/api/projects/{p.id}/observability", json={"enabled": False})
     np = projects.get_of(p.id)
     assert np.observability_enabled is False
+    assert np.langfuse_project_id == "lf-1"  # 锚保留,数据不删
     import json as j
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
-    # 关 = 该项目进程禁上报(实测:hook 链读到即静默不采集)
-    assert s["env"]["LOONGSUITE_PILOT_ENABLED"] == "0"
-    assert "LOONGSUITE_PILOT_SPAN_ATTRIBUTES" not in s["env"]
+    assert "LANGFUSE_PUBLIC_KEY" not in s.get("env", {})
 
 
-def test_一键删除_清env与开关_无锚不碰远端(env):
+def test_一键删除_全链清除_重开重建(env):
     client, projects, p, lf, _ = env
     lf.online = False
     assert client.delete(f"/api/projects/{p.id}/observability").status_code == 409
@@ -122,12 +120,18 @@ def test_一键删除_清env与开关_无锚不碰远端(env):
     client.post(f"/api/projects/{p.id}/observability", json={"enabled": True})
     r = client.delete(f"/api/projects/{p.id}/observability")
     assert r.status_code == 200, r.text
-    assert lf.deleted == []  # Pilot 基座下无远端项目锚,不碰 Langfuse
+    assert lf.deleted == ["lf-1"]  # 远端项目删了
+    assert cs.read_credential(f"langfuse:{p.id}:pk") == ""  # 密钥清了
     np = projects.get_of(p.id)
     assert np.observability_enabled is False
-    assert np.langfuse_project_id is None
+    assert np.langfuse_project_id is None  # 锚清零
     import json as j
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
-    assert s["env"]["LOONGSUITE_PILOT_ENABLED"] == "0"  # 删除 = 禁上报
-    assert "LOONGSUITE_PILOT_SPAN_ATTRIBUTES" not in s["env"]
+    assert "LANGFUSE_PUBLIC_KEY" not in s.get("env", {})
     assert r.json()["langfuse_project"] is None
+
+    # 重开:锚已清 → 建全新项目(修复"已存在"半失败的路径)
+    client.post(f"/api/projects/{p.id}/observability", json={"enabled": True})
+    assert len(lf.created) == 2
+    np = projects.get_of(p.id)
+    assert np.langfuse_project_id == "lf-2"

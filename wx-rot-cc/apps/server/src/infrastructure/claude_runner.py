@@ -255,16 +255,13 @@ def _project_env(cwd: str) -> dict[str, str]:
 
 
 _OBS_ENV_KEYS = (
-    # LoongSuite Pilot 基座:采集在机器级 hooks,Pilot daemon 统一回灌 Langfuse。
-    # 开 = 归因注入(wxrot.project 标,demon passthrough 已放行 wxrot.);
-    # 关 = LOONGSUITE_PILOT_ENABLED=0 该项目进程完全不上报(实测有效)
-    "LOONGSUITE_PILOT_SPAN_ATTRIBUTES",
-    "LOONGSUITE_PILOT_ENABLED",
-    # 已下线路线的键:不写入,仅纳入撤除清理(老项目残留自动清)
+    # V2(ADR-010):CC 原生 OTLP 每项目直打——鉴权头进程级,归属天然按项目
     "CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
     "OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER",
     "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_HEADERS",
+    # 已退役路线的键:不写入,仅纳入撤除清理(老项目残留自动清)
+    "LOONGSUITE_PILOT_SPAN_ATTRIBUTES", "LOONGSUITE_PILOT_ENABLED",
     "TRACE_TO_LANGFUSE", "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL",
 )
