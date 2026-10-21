@@ -99,7 +99,7 @@ def test_开启幂等_重复开不炸(env):
     assert lf.created == []  # 幂等:基座机器级,重复开不建远端
 
 
-def test_关闭_撤env段(env):
+def test_关闭_写禁上报键(env):
     client, projects, p, lf, _ = env
     client.post(f"/api/projects/{p.id}/observability", json={"enabled": True})
     r = client.post(f"/api/projects/{p.id}/observability", json={"enabled": False})
@@ -108,7 +108,9 @@ def test_关闭_撤env段(env):
     assert np.observability_enabled is False
     import json as j
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
-    assert "LOONGSUITE_PILOT_SPAN_ATTRIBUTES" not in s.get("env", {})
+    # 关 = 该项目进程禁上报(实测:hook 链读到即静默不采集)
+    assert s["env"]["LOONGSUITE_PILOT_ENABLED"] == "0"
+    assert "LOONGSUITE_PILOT_SPAN_ATTRIBUTES" not in s["env"]
 
 
 def test_一键删除_清env与开关_无锚不碰远端(env):
@@ -126,5 +128,6 @@ def test_一键删除_清env与开关_无锚不碰远端(env):
     assert np.langfuse_project_id is None
     import json as j
     s = j.loads((Path(p.cwd) / ".claude" / "settings.json").read_text())
-    assert "LOONGSUITE_PILOT_SPAN_ATTRIBUTES" not in s.get("env", {})
+    assert s["env"]["LOONGSUITE_PILOT_ENABLED"] == "0"  # 删除 = 禁上报
+    assert "LOONGSUITE_PILOT_SPAN_ATTRIBUTES" not in s["env"]
     assert r.json()["langfuse_project"] is None

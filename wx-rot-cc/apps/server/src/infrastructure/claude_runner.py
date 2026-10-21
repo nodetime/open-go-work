@@ -255,9 +255,11 @@ def _project_env(cwd: str) -> dict[str, str]:
 
 
 _OBS_ENV_KEYS = (
-    # LoongSuite Pilot 基座:采集在机器级 hooks,Pilot daemon 统一回灌 Langfuse;
-    # 项目 env 段只负责归因注入(每项目打 wxrot.project 标)
+    # LoongSuite Pilot 基座:采集在机器级 hooks,Pilot daemon 统一回灌 Langfuse。
+    # 开 = 归因注入(wxrot.project 标,demon passthrough 已放行 wxrot.);
+    # 关 = LOONGSUITE_PILOT_ENABLED=0 该项目进程完全不上报(实测有效)
     "LOONGSUITE_PILOT_SPAN_ATTRIBUTES",
+    "LOONGSUITE_PILOT_ENABLED",
     # 已下线路线的键:不写入,仅纳入撤除清理(老项目残留自动清)
     "CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
     "OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER",

@@ -957,7 +957,10 @@ async def _observability_apply(request, project, enabled, lf, projects, creds) -
         })
     else:
         projects.set_observability(project.id, enabled=False)
-        request.app.state.write_obs_env(project.cwd, None)
+        # 关 = 该项目进程禁上报(实测:hook 链读到 ENABLED=0 静默不采集)
+        request.app.state.write_obs_env(project.cwd, {
+            "LOONGSUITE_PILOT_ENABLED": "0",
+        })
     return _observability_state(request, projects.get_of(project.id), True)
 
 
@@ -980,7 +983,10 @@ async def observability_delete(request: Request, project_id: int) -> dict:
             await asyncio.to_thread(lf.delete_project, project.langfuse_project_id)
         creds.write_credential(f"langfuse:{project_id}:pk", "")  # 空值=清除
         creds.write_credential(f"langfuse:{project_id}:sk", "")
-        request.app.state.write_obs_env(project.cwd, None)
+        # 删除 = 彻底断上报:归因撤除 + 进程级禁采集
+        request.app.state.write_obs_env(project.cwd, {
+            "LOONGSUITE_PILOT_ENABLED": "0",
+        })
         projects.clear_observability(project_id)
     except HTTPException:
         raise
