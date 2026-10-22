@@ -66,6 +66,19 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-feature-settings: "tnum";
+  /* 双击缩放延迟只添乱(工具台无地图类双击语义),触屏直接禁 */
+  touch-action: manipulation;
+}
+
+/* 移动端缩放纪律(2026-10-22 用户实报"缩放很奇怪"):
+   1) iOS Safari 聚焦 <16px 输入框会强制放大整页——触屏输入控件一律
+      拉到 16px(!important 压过组件里的 text-[15px] 等字号类);
+   2) viewport 已加 maximum-scale/user-scalable=no,但 iOS 10+ 无障碍
+      考虑会无视它,聚焦放大必须靠字号这条根治 */
+@media (pointer: coarse) {
+  input, textarea, select {
+    font-size: 16px !important;
+  }
 }
 
 /* 暂存 chips / 附件缩略图入场:轻弹入(上传暂存体验,ADR-009) */
