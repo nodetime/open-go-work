@@ -17,7 +17,9 @@ export function genuiFiles(steps: TurnStep[] | undefined): string[] {
   for (const st of steps) {
     if (st.kind !== "tool_use" || !/write/i.test(st.tool || "")) continue
     const m = (st.text + " " + st.payload).match(/[^\s"'`]*genui\/[\w.-]+\.html/gi)
-    if (m) out.push(...m.map((x) => x.replace(/^[./]+/, "")))
+    // 步骤里回显的是绝对路径(headless Write 的 file_path),收敛到
+    // 工作区相对的 genui/…,否则 fetchFile 拼进 cwd 必 404
+    if (m) out.push(...m.map((x) => x.slice(x.search(/genui\//i))))
   }
   return [...new Set(out)]
 }
