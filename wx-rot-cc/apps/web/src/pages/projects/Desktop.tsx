@@ -228,9 +228,9 @@ function ProjectDetail({
               ) : !d.obs.available ? (
                 <span
                   className="text-muted-foreground/70"
-                  title="平台未接 Langfuse 或管理账号未配置(server .env 四项)"
+                  title="Langfuse 未部署、已停止或管理账号未配置(server .env 四项);资源紧张时可保持停用"
                 >
-                  Langfuse 离线
+                  可观测体系暂不可用
                 </span>
               ) : (
                 <>

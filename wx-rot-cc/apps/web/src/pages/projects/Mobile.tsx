@@ -245,8 +245,8 @@ function ProjectDetailMobile({
               {d.obs == null ? (
                 <span className="text-muted-foreground/70">检测中…</span>
               ) : !d.obs.available ? (
-                <span className="text-muted-foreground/70" title="平台未接 Langfuse 或管理账号未配置">
-                  Langfuse 离线
+                <span className="text-muted-foreground/70" title="Langfuse 未部署、已停止或管理账号未配置;资源紧张时可保持停用">
+                  可观测体系暂不可用
                 </span>
               ) : (
                 <>

@@ -924,7 +924,8 @@ async def observability_toggle(request: Request, project_id: int,
     _admin(request)
     lf = getattr(request.app.state, "langfuse", None)
     if lf is None or not await asyncio.to_thread(lf.probe):
-        raise HTTPException(409, "Langfuse 不可用:未部署或未配置管理账号(.env 四项)")
+        raise HTTPException(
+            409, "可观测体系暂不可用:Langfuse 未部署、已停止或管理账号未配置(.env 四项)")
     projects = request.app.state.projects
     project = projects.get_of(project_id)
     if project is None:
