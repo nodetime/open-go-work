@@ -126,7 +126,7 @@ function GenUIPreview({ projectId, path, onClose, onFollowUp }: {
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2">
           <span className="truncate font-mono text-[11px] text-muted-foreground">{path}</span>
-          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">沙箱</span>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">预览</span>
           <button
             onClick={onClose}
             className="ml-auto rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
