@@ -142,6 +142,7 @@ export function Mobile({ chat }: { chat: ChatView }) {
             projectId={project?.id}
             onPlanAction={planAction}
             onRewind={rewindTo}
+            onFollowUp={(p) => void send(p)}
           />
         ))}
         {busy && <ExecIndicator busySec={busySec} imTask={imTask} />}

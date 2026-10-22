@@ -9,6 +9,7 @@ import Markdown from "react-markdown"
 import { getKey, NeedKeyError } from "@/lib/api"
 import type { ModelEntryItem } from "@/lib/modelsApi"
 import type { TurnStep } from "@/lib/sessionsApi"
+import { GenUICards, genuiFiles } from "@/pages/chat/GenUICard"
 import type { CommandItem } from "@/lib/commandsApi"
 import type { PlanItem } from "@/lib/plansApi"
 import type { UsageContext } from "@/lib/usageApi"
@@ -197,14 +198,17 @@ function TurnBubble({
   projectId,
   onPlanAction,
   onRewind,
+  onFollowUp,
 }: {
   turn: Turn
   projectId?: number
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
   onRewind: (turnNo: number, text: string) => Promise<void>
+  onFollowUp?: (prompt: string) => void
 }) {
   const user = turn.role === "user"
   const at = turn.at ? new Date(turn.at) : null
+  const genui = !user && !turn.executing ? genuiFiles(turn.steps) : []
   const [copied, setCopied] = useState(false)
   // 长按/右键菜单(微信语感):手机 pointerdown 起 500ms,桌面 contextmenu;
   // 锚定气泡下方,不遮目标行。点外关闭用 pointerdown——触屏松手后浏览器
@@ -369,6 +373,9 @@ function TurnBubble({
         turn.steps && (
           <StepsDisclosure steps={turn.steps} duration={turn.duration} live={turn.executing} />
         )
+      )}
+      {genui.length > 0 && projectId != null && onFollowUp && (
+        <GenUICards projectId={projectId} files={genui} onFollowUp={onFollowUp} />
       )}
       {turn.plan ? (
         <PlanCard

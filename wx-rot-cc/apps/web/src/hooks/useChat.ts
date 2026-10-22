@@ -729,8 +729,8 @@ export function useChat({
   const cmdSel = cmdMatches.length ? cmdMatches[Math.min(cmdIdx, cmdMatches.length - 1)] : null
   useEffect(() => setCmdIdx(0), [input])
 
-  async function send() {
-    const text = input.trim()
+  async function send(textArg?: string) {
+    const text = (textArg ?? input).trim()
     if (!text || !project) return // busy 不再拦截:进行中发送=池内排队
     const planTask = text.match(/^\/plan\s+([\s\S]+)$/)
     if (planTask || planMode) {
