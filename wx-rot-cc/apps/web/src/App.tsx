@@ -245,12 +245,15 @@ export default function App() {
                 key={n.key}
                 onClick={() => switchView(n.key)}
                 className={cn(
-                  "flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
+                  "relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
                   active
-                    ? "bg-sidebar-active font-medium"
+                    ? "bg-sidebar-active font-medium text-sidebar-foreground"
                     : "text-sidebar-muted hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
                 )}
               >
+                {active && (
+                  <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-emerald-400/90" />
+                )}
                 <Icon className="size-4" strokeWidth={1.75} />
                 {n.label}
               </button>

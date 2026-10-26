@@ -5,7 +5,7 @@
  * 通常没有 genui/ 产物,天然不激活。
  */
 import { useEffect, useState } from "react"
-import { X } from "lucide-react"
+import { Monitor, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { fetchFile } from "@/lib/filesApi"
 import type { TurnStep } from "@/lib/sessionsApi"
@@ -58,9 +58,9 @@ export function GenUICards({ projectId, files, onFollowUp }: {
             key={f}
             onClick={() => setOpen(f)}
             className="inline-flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1 text-[11px] text-primary transition-colors hover:bg-primary/10"
-            title="沙箱预览(可交互)"
+            title="安全沙箱内预览(可交互)"
           >
-            🖥 生成 UI · {f.split("/").pop()}
+            <Monitor className="size-3" strokeWidth={1.75} /> 生成 UI {f.split("/").pop()}
           </button>
         ))}
       </div>
@@ -121,7 +121,7 @@ function GenUIPreview({ projectId, path, onClose, onFollowUp }: {
       onClick={onClose}
     >
       <div
-        className={cn("flex h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl")}
+        className={cn("flex h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl")}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2">

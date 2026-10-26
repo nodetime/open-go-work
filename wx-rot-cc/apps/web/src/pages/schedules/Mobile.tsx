@@ -38,8 +38,8 @@ export function SchedulesMobile() {
           <div className="space-y-1 rounded-lg bg-muted p-1 text-xs font-medium">
             {(
               [
-                ["prompt", "📝 指令 · 数字员工"],
-                ["script", "⚙️ 脚本 · 零开销"],
+                ["prompt", "指令任务(数字员工执行)"],
+                ["script", "脚本任务(零 CC 开销)"],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -203,7 +203,7 @@ export function SchedulesMobile() {
                   {job.kind === "script" ? "绑定脚本 · 受控目录直跑,零模型开销" : "任务指令"}
                 </p>
                 <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2.5 font-mono text-xs leading-relaxed text-foreground/85">
-                  {job.kind === "script" ? `⚙️ ${job.prompt}` : job.prompt}
+                  {job.kind === "script" ? job.prompt : job.prompt}
                 </pre>
               </div>
               <div>

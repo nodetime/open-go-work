@@ -53,7 +53,7 @@ export function Desktop({ chat }: { chat: ChatView }) {
           <button
             onClick={() => void newSession()}
             disabled={projectId == null}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
           >
             <Plus className="size-3" /> 新会话
           </button>
@@ -139,12 +139,15 @@ export function Desktop({ chat }: { chat: ChatView }) {
                                 <span
                                   className={cn(
                                     "size-1.5 shrink-0 rounded-full",
-                                    sessionId === s.id
-                                      ? "bg-primary"
-                                      : s.has_history
-                                        ? "bg-primary/40"
-                                        : "bg-border"
+                                    sessionId === s.id && busy
+                                      ? "animate-pulse bg-amber-500"
+                                      : sessionId === s.id
+                                        ? "bg-primary"
+                                        : s.has_history
+                                          ? "bg-primary/40"
+                                          : "bg-border"
                                   )}
+                                  title={sessionId === s.id && busy ? "执行中" : undefined}
                                 />
                                 <span className="truncate">{s.title || "未命名"}</span>
                               </button>
@@ -428,7 +431,7 @@ export function Desktop({ chat }: { chat: ChatView }) {
         </div>
         </div>
         <p className="mt-1.5 pr-1 text-right text-[10px] text-muted-foreground/60">
-          Enter 发送 · Shift+Enter 换行 · / 指令 · # 技能点名
+          Enter 发送,Shift+Enter 换行;/ 指令,# 技能点名
         </p>
         </div>
       </div>

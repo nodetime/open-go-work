@@ -1,7 +1,7 @@
 /** 对话页共用子组件(desktop/mobile 双版本同构部分):TurnBubble/
  *  PlanCard/StepsDisclosure 等消息流件 + 输入卡浮层件。结构差异大的
  *  布局(会话树/列表、header、输入卡组装)在各自版本文件里。 */
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { fmtMB } from "@/hooks/useSessionResources"
 import type { SessionResources } from "@/lib/resourcesApi"
 import type { PointerEvent as ReactPointerEvent } from "react"
@@ -19,13 +19,8 @@ import type { Turn } from "@/lib/turns"
 import { cn } from "@/lib/utils"
 import { extractAttach, stripAttachInjection } from "@/lib/attach"
 import { DocViewer } from "@/components/DocViewer"
-import { CheckCircle2, Gauge, Maximize2, FileText, XCircle } from "lucide-react"
+import { Brain, CheckCircle2, Cog, FileText, Gauge, Maximize2, XCircle } from "lucide-react"
 import { cmdPrefix } from "@/hooks/useChat"
-
-const TOOL_ICONS: Array<[string, string]> = [
-  ["read", "🔍"], ["edit", "🖊"], ["write", "🖊"],
-  ["bash", "💻"], ["web", "🌐"],
-]
 
 /** 战役卡片(ADR-003 一期):workflow 轮的编排可视化。
  *
@@ -114,13 +109,10 @@ function StepsDisclosure({ steps, duration, live }: {
     if (live) setOpen(true) // 执行中实时展开:AI 干活的过程直接铺在人消息下面
   }, [live])
   if (steps.length === 0) return null
-  const icon = (k: string, tool: string): string => {
-    if (k === "thinking") return "🧠"
-    if (k === "tool_use") {
-      const hit = TOOL_ICONS.find(([prefix]) => tool.toLowerCase().startsWith(prefix))
-      return hit ? hit[1] : "⚙️"
-    }
-    return "📄"
+  const icon = (k: string): ReactNode => {
+    if (k === "thinking") return <Brain className="size-3 text-primary/70" strokeWidth={1.75} />
+    if (k === "tool_use") return <Cog className="size-3 text-muted-foreground" strokeWidth={1.75} />
+    return <FileText className="size-3 text-muted-foreground/70" strokeWidth={1.75} />
   }
   return (
     <div className="mb-1.5">
@@ -129,15 +121,15 @@ function StepsDisclosure({ steps, duration, live }: {
         className="flex w-full items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80"
       >
         <span className={cn("transition-transform", open && "rotate-90")}>▸</span>
-        ⚙️ {steps.length} 个步骤
+        {steps.length} 步
         {duration != null && duration > 0 && (
-          <span className="tabular-nums opacity-70">· {duration >= 60 ? `${Math.floor(duration / 60)}m${Math.round(duration % 60)}s` : `${Math.round(duration)}s`}</span>
+          <span className="tabular-nums opacity-70">{duration >= 60 ? `${Math.floor(duration / 60)}m${Math.round(duration % 60)}s` : `${Math.round(duration)}s`}</span>
         )}
       </button>
       {open && (
         <ol className="mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
           {steps.map((st, i) => (
-            <StepRow key={st.seq ?? i} step={st} icon={icon(st.kind, st.tool)} />
+            <StepRow key={st.seq ?? i} step={st} icon={icon(st.kind)} />
           ))}
         </ol>
       )}
@@ -146,7 +138,7 @@ function StepsDisclosure({ steps, duration, live }: {
 }
 
 /** 单个步骤行:点击展开详情(思考全文/命令入参/工具输出)。 */
-function StepRow({ step, icon: ic }: { step: TurnStep; icon: string }) {
+function StepRow({ step, icon: ic }: { step: TurnStep; icon: ReactNode }) {
   const [open, setOpen] = useState(false)
   const label = step.tool || (step.kind === "thinking" ? "思考" : "结果")
   const detail = step.payload || step.text
@@ -448,7 +440,7 @@ function PlanCard({
   }
   const m = meta[plan.status] ?? { tone: "text-muted-foreground", text: plan.status }
   return (
-    <div className="w-full rounded-lg border border-border bg-card p-3.5">
+    <div className="w-full rounded-lg border border-t-2 border-border border-t-primary/70 bg-card p-3.5">
       <div className={cn("mb-2 flex items-center gap-2 text-[11px] font-medium", m.tone)}>
         {m.text}
         <button
@@ -800,7 +792,7 @@ export function CmdPanel({ matches, idx, onPick }: {
   return (
     <div className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
       <p className="border-b border-border px-3 py-1.5 text-[10px] text-muted-foreground">
-        指令 / · 技能 # · ↑↓ 选择 · Enter/Tab 补全 · Esc 关闭
+        / 指令  # 技能  ↑↓ 选择  Enter/Tab 补全  Esc 关闭
       </p>
       {(["command", "skill"] as const).map((kind) => {
         const group = matches.filter((c) => (c.kind ?? "command") === kind)
@@ -992,7 +984,7 @@ export function ResPanel({ data }: { data: SessionResources }) {
       <div className="flex items-baseline justify-between px-3">
         <span className="text-xs font-semibold text-foreground">会话资源</span>
         {!data.active && (
-          <span className="text-[10px] text-muted-foreground">池已回收 · 最近值</span>
+          <span className="text-[10px] text-muted-foreground">池已回收,最近值</span>
         )}
       </div>
       <div className="mt-1.5 space-y-2 px-3">
@@ -1034,7 +1026,7 @@ export function ResPanel({ data }: { data: SessionResources }) {
           >
             <span className="max-w-28 truncate text-foreground">{p.cmd}</span>
             <span className="tabular-nums">
-              {p.cpu.toFixed(1)}% · {fmtMB(p.mem_mb)}
+              {p.cpu.toFixed(1)}%  {fmtMB(p.mem_mb)}
             </span>
           </div>
         ))}
