@@ -35,6 +35,7 @@ from application.ports import (
 )
 from application.rewind_service import RewindError, rewind_session
 from application.session_issuer import issue_for_turn
+from domain.timeutil import now_utc, to_display
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed, split_workflow
 from domain.model_router import resolve_model
@@ -156,6 +157,7 @@ class ProcessMessage:
         self, msg: InboundMessage, in_id: int, start: float, parsed: Parsed
     ) -> str:
         """主路径:项目/技能/模型路由 → CC 执行(事件流落账)→ 两段式回复。"""
+        started_at = now_utc()  # 档案尾用真实时刻(monotonic 只算差值)
         project, rest_tags = self._resolve_project(msg.sender, parsed.tags)
         if self._assets:
             self._assets.seed_layout(project.cwd, project.name)  # 一级布局(幂等)
@@ -219,8 +221,19 @@ class ProcessMessage:
             # 技能播报(WorkBuddy 式):让用户感知"它正在用什么专业工具"
             text = f"{text}\n\n🧩 技能:{'、'.join(selection.named)}"
         if self._session_tag and result.session_id:
-            # 会话锚点随回复露出:完整 id,微信里即可复制去终端 --resume 排查
-            text = f"{text}\n\n📎 {result.session_id}"
+            # 档案尾两行:📎 机器锚点(终端 --resume 用)+ 🏷 人读任务档案
+            # (项目名 + 起止时刻 + 耗时;时间出界面一律 +08:00,时区纪律)
+            ended_at = now_utc()
+            fmt = "%m-%d %H:%M" if ended_at.date() != started_at.date() else "%H:%M"
+            dur = round((time.monotonic() - start))
+            dur_text = (
+                f"{dur // 60}m{dur % 60}s" if dur >= 60 else f"{dur}s"
+            )
+            text = (
+                f"{text}\n\n📎 {result.session_id}"
+                f"\n🏷 {project.name} · ⏱ {to_display(started_at, fmt)}"
+                f" → {to_display(ended_at, fmt)}({dur_text})"
+            )
         await self._send_and_record(
             msg, in_id, text, start, project_id=project.id, session_id=session.id,
             recorder=recorder,
