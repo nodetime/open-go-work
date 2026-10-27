@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import secrets
 import sys
 from pathlib import Path
@@ -113,10 +114,17 @@ class LitellmGateway:
             self._state = "off"
 
     async def _spawn(self, args: list[str]) -> bool:
+        # litellm 记账路径需 PG + prisma client;env 继承补两条:
+        # DATABASE_URL(记账库)与 venv bin 进 PATH(prisma generate 要找 console 脚本)
+        env = {**os.environ}
+        if self._s.gateway_db_url:
+            env["DATABASE_URL"] = self._s.gateway_db_url
+        venv_bin = Path(sys.executable).parent
+        env["PATH"] = f"{venv_bin}:{env.get('PATH', '')}"
         try:
             self._proc = await asyncio.create_subprocess_exec(
                 *args, stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL)
+                stderr=asyncio.subprocess.DEVNULL, env=env)
             return True
         except (OSError, FileNotFoundError) as e:
             logger.error("网关子进程启动失败: %s", e)

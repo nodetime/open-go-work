@@ -90,6 +90,9 @@ class Settings(BaseSettings):
 
     # LiteLLM 网关监听端口(仅本机 127.0.0.1);无启用模型条目时不启动
     gateway_port: int = 4600
+    # litellm 记账路径(master key/健康检查)强制要 PostgreSQL;空=不注
+    # (2026-10-27 实测:升级后无 db 时 /health 与 master 路径全 no_db 400)
+    gateway_db_url: str = ""
 
     # 回复超过该长度时,走 oss-share 生成链接
     max_reply_chars: int = 1800
