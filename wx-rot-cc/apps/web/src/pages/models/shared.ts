@@ -75,6 +75,13 @@ export function useModelsCatalog(onChanged?: () => void) {
     fetchModels().then(setData).catch(() => {})
   }, [])
   useEffect(load, [load])
+  // 微信内置浏览器切后台冻结轮询,回前台旧状态(如「启动中」)挂着不刷——
+  // visibilitychange 回前台立即重拉(2026-10-27 用户截图实报)
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === "visible" && load()
+    document.addEventListener("visibilitychange", onVisible)
+    return () => document.removeEventListener("visibilitychange", onVisible)
+  }, [load])
 
   const formOpen = creating != null || editing != null
   const hasEnabled = data?.models.some((m) => m.enabled) ?? false
