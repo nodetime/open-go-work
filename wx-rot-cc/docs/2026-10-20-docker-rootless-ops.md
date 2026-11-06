@@ -1,50 +1,58 @@
 # Docker Rootless 运维手册
 
-> 2026-10-20 实施并验证 · 本机(wxrot 生产机)双 daemon 形态的日常操作、排障与备份恢复。
+> 2026-10-20 首版(双 daemon 并存)· **2026-11-06 大修:收敛为单 rootless daemon**,
+> rootful 已停用退役。迁移实录见 `apps/server/data/work/p1/deliver/docker-rootless-migration-report.html`。
 > 适用对象:接手本机运维的人(包括未来的自己)。
 
-## 一、架构总览:双 daemon 并存
+## 一、架构总览:单 rootless daemon(2026-11-06 起)
 
-| | rootless daemon | rootful daemon |
+| 项 | 值 |
+|---|---|
+| daemon | systemd **user** 单元(`docker.service` + `docker.socket`),linger 已开 |
+| socket | `unix:///run/user/1000/docker.sock` |
+| 存储 | `~/.local/share/docker`(容器内 root → 宿主 admin,userns 映射 100000+) |
+| 端口特权 | 80/443 由两项双保险放行:①`/usr/bin/rootlesskit` 已 `setcap cap_net_bind_service` ②`/etc/sysctl.d/99-rootless-ports.conf`(`ip_unprivileged_port_start=80`) |
+| **已退役** | rootful daemon(`systemctl disable --now`,2026-11-06);`/var/lib/docker` 505M 残壳保留至观察期结束(约 11-13)后清理 |
+
+**在跑的业务(9 容器)**:
+
+| 栈 | 容器 | compose 位置 |
 |---|---|---|
-| socket | `unix:///run/user/1000/docker.sock` | `unix:///var/run/docker.sock` |
-| 跑什么 | **Langfuse 六容器**(观测栈) | **codeyang-resume 一家人**(chat/web/nginx/db/certbot)+ headlamp + cloudflared |
-| 存储位置 | `~/.local/share/docker` | `/var/lib/docker` |
-| 进程形态 | systemd **user** 单元(`docker.service` + `docker.socket`) | 系统 `docker.service` |
-| 以谁的身份 | `admin`(userns:容器内 root → 宿主 admin,uid 映射 100000+) | root |
+| wxrot 网关记账 PG | `wxrot-gw-pg`(litellm 记账库,`restart: always`) | 平台模型页管理,无 compose |
+| **codeyang-resume** 对外站 | nginx(80/443,真证书 `resume.nodetime.top`)/ server / web / chat / db(PG18)/ certbot(12h 自动续期) | `~/workspace/codeyang-resume-online/deploy/compose.yaml + compose.prod.yaml`(HTTPS 叠加层),项目名 `-p codeyang-resume` |
+| **evacuation** 小栈 | mgmt(8080)+ quick-tunnel(cloudflare) | `~/workspace/go-test/docker-compose.yml` |
 
-**CLI 默认走向**:当前 context 是 `rootless`,**裸 `docker` / `docker compose` 命令默认打 rootless**。
-要操作 rootful(resume 系),必须显式:
+⚠️ quick tunnel 的公网 URL **每次重启会变**;生产化需换 cloudflare named tunnel。
 
-```bash
-docker --host unix:///var/run/docker.sock ps          # 一次性
-DOCKER_HOST=unix:///var/run/docker.sock docker ps     # 整 shell 会话
-```
-
-千万别在 rootful 里跑 Langfuse 的 compose(会在错误的 daemon 里建栈)。反之亦然。
+**Langfuse 六容器:2026-10-23 起停用**(数据卷保留在 rootless,`~/services/langfuse` 随时 `docker compose up` 复活),运维章节见文末附录。
 
 ## 二、日常操作速查
 
 ```bash
-# 一律先带 rootless 环境(脚本/定时任务里必须显式)
+# 脚本/定时任务里必须显式(当前 context 默认已是 rootless,显式写防漂移)
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock
 
-cd ~/services/langfuse
-docker compose ps                    # 状态
-docker compose logs -f langfuse-web --since 5m
-docker compose restart langfuse-web  # 单容器
-docker compose up -d                 # 改 compose 后应用
-docker stats --no-stream             # 内存水位(重点盯 web ≤ 1.7G)
-```
+# resume 站(生产)
+cd ~/workspace/codeyang-resume-online
+docker compose -p codeyang-resume --env-file .env \
+  -f deploy/compose.yaml -f deploy/compose.prod.yaml ps     # 状态
+docker compose -p codeyang-resume --env-file .env \
+  -f deploy/compose.yaml -f deploy/compose.prod.yaml up -d  # 改 compose 后应用
+docker logs --tail 50 codeyang-resume-nginx-1               # 单容器日志
 
-开机自启已就绪,无需人工干预:linger 已开(`loginctl show-user admin -p Linger` = yes),user 级
-docker.service 随用户 slice 起,容器 `restart: always` 跟随。
+# evacuation
+cd ~/workspace/go-test && docker compose ps
+
+# 全局水位
+docker ps --format "{{.Names}}: {{.Status}}"
+docker stats --no-stream
+```
 
 ## 三、资源限额:已天然生效,改限额就改 compose
 
 - 本机 systemd 255 对 user slice **默认委派 cpu/memory/pids**,rootless 下的 `--memory` /
-  compose `deploy.resources.limits.memory` 直接生效,不需要额外配置
+  compose 限额直接生效,不需要额外配置
 - 实测口径(换机/升级系统后重跑一次):
 
 ```bash
@@ -52,33 +60,37 @@ docker run --rm -m 64m python:3.12-alpine python -c "a='x'*10**9"
 # 期望:exit=137(SIGKILL/OOM)。exit=0 = 委派失效,内存限额形同虚设,立刻排查
 ```
 
-**血泪调参(勿动)**:`langfuse-web` 限额 **1792M**——启动峰值 V8 堆 ~759M+,1536M 实测 OOM
-循环重启(RestartCount 飙);compose 里同时设了 `NODE_OPTIONS=--max-old-space-size=1536`。
-降它之前先想想当初为什么调上去。
+**血泪调参(勿动)**:Langfuse `langfuse-web` 限额曾调至 **1792M**(1536M 实测 OOM 循环)。
+栈已停,复活时沿用此值,并保留 `NODE_OPTIONS=--max-old-space-size=1536`。
 
 ## 四、排障手册(按症状)
 
-**症状:web 反复重启 / 页面时好时坏**
+**症状:resume 站 502/容器 unhealthy**
 ```bash
-docker inspect langfuse-langfuse-web-1 --format 'RestartCount={{.RestartCount}}'
-docker logs langfuse-langfuse-web-1 2>&1 | grep -E "FATAL|heap" | tail
-# heap out of memory → 内存不足:确认限额未被改小;机器水位 free -m
+docker ps --format "{{.Names}}: {{.Status}}"           # 全景,重点 nginx/server
+docker logs --tail 30 codeyang-resume-nginx-1           # nginx emerg 多为 upstream DNS
+docker compose -p codeyang-resume --env-file .env \
+  -f deploy/compose.yaml -f deploy/compose.prod.yaml \
+  up -d --force-recreate nginx                          # 网络状态陈旧时强制重建
 ```
 
-**症状:Langfuse 收到 trace 但 UI 全空**
-ingestion 验证的**唯一标准是 CH 计数**,不是 HTTP 200/201(端点收单≠落库,body 缺 id 会被
-静默丢——实测教训):
-```bash
-docker exec langfuse-clickhouse-1 clickhouse-client --user clickhouse \
-  --password "$(grep CLICKHOUSE_PASSWORD ~/services/langfuse/.env | cut -d= -f2)" \
-  -q "SELECT count() FROM default.traces"
-```
-注意:v3 数据只在 ClickHouse,PG 的 traces 表恒 0,别被它误导。
+**症状:nginx 报 `host not found in upstream "headlamp"`**
+k3s 已卸载(2026-11-05),conf 中 headlamp 块已注释停用
+(`runtime/default.conf`,原文件备份 `.bak-headlamp`)。k3s 回归时取消注释并恢复 headlamp 容器。
 
-**症状:起栈时 ClickHouse 报 "no Zookeeper configuration"**
-CH 镜像必须锁 **24.1**(compose 已锁)。25.x 单机隐式 cluster 会触发 v3 迁移的
-ReplicatedMergeTree 无 keeper 崩。另外 `CLICKHOUSE_CLUSTER_ENABLED=false` 必须在
-web/worker env 里显式存在。
+**症状:certbot 报 `Another instance of Certbot is already running`**
+锁文件残留(迁移时从旧卷带入过):
+```bash
+docker exec codeyang-resume-certbot-1 sh -c \
+  'rm -f /var/lib/letsencrypt/.certbot.lock /var/log/letsencrypt/.certbot.lock /etc/letsencrypt/.certbot.lock'
+# 然后手动续期演练验证:
+docker exec codeyang-resume-certbot-1 certbot renew --dry-run --webroot -w /var/www/certbot
+```
+
+**症状:容器起不来且报 blob not found**
+镜像层丢失(2026-11-06 rootful 迁移时已见此形态:containerd 数据被清后元数据成孤儿)。
+唯一解:源码重建(`docker compose build`)或重新 pull;**运行中的容器会靠挂载保持假活,
+停止即真死**,不要指望它。
 
 **症状:docker 命令报 Cannot connect**
 ```bash
@@ -87,63 +99,60 @@ systemctl --user restart docker.service      # 起 daemon(容器自动跟随)
 loginctl show-user admin -p Linger           # 应为 yes
 ```
 
+**症状:特权端口绑不上(80/443 permission denied)**
+双保险检查:①`getcap /usr/bin/rootlesskit` 应含 `cap_net_bind_service=ep`
+(丢了重设:`sudo setcap cap_net_bind_service=+ep /usr/bin/rootlesskit` 并 `systemctl --user restart docker.service`)
+②`sysctl net.ipv4.ip_unprivileged_port_start` 应为 80(配置在 `/etc/sysctl.d/99-rootless-ports.conf`)。
+**注意 setcap 后必须重启 daemon 才生效**(已运行的 rootlesskit 不继承新 capability)。
+
 **症状:怀疑打到了错误的 daemon**
-`docker context ls` 看 `*` 在哪;`docker info | grep -i rootless`(有 = rootless)。
+2026-11-06 起 rootful 已退役,裸 `docker` 打不通就是异常;
+`docker context ls` 看 `*` 在哪,`docker info | grep -i rootless` 应有输出。
 
-## 五、镜像搬运(rootful ↔ rootless)
+## 五、镜像管理
 
-没有共享存储,跨 daemon 传镜像走管道(**注意环境变量会盖过 --context,双侧都显式 --host**):
+单 daemon 后不再有跨 daemon 搬运场景。镜像来源两类:
+- 官方镜像:`docker pull`(postgres:18-alpine / nginx:1.27-alpine / certbot / cloudflared …)
+- 本地构建:resume 三件套 `docker compose -p codeyang-resume --env-file .env -f deploy/compose.yaml build`;
+  evacuation `cd ~/workspace/go-test && docker build -t evacuation-mgmt:latest .`
 
-```bash
-docker --host unix:///var/run/docker.sock save 镜像:tag \
-  | docker --host unix:///run/user/$(id -u)/docker.sock load
-```
+**历史教训(2026-11-06)**:rootful daemon 的镜像 blob 与 /var/lib/containerd 同生共死,
+k3s 卸载连带清空后,运行中容器靠「挂载保持」假活、停止即真死、save 全灭。
+rootless 的 blob 在 `~/.local/share/docker/containerd/`,**任何涉及该目录的清理前必须 `docker ps` 确认**。
 
-Langfuse 常用六镜像:`langfuse/langfuse:3 langfuse/langfuse-worker:3
-clickhouse/clickhouse-server:24.1 redis:7 postgres:17 cgr.dev/chainguard/minio:latest`
+## 六、备份与恢复
 
-## 六、升级与回滚
-
-**Langfuse 小版本升级**(同 v3 线):
-```bash
-cd ~/services/langfuse
-# 改 compose 里镜像 tag(如 3.225.11 → 3.226.x),然后:
-docker compose pull && docker compose up -d
-curl -s http://127.0.0.1:3000/api/public/health   # 验版本号
-```
-升级前先备份(见下节)。CH 大版本**不要动**,锁 24.1。
-
-**回 rootful(灾难逃生路)**:rootful daemon 一直活着,compose 文件通用:
-```bash
-docker --host unix:///var/run/docker.sock compose -f ~/services/langfuse/docker-compose.yml up -d
-systemctl --user stop docker.service docker.socket   # 停 rootless 侧防端口抢占
-```
-数据不跟随(卷分家),但服务 2 分钟内恢复。
-
-## 七、备份与恢复
-
-观测数据当前价值密度低(可重建),但升级前花两分钟保个底:
+**备份固化位置**:`/data/docker-migration-backup/`(2026-11-06 迁移时全量快照,含 PG18 数据/certbot 全套/evac db/ compose 归档)。
 
 ```bash
-mkdir -p ~/backups/langfuse-$(date +%F)
-# PG(项目/密钥/用户)
-docker exec langfuse-postgres-1 pg_dump -U postgres postgres \
-  > ~/backups/langfuse-$(date +%F)/pg.sql
-# minio(事件对象)
-docker exec langfuse-minio-1 sh -c \
-  'cd /data && tar cf - langfuse' > ~/backups/langfuse-$(date +%F)/minio.tar
+# 例行备份(resume db)
+docker exec codeyang-resume-db-1 pg_dump -U resume resume \
+  > /data/backups/resume-$(date +%F).sql
+# certbot 证书目录(丢了要重签,邮件通知会断)
+sudo tar czf /data/backups/certbot-conf-$(date +%F).tgz \
+  -C /home/admin/.local/share/docker/volumes/codeyang-resume_certbot-conf/_data .
 ```
-恢复 = 起空栈后导入 PG + 解包 minio;CH 的 trace 明细默认不备份(丢了=观测历史清零,
-INIT 与平台开关可重建项目骨架)。
 
-## 八、安全边界:rootless 给了什么、没给什么
+## 七、安全边界:rootless 给了什么、没给什么
 
-**给了**:daemon 不以 root 跑;容器内 root 映射为宿主 admin(userns 隔离);单容器逃逸后
-拿到的是普通用户权限,不是宿主 root。
+**给了**:全机零 root Docker(daemon 不以 root 跑,rootful 已退役);容器内 root 映射为宿主
+admin(userns 隔离);单容器逃逸后拿到的是普通用户权限,不是宿主 root。
 
 **没给**:内核仍共享(容器逃逸 + 内核漏洞组合仍可打到宿主);`/home/admin` 下可见文件仍是
 攻击面。**跑不可信代码(未来租户执行层)仍需 microVM/gVisor 级硬隔离**——参见
 `deliver/container-tenant-isolation-2026-10-20.md` 第五节演进基调,届时以此手册为底座叠加强隔离层。
 
 ---
-*实施记录:2026-10-20 晚,迁移窗口约 20 分钟,零事故;实测内存限额 exit=137 验证通过。*
+
+## 附录 · 历史章节(2026-10-20 双 daemon 时代存档)
+
+以下内容已过时,保留供考古:双 daemon 形态(rootless 跑 Langfuse / rootful 跑 resume 系)、
+跨 daemon 镜像搬运管道(save | load 双 --host)、Langfuse 升级与回滚(回 rootful 逃生路)、
+Langfuse 备份(pg_dump + minio tar;CH trace 明细不备份)、CH 锁 24.1 血泪
+(25.x 单机隐式 cluster 触发 v3 迁移崩,`CLICKHOUSE_CLUSTER_ENABLED=false` 必须显式)。
+完整原文见 git 历史(本文件 2026-11-06 前版本)。
+
+---
+*实施记录:2026-10-20 rootless 化(20 分钟零事故);2026-11-06 单 daemon 收敛(约 1.5 小时,
+三红灯全解,终态 9/9 容器在线、真证书 HTTPS 200、certbot 演练全过;详见
+`apps/server/data/work/p1/deliver/docker-rootless-migration-report.html`)。*
