@@ -343,6 +343,45 @@ async def send(request: Request, to: str, text: str) -> object:
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
 
 
+@router.post("/api/send-file")
+async def send_file(request: Request, to: str, path: str,
+                    caption: str = "") -> JSONResponse:
+    """微信文件消息:发项目 deliver/ 白名单内的文件(iLink CDN 加密通道)。
+
+    path 必须解析后落在某项目 cwd 的 deliver/ 下——防任意文件读取。
+    走与 /api/send 同构的出站流水(sending → sent/failed)。
+    """
+    _admin(request)
+    bridge = request.app.state.bridge
+    ledger: MessageLedger = request.app.state.ledger
+    if bridge.bot is None:
+        raise HTTPException(409, "bot 未启动")
+    projects: ProjectStore = request.app.state.projects
+    f = Path(path).resolve()
+    allowed = any(
+        (Path(p.cwd) / "deliver").resolve() in f.parents
+        for p in projects.list_all() if Path(p.cwd).is_dir()
+    )
+    if not allowed or not f.is_file():
+        raise HTTPException(404, "文件不存在或不在 deliver/ 白名单内")
+    if f.stat().st_size > 25 * 1024 * 1024:
+        raise HTTPException(413, "文件超过 25MiB(iLink 媒体建议上限)")
+    out_id = ledger.record_outbound(
+        in_reply_to=None, sender=to, text=f"📎 文件:{f.name}", status="sending"
+    )
+    try:
+        await asyncio.to_thread(bridge.send_file, to, f, caption or None)
+        ledger.add_delivery(out_id, channel="ilink", status="sent",
+                            detail=f"file={f.name}", source="api_push")
+        ledger.finish_outbound(out_id, status="replied")
+        return JSONResponse({"ok": True, "file": f.name})
+    except Exception as e:
+        ledger.add_delivery(out_id, channel="ilink", status="failed",
+                            detail=f"{str(e)[:180]}", source="api_push")
+        ledger.finish_outbound(out_id, status="failed")
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
+
+
 # ---------------------------------------------------------------- 项目(控制平面)
 @router.post("/api/chat", response_model=ChatOut)
 async def chat(request: Request, body: ChatIn) -> ChatOut:

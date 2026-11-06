@@ -148,6 +148,7 @@ async def lifespan(app: FastAPI):
         workflow_watch=watching_workflow,  # ADR-003:编排外化工厂(防腐层注入)
         rewind_transcript=transcript,  # /rewind:定位/计数/截断三函数(app.state 同款代持)
         transcript_exists=_t_exists,  # ADR-007:平台派 id 的防撞预检
+        file_sender=lambda to, path: bridge.send_file(to, path),  # 约定式交付推送(微信文件消息)
         ledger=ledger,
         projects=projects,
         sessions=sessions,

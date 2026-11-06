@@ -294,6 +294,19 @@ class Bridge:
         # 至少留时间线可查(10-05 早报两条全丢,靠它定位)。
         LOG.info("wx-send audit: to=%s chars=%d", to, len(text))
 
+    def send_file(self, to: str, path: Path, caption: str | None = None) -> None:
+        """发文件(图片/视频/语音同族,走 iLink CDN 加密上传通道)。
+
+        SDK 内部:md5 → AES-128 密钥 → getUploadUrl(FILE=3) → 加密上传
+        CDN → file_item 消息。审计与 send_text 同源(静默丢包可查)。
+        """
+        token = self._contacts.get_token(to) if self._contacts else ""
+        self.require_bot().send_file(
+            to, path, file_name=path.name, caption=caption,
+            context_token=token or None)
+        LOG.info("wx-send audit: to=%s file=%s bytes=%d",
+                 to, path.name, path.stat().st_size if path.exists() else -1)
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {

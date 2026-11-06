@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 
 from application.ledgered_replier import current_outbound_id
@@ -81,6 +82,7 @@ class ProcessMessage:
         workflow_watch=None,
         rewind_transcript=None,
         transcript_exists=None,
+        file_sender=None,  # callable(to, Path) -> None:微信文件消息(rootless 迁移新能力)
     ) -> None:
         self._policy = policy
         self._claude = claude
@@ -89,6 +91,7 @@ class ProcessMessage:
         self._assets = assets  # 项目三流(布局播种+附件归一)
         self._rewind_transcript = rewind_transcript  # /rewind:transcript 三函数(main 代持注入)
         self._transcript_exists = transcript_exists  # ADR-007:平台派 id 防撞预检
+        self._file_sender = file_sender
         self._replier = replier
         self._sharer = sharer
         self._ledger = ledger
@@ -238,7 +241,49 @@ class ProcessMessage:
             msg, in_id, text, start, project_id=project.id, session_id=session.id,
             recorder=recorder,
         )
+        await self._push_deliver_files(msg, project, text, started_at)
         return "replied"
+
+    # 约定式交付推送(ADR-011 同款哲学:CC 黑盒,写进 deliver/ 并在正文提及
+    # 才推送)。防噪音三闸:本轮新增(mtime)+ 正文提及文件名 + 白名单扩展名;
+    # 上限 3 个;>20MiB 走 oss-share 链接(CC 正文里的链接已覆盖大文件)。
+    _DELIVER_PUSH_EXTS = {
+        ".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".webp",
+        ".csv", ".xlsx", ".docx", ".zip", ".html", ".json",
+    }
+    _DELIVER_PUSH_MAX_FILES = 3
+    _DELIVER_PUSH_MAX_BYTES = 20 * 1024 * 1024
+
+    async def _push_deliver_files(
+        self, msg: InboundMessage, project, text: str, started_at: datetime
+    ) -> None:
+        """本轮 deliver/ 新增且正文提及的文件 → 微信文件消息(至多 3 个)。"""
+        deliver = Path(project.cwd) / "deliver"
+        if not deliver.is_dir():
+            return
+        pushed: list[str] = []
+        for f in sorted(deliver.rglob("*")):
+            if not f.is_file() or f.suffix.lower() not in self._DELIVER_PUSH_EXTS:
+                continue
+            if f.stat().st_mtime < started_at.timestamp():
+                continue
+            if f.name not in text:
+                continue
+            if f.stat().st_size > self._DELIVER_PUSH_MAX_BYTES:
+                pushed.append(f"{f.name}(超 20MiB,走链接)")
+                continue
+            try:
+                await asyncio.to_thread(
+                    self._bridge.send_file, msg.sender, f)
+                pushed.append(f.name)
+            except Exception as e:
+                logging.getLogger(__name__).warning(
+                    "deliver 推送失败 %s: %s", f.name, e)
+            if len(pushed) >= self._DELIVER_PUSH_MAX_FILES:
+                break
+        if pushed:
+            note = f"\n\n📎 已随消息推送交付文件:{'、'.join(pushed)}"
+            await self._reply_quietly(msg, note)
 
     async def _send_and_record(
         self,
