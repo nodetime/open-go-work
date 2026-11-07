@@ -267,8 +267,8 @@ class ProcessMessage:
                 continue
             if f.stat().st_mtime < started_at.timestamp():
                 continue
-            if f.name not in text:
-                continue
+            if str(f) not in text and f.name not in text:
+                continue  # 绝对路径精确匹配优先,文件名兼容旧约定
             if f.stat().st_size > self._DELIVER_PUSH_MAX_BYTES:
                 pushed.append(f"{f.name}(超 20MiB,走链接)")
                 continue
@@ -282,7 +282,7 @@ class ProcessMessage:
             if len(pushed) >= self._DELIVER_PUSH_MAX_FILES:
                 break
         if pushed:
-            note = f"\n\n📎 已随消息推送交付文件:{'、'.join(pushed)}"
+            note = f"\n\n📎 [{project.name}] 已推送交付文件:{'、'.join(pushed)}"
             await self._reply_quietly(msg, note)
 
     async def _send_and_record(
