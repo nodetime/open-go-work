@@ -209,6 +209,10 @@ class ProcessMessage:
             msg, session.cc_session_id, prompt, selection.packs, project.cwd,
             model=model, direct_model=direct, recorder=recorder,
             new_session_id=new_sid,
+            # 全放行:-p 非交互下 default 模式的确认提示无处弹,工具调用
+            # 全被拒(用户实报"auto 模式毛都干不了");微信通道没有屏幕,
+            # 权限收口靠项目工作区隔离,不靠 CLI 问答
+            permission_mode="bypassPermissions",
         )
         if result.session_id:
             self._sessions.save_cc_session(
@@ -622,7 +626,9 @@ class ProcessMessage:
             packs=(),
             cwd=plan.cwd,
             model=None,
-            permission_mode="acceptEdits",
+            # 批准后的执行轮要真干活:Bash/装依赖/跑测试都是 default/acceptEdits
+            # 拒之门外的(只放行文件编辑);微信通道无人点确认,全放行
+            permission_mode="bypassPermissions",
         )
         await self._reply_plan_text(msg, in_id, result.text, start_time=start)
         return "replied"
@@ -697,7 +703,7 @@ class ProcessMessage:
         prompt/packs/cwd/model/direct_model 来自项目与技能路由:井号指令已剥离,
         选中的包随本次执行挂载,工作区锚定项目,带附件时切多模态模型;
         model=网关别名 / direct_model=env 直连值,两通道互斥;
-        permission_mode 为 plan(只读调研)/acceptEdits(批准后执行)。
+        permission_mode 为 plan(只读调研)/bypassPermissions(批准后执行,全放行)。
         """
         interval = self._policy.heartbeat_interval_sec
         # Workflow 外化(ADR-003):run 期间 watch CC 编排产物 → turn_event;

@@ -60,7 +60,7 @@ async def test_批准置running_后台执行终态done带结果():
     assert running is not None and running.status == "running"
     await asyncio.sleep(0.05)  # 等后台任务收口(断言前必让步)
     ex = claude.calls[1]
-    assert ex["mode"] == "acceptEdits" and ex["prompt"] == EXECUTE_PROMPT
+    assert ex["mode"] == "bypassPermissions" and ex["prompt"] == EXECUTE_PROMPT
     assert ex["session_id"] == "cc-1"  # resume 出方案的同一会话
     done = plans.get(p.id)
     assert done is not None and done.status == "done"

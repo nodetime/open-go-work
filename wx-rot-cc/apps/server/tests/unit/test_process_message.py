@@ -693,7 +693,7 @@ async def test_待审方案回批准_resume执行并切回可写():
     out = await uc.execute(make_msg("批准"))
     assert out == "replied"
     assert claude.session_ids == ["sess-plan-9"]  # 接续 plan 会话
-    assert claude.modes == ["acceptEdits"]  # 批准后切回可写
+    assert claude.modes == ["bypassPermissions"]  # 批准后全放行干活
     assert plans.active_of("wxid_test") is None  # 已消费
     assert replier.replies[-1].startswith("干完了")
 

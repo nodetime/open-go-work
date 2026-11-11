@@ -2,7 +2,7 @@
 
 与微信版(process_message)共享 PlanStore 与 runner,但解耦回复通道:
 执行结果落 plan_request.result(Web 轮询取),不经过 iLink。批准即后台
-create_task,resume 出方案的同一 CC 会话并切 acceptEdits 可写执行。
+create_task,resume 出方案的同一 CC 会话并切 bypassPermissions 全放行执行。
 
 热审批(create_hot,specs/2026-10-12-hot-approval-design):plan 段直接
 挂审批桥——ExitPlanMode 递到 Web 审批卡,批准后同进程续跑(零 resume);
@@ -160,7 +160,7 @@ class PlanService:
         try:
             result = await self._claude.run(
                 EXECUTE_PROMPT, session_id=plan.session_id,
-                packs=(), cwd=plan.cwd, permission_mode="acceptEdits",
+                packs=(), cwd=plan.cwd, permission_mode="bypassPermissions",
             )
             self._plans.update_status(plan.id, "done", result.text)
         except Exception as e:

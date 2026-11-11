@@ -597,7 +597,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
 
 @router.post("/api/plans/{plan_id}/approve", response_model=PlanItem)
 async def plans_approve(request: Request, plan_id: int) -> PlanItem:
-    """批准:pending → running,后台 resume 同一会话切 acceptEdits 执行;轮询取终态。"""
+    """批准:pending → running,后台 resume 同一会话切 bypassPermissions 执行;轮询取终态。"""
     _admin(request)
     svc: PlanService = request.app.state.plan_service
     plan = svc.approve(plan_id)
