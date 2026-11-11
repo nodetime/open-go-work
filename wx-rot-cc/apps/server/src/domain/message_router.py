@@ -18,7 +18,7 @@ class Parsed:
     """词法解析结果。"""
 
     # slash 值:switch | list | plan | new_session | sessions | model | compact
-    #           | rename | rewind;
+    #           | rename | rewind | mode;
     # None = 未知斜杠,留给正文
     slash: str | None = None
     slash_arg: str = ""
@@ -46,6 +46,8 @@ _KNOWN_SLASH = {
     "改名": "rename", "rename": "rename",  # 中英双名,与 web 端铅笔改名对等
     "rewind": "rewind",  # 回滚:无参出菜单,带轮号直达(与 web 端回滚同语义)
     "回滚": "rewind",  # 中文别名,对齐切换/会话/模型惯例
+    "模式": "mode",  # 会话三模式(auto/plan/全放权):无参出菜单,带数字直达
+    "mode": "mode",  # 英文名,与 /mode 惯例对齐
 }
 
 

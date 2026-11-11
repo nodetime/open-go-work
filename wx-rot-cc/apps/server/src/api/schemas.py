@@ -53,6 +53,7 @@ class SessionItem(BaseModel):
     cc_session_id: str | None
     has_history: bool
     model_alias: str | None
+    permission_mode: str | None  # 会话三模式:auto/plan/bypass;null = auto
     is_current: bool
     updated_at: str
 
@@ -61,11 +62,13 @@ class SessionPatchIn(BaseModel):
     """会话补丁:用 pydantic 的 fields_set 区分「未传」与「传 null」。
 
     title 未传 = 不动,传 null = 422(标题不可清空);model_alias 未传 = 不动,
-    传 null = 清除(跟随默认)。路由经 model_dump(exclude_unset=True) 消费。
+    传 null = 清除(跟随默认);permission_mode 未传 = 不动,传 null = auto,
+    非法值 422。路由经 model_dump(exclude_unset=True) 消费。
     """
 
     title: str | None = None
     model_alias: str | None = None
+    permission_mode: str | None = None
 
 
 class RewindIn(BaseModel):
@@ -86,11 +89,15 @@ class ChatIn(BaseModel):
 
 
 class ChatOut(BaseModel):
-    """Web 对话出参:完整回复(CC headless 为整段返回,流式留作演进)。"""
+    """Web 对话出参:完整回复(CC headless 为整段返回,流式留作演进)。
+
+    plan_id:方案会话模式轮产出的待审方案 id(非空时前端渲染批准/取消按钮)。
+    """
 
     reply: str
     session_id: str | None = None
     duration_sec: float = 0.0
+    plan_id: int | None = None
 
 
 class StatusResponse(BaseModel):

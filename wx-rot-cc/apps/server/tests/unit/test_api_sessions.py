@@ -24,6 +24,7 @@ from infrastructure.repositories import (
     ProjectRow,
     SqliteMessageLedger,
     SqliteModelStore,
+    SqlitePlanStore,
     SqliteProjectStore,
     SqliteSessionStore,
     SqliteSkillPackStore,
@@ -113,6 +114,7 @@ def env(tmp_path: Path):
     app.state.skill_packs = SqliteSkillPackStore(engine)
     app.state.ledger = SqliteMessageLedger(engine)
     app.state.turn_events = SqliteTurnEventStore(engine)
+    app.state.plans = SqlitePlanStore(engine)
     app.state.claude = fake
     from infrastructure import transcript
     app.state.rewind_transcript = transcript  # rewind 端点:组装根同款代持
@@ -928,3 +930,47 @@ def test_会话资源端点_活动采样空闲给最近值(env, monkeypatch):
     r2 = client.get(f"/api/sessions/{s.id}/resources")
     body = r2.json()
     assert body["active"] is False and body["last"]["cpu_pct"] == 9.5
+
+
+# ---- 会话三模式(docs/specs/2026-11-11-session-modes-design) ----------------
+
+def test_PATCH会话模式_三态与422(env):
+    client, state, _fake, project, _engine = env
+    s = state.sessions.create(project.id, "模式线")
+    r = client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "plan"})
+    assert r.status_code == 200 and r.json()["permission_mode"] == "plan"
+    r = client.patch(f"/api/sessions/{s.id}", json={"permission_mode": None})
+    assert r.status_code == 200 and r.json()["permission_mode"] is None  # null=回auto
+    r = client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "yolo"})
+    assert r.status_code == 422  # 非法值拒绝,不静默兜底
+
+
+def test_chat按会话模式传permission_mode(env):
+    client, state, fake, project, _engine = env
+    s = state.sessions.create(project.id, "模式线")
+    state.sessions.set_current(project.id, s.id)
+    client.post("/api/chat", json={"project_id": project.id, "text": "先干一个"})
+    assert fake.calls[-1]["permission_mode"] == "bypassPermissions"  # auto=热修基线
+    client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "plan"})
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "建个文件"})
+    assert r.status_code == 200
+    assert fake.calls[-1]["permission_mode"] == "plan"  # plan 线:只读调研
+    client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "bypass"})
+    client.post("/api/chat", json={"project_id": project.id, "text": "再建一个"})
+    assert fake.calls[-1]["permission_mode"] == "bypassPermissions"
+    client.patch(f"/api/sessions/{s.id}", json={"permission_mode": None})
+    client.post("/api/chat", json={"project_id": project.id, "text": "又建一个"})
+    assert fake.calls[-1]["permission_mode"] == "bypassPermissions"  # null=auto
+
+
+def test_chat方案模式轮_建待审并回plan_id(env):
+    client, state, fake, project, _engine = env
+    s = state.sessions.create(project.id, "模式线")
+    state.sessions.set_current(project.id, s.id)
+    client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "plan"})
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "建个文件"})
+    body = r.json()
+    assert body["plan_id"] is not None  # 方案轮必产待审
+    assert "批准" in body["reply"]  # 引导尾巴
+    plan = state.plans.get(body["plan_id"])
+    assert plan.status == "pending" and plan.plan_text.startswith("好的:")

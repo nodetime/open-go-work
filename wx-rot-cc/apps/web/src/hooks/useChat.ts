@@ -437,16 +437,16 @@ export function useChat({
     endRef.current?.scrollIntoView()
   }, [sessionId])
 
-  // 模式切换(CC 原生 Shift+Tab 同款):Plan 模式下任何消息都走「先方案
-  // 后执行」;批准即全权限跑(auto 窗)。徽标可点(手机无快捷键)。
-  const [planMode, setPlanMode] = useState(false)
-  // 会话模式标记(输入框徽标数据源):有待批/执行中的 plan 即 Plan 工作流
+  // 会话三模式(docs/specs/2026-11-11-session-modes-design):auto/plan/bypass
+  // 持久挂在会话上(CC Shift+Tab 同款循环,见 cycleMode);取代旧 ephemeral
+  // planMode——持久模式才是对的持久化粒度,单次方案流用 /plan 前缀仍然可用
   const planActive = turns.some(
     (t) => t.plan?.status === "pending" || t.plan?.status === "running")
-  const planOn = planMode || planActive
   const project = projects.find((p) => p.id === projectId) ?? null
   const sessions = projectId != null ? (sessionsMap[projectId] ?? []) : []
   const session = sessions.find((s) => s.id === sessionId) ?? null
+  // 会话三模式(auto/plan/bypass)的当前值:徽标与占位文案的数据源
+  const sessionMode = session?.permission_mode ?? "auto"
   const enabledModels = models.filter((m) => m.enabled)
 
   // 文件栏数据源:当前项目工作区(useMemo 稳定引用,key 切换时重挂载归零)
@@ -662,6 +662,33 @@ export function useChat({
     }
   }
 
+  /** 会话三模式循环(CC Shift+Tab 同款):auto → plan → bypass → auto;
+   *  持久 PATCH 到会话,全放权有确认门(危险模式,不静默切换)。 */
+  async function cycleMode() {
+    if (!session) return
+    const order = ["auto", "plan", "bypass"] as const
+    const cur = (session.permission_mode ?? "auto") as "auto" | "plan" | "bypass"
+    const next = order[(order.indexOf(cur) + 1) % order.length]
+    if (
+      next === "bypass"
+      && !window.confirm(
+        "切到【全放权】?CC 将零询问自动执行一切操作(含删改/外发)。"
+      )
+    )
+      return
+    try {
+      const updated = await patchSession(session.id, { permission_mode: next })
+      setSessionsMap((prev) => ({
+        ...prev,
+        [updated.project_id]: (prev[updated.project_id] ?? []).map((s) =>
+          s.id === updated.id ? updated : s
+        ),
+      }))
+    } catch (e) {
+      flashMsg(errText(e, "切换模式失败"))
+    }
+  }
+
   // 轮询执行中的方案,终态落卡片(3s 一拍,running 清单空则不设拍)。
   useEffect(() => {
     const running = turns.filter((t) => t.plan?.status === "running")
@@ -733,9 +760,8 @@ export function useChat({
     const text = (textArg ?? input).trim()
     if (!text || !project) return // busy 不再拦截:进行中发送=池内排队
     const planTask = text.match(/^\/plan\s+([\s\S]+)$/)
-    if (planTask || planMode) {
+    if (planTask) {
       const task = planTask ? planTask[1].trim() : text
-      setPlanMode(false) // 一次方案流即回对话模式(像 CC 原生 plan→default)
       await sendPlan(project.id, sessionId ?? undefined, task)
       return
     }
@@ -764,7 +790,21 @@ export function useChat({
       })
       if (res.status === 401) throw new NeedKeyError()
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = (await res.json()) as { reply: string; duration_sec: number }
+      const data = (await res.json()) as {
+        reply: string
+        duration_sec: number
+        plan_id?: number | null // 方案会话模式轮:产出待审方案(卡按钮审批)
+      }
+      // 方案会话模式轮:回复即方案 → 挂方案卡(批准/取消+3s 轮询,复用
+      // /plan 管线);取不到计划时退普通文本(尾巴里有人话引导,不空窗)
+      let plan: PlanItem | undefined
+      if (data.plan_id != null) {
+        try {
+          plan = { ...(await getPlan(data.plan_id)), chat_session_id: sessionId }
+        } catch {
+          plan = undefined
+        }
+      }
       setTurns((t) => {
         // 竞态守卫:轮询可能已把本轮接回(executing 半轮)——回复落进
         // 该轮,不再叠一条(叠了就是孤儿段,时间线双份)
@@ -775,7 +815,8 @@ export function useChat({
             : x))
         }
         return [...t, {
-          role: "assistant", text: data.reply, duration: data.duration_sec,
+          role: "assistant", text: plan ? "" : data.reply, duration: data.duration_sec,
+          ...(plan ? { plan } : {}),
           at: new Date().toISOString(),
         }]
       })
@@ -927,8 +968,8 @@ export function useChat({
   function handleInputKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === "Tab" && e.shiftKey) {
-      e.preventDefault() // Shift+Tab:对话/Plan 模式切换(CC 原生同款)
-      setPlanMode((v) => !v)
+      e.preventDefault() // Shift+Tab:会话三模式循环(CC 原生同款)
+      void cycleMode()
       return
     }
     if (cmdOpen && cmdSel) {
@@ -1036,9 +1077,8 @@ export function useChat({
     handleInputPaste,
     handleInputKeyDown,
     send,
-    planMode,
-    setPlanMode,
-    planOn,
+    sessionMode,
+    cycleMode,
     planActive,
     // 附件
     pending,

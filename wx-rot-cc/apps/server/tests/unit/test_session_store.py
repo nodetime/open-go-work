@@ -106,3 +106,16 @@ def test_sid_origin_存量默认cc_平台派可标(store):
     store.save_cc_session(s.id, "sid-p1", origin="platform")
     got = store.get(s.id)
     assert got.sid_origin == "platform" and got.cc_session_id == "sid-p1"
+
+
+def test_会话模式_落列与往返(store):
+    """三模式:默认 NULL(=auto);set_permission_mode 往返;不存在会话 False。"""
+    s = store.ensure_current(1, "三模式")
+    assert s.permission_mode is None  # 新线默认跟随全局(auto)
+    assert store.set_permission_mode(s.id, "plan") is True
+    assert store.get(s.id).permission_mode == "plan"
+    assert store.set_permission_mode(s.id, "bypass") is True
+    assert store.get(s.id).permission_mode == "bypass"
+    assert store.set_permission_mode(s.id, None) is True  # 清 = 回 auto
+    assert store.get(s.id).permission_mode is None
+    assert store.set_permission_mode(999, "plan") is False

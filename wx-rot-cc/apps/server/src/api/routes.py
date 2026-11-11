@@ -96,6 +96,7 @@ from application.ports import (
     MessageLedger,
     ModelProber,
     ModelStore,
+    PlanStore,
     ProjectStore,
     ScriptRunner,
     SessionStore,
@@ -105,6 +106,7 @@ from application.schedule_service import ScheduleService
 from application.session_issuer import issue_for_turn
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, resolve_model
+from domain.permission_mode import cc_arg, normalize
 from domain.session import ChatSession
 from domain.skill_router import SkillPack, SkillRouter
 from domain.timeutil import now_utc, to_display
@@ -124,6 +126,7 @@ _WEB_GUIDED_SLASH: dict[str, str] = {
     "model": "「/模型」是微信端指令:网页端用顶部的「会话模型」下拉切换。",
     "rename": "「/改名」是微信端指令:网页端在会话列表点铅笔图标即可改名。",
     "rewind": "「/回滚」是微信端指令:网页端对消息长按(手机)或右键(桌面)选「⟲ 回滚到此刻」。",
+    "mode": "「/模式」是微信端指令:网页端用顶部的「会话模式」三段切换器。",
 }
 
 
@@ -434,6 +437,10 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         # /workflow 前缀(ADR-003 D7):与微信链同款提示增强
         from application.process_message import WORKFLOW_HINT
         prompt = WORKFLOW_HINT + prompt
+    if (session.permission_mode or "auto") == "plan":
+        # 方案会话模式与微信链同款:提示词兜底 CC 模式粘滞(旗标+提示双保险)
+        from application.process_message import PLAN_MODE_HINT
+        prompt = PLAN_MODE_HINT + prompt
     # 附件(项目内相对路径,防穿越校验):与微信链同语义拼进 prompt
     paths: list[str] = []
     for rel in body.attachments:
@@ -494,6 +501,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
                 cwd=project.cwd,
                 model=model,
                 direct_model=direct,
+                permission_mode=cc_arg(session.permission_mode),
                 recorder=recorder,
                 **({"new_session_id": new_sid} if new_sid else {}),
             )
@@ -519,10 +527,20 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         raise HTTPException(502, f"claude 执行失败:{text}") from e
     if result.session_id:
         sessions_store.save_cc_session(session.id, result.session_id, body.text[:20])
+    # 方案会话模式:轮终态即方案 → 进待审,回复带审批引导(与 IM 链同构;
+    # 前端按 plan_id 渲染批准/取消按钮,走既有 plans 端点)
+    plan_id = None
+    reply_text = result.text
+    if (session.permission_mode or "auto") == "plan" and result.text:
+        plans: PlanStore = request.app.state.plans
+        plan_id = plans.create_pending(
+            "web", result.text, result.session_id, project.cwd)
+        reply_text = f"{result.text}\n\n---\n点「批准」开工,「取消」丢弃(24 小时内有效)"
     return ChatOut(
-        reply=result.text,
+        reply=reply_text,
         session_id=result.session_id,
         duration_sec=round(time.monotonic() - start, 2),
+        plan_id=plan_id,
     )
 
 
@@ -1594,6 +1612,7 @@ def _session_item(s: ChatSession, cur: ChatSession | None) -> SessionItem:
         cc_session_id=s.cc_session_id,
         has_history=s.cc_session_id is not None,
         model_alias=s.model_alias,
+        permission_mode=s.permission_mode,
         is_current=cur is not None and s.id == cur.id,
         updated_at=s.updated_at,
     )
@@ -1637,6 +1656,14 @@ async def sessions_patch(
         sessions.rename(session_id, title[:64])
     if "model_alias" in patch:
         sessions.set_model(session_id, body.model_alias)
+    if "permission_mode" in patch:
+        raw = body.permission_mode
+        if raw is not None:
+            mode = normalize(raw)
+            if mode is None:  # 显式传值必须合法,不静默兜底(与 title 同等的硬校验)
+                raise HTTPException(422, "permission_mode 只认 auto / plan / bypass")
+            raw = None if mode == "auto" else mode  # auto 存 NULL(跟随全局)
+        sessions.set_permission_mode(session_id, raw)
     updated = sessions.get(session_id)
     assert updated is not None  # 开头已校验存在,patch 不会删行
     return _session_item(updated, sessions.current_of(session.project_id))

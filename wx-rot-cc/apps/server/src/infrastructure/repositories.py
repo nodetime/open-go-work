@@ -131,6 +131,7 @@ class ChatSessionRow(Base):
     cc_session_id: Mapped[str | None] = mapped_column(String(128), default=None)
     sid_origin: Mapped[str] = mapped_column(String(16), default="cc", server_default="cc")
     model_alias: Mapped[str | None] = mapped_column(String(64), default=None)
+    permission_mode: Mapped[str | None] = mapped_column(String(16), default=None)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
@@ -397,6 +398,16 @@ class SqliteSessionStore:
             session.commit()
             return True
 
+    def set_permission_mode(self, session_id: int, mode: str | None) -> bool:
+        """会话三模式落库;None = auto(跟随全局);不存在会话 False。"""
+        with Session(self._engine) as session:
+            row = session.get(ChatSessionRow, session_id)
+            if row is None:
+                return False
+            row.permission_mode = mode
+            session.commit()
+            return True
+
     def delete(self, session_id: int) -> bool:
         """删除会话(管理台全清):行 + 消息流水 + 轮事件一个事务清;
         当前指针指向它则置空(ensure_current 已容忍失效,下次消息懒建)。"""
@@ -427,6 +438,7 @@ class SqliteSessionStore:
         return ChatSession(
             id=r.id, project_id=r.project_id, title=r.title,
             cc_session_id=r.cc_session_id, model_alias=r.model_alias,
+            permission_mode=r.permission_mode,
             sid_origin=r.sid_origin or "cc",
             # 时区纪律:出界面 ISO 带偏移(曾为 str(naive UTC) 脏值)
             updated_at=to_display(r.updated_at, "%Y-%m-%dT%H:%M:%S+08:00") or "",

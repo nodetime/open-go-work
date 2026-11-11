@@ -8,6 +8,8 @@ export interface ChatSession {
   cc_session_id?: string | null
   has_history: boolean
   model_alias: string | null
+  /** 会话三模式:auto/plan/bypass;null = auto(docs/specs/2026-11-11-session-modes-design) */
+  permission_mode: string | null
   is_current: boolean
   updated_at: string
 }
@@ -58,10 +60,14 @@ export async function createSession(projectId: number, title = ""): Promise<Chat
   return (await res.json()) as ChatSession
 }
 
-/** 改名/改会话模型:字段未传不动;model_alias 传 null = 清除(跟随默认)。 */
+/** 改名/改会话模型/改会话模式:字段未传不动;null = 清除(跟随默认/回 auto)。 */
 export async function patchSession(
   sessionId: number,
-  body: { title?: string; model_alias?: string | null }
+  body: {
+    title?: string
+    model_alias?: string | null
+    permission_mode?: string | null
+  }
 ): Promise<ChatSession> {
   const res = await fetch(`/api/sessions/${sessionId}`, {
     method: "PATCH",

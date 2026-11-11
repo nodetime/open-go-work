@@ -31,7 +31,11 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
         "CREATE TABLE project (id INTEGER PRIMARY KEY, sender TEXT, name TEXT," " cwd TEXT, executor TEXT, current_session_id INTEGER, created_at DATETIME);" +
         "CREATE TABLE turn_event (id INTEGER PRIMARY KEY, session_id TEXT,"
         " turn_no INTEGER, seq INTEGER, kind TEXT, tool TEXT, text TEXT,"
-        " payload TEXT, outbound_id INTEGER, created_at DATETIME);")
+        " payload TEXT, outbound_id INTEGER, created_at DATETIME);"
+        # e013 要 ALTER chat_session(真实 e010 库必有)
+        "CREATE TABLE chat_session (id INTEGER PRIMARY KEY, project_id INTEGER,"
+        " title TEXT, cc_session_id TEXT, sid_origin TEXT, model_alias TEXT,"
+        " created_at DATETIME, updated_at DATETIME);")
     c.commit()
     c.close()
     command.upgrade(_cfg(db), "head")
@@ -39,7 +43,7 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
     ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
-    assert ver == "e012" and "trace_id" in cols
+    assert ver == "e013" and "trace_id" in cols
 
 
 def test_新库无版本戳_启动stamp到head不动表(tmp_path):
@@ -55,4 +59,4 @@ def test_新库无版本戳_启动stamp到head不动表(tmp_path):
     ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
-    assert ver == "e012" and "trace_id" in cols
+    assert ver == "e013" and "trace_id" in cols

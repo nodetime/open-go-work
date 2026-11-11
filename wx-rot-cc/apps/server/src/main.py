@@ -189,6 +189,7 @@ async def lifespan(app: FastAPI):
     app.state.approvals = ApprovalService(
         redact=_redact, window_sec=settings.approval_window_sec)
     app.state.bridge_token = bridge_token
+    app.state.plans = plans  # web chat 方案会话模式的待审方案落库(routes 代持)
     app.state.plan_service = PlanService(
         claude=process_message._claude, plans=plans,
         approvals=app.state.approvals, transcript_exists=_t_exists)

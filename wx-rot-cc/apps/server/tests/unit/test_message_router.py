@@ -123,3 +123,12 @@ def test_回滚命令():
 def test_回滚中文别名():
     p = R.parse("/回滚 2")
     assert p.slash == "rewind" and p.slash_arg == "2"
+
+
+def test_模式命令_中英双名与带参():
+    p = R.parse("/模式")
+    assert p.slash == "mode" and p.slash_arg == ""
+    p = R.parse("/模式 2")
+    assert p.slash == "mode" and p.slash_arg == "2"
+    p = R.parse("/mode")
+    assert p.slash == "mode"

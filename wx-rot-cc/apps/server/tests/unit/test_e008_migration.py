@@ -108,4 +108,4 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
-    assert version == "e012"  # head: …→ e011(trace_id) → e012(project 观测两列)
+    assert version == "e013"  # head: …e011(trace_id) → e012(观测两列) → e013(会话模式列)

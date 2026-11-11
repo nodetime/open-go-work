@@ -30,9 +30,9 @@ export function Desktop({ chat }: { chat: ChatView }) {
     project, session, ccLink, copiedAnchor, filesOpen, setFilesOpen,
     scrollRef, handleScroll, loadingEarlier, turns, planAction, rewindTo,
     busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
-    pending, setPending, input, setInput, planMode, cmdOpen, cmdMatches, cmdIdx,
+    pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
     inputRef, handleInputChange, handleInputPaste,
-    handleInputKeyDown, planOn, planActive, setPlanMode,
+    handleInputKeyDown, sessionMode, cycleMode, planActive,
     modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, enabledModels,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send,
@@ -290,7 +290,7 @@ export function Desktop({ chat }: { chat: ChatView }) {
         <div
           className={
             "relative rounded-2xl border bg-card p-1.5 pl-2 focus-within:border-primary/50 transition-colors " +
-            (planMode ? "border-amber-500/60" : "border-input")}
+            (sessionMode === "plan" ? "border-amber-500/60" : "border-input")}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
@@ -309,7 +309,11 @@ export function Desktop({ chat }: { chat: ChatView }) {
           <textarea
             ref={inputRef}
             className="max-h-72 min-h-24 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none"
-            placeholder={planMode ? "Plan 模式:描述任务,先出方案,批准后执行…" : "给数字员工派个活"}
+            placeholder={sessionMode === "plan"
+              ? "方案模式:只出方案,批准后才动手…"
+              : sessionMode === "bypass"
+                ? "全放权模式:零询问自动执行…"
+                : "给数字员工派个活"}
             rows={1}
             value={input}
             onChange={handleInputChange}
@@ -326,22 +330,30 @@ export function Desktop({ chat }: { chat: ChatView }) {
           >
             <SquareSlash className="size-4" strokeWidth={1.75} />
           </button>
-          {/* 模式徽标(CC 原生 Shift+Tab 同款):点击或 Shift+Tab 切换;
-              Plan 工作流进行中(待批/执行)也亮起 */}
+          {/* 会话三模式徽标(CC 原生 Shift+Tab 同款):点击或 Shift+Tab 循环
+              自动→方案→全放权;方案流进行中(待批/执行)也亮起 */}
           <button
             type="button"
-            title={planOn ? "Plan 模式:先出方案,批准后全权限执行(Shift+Tab 切换)" : "普通对话模式(Shift+Tab 切到 Plan)"}
-            onClick={() => setPlanMode((v) => !v)}
+            title={sessionMode === "plan"
+              ? "方案模式:每轮先出方案,批准后才动手(Shift+Tab 切换)"
+              : sessionMode === "bypass"
+                ? "全放权模式:零询问全自动(Shift+Tab 切换)"
+                : "自动模式:直接干活,边干边汇报(Shift+Tab 切换)"}
+            onClick={() => void cycleMode()}
             className={
               "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors " +
-              (planMode
+              (sessionMode === "plan"
                 ? "bg-amber-500/20 text-amber-600 ring-1 ring-amber-500/40 dark:text-amber-400"
-                : planActive
-                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                  : "text-muted-foreground/70 hover:text-foreground")
+                : sessionMode === "bypass"
+                  ? "bg-red-500/15 text-red-600 ring-1 ring-red-500/40 dark:text-red-400"
+                  : planActive
+                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    : "text-muted-foreground/70 hover:text-foreground")
             }
           >
-            {planOn ? "📋 Plan" : "💬 对话"}
+            {sessionMode === "plan"
+              ? "📋 方案"
+              : sessionMode === "bypass" ? "⚡ 全放权" : "💬 自动"}
           </button>
           {/* 模型切换(学 Claude app「⚡快速 ▾」):图标+当前档名,点开向上弹菜单 */}
           <div ref={modelMenuRef} className="relative shrink-0">

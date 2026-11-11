@@ -40,6 +40,7 @@ from domain.timeutil import now_utc, to_display
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed, split_workflow
 from domain.model_router import resolve_model
+from domain.permission_mode import cc_arg
 from domain.plan import PlanRequest
 from domain.project import Project
 from domain.reply_policy import ReplyPolicy
@@ -56,6 +57,14 @@ WORKFLOW_HINT = (
     "【编排提示】本任务带 /workflow 意图:若可拆分为多个独立子任务,"
     "请用 Workflow 工具并行编排(phases 与 agent label 用中文简词,"
     "便于管理台展示);单线程任务直接做即可。\n\n"
+)
+
+# 会话方案模式提示(docs/specs/2026-11-11-session-modes-design):旗标之外
+# 的提示词兜底——CC 对老会话的 permission-mode 有粘滞(PlanService 实测),
+# 提示词保证「只出方案不动手」不依赖旗标生效
+PLAN_MODE_HINT = (
+    "【会话模式:方案】本轮只做只读调研并输出实施计划,不要改动任何文件;"
+    "计划写清楚步骤、涉及文件与验证方式,等用户批准后再执行。\n\n"
 )
 
 
@@ -176,6 +185,12 @@ class ProcessMessage:
         if wants_workflow:
             prompt = WORKFLOW_HINT + prompt
         session = self._sessions.ensure_current(project.id, parsed.prompt)
+        # 会话三模式(docs/specs/2026-11-11-session-modes-design):auto 存 NULL
+        # → cc_arg 兜底 bypassPermissions(009e5ac 语义固化);plan 提示词兜底
+        # CC 模式粘滞(旗标+提示双保险)
+        mode = session.permission_mode or "auto"
+        if mode == "plan":
+            prompt = PLAN_MODE_HINT + prompt
         choice = resolve_model(
             self._models.list_all() if self._models else [],
             session_alias=session.model_alias,
@@ -208,22 +223,28 @@ class ProcessMessage:
         result = await self._run_with_heartbeat(
             msg, session.cc_session_id, prompt, selection.packs, project.cwd,
             model=model, direct_model=direct, recorder=recorder,
+            permission_mode=cc_arg(session.permission_mode),
             new_session_id=new_sid,
-            # 全放行:-p 非交互下 default 模式的确认提示无处弹,工具调用
-            # 全被拒(用户实报"auto 模式毛都干不了");微信通道没有屏幕,
-            # 权限收口靠项目工作区隔离,不靠 CLI 问答
-            permission_mode="bypassPermissions",
         )
         if result.session_id:
             self._sessions.save_cc_session(
                 session.id, result.session_id, title_hint=parsed.prompt
             )
+        # 方案会话模式:轮终态即方案 → 进待审,回复带审批尾巴(复用两段式;
+        # 方案属当前 sender,active_of 劫持天然只对发起人生效)
+        plan_pending = False
+        if mode == "plan" and result.text and self._plans is not None:
+            self._plans.create_pending(
+                msg.sender, result.text, result.session_id, project.cwd)
+            plan_pending = True
         decision = self._policy.decide(result.text)
         if decision.kind == "direct":
             text = decision.content
         else:
             url = await self._sharer.share(result.text)
             text = self._compose_share_text(result.text, decision.head, url)
+        if plan_pending:
+            text = f"{text}\n\n---\n回复「批准」开工,「取消」丢弃(24 小时内有效)"
         if selection.named:
             # 技能播报(WorkBuddy 式):让用户感知"它正在用什么专业工具"
             text = f"{text}\n\n🧩 技能:{'、'.join(selection.named)}"
@@ -236,10 +257,12 @@ class ProcessMessage:
             dur_text = (
                 f"{dur // 60}m{dur % 60}s" if dur >= 60 else f"{dur}s"
             )
+            # 非 auto 模式带留痕标:方案/全放权一眼可辨(审计即所发)
+            badge = {"plan": " · 📋方案", "bypass": " · ⚡全放权"}.get(mode, "")
             text = (
                 f"{text}\n\n📎 {result.session_id}"
                 f"\n🏷 {project.name} · ⏱ {to_display(started_at, fmt)}"
-                f" → {to_display(ended_at, fmt)}({dur_text})"
+                f" → {to_display(ended_at, fmt)}({dur_text}){badge}"
             )
         await self._send_and_record(
             msg, in_id, text, start, project_id=project.id, session_id=session.id,
@@ -378,6 +401,11 @@ class ProcessMessage:
             self._choices.clear(msg.sender)
             text = self._model_menu(msg.sender) if not parsed.slash_arg.isdigit() \
                 else self._pick_model(msg.sender, current.id, int(parsed.slash_arg))
+        elif parsed.slash == "mode":
+            self._choices.clear(msg.sender)
+            menu = self._mode_menu(msg.sender, current.id)
+            text = menu if not parsed.slash_arg.isdigit() \
+                else self._pick_mode(current.id, int(parsed.slash_arg))
         elif parsed.slash == "plan":
             await self._make_plan(msg, in_id, parsed.slash_arg)
             return
@@ -443,6 +471,43 @@ class ProcessMessage:
         self._sessions.set_model(s.id, alias)
         return f"✅ 本会话模型已切为 {alias}。"
 
+    # -- /模式:会话三模式(auto/plan/全放权),与 /模型 同款菜单交互 ---------
+    _MODE_ORDER = ("auto", "plan", "bypass")
+    _MODE_DESC = {
+        "auto": "自动:直接干活,边干边汇报(默认)",
+        "plan": "方案:先出方案,回「批准」才动手",
+        "bypass": "全放权:零询问全自动(⚠️ 影响面大)",
+    }
+    _MODE_SET_TEXT = {
+        "auto": "✅ 本会话已切为【自动】:直接干活,边干边汇报。",
+        "plan": ("✅ 本会话已切为【方案】:每轮先出方案,回「批准」才动手。"
+                 "(老会话若未生效,发 /新会话 开新线最稳)"),
+        "bypass": "⚠️ 本会话已切为【全放权】:CC 零询问全自动(含删改/外发),慎用。",
+    }
+
+    def _mode_menu(self, sender: str, project_id: int) -> str:
+        session = self._sessions.ensure_current(project_id)
+        cur = session.permission_mode or "auto"
+        values: list[str | None] = [None]
+        labels = ["取消"]
+        for m in self._MODE_ORDER:
+            mark = "● " if m == cur else ""
+            values.append(m)
+            labels.append(f"{mark}{self._MODE_DESC[m]}")
+        return self._choices.offer(sender=sender, kind="mode", values=values, labels=labels)
+
+    def _pick_mode(self, project_id: int, n: int) -> str:
+        if not 1 <= n <= len(self._MODE_ORDER):
+            return "序号超范围,重发 /模式 看列表。"
+        return self._set_mode(project_id, self._MODE_ORDER[n - 1])
+
+    def _set_mode(self, project_id: int, mode: str) -> str:
+        session = self._sessions.ensure_current(project_id)
+        # auto 存 NULL(跟随全局);plan/bypass 存显式值
+        self._sessions.set_permission_mode(
+            session.id, None if mode == "auto" else mode)
+        return self._MODE_SET_TEXT[mode]
+
     async def _apply_choice(
         self, msg: InboundMessage, in_id: int, picked: tuple[str, str | None]
     ) -> None:
@@ -470,6 +535,12 @@ class ProcessMessage:
                     self._sessions.set_current(current.id, s.id)
                     tail = ",接着上回聊" if s.cc_session_id else ""
                     text = f"✅ 已切到「{s.title or '未命名'}」{tail}。"
+        elif kind == "mode":
+            current = self._projects.ensure_default(msg.sender)
+            if value is None:
+                text = "已取消。"
+            else:
+                text = self._set_mode(current.id, value)
         else:
             current = self._projects.ensure_default(msg.sender)
             s = self._sessions.ensure_current(current.id)

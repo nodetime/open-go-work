@@ -77,7 +77,8 @@ class FakeSessions:
         r = self.rows[i]
         return ChatSession(
             id=i, project_id=r["project_id"], title=r["title"],
-            cc_session_id=r["cc"], model_alias=r["model"], updated_at="",
+            cc_session_id=r["cc"], model_alias=r["model"],
+            permission_mode=r["mode"], updated_at="",
         )
 
     def list_of(self, project_id: int, limit: int = 20) -> list[ChatSession]:
@@ -91,7 +92,7 @@ class FakeSessions:
         i = self.next_id
         self.next_id += 1
         self.rows[i] = {"project_id": project_id, "title": title, "cc": None,
-                        "model": None}
+                        "model": None, "mode": None}
         return self._dom(i)
 
     def current_of(self, project_id: int) -> ChatSession | None:
@@ -135,6 +136,12 @@ class FakeSessions:
     def set_model(self, i: int, alias: str | None) -> bool:
         if i in self.rows:
             self.rows[i]["model"] = alias
+            return True
+        return False
+
+    def set_permission_mode(self, i: int, mode: str | None) -> bool:
+        if i in self.rows:
+            self.rows[i]["mode"] = mode
             return True
         return False
 
@@ -870,17 +877,18 @@ class NoSessionClaude(FakeClaude):
 
 
 async def test_回复带session标签_完整id可直接resume():
+    """档案尾两行(99e590a):📎 机器锚点 + 🏷 项目·起止时刻;时刻不定值断前缀。"""
     uc, replier, _c, _s, ledger, _p = make_use_case(session_tag=True)
     assert await uc.execute(make_msg()) == "replied"
-    assert replier.replies[-1] == "答案\n\n📎 sess-1"
-    assert ledger.outbound[-1]["text"].endswith("📎 sess-1")  # 审计即所发
+    assert replier.replies[-1].startswith("答案\n\n📎 sess-1\n🏷 默认 · ⏱ ")
+    assert ledger.outbound[-1]["text"] == replier.replies[-1]  # 审计即所发
 
 
 async def test_长文走分享链接_标签附在末尾():
     uc, replier, _c, _s, _l, _p = make_use_case(
         policy=ReplyPolicy(max_chars=5, head_chars=2), session_tag=True)
     await uc.execute(make_msg())
-    assert replier.replies[-1].endswith("\n\n📎 sess-1")
+    assert "\n\n📎 sess-1\n🏷 默认 · ⏱ " in replier.replies[-1]  # 档案尾含标签行
 
 
 async def test_无session锚点不带标签():
@@ -1247,3 +1255,68 @@ async def test_急停终止回温和文案_不包错误号():
     assert stop, replier.replies  # 温和文案送达
     assert not any("信号" in t or t.startswith("❌") for t in replier.replies)
     assert ledger.outbound[-1]["status"] == "failed"  # 轮仍如实记失败(未完成)
+
+
+# ---- 会话三模式(docs/specs/2026-11-11-session-modes-design) ----------------
+
+async def test_模式菜单_回数字切换():
+    sessions = FakeSessions()
+    uc, replier, claude, _sh, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("/模式"))
+    menu = replier.replies[-1]
+    assert "自动" in menu and "方案" in menu and "全放权" in menu
+    assert "●" in menu  # 当前位标记
+    await uc.execute(make_msg("2"))
+    assert sessions.current_of(1).permission_mode == "plan"
+    assert "方案" in replier.replies[-1]
+    assert claude.prompts == []  # 全程不进 Claude
+
+
+async def test_模式带参直达_全放权带警示_回1清列():
+    sessions = FakeSessions()
+    uc, replier, _c, _sh, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("/模式 3"))
+    assert sessions.current_of(1).permission_mode == "bypass"
+    assert "⚠️" in replier.replies[-1]
+    await uc.execute(make_msg("/模式 1"))
+    assert sessions.current_of(1).permission_mode is None  # auto 存 NULL
+    assert "自动" in replier.replies[-1]
+
+
+async def test_主轮按会话模式传permission_mode():
+    sessions = FakeSessions()
+    uc, _r, claude, _sh, _l, _p = make_use_case(sessions=sessions)
+    await uc.execute(make_msg("先干一个"))
+    assert claude.modes[-1] == "bypassPermissions"  # 未设模式 = auto = 热修基线
+    await uc.execute(make_msg("/模式 2"))
+    await uc.execute(make_msg("建个文件"))
+    assert claude.modes[-1] == "plan"  # 方案线:只读调研
+    await uc.execute(make_msg("/模式 1"))
+    await uc.execute(make_msg("再建一个"))
+    assert claude.modes[-1] == "bypassPermissions"  # 回 auto:热修基线,零变化
+
+
+async def test_plan模式轮_出方案进待审_批准后全放行执行():
+    plans = FakePlanStore()
+    sessions = FakeSessions()
+    uc, replier, claude, _sh, _l, _p = make_use_case(sessions=sessions, plans=plans)
+    await uc.execute(make_msg("/模式 2"))
+    await uc.execute(make_msg("建个文件"))
+    plan = plans.active_of("wxid_test")
+    assert plan is not None  # 方案进待审
+    assert "批准" in replier.replies[-1]  # 回复带审批引导尾巴
+    n_calls = len(claude.prompts)
+    await uc.execute(make_msg("批准"))  # 审批词劫持(既有路径)
+    assert len(claude.prompts) == n_calls + 1
+    assert claude.modes[-1] == "bypassPermissions"  # 批准执行轮全放行(009e5ac)
+    assert claude.session_ids[-1] == plan.session_id  # resume 出方案的同一 CC 会话
+
+
+async def test_档案尾非auto带模式标():
+    sessions = FakeSessions()
+    uc, replier, _c, _sh, _l, _p = make_use_case(sessions=sessions, session_tag=True)
+    await uc.execute(make_msg("干个活"))
+    assert "📋方案" not in replier.replies[-1]  # auto 无标记
+    await uc.execute(make_msg("/模式 2"))
+    await uc.execute(make_msg("再干一个"))
+    assert "📋方案" in replier.replies[-1]  # 非 auto 可感知
