@@ -131,8 +131,13 @@ class ScheduleService:
                     self._scripts.run(job.prompt), timeout=HARD_CAP_SEC
                 )
             else:
+                # 无人值守派发:权限提示无处弹,显式全放行(009e5ac 同语义,
+                # 权限收口靠任务脚本与提示词约束)。回归教训:此道漏了热修,
+                # 11-12~14 三天早报全卡死在全局 auto 模式检查器缺席上
                 result = await asyncio.wait_for(
-                    self._claude.run(job.prompt, packs=job.packs),
+                    self._claude.run(
+                        job.prompt, packs=job.packs,
+                        permission_mode="bypassPermissions"),
                     timeout=HARD_CAP_SEC,
                 )
                 text = getattr(result, "text", "") or ""

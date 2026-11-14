@@ -13,9 +13,11 @@ from infrastructure.schedule_store import SchedulerRunner, SqliteScheduleStore, 
 class _FakeClaude:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[str, ...]]] = []
+        self.modes: list[str | None] = []  # 无人值守派发的权限模式
 
     async def run(self, prompt, session_id=None, *, packs=(), **kw) -> ClaudeResult:
         self.calls.append((prompt, tuple(packs)))
+        self.modes.append(kw.get("permission_mode"))
         return ClaudeResult(text="早报已推送", session_id=None)
 
 
@@ -119,6 +121,15 @@ class TestScheduleService:
         runs = s.runs(j["id"])
         assert runs[0].status == "ok" and "早报已推送" in runs[0].output
         assert s.get(j["id"])["last_run_at"] is not None
+
+    async def test_无人值守任务_全放行派发(self, svc):
+        """prompt 类定时任务无人应答权限提示,必须显式 bypassPermissions
+        (009e5ac 同语义)。回归:11-12~14 三天早报全卡死——此派发道漏了
+        热修,全局 defaultMode=auto 检查器缺席,搜索/落盘工具全拒。"""
+        s, claude, _ = svc
+        j = s.create("早报", "0 9 * * *", "跑 morning-brief")
+        await s._fire(j["id"])
+        assert claude.modes == ["bypassPermissions"]
 
     async def test_执行失败_告警推微信(self, svc):
         s, _, alerter = svc
