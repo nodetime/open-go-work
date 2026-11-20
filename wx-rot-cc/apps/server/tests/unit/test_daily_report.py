@@ -44,7 +44,8 @@ def test_send首败重试成功_吞掉重启窗口():
             raise OSError("connection refused")  # 撞 graceful 排干
         return ok
 
-    with mock.patch("urllib.request.urlopen", side_effect=flaky), \
+    with mock.patch.object(dr, "_env", lambda key: "test-key"), \
+         mock.patch("urllib.request.urlopen", side_effect=flaky), \
          mock.patch("time.sleep") as sleep:
         dr.send("测试晨报")
     assert len(calls) == 2  # 第二次成功
@@ -52,6 +53,7 @@ def test_send首败重试成功_吞掉重启窗口():
 
 
 def test_send全败_上抛退出告警语义():
-    with mock.patch("urllib.request.urlopen", side_effect=OSError("down")), \
+    with mock.patch.object(dr, "_env", lambda key: "test-key"), \
+         mock.patch("urllib.request.urlopen", side_effect=OSError("down")), \
          mock.patch("time.sleep"), pytest.raises(RuntimeError, match="三次重试均失败"):
         dr.send("测试晨报")

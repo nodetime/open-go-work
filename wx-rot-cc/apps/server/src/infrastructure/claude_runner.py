@@ -310,7 +310,9 @@ class ClaudeCliRunner:
         self._s = settings
         self._gateway = gateway
         self._active: dict[int, asyncio.subprocess.Process] = {}  # abort 一键全杀
-        self._last_degrade_log = 0.0  # 网关降级 ERROR 节流锚点
+        # 节流锚点:monotonic 自开机起算,0 起点会让新开机机器(CI 临时 VM)
+        # 落进 300s 窗口吞掉首条降级 ERROR——初始化为窗口外,首条必打
+        self._last_degrade_log = time.monotonic() - DEGRADE_LOG_WINDOW
         # 长驻池(ADR-004):sid → _PooledSession;单写者,防 session 文件竞争
         self._pool: dict[str, _PooledSession] = {}
         self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段

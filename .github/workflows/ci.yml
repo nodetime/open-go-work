@@ -21,6 +21,10 @@ jobs:
           python-version: "3.12"
       - name: 同步依赖(dev 组 + gateway extra,与发版同参)
         run: uv sync --group dev --extra gateway
+      - name: 配置 git 身份(git 全链路测试需要 author)
+        run: |
+          git config --global user.email "ci@nodetime.dev"
+          git config --global user.name "ci"
       - name: ruff(静态检查)
         run: uv run ruff check src tests
       - name: mypy(类型检查,domain strict)

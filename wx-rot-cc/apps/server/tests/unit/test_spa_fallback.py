@@ -6,30 +6,31 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from main import _SpaStatic, _web_dist
+from main import _SpaStatic
 
 
-def _mini() -> TestClient:
+def _mini(tmp_path) -> TestClient:
+    (tmp_path / "index.html").write_text("<html>spa</html>", encoding="utf-8")
     app = FastAPI()
 
     @app.get("/api/x")
     def api_x():
         raise HTTPException(401)
 
-    app.mount("/", _SpaStatic(directory=str(_web_dist), html=True))
+    app.mount("/", _SpaStatic(directory=str(tmp_path), html=True))
     return TestClient(app)
 
 
-def test_深链回index_html():
-    r = _mini().get("/chat/2/s/17")
+def test_深链回index_html(tmp_path):
+    r = _mini(tmp_path).get("/chat/2/s/17")
     assert r.status_code == 200 and "text/html" in r.headers["content-type"]
 
 
-def test_嵌套深链与根路径都通():
-    c = _mini()
+def test_嵌套深链与根路径都通(tmp_path):
+    c = _mini(tmp_path)
     for p in ("/", "/projects", "/messages"):
         assert c.get(p).status_code == 200
 
 
-def test_api路由先注册不受fallback影响():
-    assert _mini().get("/api/x").status_code == 401
+def test_api路由先注册不受fallback影响(tmp_path):
+    assert _mini(tmp_path).get("/api/x").status_code == 401
