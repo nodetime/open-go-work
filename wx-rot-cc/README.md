@@ -87,12 +87,12 @@ wx-rot-cc/
 
 ## 快速开始
 
-> **生产单机部署**:三条命令一站式(新机/升级/体检),见 **[../deploy/](../deploy/)**——
+> **生产单机部署**:三条命令一站式(新机/升级/体检),见 **[deploy/](deploy/)**——
 > systemd unit 模板、全量 env 样例、验证关卡全在那里。以下为开发姿势。
 
 ```bash
 # 后端
-cd apps/server && cp ../../deploy/env.example .env   # 按需改(ADMIN_KEY 必设)
+cd apps/server && cp ../deploy/env.example .env   # 按需改(ADMIN_KEY 必设)
 uv sync --group dev
 uv run uvicorn --app-dir src main:app --host 0.0.0.0 --port 8300
 

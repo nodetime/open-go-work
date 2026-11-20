@@ -1,26 +1,26 @@
 ---
 name: wxrot-deploy
-description: wx-rot-cc 单机部署/升级/体检/排障。触发:部署 wx-rot-cc、新机安装、升级服务、发版、服务起不来、迁移机器、体检。脚本单一来源在 deploy/,本技能负责指挥与验证。
+description: wx-rot-cc 单机部署/升级/体检/排障。触发:部署 wx-rot-cc、新机安装、升级服务、发版、服务起不来、迁移机器、体检。脚本单一来源在 wx-rot-cc/deploy/,本技能负责指挥与验证。
 ---
 
 # wx-rot-cc 部署技能
 
 ## 决策树(按诉求路由)
 
-**第 0 步(任何动作前)**:`python3 deploy/deps.py` —— 依赖检查,**缺什么直接装什么**
+**第 0 步(任何动作前)**:`python3 wx-rot-cc/deploy/deps.py` —— 依赖检查,**缺什么直接装什么**
 (python3 ≥3.12 / uv / node 22 / claude CLI,幂等可重复;`--check` 只报告不装)。
 不要把「缺依赖」当结论报给用户——装完再继续。
+(脚本 2026-11-18 自仓库根迁入项目:现居 `wx-rot-cc/deploy/`,仓库根执行。)
 
 | 诉求 | 动作 |
 |---|---|
-| 裸新机首次部署 | 第 0 步依赖 → `python3 deploy/bootstrap.py`(幂等;先 `--dry-run` 走查更稳) |
-| 改了代码要发版 | `python3 deploy/update.py`(含验证关卡,失败自动吐 journal 尾部) |
-| 服务异常/起不来 | `python3 deploy/doctor.py` 定位 → 对照 references/runbook.md |
+| 裸新机首次部署 | 第 0 步依赖 → `python3 wx-rot-cc/deploy/bootstrap.py`(幂等;先 `--dry-run` 走查更稳) |
+| 改了代码要发版 | `PATH="$HOME/.local/bin:$PATH" python3 wx-rot-cc/deploy/update.py`(含验证关卡,失败自动吐 journal 尾部;PATH 补 uv) |
+| 服务异常/起不来 | `python3 wx-rot-cc/deploy/doctor.py` 定位 → 对照 references/runbook.md |
 | 迁移机器 | references/checklist.md 的「迁移」段:数据目录 + creds + unit 三件套 |
 | 想懂这套系统 | references/architecture.md(进程树/端口/数据流) |
 
-脚本统一经 `scripts/deployctl.py` 或直接调 `deploy/*.py`,两者等价——
-**可执行逻辑只在 deploy/,改脚本去那里改,本目录永不复制脚本**。
+**可执行逻辑只在 `wx-rot-cc/deploy/`,改脚本去那里改,本目录永不复制脚本**。
 
 ## 铁律(执行时逐条自检,一条都不许省)
 
@@ -31,7 +31,7 @@ description: wx-rot-cc 单机部署/升级/体检/排障。触发:部署 wx-rot-
 3. **`.env` 只从 `deploy/env.example` 起草**:真实密钥永不回显、永不写进任何
    会推送到第三方的产出;`data/` 整目录不入 git。
 4. **诊断不猜**:先 doctor 的 12 项客观数据,再 runbook 对照,最后才动配置。
-5. **带 DB schema 的改动(动了 ORM/migrations/)发版只走 `deploy/update.py`**:
+5. **带 DB schema 的改动(动了 ORM/migrations/)发版只走 `wx-rot-cc/deploy/update.py`**:
    它在 build 与 restart 之间固化了 `alembic upgrade head`。手动 systemctl
    restart 会把「新代码要新列、旧库没有」直接推上线——2026-10-17 实案:
    e011 加 trace_id 列后手动 restart,turn_event 全链炸、turns 视图空 3 分钟。

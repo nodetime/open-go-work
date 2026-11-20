@@ -7,10 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-# deploy/ 的父目录即仓库根(monorepo)
+# deploy/ 归属项目 wx-rot-cc(2026-11-18 自仓库根迁入):父目录即项目根
 ROOT = Path(__file__).resolve().parent.parent
-SERVER = ROOT / "wx-rot-cc" / "apps" / "server"
-WEB = ROOT / "wx-rot-cc" / "apps" / "web"
+SERVER = ROOT / "apps" / "server"
+WEB = ROOT / "apps" / "web"
 
 DRY = "--dry-run" in sys.argv  # 全局干跑:只打印将执行的动作
 
