@@ -53,7 +53,8 @@ def test_run_cli统一注入_OSS_SHARE_ENV与PYTHONPATH前置(tmp_path: Path, mo
     """B1 核心:管理文件存在时显式指路;PYTHONPATH 前置合并不覆盖继承值。"""
     adm = OssAdmin(managed_env=tmp_path / "env")
     adm.save("AK", "SK", "b", "e")
-    monkeypatch.setattr(adm, "resolve_cli", lambda: "/fake/oss-share")  # 被测是 env 注入,CLI 定位不吃环境
+    # 被测是 env 注入,CLI 定位不吃环境
+    monkeypatch.setattr(adm, "resolve_cli", lambda: "/fake/oss-share")
     captured: dict = {}
 
     async def fake_exec(*args: str, **kw: object) -> _FakeProc:
