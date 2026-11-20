@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from api.routes import router
 from application.aggregator import MessageAggregator
@@ -401,8 +402,27 @@ async def cache_policy(request, call_next):
 # API 路由已注册在前,mount("/") 只兜底未命中的路径。独立部署时用 deploy/nginx.conf。
 _settings = Settings()
 _web_dist = _settings.web_dist or Path(__file__).resolve().parents[2] / "web" / "dist"
+
+
+class _SpaStatic(StaticFiles):
+    """SPA fallback(R3):深链(/chat/2/s/17)非磁盘路径,一律回
+    index.html 交前端路由渲染;API 路由先注册,不受影响。
+
+    类定义无条件置顶(测试要导入);是否挂载才看 dist 是否存在——
+    CI 后端跑在不构建前端,条件块里定义会让导入炸 ImportError(实案)。
+    """
+
+    async def get_response(self, path: str, scope):
+        from starlette.exceptions import HTTPException as _HE
+        try:
+            return await super().get_response(path, scope)
+        except _HE as e:
+            if e.status_code != 404:
+                raise
+            return await super().get_response("index.html", scope)
+
+
 if _web_dist.is_dir():
-    from fastapi.staticfiles import StaticFiles
 
     @app.middleware("http")
     async def _html_no_cache(request, call_next):
@@ -412,18 +432,5 @@ if _web_dist.is_dir():
         if resp.media_type == "text/html":
             resp.headers["Cache-Control"] = "no-cache"
         return resp
-
-    class _SpaStatic(StaticFiles):
-        """SPA fallback(R3):深链(/chat/2/s/17)非磁盘路径,一律回
-        index.html 交前端路由渲染;API 路由先注册,不受影响。"""
-
-        async def get_response(self, path: str, scope):
-            from starlette.exceptions import HTTPException as _HE
-            try:
-                return await super().get_response(path, scope)
-            except _HE as e:
-                if e.status_code != 404:
-                    raise
-                return await super().get_response("index.html", scope)
 
     app.mount("/", _SpaStatic(directory=str(_web_dist), html=True), name="web")
