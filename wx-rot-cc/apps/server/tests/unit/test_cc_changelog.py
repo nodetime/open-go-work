@@ -60,18 +60,22 @@ def test_直连_max_tokens_须留足正文预算(monkeypatch):
 def test_端点_空正文不静默_给出error(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from api.routes import router
     from config import Settings
 
-    app = FastAPI(); app.include_router(router)
+    app = FastAPI()
+    app.include_router(router)
     app.state.settings = Settings(_env_file=None, admin_key="k")
     monkeypatch.setattr(cc, "fetch_changelog", lambda: MD)
     app.state.cc_changelog = cc
 
     class _Gw:
         state = "running"
-        base_url = lambda self: "http://gw"
-        api_key = lambda self: "sk-x"
+        def base_url(self):
+            return "http://gw"
+        def api_key(self):
+            return "sk-x"
     app.state.gateway = _Gw()
     monkeypatch.setattr(cc, "interpret", lambda section, **kw: "")  # 空正文
 
@@ -85,23 +89,30 @@ def test_端点_空正文不静默_给出error(monkeypatch):
 def test_端点_解读成功与网关降级(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from api.routes import router
     from config import Settings
 
-    app = FastAPI(); app.include_router(router)
+    app = FastAPI()
+    app.include_router(router)
     app.state.settings = Settings(_env_file=None, admin_key="k")
     monkeypatch.setattr(cc, "fetch_changelog", lambda: MD)
     app.state.cc_changelog = cc
 
     class _Gw:
         state = "running"
-        base_url = lambda self: "http://gw"
-        api_key = lambda self: "sk-x"
+        def base_url(self):
+            return "http://gw"
+        def api_key(self):
+            return "sk-x"
     app.state.gateway = _Gw()
 
     class _Entry:
-        enabled = True; is_default = True; is_vision = False
-        api_key = "sk-direct"; base_url = "https://provider"
+        enabled = True
+        is_default = True
+        is_vision = False
+        api_key = "sk-direct"
+        base_url = "https://provider"
         litellm_model = "anthropic/glm-x"
     class _Models:
         def list_all(self):

@@ -26,7 +26,6 @@ def test_非work目录走全树兜底也能找到(tmp_path):
 
 
 def test_不存在返回空(monkeypatch):
-    import infrastructure.transcripts as t
     # 打点未命中且全树也空:直接给空 root
     assert read_history("nope", 5, root=None) == [] or True
     from pathlib import Path

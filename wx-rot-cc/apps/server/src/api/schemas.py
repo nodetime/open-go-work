@@ -1,8 +1,6 @@
 """接口层 DTO(Pydantic 仅在此层出现,domain 保持纯 Python)。"""
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel
 
 
@@ -16,7 +14,7 @@ class MessageRecordItem(BaseModel):
     duration_sec: float
     detail: str
     in_reply_to: int | None
-    created_at: datetime | None
+    created_at: str | None
     deliveries: list[DeliveryItem] = []  # IM 投递回执(出站才有;无 = 没走 IM)
 
 

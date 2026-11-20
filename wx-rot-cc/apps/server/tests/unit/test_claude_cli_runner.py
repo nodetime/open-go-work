@@ -422,7 +422,7 @@ async def test_tool_use摘要只认字符串入参_非字符串不产repr(monkey
     make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
     r = ClaudeCliRunner(settings())
     await r.run("改", recorder=rec)
-    tu = [e for e in rec.events if e["kind"] == "tool_use"][0]
+    tu = next(e for e in rec.events if e["kind"] == "tool_use")
     assert tu["text"] == "/x/b.py"  # 取首个字符串入参,不是 "[{...}]"
 
 
@@ -510,7 +510,7 @@ async def test_tool_result超大payload截断落账(monkeypatch):
     make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
     r = ClaudeCliRunner(settings())
     await r.run("问题", recorder=rec)
-    tr = [e for e in rec.events if e["kind"] == "tool_result"][0]
+    tr = next(e for e in rec.events if e["kind"] == "tool_result")
     assert len(tr["payload"]) < 300_000  # 截断
     assert "截断" in tr["payload"]
     assert tr["text"] == big[:4000]  # 摘要列照旧
@@ -539,7 +539,7 @@ async def test_密钥模式落账前脱敏(monkeypatch):
     make_runner(monkeypatch, [FakeProc(0, stdout=secret_line + OK_JSON)])
     r = ClaudeCliRunner(settings())
     await r.run("排查", recorder=rec)
-    tr = [e for e in rec.events if e["kind"] == "tool_result"][0]
+    tr = next(e for e in rec.events if e["kind"] == "tool_result")
     blob = tr["text"] + tr["payload"]
     assert "abc123def456ghi789xyz" not in blob  # 原钥绝不落库
     assert "sk-abcdefghijklmnop1234" not in blob

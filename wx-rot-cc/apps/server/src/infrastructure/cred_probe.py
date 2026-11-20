@@ -6,6 +6,7 @@ oss 复用 oss-share check(读的正是同步后的 .env,天然闭环)。"""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from pathlib import Path
@@ -85,10 +86,8 @@ async def _zhipu(key: str) -> dict:
     payload = {}
     for line in r.text.splitlines():
         if line.startswith("data:"):
-            try:
+            with contextlib.suppress(Exception):
                 payload = _json.loads(line[5:].strip())
-            except Exception:
-                pass
     result = payload.get("result") or {}
     if result.get("serverInfo"):
         proto = result.get("protocolVersion", "?")

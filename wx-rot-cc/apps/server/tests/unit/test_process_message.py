@@ -200,6 +200,7 @@ class FakeClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        new_session_id: str | None = None,
     ) -> ClaudeResult:
         self.prompts.append(prompt)
         self.session_ids.append(session_id)
@@ -256,6 +257,7 @@ class FailingClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        new_session_id: str | None = None,
     ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
 
@@ -503,6 +505,7 @@ class SlowClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        new_session_id: str | None = None,
     ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
         return ClaudeResult(text="慢工出细活", session_id="s1")
@@ -1130,7 +1133,7 @@ async def test_rewind菜单回0_取消不动数据():
 
 
 async def test_rewind菜单外数字_不劫持透传CC():
-    uc, replier, claude, _s, te, _t = _rewind_env(
+    uc, _replier, claude, _s, _te, _t = _rewind_env(
         texts=("一问", "二问", "三问", "四问", "五问", "六问", "七问"))
     # 七轮只显最近 5 条(菜单号 3~7):回 1(不在菜单)应放行 CC,不误吞
     await uc.execute(make_msg("/rewind"))
@@ -1173,7 +1176,7 @@ async def test_rewind_失败轮错位_文本锚定拒绝():
 
 async def test_rewind_expect文本传递_菜单与带参同源():
     """expect_text 由该轮 prompt 事件文本派生:带参与菜单两路都带锚。"""
-    uc, replier, claude, _s, te, tr = _rewind_env()
+    uc, replier, _claude, _s, _te, _tr = _rewind_env()
     await uc.execute(make_msg("/rewind 3"))  # 带参:事件文本「第三问」在转录第 3 行
     assert "已回滚" in replier.replies[-1]
     await uc.execute(make_msg("/rewind"))  # 再出菜单(事件已被裁到剩 1、2 轮)
@@ -1196,7 +1199,7 @@ class SidClaude(FakeClaude):
     supports_session_id = True
 
     async def run(self, prompt, session_id=None, **kw):
-        self.kw_list = getattr(self, "kw_list", []) + [kw]
+        self.kw_list = [*getattr(self, "kw_list", []), kw]
         extra = {k: v for k, v in kw.items() if k != "new_session_id"}
         result = await super().run(prompt, session_id, **extra)
         # 模拟 CC 真实行为:首建回显同 id(--session-id 语义)
@@ -1207,7 +1210,7 @@ class SidClaude(FakeClaude):
 
 
 async def test_首轮平台派id_锚点先行_origin_platform():
-    uc, replier, claude, _sh, _ld, _p = make_use_case(
+    uc, _replier, claude, _sh, _ld, _p = make_use_case(
         claude=SidClaude(),
         transcript_exists=lambda cwd, s: False)
     sessions = uc._sessions

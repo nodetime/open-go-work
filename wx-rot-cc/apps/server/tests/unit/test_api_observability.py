@@ -5,11 +5,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import infrastructure.cred_store as cs
 from api.routes import router
 from config import Settings
 from infrastructure.db import make_engine
 from infrastructure.repositories import SqliteProjectStore
-import infrastructure.cred_store as cs
 
 
 class FakeLangfuse:
@@ -100,7 +100,7 @@ def test_开启幂等_已有锚不重建(env):
 
 
 def test_关闭_撤env段_保留Langfuse项目(env):
-    client, projects, p, lf, _ = env
+    client, projects, p, _lf, _ = env
     client.post(f"/api/projects/{p.id}/observability", json={"enabled": True})
     client.post(f"/api/projects/{p.id}/observability", json={"enabled": False})
     np = projects.get_of(p.id)

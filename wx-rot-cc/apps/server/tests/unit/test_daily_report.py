@@ -53,6 +53,5 @@ def test_send首败重试成功_吞掉重启窗口():
 
 def test_send全败_上抛退出告警语义():
     with mock.patch("urllib.request.urlopen", side_effect=OSError("down")), \
-         mock.patch("time.sleep"):
-        with pytest.raises(RuntimeError, match="三次重试均失败"):
-            dr.send("测试晨报")
+         mock.patch("time.sleep"), pytest.raises(RuntimeError, match="三次重试均失败"):
+        dr.send("测试晨报")

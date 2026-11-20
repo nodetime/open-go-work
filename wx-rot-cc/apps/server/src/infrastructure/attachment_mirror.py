@@ -67,28 +67,30 @@ class AttachmentMirror:
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
 
-    def _ensure(self) -> bool:
+    def _ensure(self):
+        """就绪返回 Bucket;未启用/配置缺失返回 None。首启含 oss2 导入。"""
         if self._inited:
-            return self._bucket is not None
+            return self._bucket
         self._inited = True
         cfg = _read_env(self._env_path)
         if not all(cfg.get(k) for k in _KEYS):
             logger.info("附件镜像未启用(OSS 未配置)")
-            return False
+            return None
         import oss2
 
         self._oss2 = oss2
         auth = oss2.Auth(cfg["OSS_ACCESS_KEY_ID"], cfg["OSS_SECRET_ACCESS_KEY"])
-        self._bucket = oss2.Bucket(auth, cfg["OSS_ENDPOINT"], cfg["OSS_BUCKET"])
+        bucket = oss2.Bucket(auth, cfg["OSS_ENDPOINT"], cfg["OSS_BUCKET"])
+        self._bucket = bucket
         try:  # 幂等生命周期:attach/ 前缀 30 天过期
             rule = oss2.models.LifecycleRule(
                 _LIFECYCLE_ID, "attach/", status=oss2.models.LifecycleRule.ENABLED,
                 expiry=oss2.models.LifecycleExpiration(days=30),
             )
-            self._bucket.put_bucket_lifecycle(oss2.models.BucketLifecycle([rule]))
+            bucket.put_bucket_lifecycle(oss2.models.BucketLifecycle([rule]))
         except Exception as e:  # 规则失败不拦上传(旧规则可能已生效)
             logger.warning("attach 生命周期规则设置失败(不影响镜像): %s", e)
-        return True
+        return bucket
 
     async def push(self, local: Path, *, root: Path, tag: str) -> None:
         """异步双写:失败静默(镜像尽力而为,本地才是真相源)。"""
@@ -98,9 +100,10 @@ class AttachmentMirror:
 
         def _upload() -> None:
             # P1-8:_ensure 首启含 import oss2 与生命周期 HTTP,一并进线程
-            if not self._ensure():
+            bucket = self._ensure()
+            if bucket is None:
                 return
-            self._bucket.put_object_from_file(key, str(local))
+            bucket.put_object_from_file(key, str(local))
 
         try:
             await asyncio.to_thread(_upload)
@@ -110,11 +113,14 @@ class AttachmentMirror:
     def fetch(self, key: str):
         """回源:对象存在返回可迭代流(同步 oss2 对象,端点侧 to_thread 读);
         不存在/未启用返回 None。"""
-        if not self._ensure():
+        bucket = self._ensure()
+        if bucket is None:
             return None
+        import oss2
+
         try:
-            return self._bucket.get_object(key)
-        except self._oss2.exceptions.NoSuchKey:
+            return bucket.get_object(key)
+        except oss2.exceptions.NoSuchKey:
             return None
         except Exception as e:
             logger.warning("附件回源失败(%s): %s", key, str(e)[:200])

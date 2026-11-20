@@ -2,7 +2,6 @@
 
 import→status→diff→commit→discard→push 一条龙;导入失败回滚 purge。
 """
-import asyncio
 import subprocess
 from pathlib import Path
 
@@ -201,7 +200,8 @@ def test_仓库发现_忽略区目录不冒充仓库(client):
     """rev-parse 会爬到外层大仓:忽略区里的普通目录(项目根或 repos/ 子目录)
     返回 true 但不是仓库根——清单不得出现点开只给嵌套提示的假选项。"""
     c, _ = client
-    outer = Path(_cwd_of(c, c.post("/api/projects?sender=wxid_t&name=探子").json()["project"]["id"])).parent
+    pid = c.post("/api/projects?sender=wxid_t&name=探子").json()["project"]["id"]
+    outer = Path(_cwd_of(c, pid)).parent
     _sh("git", "init", "-b", "main", str(outer))  # work_root 本身成外层大仓
     pid = c.post("/api/projects?sender=wxid_t&name=忽略区仔").json()["project"]["id"]
     plain = Path(_cwd_of(c, pid)) / "repos" / "plain"

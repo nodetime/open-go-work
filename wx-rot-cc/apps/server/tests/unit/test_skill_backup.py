@@ -1,5 +1,4 @@
 """skill 资产备份闭环:打包(排除密钥/缓存)+ 上传 + 记录。"""
-import json
 import tarfile
 from pathlib import Path
 
@@ -22,7 +21,8 @@ def test_打包排除密钥与缓存(tmp_path, monkeypatch):
     _mk_skills(tmp_path)
     out = pack_skills()
     assert out.exists() and out.suffix == ".gz"
-    names = tarfile.open(out).getnames()
+    with tarfile.open(out) as _tar:
+        names = _tar.getnames()
     joined = "\n".join(names)
     assert "one-take/SKILL.md" in joined
     assert ".env" not in joined  # 密钥绝不进包
@@ -37,11 +37,9 @@ def test_空目录返回路径仍有效(tmp_path, monkeypatch):
 
 def test_打包附manifest(tmp_path, monkeypatch):
     """manifest:每个 skill 的文件数/大小,备份详情口的数据源。"""
-    import asyncio
     from infrastructure import skill_backup as sb
     monkeypatch.setenv("HOME", str(tmp_path))
     _mk_skills(tmp_path)
-    rec = {"manifest": None}
 
     class _FakeOSS:
         pass
@@ -62,7 +60,8 @@ def test_恢复比对_三态分类(tmp_path, monkeypatch):
     _mk_skills(home)  # 本地:one-take/SKILL.md + oss-share(带 .env)
     # 造一个"备份 tar":one-take/SKILL.md 内容不同 + one-take/NEW.md 备份独有
     bak = home / "bak.tar.gz"
-    import io, tarfile as tf
+    import io
+    import tarfile as tf
     with tf.open(bak, "w:gz") as t:
         md = tf.TarInfo("skills/one-take/SKILL.md")
         data = b"# changed in backup"
@@ -81,7 +80,9 @@ def test_恢复比对_三态分类(tmp_path, monkeypatch):
 
 def test_恢复_只动选中且先快照(tmp_path, monkeypatch):
     """restore(paths):仅恢复选中;被覆盖的本地文件先进快照目录。"""
-    import io, tarfile as tf
+    import io
+    import tarfile as tf
+
     from infrastructure import skill_backup as sb
     home = tmp_path
     monkeypatch.setenv("HOME", str(home))

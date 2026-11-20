@@ -12,13 +12,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import ClassVar
 
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
-from tracectx import gen_trace, set_trace, trace_short
 from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
@@ -36,7 +37,6 @@ from application.ports import (
 )
 from application.rewind_service import RewindError, rewind_session
 from application.session_issuer import issue_for_turn
-from domain.timeutil import now_utc, to_display
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed, split_workflow
 from domain.model_router import resolve_model
@@ -45,6 +45,8 @@ from domain.plan import PlanRequest
 from domain.project import Project
 from domain.reply_policy import ReplyPolicy
 from domain.skill_router import SkillRouter
+from domain.timeutil import now_utc, to_display
+from tracectx import gen_trace, set_trace, trace_short
 
 __all__ = ["ProcessMessage"]
 
@@ -253,7 +255,7 @@ class ProcessMessage:
             # (项目名 + 起止时刻 + 耗时;时间出界面一律 +08:00,时区纪律)
             ended_at = now_utc()
             fmt = "%m-%d %H:%M" if ended_at.date() != started_at.date() else "%H:%M"
-            dur = round((time.monotonic() - start))
+            dur = round(time.monotonic() - start)
             dur_text = (
                 f"{dur // 60}m{dur % 60}s" if dur >= 60 else f"{dur}s"
             )
@@ -274,7 +276,7 @@ class ProcessMessage:
     # 约定式交付推送(ADR-011 同款哲学:CC 黑盒,写进 deliver/ 并在正文提及
     # 才推送)。防噪音三闸:本轮新增(mtime)+ 正文提及文件名 + 白名单扩展名;
     # 上限 3 个;>20MiB 走 oss-share 链接(CC 正文里的链接已覆盖大文件)。
-    _DELIVER_PUSH_EXTS = {
+    _DELIVER_PUSH_EXTS: ClassVar[set[str]] = {
         ".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".webp",
         ".csv", ".xlsx", ".docx", ".zip", ".html", ".json",
     }
@@ -287,6 +289,8 @@ class ProcessMessage:
         """本轮 deliver/ 新增且正文提及的文件 → 微信文件消息(至多 3 个)。"""
         deliver = Path(project.cwd) / "deliver"
         if not deliver.is_dir():
+            return
+        if self._file_sender is None:  # 文件通道未装配:交付推送整体降级为无
             return
         pushed: list[str] = []
         for f in sorted(deliver.rglob("*")):
@@ -301,7 +305,7 @@ class ProcessMessage:
                 continue
             try:
                 await asyncio.to_thread(
-                    self._bridge.send_file, msg.sender, f)
+                    self._file_sender, msg.sender, f)
                 pushed.append(f.name)
             except Exception as e:
                 logging.getLogger(__name__).warning(
@@ -472,13 +476,13 @@ class ProcessMessage:
         return f"✅ 本会话模型已切为 {alias}。"
 
     # -- /模式:会话三模式(auto/plan/全放权),与 /模型 同款菜单交互 ---------
-    _MODE_ORDER = ("auto", "plan", "bypass")
-    _MODE_DESC = {
+    _MODE_ORDER: ClassVar[tuple[str, ...]] = ("auto", "plan", "bypass")
+    _MODE_DESC: ClassVar[dict[str, str]] = {
         "auto": "自动:直接干活,边干边汇报(默认)",
         "plan": "方案:先出方案,回「批准」才动手",
         "bypass": "全放权:零询问全自动(⚠️ 影响面大)",
     }
-    _MODE_SET_TEXT = {
+    _MODE_SET_TEXT: ClassVar[dict[str, str]] = {
         "auto": "✅ 本会话已切为【自动】:直接干活,边干边汇报。",
         "plan": ("✅ 本会话已切为【方案】:每轮先出方案,回「批准」才动手。"
                  "(老会话若未生效,发 /新会话 开新线最稳)"),
@@ -537,10 +541,7 @@ class ProcessMessage:
                     text = f"✅ 已切到「{s.title or '未命名'}」{tail}。"
         elif kind == "mode":
             current = self._projects.ensure_default(msg.sender)
-            if value is None:
-                text = "已取消。"
-            else:
-                text = self._set_mode(current.id, value)
+            text = "已取消。" if value is None else self._set_mode(current.id, value)
         else:
             current = self._projects.ensure_default(msg.sender)
             s = self._sessions.ensure_current(current.id)
@@ -793,7 +794,7 @@ class ProcessMessage:
                     permission_mode=permission_mode,
                     direct_model=direct_model,
                     recorder=recorder,
-                    **({"new_session_id": new_session_id} if new_session_id else {}),
+                    new_session_id=new_session_id or None,
                 )
             )
             if interval <= 0:

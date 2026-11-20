@@ -2,16 +2,18 @@
 
 凭证三件:zhihu(z_c0)/ zhipu(API key)/ oss(AK+SK 成对)。"""
 import json
-from pathlib import Path
 
 from infrastructure.cred_store import (
-    CredStore, mask, read_credential, write_credential,
+    CredStore,
+    mask,
+    read_credential,
+    write_credential,
 )
 
 
 def test_读写轮转(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    st = CredStore()
+    CredStore()
     write_credential("zhihu_zc0", "abc123def456")
     assert read_credential("zhihu_zc0") == "abc123def456"
     # 落盘在约定位置,JSON 形态
@@ -48,7 +50,6 @@ def test_新值优先生于旧文件(tmp_path, monkeypatch):
 
 def test_zhipu读兼容server_env(tmp_path, monkeypatch):
     """存量智谱 key 在 server .env:读序兼容;写时同步回写 .env(轮换闭环)。"""
-    import os
     monkeypatch.setenv("HOME", str(tmp_path))
     server_env = tmp_path / "server.env"
     server_env.write_text("WXROT_ZHIPU_API_KEY=envkey123\n", encoding="utf-8")
@@ -65,7 +66,9 @@ def test_oss读兼容oss_share_env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     envp = tmp_path / ".claude/skills/oss-share/scripts/.env"
     envp.parent.mkdir(parents=True)
-    envp.write_text("OSS_ACCESS_KEY_ID=LTAIlegacy\nOSS_SECRET_ACCESS_KEY=sklegacy\n", encoding="utf-8")
+    envp.write_text(
+        "OSS_ACCESS_KEY_ID=LTAIlegacy\nOSS_SECRET_ACCESS_KEY=sklegacy\n",
+        encoding="utf-8")
     assert read_credential("oss_ak") == "LTAIlegacy"
     assert read_credential("oss_secret") == "sklegacy"
 

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "stable/**"]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, "stable/**"]
+
+jobs:
+  backend:
+    name: 后端静态检查 + 测试(ruff / mypy / pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: wx-rot-cc/apps/server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 同步依赖(dev 组 + gateway extra,与发版同参)
+        run: uv sync --group dev --extra gateway
+      - name: ruff(静态检查)
+        run: uv run ruff check src tests
+      - name: mypy(类型检查,domain strict)
+        run: uv run mypy src
+      - name: pytest(全量)
+        run: uv run pytest -q
+
+  frontend:
+    name: 前端构建 + 测试(tsc / vite / node --test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: wx-rot-cc/apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: wx-rot-cc/apps/web/package-lock.json
+      - name: 安装依赖(npm ci 锁定语义)
+        run: npm ci
+      - name: 构建(tsc 严格检查 + vite build)
+        run: npm run build
+      - name: 单测(node --test)
+        run: npm test

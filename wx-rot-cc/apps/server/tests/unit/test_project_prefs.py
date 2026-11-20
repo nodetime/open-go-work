@@ -48,9 +48,8 @@ def test_合并不覆盖其他字段():
 @pytest.mark.parametrize("bad", ["/abs/plans", "../escape", "a/../../b", "~/plans"])
 def test_非法路径拒绝(bad):
     from tempfile import TemporaryDirectory
-    with TemporaryDirectory() as d:
-        with pytest.raises(ValueError):
-            write_plan_dir(d, bad)
+    with TemporaryDirectory() as d, pytest.raises(ValueError):
+        write_plan_dir(d, bad)
 
 
 def test_首尾空白被strip后接受():

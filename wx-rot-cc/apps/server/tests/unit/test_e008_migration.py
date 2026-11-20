@@ -88,7 +88,9 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
               " VALUES ('wxid_old', '旧方案', 'cancelled', '2026-09-01 00:00:00')")
     # 真实 e008 库必有 chat_session(e008 建);e010 要 ALTER 它
     # 真实 e008 库亦必有 project(e001 起);e012 要 ALTER 它
-    c.execute("CREATE TABLE project (id INTEGER PRIMARY KEY, sender VARCHAR(64)," " name VARCHAR(32), cwd VARCHAR(256), executor VARCHAR(16)," " current_session_id INTEGER, created_at DATETIME)")
+    c.execute("CREATE TABLE project (id INTEGER PRIMARY KEY, sender VARCHAR(64),"
+              " name VARCHAR(32), cwd VARCHAR(256), executor VARCHAR(16),"
+              " current_session_id INTEGER, created_at DATETIME)")
     c.execute("CREATE TABLE chat_session (id INTEGER PRIMARY KEY AUTOINCREMENT,"
               "project_id INTEGER, title VARCHAR(64), cc_session_id VARCHAR(128),"
               "model_alias VARCHAR(64), created_at DATETIME, updated_at DATETIME)")

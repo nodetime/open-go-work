@@ -158,7 +158,9 @@ def test_文本定位_轮号错位也截对位置(tmp_path, monkeypatch):
     sid = "s-anchor"
     p = _mk_transcript(tmp_path, sid)
     r, st = FakeRunner(), FakeStore(max_turn=6)
-    msg = asyncio.run(rewind_session(r, st, tmp_path, sid, 7, 6, expect_text="m2", transcript=importlib.import_module("infrastructure.transcript")))
+    transcript = importlib.import_module("infrastructure.transcript")
+    msg = asyncio.run(rewind_session(
+        r, st, tmp_path, sid, 7, 6, expect_text="m2", transcript=transcript))
     assert "第 2 条" in msg  # 定位到 2,不是轮号 6
     from infrastructure.transcript import count_user_turns
     assert count_user_turns(p) == 1  # 第 2 条之前 = 只剩第 1 条

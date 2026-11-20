@@ -10,19 +10,20 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
 import logging.handlers
 import secrets
+import sys
 import time
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-
-_access_log = logging.getLogger("http.access")
 
 from config import Settings
 
-_ctx: ContextVar[dict] = ContextVar("wxrot_trace", default={})
+_access_log = logging.getLogger("http.access")
+
+# B039:ContextVar 可变默认是共享面——None 哨兵,取值方一律 .get({})
+_ctx: ContextVar[dict] = ContextVar("wxrot_trace")  # 无默认:取值方一律 .get({}) 显式给空字典
 
 
 def gen_trace() -> str:
@@ -31,15 +32,15 @@ def gen_trace() -> str:
 
 
 def set_trace(trace: str) -> None:
-    _ctx.set({**_ctx.get(), "trace": trace})
+    _ctx.set({**_ctx.get({}), "trace": trace})
 
 
 def cur_trace() -> str:
-    return _ctx.get().get("trace", "")
+    return _ctx.get({}).get("trace", "")
 
 
 def set_fields(**kw) -> None:
-    _ctx.set({**_ctx.get(), **kw})
+    _ctx.set({**_ctx.get({}), **kw})
 
 
 def trace_short() -> str:
@@ -49,7 +50,7 @@ def trace_short() -> str:
 
 
 def snapshot() -> dict:
-    return dict(_ctx.get())
+    return dict(_ctx.get({}))
 
 
 class TraceMiddleware:
@@ -115,7 +116,7 @@ class JsonFormatter(logging.Formatter):
             msg = msg[: self._MSG_CAP] + "…(截断)"
         snap = snapshot()  # 兜底:不经 handler/filter 的直接 format 也能取上下文
         d = {
-            "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "ts": datetime.now(UTC).isoformat(timespec="milliseconds"),
             "lvl": record.levelname,
             "lg": record.name,
             "trace": getattr(record, "trace", "") or snap.get("trace", ""),
@@ -124,7 +125,7 @@ class JsonFormatter(logging.Formatter):
             "msg": msg,
         }
         if getattr(record, "event", None):
-            d["event"] = record.event
+            d["event"] = getattr(record, "event")  # noqa: B009  # LogRecord 动态属性,mypy 不认直取
         if record.exc_info:
             d["exc"] = self.formatException(record.exc_info)[:800]
         return json.dumps(d, ensure_ascii=False)

@@ -105,7 +105,6 @@ def test_越界与不存在一律404(env):
 
 def test_asset预览三态_本地命中_白名单外404(tmp_path, monkeypatch):
     """ADR-009:本地文件直回;白名单外(任意路径)404 防任意读。"""
-    import asyncio
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -117,7 +116,7 @@ def test_asset预览三态_本地命中_白名单外404(tmp_path, monkeypatch):
 
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
     projects = SqliteProjectStore(engine, work_root=tmp_path / "work")
-    project = projects.create("wxid_t", "demo")
+    projects.create("wxid_t", "demo")
     img = tmp_path / "work" / "p1" / "uploads" / "a.png"
     img.parent.mkdir(parents=True, exist_ok=True)
     img.write_bytes(b"\x89PNG fake")

@@ -499,7 +499,7 @@ def test_急停close在途轮文案温和不吓人():
     急停 close 的在途轮报 ⏹ 已停止(Fatal 防自动重跑),普通回收报 ⏹ 中断。"""
     import asyncio
 
-    from application.ports import ClaudeExecutionError, ClaudeFatalError
+    from application.ports import ClaudeFatalError
 
     async def scenario():
         log = _SpawnLog()
@@ -520,7 +520,6 @@ def test_急停close在途轮文案温和不吓人():
 def test_普通close在途轮可降级且文案温和():
     import asyncio
 
-    from application.ports import ClaudeExecutionError
 
     async def scenario():
         log = _SpawnLog()
@@ -532,7 +531,7 @@ def test_普通close在途轮可降级且文案温和():
         await asyncio.sleep(0.01)
         s = r._pool.get("s-f2")
         await s.close()  # 普通回收(指纹切换/淘汰)
-        res = await t  # 降级自愈:新会话重跑,用户侧无感(实测 DID NOT RAISE)
+        await t  # 降级自愈:新会话重跑,用户侧无感(实测 DID NOT RAISE)
 
     asyncio.run(scenario())
 

@@ -1,5 +1,4 @@
 """turn_event 的轮次裁剪:rewind 的视图面。"""
-import sqlalchemy as sa
 
 from infrastructure.db import make_engine
 from infrastructure.repositories import SqliteTurnEventStore
@@ -15,7 +14,7 @@ def _store(tmp_path):
 
 def test_trim_from删到指定轮之前(tmp_path):
     st = _store(tmp_path)
-    assert st.trim_from(9, 2) == 3  # 轮2×2 + 轮3×1 共 3 条
+    assert st.trim_from(9, 2) == 3  # 轮2x2 + 轮3x1 共 3 条
     assert st.trim_from(9, 99) == 0  # 再删无匹配
 
 

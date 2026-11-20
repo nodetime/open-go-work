@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 import tarfile
 import tempfile
 import time
@@ -57,7 +56,7 @@ async def backup() -> dict:
     """一键闭环:打包 → oss-share pub(私有 180 天)→ 记录。"""
     t0 = time.time()
     packed = pack_skills()
-    key = f"share/skill-assets/skills-{time.strftime('%Y%m%d-%H%M')}.tar.gz"
+    f"share/skill-assets/skills-{time.strftime('%Y%m%d-%H%M')}.tar.gz"
     script = Path.home() / ".claude/skills/oss-share/scripts/oss-share.py"
     p = await asyncio.create_subprocess_exec(
         "/usr/bin/python3", str(script), "pub", str(packed),
@@ -143,20 +142,20 @@ def restore_plan(archive: Path) -> dict:
                 local.add(str(rel))
     import hashlib
 
-    for rel, m in sorted(backup.items()):
-        lf = _skills_dir() / rel
+    for b_rel, m in sorted(backup.items()):
+        lf = _skills_dir() / b_rel
         if not lf.exists():
-            items.append({"path": rel, "status": "backup_only",
+            items.append({"path": b_rel, "status": "backup_only",
                           "size": m.size})
         else:
             with tarfile.open(archive) as t:
                 fobj = t.extractfile(m)
                 bhash = hashlib.sha256(fobj.read() if fobj else b"").hexdigest()
             lhash = hashlib.sha256(lf.read_bytes()).hexdigest()
-            items.append({"path": rel, "status": "same" if bhash == lhash else "differs",
+            items.append({"path": b_rel, "status": "same" if bhash == lhash else "differs",
                           "size": m.size})
-    for rel in sorted(local - set(backup)):
-        items.append({"path": rel, "status": "local_only", "size": 0})
+    for l_rel in sorted(local - set(backup)):
+        items.append({"path": l_rel, "status": "local_only", "size": 0})
     return {"items": items}
 
 

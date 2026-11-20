@@ -13,8 +13,6 @@ from pathlib import Path
 from typing import cast
 
 from sqlalchemy import Engine, ForeignKey, Index, String, Text, UniqueConstraint, select
-
-from tracectx import cur_trace
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -25,10 +23,11 @@ from domain.message import InboundMessage
 from domain.model_router import ModelEntry
 from domain.plan import PlanRequest
 from domain.project import Project
-from domain.timeutil import to_display
 from domain.session import ChatSession
 from domain.skill_router import SkillPack
+from domain.timeutil import to_display
 from domain.turn_event import TurnEvent
+from tracectx import cur_trace
 
 
 class Base(DeclarativeBase):
@@ -657,7 +656,7 @@ class SqliteMessageLedger:
                 .values(status="failed", detail=detail)
             )
             session.commit()
-            return r.rowcount or 0
+            return int(r.rowcount or 0)  # type: ignore[attr-defined]  # delete() 返回 CursorResult,运行时保证有 rowcount
 
     def add_delivery(
         self,
@@ -1062,7 +1061,7 @@ class SqliteTurnEventStore:
                     TurnEventRow.session_id == session_id,
                     TurnEventRow.turn_no >= turn_no,
                 )
-            ).rowcount
+            ).rowcount  # type: ignore[attr-defined]  # delete() 返回 CursorResult,运行时保证
             s.commit()
             return n or 0
 

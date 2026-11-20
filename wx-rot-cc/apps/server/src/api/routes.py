@@ -673,9 +673,11 @@ async def session_resources(request: Request, session_id: int) -> dict:
         return {"active": False, "last": None}
     pid_fn = getattr(request.app.state, "cc_session_pid", None)
     cr = getattr(request.app.state, "cc_resources", None)  # 组装根注入(红线:api 不碰 infra)
+    if cr is None:
+        raise HTTPException(503, "会话资源模块未注入")
     pid = pid_fn(cc) if pid_fn else None
     if pid is None:  # 空闲:池已回收,给最近值(ring 缓存)
-        return {"active": False, "last": cr.last_sample(cc) if cr else None}
+        return {"active": False, "last": cr.last_sample(cc)}
     data = await asyncio.to_thread(cr.sample_tree, pid)
     cr.remember(cc, data)
     return {"active": True, **data}
@@ -969,7 +971,7 @@ async def observability_status(request: Request, project_id: int) -> dict:
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     lf = getattr(request.app.state, "langfuse", None)
-    available = bool(lf) and await asyncio.to_thread(lf.probe)
+    available = await asyncio.to_thread(lf.probe) if lf is not None else False
     return _observability_state(request, project, available)
 
 
@@ -996,7 +998,7 @@ async def observability_toggle(request: Request, project_id: int,
             request, project, enabled, lf, projects, creds)
     except HTTPException:
         raise
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         _logging.getLogger(__name__).exception("观测开关失败")
         raise HTTPException(500, f"观测开关失败:{type(e).__name__}: {e}") from e
 
@@ -1062,7 +1064,7 @@ async def observability_delete(request: Request, project_id: int) -> dict:
         projects.clear_observability(project_id)
     except HTTPException:
         raise
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         _logging.getLogger(__name__).exception("观测删除失败")
         raise HTTPException(500, f"观测删除失败:{type(e).__name__}: {e}") from e
     return _observability_state(request, projects.get_of(project_id), True)
@@ -1372,7 +1374,7 @@ async def usage(request: Request) -> UsageResponse:
     tz = 8
     # 日序列终点与序列同一基准(+8):服务器为 UTC 时,北京 0-8 点的"今天"
     # 不能落在昨天
-    today = to_display(now_utc(), "%Y-%m-%d")
+    today = to_display(now_utc(), "%Y-%m-%d") or ""  # now_utc 恒有值,None 分支仅为类型收口
     # P0 修复:全量扫转录是重活(实测 823ms 起),必须离循环(TTL 缓存在 usage 侧)
     records = await asyncio.to_thread(request.app.state.scan_usage)
     projects_store: ProjectStore = request.app.state.projects
@@ -1442,7 +1444,8 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
     last_model = max(records, key=lambda r: r.ts, default=None)
     ctx = context_of(records_all, cc)
     # 构成明细(估算):历史消息按转录文本估,系统与工具 = 总量-历史
-    history_tokens, top = 0, []
+    top: list[tuple[str, int]] = []
+    history_tokens = 0
     read_hist = getattr(request.app.state, "read_history", None)
     if read_hist:
         with contextlib.suppress(Exception):  # 转录缺损不炸指标主路径
@@ -2439,7 +2442,7 @@ async def pw_clean_stale(request: Request) -> dict:
 async def pw_uninstall(request: Request, body: PwUninstallIn) -> dict:
     """删浏览器缓存目录(name-revision);库不提供卸载(pip 环境共用)。"""
     _admin(request)
-    ok, msg = request.app.state.pw.uninstall_browser(body.name.strip(), body.revision.strip())
+    ok, _msg = request.app.state.pw.uninstall_browser(body.name.strip(), body.revision.strip())
     if not ok:
         raise HTTPException(404, "缓存目录不存在")
     return {"ok": True}
@@ -2484,7 +2487,7 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
     try:
         md = await asyncio.to_thread(ch.fetch_changelog)
     except Exception as e:
-        raise HTTPException(502, f"CHANGELOG 拉取失败: {e}")
+        raise HTTPException(502, f"CHANGELOG 拉取失败: {e}") from e
     section = ch.extract_section(md, version)
     if not section:
         raise HTTPException(404, f"changelog 无版本 {version} 段")
@@ -2496,7 +2499,7 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
                 ch.interpret, section,
                 base_url=gw.base_url(), api_key=gw.api_key,
                 model=request.app.state.settings.claude_model)
-        except Exception as e:  # noqa: BLE001 - 解读失败降级原文
+        except Exception as e:
             error = str(e)[:200]
     else:
         # 网关懒启动未开 → 直连默认模型(Anthropic 兼容,与 CC 直连同款)
@@ -2511,7 +2514,7 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
                     ch.interpret_direct, section,
                     base_url=entry.base_url, api_key=entry.api_key,
                     model=entry.litellm_model)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 error = f"直连解读失败: {str(e)[:160]}"
     if not report and not error:
         # 空正文不静默:截断/模型异常时用户要看到原因,而非空白报告

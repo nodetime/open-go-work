@@ -45,9 +45,9 @@ class MessageDelivery:
 
 
 def interrupted_prompts(
-    records: list["MessageRecord"], now: datetime,
+    records: list[MessageRecord], now: datetime,
     *, min_age_sec: float = 60.0, max_age_sec: float = 1800.0,
-) -> list["MessageRecord"]:
+) -> list[MessageRecord]:
     """启动补告筛选(ADR 复盘:重启杀轮诱发重发):入站 pending 且停摆
     在合理窗口内的——上一进程被重启杀掉处理的消息。用户端表现为
     "发出去没下文",不主动告知会诱发一遍遍重发(时间线堆同文)。

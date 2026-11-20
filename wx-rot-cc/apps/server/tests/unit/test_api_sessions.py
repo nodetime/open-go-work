@@ -64,6 +64,7 @@ class FakeClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         direct_model: str | None = None,
+        new_session_id: str | None = None,
         recorder=None,
     ) -> ClaudeResult:
         self.calls.append(
@@ -404,7 +405,7 @@ def test_web建项目即播种三流(env):
 
 def test_admin空key仅回环放行(env):
     """公网管理台裸奔的最后防线:未设 admin_key 时只认本机回环。"""
-    client, st, _fake, project, _engine = env
+    client, st, _fake, _project, _engine = env
     st.settings.admin_key = ""
     # TestClient 的 client.host 是 "testclient"(非回环)→ 拒绝
     assert client.get("/api/messages").status_code == 401
@@ -416,7 +417,7 @@ def test_QR端点要鉴权(env):
 
     from fastapi.testclient import TestClient as _TC
 
-    client, st, _fake, _project, _engine = env
+    client, _st, _fake, _project, _engine = env
     anon = _TC(client.app)  # 不带默认 key 头
     assert anon.get("/api/login/qrcode.svg").status_code == 401  # 无 key
     client.app.state.bridge = SimpleNamespace(
@@ -479,7 +480,7 @@ def test_chat带附件_切视觉模型(env):
 
 def test_chat每消息幂等播种_web链补齐存量项目(env):
     """ADR-002 D4 消息路径触发:web 链此前漏 seed(存量项目补不上 hooks)。"""
-    client, st, fake, project, _engine = env
+    client, _st, _fake, project, _engine = env
     seeded: list[str] = []
     client.app.state.seed_layout = lambda cwd, name: seeded.append(cwd)
     client.post("/api/chat", json={"project_id": project.id, "text": "在吗"})
@@ -488,7 +489,7 @@ def test_chat每消息幂等播种_web链补齐存量项目(env):
 
 def test_chat的workflow前缀_注入编排提示(env):
     """/workflow 前缀(ADR-003 D7):提示增强,任务文本剥前缀。"""
-    client, st, fake, project, _engine = env
+    client, _st, fake, project, _engine = env
     r = client.post(
         "/api/chat",
         json={"project_id": project.id, "text": "/workflow 并行审查登录与支付"},
@@ -557,7 +558,7 @@ def test_客户端断开_半途轮落中断标记(env):
     "发送方中断"标记——不留'发了没下文'的僵尸轮(pw 自测实报)。"""
     client, st, fake, project, _engine = env
     fake.error = asyncio.CancelledError()  # 模拟 handler 在 run 中被取消
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017  # 取消链路的异常形态由 TestClient 包裹,不细究
         client.post("/api/chat", json={"project_id": project.id, "text": "将被中断"})
     cur = st.sessions.current_of(project.id)
     evs = st.turn_events.events_of(cur.id)
@@ -724,7 +725,7 @@ def test_turns_回滚留痕不渲染(env):
 
 
 def test_chat_回滚指令_网页端引导不报错(env):
-    client, st, fake, project, _ = env
+    client, _st, fake, project, _ = env
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/rewind"})
     assert r.status_code == 200
     assert "长按" in r.json()["reply"] and "回滚到此刻" in r.json()["reply"]
@@ -783,8 +784,10 @@ def test_turns空壳死轮不出块_正在跑的保留(env):
     from sqlalchemy import text as sql
     s = st.sessions.ensure_current(project.id, "线")
     rec = st.turn_events.recorder_for(s.id)
-    rec.begin(); rec.append(kind="prompt", text="被打断的话")
-    rec.begin(); rec.append(kind="prompt", text="正在跑的")
+    rec.begin()
+    rec.append(kind="prompt", text="被打断的话")
+    rec.begin()
+    rec.append(kind="prompt", text="正在跑的")
     with engine.begin() as conn:  # 回拨第一轮:一小时前
         conn.execute(sql(
             "UPDATE turn_event SET created_at = datetime('now','-1 hour')"
@@ -803,7 +806,8 @@ def test_turns空壳轮_忙线时不判死(env):
     st.sessions.save_cc_session(s.id, "cc-busy", "t")
     fake.busy_sids.add("cc-busy")
     rec = st.turn_events.recorder_for(s.id)
-    rec.begin(); rec.append(kind="prompt", text="排队中的话")
+    rec.begin()
+    rec.append(kind="prompt", text="排队中的话")
     with engine.begin() as conn:
         conn.execute(sql(
             "UPDATE turn_event SET created_at = datetime('now','-1 hour')"))
@@ -838,7 +842,7 @@ def test_im_busy_快照口_无挂载时安全空(env):
 
 
 def test_im_busy_在途任务报忙(env):
-    client, st, _f, project, _e = env
+    client, st, _f, _project, _e = env
     st.im_lanes = type("L", (), {"snapshot": lambda self: [
         {"sender": "wxid_a", "text": "帮我查个东西", "running": True, "queued": 1, "sec": 12.3},
         {"sender": "wxid_b", "text": "", "running": False, "queued": 2, "sec": 0},
@@ -906,8 +910,9 @@ def test_turns脏payload不打断时间线(env):
 
 def test_会话资源端点_活动采样空闲给最近值(env, monkeypatch):
     """资源监测:pid 在→采样(记忆);池回收→last(空闲态)。"""
-    import infrastructure.cc_resources as cr
     from sqlalchemy import text as sql
+
+    import infrastructure.cc_resources as cr
     client, st, _fake, project, engine = env
     s = st.sessions.ensure_current(project.id, "线")
     with engine.begin() as c:
@@ -915,9 +920,10 @@ def test_会话资源端点_活动采样空闲给最近值(env, monkeypatch):
                   {"i": s.id})
 
     calls = []
-    fake_sample = lambda pid, **kw: (calls.append(pid) or
-        {"cpu_pct": 9.5, "rss_mb": 100.0,
-         "procs": [{"pid": pid, "cmd": "claude", "cpu": 9.5, "mem_mb": 100.0}]})
+    def fake_sample(pid, **kw):
+        return (calls.append(pid) or
+            {"cpu_pct": 9.5, "rss_mb": 100.0,
+             "procs": [{"pid": pid, "cmd": "claude", "cpu": 9.5, "mem_mb": 100.0}]})
     client.app.state.cc_resources = cr  # 组装根同款注入
     monkeypatch.setattr(cr, "sample_tree", fake_sample)
     cr._LAST.clear()
@@ -964,7 +970,7 @@ def test_chat按会话模式传permission_mode(env):
 
 
 def test_chat方案模式轮_建待审并回plan_id(env):
-    client, state, fake, project, _engine = env
+    client, state, _fake, project, _engine = env
     s = state.sessions.create(project.id, "模式线")
     state.sessions.set_current(project.id, s.id)
     client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "plan"})

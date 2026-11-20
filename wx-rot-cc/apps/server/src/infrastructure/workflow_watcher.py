@@ -31,7 +31,7 @@ REPORT_FINDING_CAP = 400  # 报告里每条 finding 的字段截断(防巨 paylo
 # 活跃注册表(ADR-003 二期):cc_session_id → 运行中的 watcher。
 # hook 事件按此寻址唤醒 collect——hook 只是秒级提示,轮询仍是兜底真相;
 # 不在注册表(无战役在跑)则忽略,产物由 run 结束的末拍收。
-_ACTIVE: dict[str, "WorkflowWatcher"] = {}
+_ACTIVE: dict[str, WorkflowWatcher] = {}
 
 
 def nudge(cc_session_id: str | None) -> bool:
@@ -72,7 +72,7 @@ class WorkflowWatcher:
 
     # ---- 生命周期 ----
 
-    async def __aenter__(self) -> "WorkflowWatcher":
+    async def __aenter__(self) -> WorkflowWatcher:
         # 基线游标:跳过历史 run 的事件(同会话先前的战役 journal 还在盘上,
         # 从 0 读会把历代 agent 全量堆进本轮——卡片 0/12 呼吸不灭的根因)。
         # 只取游标丢弃事件;本 run 的新事件都在基线之后,一条不漏。

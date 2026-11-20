@@ -6,7 +6,7 @@ from infrastructure.pw_manager import PwManager
 
 
 class FakeMgr(PwManager):
-    def __init__(self):  # noqa: D107
+    def __init__(self):
         super().__init__()
         self.installed: list = []
 

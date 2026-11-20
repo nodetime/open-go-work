@@ -127,7 +127,7 @@ async def test_附件下载失败不炸且不影响后续消息(tmp_path):
 
 
 # ---------------------------------------------------------------- linkable_markdown
-from infrastructure.ilink_bridge import linkable_markdown
+from infrastructure.ilink_bridge import linkable_markdown  # noqa: E402  # 分段用例:导入随用例分组
 
 
 def test_代码块包裹的纯链接被拆开成可点链接():
@@ -169,8 +169,7 @@ def test_未闭合栅栏内的裸链接不加方括号_避免字面链接语法(
 
 
 # ---------------------------------------------------------------- P1-3 管道单点
-import asyncio
-from types import SimpleNamespace
+from types import SimpleNamespace  # noqa: E402  # 分段用例:导入随用例分组
 
 
 class _ExplodingContacts:

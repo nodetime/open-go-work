@@ -53,9 +53,10 @@ def test_启动补告筛选_被重启打断的pending入站():
     from domain.ledger import interrupted_prompts
 
     now = datetime.now(UTC)
-    mk = lambda d, status, direction="in": MessageRecord(
-        direction=direction, sender="u", text="x", status=status,
-        created_at=now - timedelta(seconds=d))
+    def mk(d, status, direction="in"):
+        return MessageRecord(
+            direction=direction, sender="u", text="x", status=status,
+            created_at=now - timedelta(seconds=d))
 
     rows = [
         mk(300, "pending"),        # 5 分钟前 pending:被打断 ✓

@@ -20,10 +20,10 @@ import re
 import shlex
 import signal
 import time
-from pathlib import Path
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from application.ports import (
     ClaudeExecutionError,
@@ -173,7 +173,7 @@ class _PooledSession:
             self._proc.send_signal(signal.SIGTERM)
         try:
             await asyncio.wait_for(self._proc.wait(), timeout=grace)
-        except (TimeoutError, asyncio.TimeoutError):
+        except TimeoutError:
             with contextlib.suppress(ProcessLookupError, OSError):
                 self._proc.kill()
             with contextlib.suppress(Exception):
@@ -313,8 +313,8 @@ class ClaudeCliRunner:
         self._last_degrade_log = 0.0  # 网关降级 ERROR 节流锚点
         # 长驻池(ADR-004):sid → _PooledSession;单写者,防 session 文件竞争
         self._pool: dict[str, _PooledSession] = {}
-        self._pool_lock = asyncio.Lock()
-        self._bg_closes: set[asyncio.Task] = set()  # P1-4 旧会话后台收口任务(持引用)  # 查池/起进程/submit 的原子段
+        self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段
+        self._bg_closes: set[asyncio.Task] = set()  # P1-4 旧会话后台收口任务(持引用)
         self._sweeper_task: asyncio.Task | None = None
         # 最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd):「复制调度全貌」用
         self._last_dispatch: dict | None = None
@@ -854,7 +854,8 @@ class ClaudeCliRunner:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(err_task, timeout=ERR_DRAIN_TIMEOUT)
 
-        if proc.returncode < 0:
+        rc = proc.returncode
+        if rc is not None and rc < 0:
             # 被信号终止 = 急停/OOM 等外部强杀(超时路径在 TimeoutError 分支
             # 先抛,走不到这里):与负载和会话都无关的确定终局,绝不降级重跑
             # 用户视角这是动作结果不是故障:急停按钮/服务重启,历史都在

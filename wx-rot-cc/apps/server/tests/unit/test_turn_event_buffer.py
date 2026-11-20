@@ -49,8 +49,10 @@ def test_result终态立即清盘(recorder):
 
 
 def test_多轮seq跨轮递增不重号(recorder):
-    recorder.append(kind="prompt"); recorder.append(kind="result")
+    recorder.append(kind="prompt")
+    recorder.append(kind="result")
     recorder.begin()  # 第二轮:begin 先清上一轮残留
-    recorder.append(kind="prompt"); recorder.append(kind="result")
+    recorder.append(kind="prompt")
+    recorder.append(kind="result")
     seqs = [s for s, _ in _rows(recorder)]
     assert seqs == sorted(set(seqs)), "跨轮 seq 不得重号"

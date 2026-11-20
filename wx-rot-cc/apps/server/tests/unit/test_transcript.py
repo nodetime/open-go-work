@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 
 from infrastructure.transcript import (
-    count_user_turns, transcript_path, truncate_before_nth_user,
+    count_user_turns,
+    transcript_path,
+    truncate_before_nth_user,
 )
 
 
@@ -37,20 +39,19 @@ def test_截断到第二条之前_备份存在(tmp_path):
     f = tmp_path / "t.jsonl"
     _mk(f)
     kept = truncate_before_nth_user(f, 2)
-    rows = [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(ln) for ln in f.read_text(encoding="utf-8").splitlines()]
     assert kept == len(rows) == 5  # 原样截断:第二条前的全部行(含工具行/侧链行)
     assert rows[0]["message"]["content"] == "第一条"
     assert isinstance(rows[2]["message"]["content"], list)  # 工具结果行原样保留
     assert rows[4]["isSidechain"] is True  # 侧链行原样保留
     baks = list(tmp_path.glob("t.rewind-*.bak"))
     assert len(baks) == 1
-    bak_rows = [json.loads(l) for l in baks[0].read_text(encoding="utf-8").splitlines()]
+    bak_rows = [json.loads(ln) for ln in baks[0].read_text(encoding="utf-8").splitlines()]
     assert bak_rows[5]["message"]["content"] == "第二条"  # 备份是原文件
 
 
 def test_转录路径转义(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    from infrastructure import transcript as tm
     p = transcript_path(Path("/home/admin/x/work/p1"), "sid-1")
     assert p == tmp_path / ".claude/projects/-home-admin-x-work-p1/sid-1.jsonl"
 
@@ -64,5 +65,8 @@ def test_按文本定位真人类行(tmp_path):
     assert find_user_by_text(f, "第 一 条") == 1  # 空白不敏感
     assert find_user_by_text(f, "不存在") == 0
     # 重发同文:取最后一条
-    f.write_text(f.read_text(encoding="utf-8") + _line({"type": "user", "message": {"content": "第二条"}}) + "\n", encoding="utf-8")
+    f.write_text(
+        f.read_text(encoding="utf-8")
+        + _line({"type": "user", "message": {"content": "第二条"}}) + "\n",
+        encoding="utf-8")
     assert find_user_by_text(f, "第二条") == 4

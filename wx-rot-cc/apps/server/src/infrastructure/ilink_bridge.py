@@ -21,9 +21,9 @@ from weixin_ilink import WeixinBot
 from weixin_ilink import login as ilink_login
 
 from application.ports import ContactStore
-from tracectx import gen_trace
 from config import Settings
 from domain.message import InboundMessage
+from tracectx import gen_trace
 
 LOG = logging.getLogger(__name__)
 
@@ -72,8 +72,8 @@ def linkable_markdown(text: str) -> str:
     只会显示成字面文本。真代码块、句中链接、既有 [x](y) 语法不动。
     """
 
-    def _unwrap(m: "re.Match[str]") -> str:
-        return "\n".join(l.strip() for l in m.group(1).splitlines() if l.strip())
+    def _unwrap(m: re.Match[str]) -> str:
+        return "\n".join(ln.strip() for ln in m.group(1).splitlines() if ln.strip())
 
     text = _FENCED_URLS.sub(_unwrap, text)
     lines = []
@@ -185,7 +185,7 @@ class Bridge:
             for sdk_msg in self.bot.messages():
                 try:
                     self._on_message(sdk_msg)
-                except Exception as e:  # noqa: BLE001 - 单条降级,保活优先
+                except Exception as e:
                     self.stats["failed"] += 1
                     LOG.warning("on-message drop: %r", e)
         except Exception as e:

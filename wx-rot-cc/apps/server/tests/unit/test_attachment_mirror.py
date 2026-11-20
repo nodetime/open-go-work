@@ -1,5 +1,4 @@
 """attachment_mirror 用例:key 派生 + 线程模型回归(ADR-009 双写)。"""
-from pathlib import Path
 
 import pytest
 

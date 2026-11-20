@@ -1,5 +1,4 @@
 """命脉状态(ADR-005):微信(通道)+ OSS(交付出)——OSS 探针带缓存防轮询打爆。"""
-import time
 
 from application.vitals import VitalsService
 

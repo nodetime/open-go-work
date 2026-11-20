@@ -2,8 +2,8 @@
 
 覆盖:库版本解析(current/可用列表)、浏览器缓存扫描、安装命令构造、
 headless 约定文件读写。"""
-import json as _j
 import json
+import json as _j
 from pathlib import Path
 
 import pytest
@@ -56,7 +56,7 @@ def test_浏览器扫描_按名聚revision(mgr):
 
 def test_浏览器扫描_识别浏览器族(mgr):
     st = mgr.browser_status()
-    names = {b["name"] for b in st}
+    {b["name"] for b in st}
     # chromium_headless_shell 归并进 chromium 家族还是独立?独立列出但标 family
     fam = {b["name"]: b.get("family") for b in st}
     assert fam["chromium_headless_shell"] == "chromium"

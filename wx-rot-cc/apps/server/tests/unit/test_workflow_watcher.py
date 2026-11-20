@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from application.ports import WorkflowEvent
-from infrastructure.workflow_watcher import watching_workflow, WorkflowWatcher
+from infrastructure.workflow_watcher import WorkflowWatcher, watching_workflow
 
 
 class _Rec:
@@ -57,7 +57,7 @@ def test_collect搬运事件为steps_不碰reply语义():
     w.collect()
     kinds = [(e["kind"], e["tool"]) for e in rec.events]
     assert kinds == [("tool_use", "agent"), ("tool_result", "")]
-    assert "[审查] 审查:登录" == rec.events[0]["text"]
+    assert rec.events[0]["text"] == "[审查] 审查:登录"
     assert "2 条发现" in rec.events[1]["text"]
     # payload 带结构化标记:前端据此渲染战役卡片
     assert json.loads(rec.events[0]["payload"])["workflow"] is True

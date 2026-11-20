@@ -46,8 +46,9 @@ def test_采样_CPU差分内存累加_子进程排行():
     r = sample_tree(1, window=1.0,
                     reader=_FakeProc(tbl(1000, 100)),
                     reader2=_FakeProc(tbl(1100, 180)))
-    assert abs(r["cpu_pct"] - 180.0) < 1e-6  # 180 jiffies/s ÷ 100ticks × 100% = 180%
-    assert abs(r["rss_mb"] - (50000 * 4096 / 2**20 + 3000 * 4096 / 2**20)) < 0.05  # 实现保留 1 位小数
+    assert abs(r["cpu_pct"] - 180.0) < 1e-6  # 180 jiffies/s ÷ 100ticks x 100% = 180%
+    # 实现保留 1 位小数
+    assert abs(r["rss_mb"] - (50000 * 4096 / 2**20 + 3000 * 4096 / 2**20)) < 0.05
     assert [p["cmd"] for p in r["procs"]] == ["claude", "bash"]  # cpu 降序
     assert r["procs"][0]["pid"] == 1 and r["procs"][1]["cpu"] > r["procs"][0]["cpu"] * 0.5
 

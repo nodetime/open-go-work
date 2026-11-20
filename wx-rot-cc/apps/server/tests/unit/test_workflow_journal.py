@@ -6,7 +6,6 @@ CC 产物格式无契约保证——本层的行为底线:格式不识别时 war
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 
 from infrastructure.claude_code_journal import ClaudeCodeJournalAdapter

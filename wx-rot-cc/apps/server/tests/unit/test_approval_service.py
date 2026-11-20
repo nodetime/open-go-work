@@ -166,7 +166,7 @@ def test_auto窗只放行白名单写操作_未知请求弹卡问人():
     plan_aid = svc.create("ExitPlanMode", {"plan": "x"})
     svc.decide(plan_aid, "allow", "批")
     # 白名单:Bash 在窗内自动放行(留痕不弹卡)
-    svc.create("Bash", {"command": "ls"}) in svc._items
+    assert svc.create("Bash", {"command": "ls"}) in svc._items
     assert svc.list()[0]["status"] == "approved"  # 自动放行留痕
     # 未知工具:窗内也不自动——弹卡等人
     aid2 = svc.create("control_request", {"whatever": 1})

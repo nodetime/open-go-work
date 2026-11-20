@@ -108,7 +108,7 @@ def test_项目内hook链接可读_穿越仍拒_写入被只读兜底(tmp_path):
     import pytest as _pytest
 
     from infrastructure.files import SafeFileBrowser
-    from infrastructure.project_layout import _HOOK_SCRIPT, seed_project_layout
+    from infrastructure.project_layout import seed_project_layout
 
     root = tmp_path / "proj"
     seed_project_layout(root, "t")

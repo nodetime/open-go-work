@@ -5,12 +5,11 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 
 import pytest
 
-from infrastructure.oss_admin import OssAdmin, USER_SITE, _parse_env
+from infrastructure.oss_admin import USER_SITE, OssAdmin, _parse_env
 
 
 class _FakeProc:

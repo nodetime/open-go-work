@@ -11,6 +11,7 @@ seed 幂等:目录已存在不报错,AGENTS.md 已存在不覆盖。
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -93,10 +94,9 @@ def _seed_project_hooks(root: Path) -> None:
             link.symlink_to(_HOOK_SCRIPT)
     except OSError:
         pass
-    try:  # 本体只读:浏览器/编辑器写链接即写本体,无写位拒绝(误改防呆)
+    # 本体只读:浏览器/编辑器写链接即写本体,无写位拒绝(误改防呆)
+    with contextlib.suppress(OSError):
         _HOOK_SCRIPT.chmod(0o555)  # r-x:只读但可执行(444 会连执行位清掉,hook 直接拒跑)
-    except OSError:
-        pass
     # 历史迁移:清掉旧 sh 条目,注入指链接的新条目
     def _is_ours(e: dict) -> bool:
         return e.get("matcher") == _HOOK_MATCHER and any(

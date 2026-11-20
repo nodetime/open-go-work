@@ -173,8 +173,8 @@ async def lifespan(app: FastAPI):
     app.state.prober = HttpProber()
     # 项目级 Langfuse 观测(可选能力):admin tRPC 客户端 + env 段写口
     # (组装根代持;未配管理账号时 probe 恒 False,API 层优雅降级)
-    from infrastructure.langfuse_admin import LangfuseAdmin
     from infrastructure.claude_runner import write_observability_env
+    from infrastructure.langfuse_admin import LangfuseAdmin
     app.state.langfuse = LangfuseAdmin(
         settings.langfuse_base_url, settings.langfuse_admin_email,
         settings.langfuse_admin_password, settings.langfuse_org_id)
@@ -226,7 +226,7 @@ async def lifespan(app: FastAPI):
     from infrastructure import cc_resources
     app.state.cc_resources = cc_resources
     from infrastructure import cc_changelog
-    app.state.cc_changelog = cc_changelog  # CC 更新解读:抓取/抽取/网关解读三件套  # 会话资源端点三件套(采样/记忆/最近值)  # 会话资源监测:cc_sid → pid  # 具体类直取(组装根特权,端口不背这口锅)
+    app.state.cc_changelog = cc_changelog  # CC 更新解读:抓取/抽取/网关解读三件套
     app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)
     app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
     app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)
@@ -333,9 +333,9 @@ async def lifespan(app: FastAPI):
     # 分支:老库(有 alembic_version)跑增量;新库走 stamp——迁移链只管
     # 增量列、从不建全量表(表由上面各 Store 的 create_all 出最新版),
     # 空库重放增量会撞 no such table。
+    import sqlalchemy as sa
     from alembic import command
     from alembic.config import Config
-    import sqlalchemy as sa
     _root = Path(__file__).resolve().parents[1]
     _cfg = Config(str(_root / "alembic.ini"))
     _cfg.set_main_option("script_location", str(_root / "migrations"))

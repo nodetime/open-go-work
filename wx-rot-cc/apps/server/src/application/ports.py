@@ -159,6 +159,13 @@ class ClaudeRunner(Protocol):
 
     supports_approval: bool = False
 
+    async def compact(self, session_id: str, *, cwd: str | None = None) -> ClaudeResult:
+        """压缩既有会话上下文(/compact):转录浓缩为摘要,session_id 不变。
+
+        实现方约定:忙线(在途轮)抛 ClaudeExecutionError,调用方给可读回执。
+        """
+        ...
+
     async def run(
         self,
         prompt: str,
@@ -171,6 +178,7 @@ class ClaudeRunner(Protocol):
         direct_model: str | None = None,
         recorder: TurnRecorder | None = None,
         approval: bool = False,
+        new_session_id: str | None = None,
     ) -> ClaudeResult:
         """执行并等待完成;失败语义由实现兜底,调用方不重试。
 
@@ -181,7 +189,8 @@ class ClaudeRunner(Protocol):
         - model:网关别名,网关未运行时实现方记 ERROR 并降级默认模型;
         - direct_model:env 直连模型值,只传 --model 不绑网关(存量零变化
           路径),与 model 同传时以 direct_model 为准;
-        - permission_mode:透传 CC --permission-mode;
+        - permission_mode:透传 CC --permission-mode(plan/bypassPermissions);
+    - new_session_id:首建时平台派生的出生证 id(ADR-007),与 session_id 互斥;
         - approval:挂审批桥(仅 supports_approval=True 的实现认此参);
         - 超时抛 ClaudeTimeoutError(等待即惩罚,不重试)。
         """

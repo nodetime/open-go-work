@@ -43,8 +43,8 @@ def test_非字符串值转字符串_嵌套结构剔除(tmp_path):
 
 def test_观测env段_写入与撤除_保留无关内容(tmp_path):
     """写入只动观测八键;撤除清八键;其他 env 键与 hooks 原样保留。"""
+
     from infrastructure.claude_runner import write_observability_env
-    import time
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_text(json.dumps({
         "env": {"KEEP_ME": "1", "TRACE_TO_LANGFUSE": "stale"},

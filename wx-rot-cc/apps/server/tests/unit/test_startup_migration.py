@@ -28,7 +28,8 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
     c.executescript(
         "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL);"
         "INSERT INTO alembic_version VALUES ('e010');"
-        "CREATE TABLE project (id INTEGER PRIMARY KEY, sender TEXT, name TEXT," " cwd TEXT, executor TEXT, current_session_id INTEGER, created_at DATETIME);" +
+        "CREATE TABLE project (id INTEGER PRIMARY KEY, sender TEXT, name TEXT,"
+        " cwd TEXT, executor TEXT, current_session_id INTEGER, created_at DATETIME);" +
         "CREATE TABLE turn_event (id INTEGER PRIMARY KEY, session_id TEXT,"
         " turn_no INTEGER, seq INTEGER, kind TEXT, tool TEXT, text TEXT,"
         " payload TEXT, outbound_id INTEGER, created_at DATETIME);"

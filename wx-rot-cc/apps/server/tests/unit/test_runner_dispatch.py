@@ -6,10 +6,10 @@
 from __future__ import annotations
 
 import pytest
+from test_claude_cli_runner import OK_STREAM, FakeProc
 
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
-from test_claude_cli_runner import FakeProc, OK_STREAM
 
 
 @pytest.fixture(autouse=True)
