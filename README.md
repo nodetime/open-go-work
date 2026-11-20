@@ -12,9 +12,8 @@
 
 | 目录 | 说明 |
 |---|---|
-| `deploy/` | 单机部署资产(唯一事实来源):deps / bootstrap / update / doctor 脚本(Python 标准库)+ unit 模板 + env 样例 |
-| `e2e/` | 项目一级端到端自测报告(发版后真实通道实测留档;无 build 指纹的报告无效) |
-| `.claude/skills/` | 仓库级技能:wxrot-deploy(部署指挥层,复用 deploy/ 脚本 + 架构/runbook/清单三份参考) |
-| `docs/` | 技术调研笔记(一题一文件,`YYYY-MM-DD-主题.md`:背景 → 候选对比 → 实验记录 → 结论) |
-| `reports/` | 调研报告归档 |
-| `wx-rot-cc/` | 主项目(后端 FastAPI + 前端 React,四层架构 + TDD) |
+| `wx-rot-cc/` | 主项目(后端 FastAPI + 前端 React,四层架构 + TDD)——**部署脚本、ADR、e2e 实测报告、调研归档均已归入项目内**(`wx-rot-cc/deploy/`、`wx-rot-cc/docs/{adr,e2e,reports}/`) |
+| `.claude/skills/` | 仓库级技能:wxrot-deploy(部署指挥层,复用 `wx-rot-cc/deploy/` 脚本 + 架构/runbook/清单三份参考) |
+
+> 2026-11-18 收拢:原根级 `deploy/`、`docs/`、`e2e/`、`reports/` 全部归入 `wx-rot-cc/`,
+> 根上只留工作区壳(本 README + LICENSE + 仓库级技能配置)。
