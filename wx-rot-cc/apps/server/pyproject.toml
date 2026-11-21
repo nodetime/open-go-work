@@ -18,6 +18,7 @@ dependencies = [
     "python-multipart>=0.0.32",
     "pyyaml>=6.0",
     "apscheduler>=3.11.3",
+    "mcp>=1.30.0",
 ]
 
 # 网关可选组:litellm 体积大,运行时探测(未装则网关 off,CC 降级直连)。
