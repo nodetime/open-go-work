@@ -9,6 +9,7 @@ import { PacksPage } from "@/pages/PacksPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
 import { SchedulesPage } from "@/pages/SchedulesPage"
 import { SettingsPage } from "@/pages/SettingsPage"
+import { SitesPage } from "@/pages/SitesPage"
 import {
   fetchMessages,
   fetchStatus,
@@ -23,6 +24,7 @@ import {
   Bot,
   Cpu,
   Gauge,
+  Globe,
   MessageSquareText,
   MoreHorizontal,
   Package,
@@ -42,6 +44,7 @@ type View =
   | "packs"
   | "models"
   | "schedules"
+  | "sites"
   | "settings"
 
 const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
@@ -52,12 +55,13 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "packs", label: "插件", icon: Package },
   { key: "models", label: "模型", icon: Cpu },
   { key: "schedules", label: "定时", icon: Clock3 },
+  { key: "sites", label: "站点", icon: Globe },
   { key: "settings", label: "设置", icon: Settings },
 ]
 
 /** 移动端底部 tab(拇指区,≤5 格规范):4 个高频直达 + 「更多」收低频。 */
 const TAB_BAR: View[] = ["chat", "projects", "messages", "packs"]
-const MORE_VIEWS: View[] = ["overview", "models", "schedules", "settings"]
+const MORE_VIEWS: View[] = ["overview", "models", "schedules", "sites", "settings"]
 
 /** 重页面 memo:props 引用稳定后,App 轮询/切 tab 不再触发其重渲染。 */
 const MOverviewPage = memo(OverviewPage)
@@ -67,6 +71,7 @@ const MMessagesPage = memo(MessagesPage)
 const MPacksPage = memo(PacksPage)
 const MModelsPage = memo(ModelsPage)
 const MSchedulesPage = memo(SchedulesPage)
+const MSitesPage = memo(SitesPage)
 const MSettingsPage = memo(SettingsPage)
 
 /** 内容相同不换引用:5s 轮询的 setState 不再连环触发全树重渲染。
@@ -98,6 +103,7 @@ const VIEW_PATHS: Record<View, string> = {
   packs: "/packs",
   models: "/models",
   schedules: "/schedules",
+  sites: "/sites",
   settings: "/settings",
 }
 const PATH_VIEWS: Record<string, View> = Object.fromEntries(
@@ -304,6 +310,7 @@ export default function App() {
             {n.key === "models" && <MModelsPage onChanged={load} />}
             {n.key === "settings" && <MSettingsPage status={status} onChanged={load} />}
             {n.key === "schedules" && <MSchedulesPage />}
+            {n.key === "sites" && <MSitesPage />}
           </div>
         ))}
       </main>
