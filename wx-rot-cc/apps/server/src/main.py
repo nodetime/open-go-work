@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.routes import router
@@ -31,6 +32,7 @@ from infrastructure.db import make_engine
 from infrastructure.files import SafeFileBrowser
 from infrastructure.gitops import GitError, GitOps, repo_name_of
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
+from infrastructure.mcp_server import create_site_mcp
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
 from infrastructure.oss_admin import OssAdmin
@@ -137,6 +139,34 @@ async def lifespan(app: FastAPI):
     from infrastructure.transcript import transcript_path
     _t_exists = lambda cwd, sid: Path(transcript_path(cwd, sid)).exists()  # noqa: E731
     claude_runner = ClaudeCliRunner(settings, gateway=gateway)
+
+    class _WxAlerter:  # 失败告警发给绑定机主(首个联系人)
+        def __init__(self, b, cs) -> None:
+            self._b, self._cs = b, cs
+
+        async def alert(self, text: str) -> None:
+            if self._b.bot is None:
+                return
+            cs_all = self._cs.list_all()
+            if not cs_all:
+                return
+            to = getattr(cs_all[0], "sender", None) or getattr(cs_all[0], "wxid", None)
+            if to:
+                await asyncio.to_thread(self._b.send_text, to, text)
+
+    # 项目级站点(ADR-013):平台级端口仲裁 + systemd user 托管,声明自治在
+    # 各项目 sites/site.db。构造须先于 process_message(/站点 指令依赖注入)。
+    from application.site_service import SiteService
+    from infrastructure.repositories import SqlitePortRegistry
+    from infrastructure.site_runner import SystemdSiteRunner
+    from infrastructure.site_store import SqliteSiteStore
+    app.state.site_service = SiteService(
+        projects=projects,
+        site_stores=SqliteSiteStore.for_project,
+        registry=SqlitePortRegistry(engine),
+        runner=SystemdSiteRunner(),
+        alerter=_WxAlerter(bridge, contacts),
+    )
     process_message = ProcessMessage(
         policy=ReplyPolicy(
             max_chars=settings.max_reply_chars,
@@ -161,6 +191,8 @@ async def lifespan(app: FastAPI):
         reply_session_tag=settings.reply_session_tag,
         turn_events=SqliteTurnEventStore(engine),
         assets=ProjectAssetManager(settings.upload_root),
+        site_service=app.state.site_service,
+        site_base_url=settings.site_base_url or "http://127.0.0.1",
     )
     app.state.settings = settings
     app.state.bridge = bridge
@@ -241,20 +273,6 @@ async def lifespan(app: FastAPI):
         schedule_engine(Path(settings.db_path).parent / "schedule.db")
     )
 
-    class _WxAlerter:  # 失败告警发给绑定机主(首个联系人)
-        def __init__(self, b, cs) -> None:
-            self._b, self._cs = b, cs
-
-        async def alert(self, text: str) -> None:
-            if self._b.bot is None:
-                return
-            cs_all = self._cs.list_all()
-            if not cs_all:
-                return
-            to = getattr(cs_all[0], "sender", None) or getattr(cs_all[0], "wxid", None)
-            if to:
-                await asyncio.to_thread(self._b.send_text, to, text)
-
     scripts = SubprocessScriptRunner(settings.scripts_root)
     schedule = ScheduleService(
         schedule_store, SchedulerRunner(),
@@ -263,19 +281,6 @@ async def lifespan(app: FastAPI):
     )
     app.state.schedule = schedule
     app.state.scripts = scripts
-    # 项目级站点(ADR-013):平台级端口仲裁 + systemd user 托管,声明自治在
-    # 各项目 sites/site.db。start_probe_timer() 由主会话合并阶段接线(M1)。
-    from application.site_service import SiteService
-    from infrastructure.repositories import SqlitePortRegistry
-    from infrastructure.site_runner import SystemdSiteRunner
-    from infrastructure.site_store import SqliteSiteStore
-    app.state.site_service = SiteService(
-        projects=projects,
-        site_stores=SqliteSiteStore.for_project,
-        registry=SqlitePortRegistry(engine),
-        runner=SystemdSiteRunner(),
-        alerter=_WxAlerter(bridge, contacts),
-    )
     app.state.turn_events = process_message._turn_events
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
     from application.pw_service import PwService
@@ -337,6 +342,7 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(worker())
     await gateway.start()  # 无启用模型条目则零变化直落 off;bridge 起来前网关先就位
     bridge.boot()
+    app.state.site_service.start_probe_timer()  # ADR-013:站点探活 60s 循环
     schedule.start()  # 定时任务随服务常驻
     # CC 长驻池(ADR-004 D4):后台清扫空闲会话;开关关时 no-op
     _claude_runner = process_message._claude
@@ -386,10 +392,21 @@ async def lifespan(app: FastAPI):
         await gateway.stop()
 
 
+@asynccontextmanager
+async def _root_lifespan(app_):
+    """组合生命周期:MCP 子应用(不跑 mount 子应用 lifespan,须手动串)+ 平台主生命周期。"""
+    from contextlib import AsyncExitStack
+
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(mcp_sub.router.lifespan_context(mcp_sub))
+        async with lifespan(app_):
+            yield
+
+
 app = FastAPI(
     title="wx-rot-cc",
     version="0.1.0",
-    lifespan=lifespan,
+    lifespan=_root_lifespan,
     docs_url=None,  # 公网部署:关闭交互式 API 文档,减少攻击面
     redoc_url=None,
 )
@@ -447,3 +464,49 @@ if _web_dist.is_dir():
         return resp
 
     app.mount("/", _SpaStatic(directory=str(_web_dist), html=True), name="web")
+
+
+# ---------------------------------------------------------------- 站点 MCP(ADR-013 控制面)
+# lazy 代理:site_service 在 lifespan 内构造,MCP 工具调用期才解引用
+class _LazySiteService:
+    def __getattr__(self, name):
+        return getattr(app.state.site_service, name)
+
+
+
+mcp_sub = create_site_mcp(
+    _LazySiteService(),
+    base_url=_settings.site_base_url or "http://127.0.0.1",
+).streamable_http_app()
+
+
+class _AdminKeyGate:
+    """mount 子应用不继承平台中间件:X-Admin-Key 校验在此兜底(照 routes._admin 语义)。"""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            key = _settings.admin_key
+            supplied = ""
+            for h, v in scope.get("headers") or []:
+                if h == b"x-admin-key":
+                    supplied = v.decode("latin-1")
+                    break
+            host = (scope.get("client") or [None])[0]
+            if key and supplied != key:
+                await JSONResponse(
+                    {"detail": "无效的 X-Admin-Key"}, status_code=401
+                )(scope, receive, send)
+                return
+            if not key and host not in ("127.0.0.1", "::1", "localhost"):
+                await JSONResponse(
+                    {"detail": "管理台未设置 admin_key,仅允许本机访问"},
+                    status_code=401,
+                )(scope, receive, send)
+                return
+        await self._inner(scope, receive, send)
+
+
+app.mount("/mcp", _AdminKeyGate(mcp_sub))

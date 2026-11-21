@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # CC 回复末尾附带原生会话锚点(📎 完整 id,可直接 --resume);关掉则不带
     reply_session_tag: bool = True
 
+    # 站点对外地址前缀(ADR-013):发布回执/MCP 返回拼 URL 用;空 = http://127.0.0.1
+    site_base_url: str = ""
+
     # 可选:指定模型(--model),留空用 claude 默认
     claude_model: str = ""
 
