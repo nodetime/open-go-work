@@ -44,9 +44,9 @@ export function useRegistry() {
   return { rows, err, msg, busyPort, reload, release }
 }
 
-/** 项目列显示名:A4 若带 project_name 用之,否则退 #id。 */
+/** 项目列显示:「名称 #id」双标识——默认名/重名项目可分,已删项目也能对上号。 */
 export function projLabel(r: PortRegistryItem): string {
-  return r.project_name ?? `#${r.project_id}`
+  return `${r.project_name ?? `项目${r.project_id}`} #${r.project_id}`
 }
 
 /** 探活显示:probe_ok 三态 → 文案。 */
