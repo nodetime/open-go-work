@@ -17,6 +17,7 @@ import {
   Upload,
   X,
 } from "lucide-react"
+import { SitesCard } from "@/components/SitesCard"
 import { cn } from "@/lib/utils"
 import {
   DiffView,
@@ -71,6 +72,19 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
             仓库
           </button>
         )}
+        {source?.projectId != null && (
+          <button
+            onClick={() => fp.setTab("sites")}
+            className={cn(
+              "flex h-10 items-center rounded-full px-3 text-xs transition-colors",
+              fp.tab === "sites"
+                ? "font-medium text-foreground"
+                : "text-muted-foreground active:bg-muted"
+            )}
+          >
+            站点
+          </button>
+        )}
         {onClose && (
           <button
             title="收起"
@@ -84,6 +98,11 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
       </div>
       {fp.tab === "git" && source?.projectId != null ? (
         <GitPaneMobile projectId={source.projectId} onMsg={fp.setMsg} />
+      ) : fp.tab === "sites" && source?.projectId != null ? (
+        /* 站点面板:复用项目详情页的 SitesCard,自取数;外留白可滚动 */
+        <div className="min-h-0 flex-1 overflow-y-auto py-2">
+          <SitesCard projectId={source.projectId} />
+        </div>
       ) : (
         <>
           {/* 导航行:预览态=返回+路径;浏览态=面包屑横向滑动 */}

@@ -16,6 +16,7 @@ import {
   Upload,
   X,
 } from "lucide-react"
+import { SitesCard } from "@/components/SitesCard"
 import { cn } from "@/lib/utils"
 import {
   DiffView,
@@ -44,7 +45,7 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
           e.target.value = ""
         }}
       />
-      {/* tab 条(Codex 风):文件 [+ 仓库] + 收起;仓库 tab 只在项目工作区出 */}
+      {/* tab 条(Codex 风):文件 [+ 仓库/站点] + 收起;仓库/站点 tab 只在项目工作区出 */}
       <div className="flex items-center gap-1 border-b border-border pb-1 text-[11px]">
         <button
           onClick={() => fp.setTab("files")}
@@ -70,6 +71,19 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
             仓库
           </button>
         )}
+        {source?.projectId != null && (
+          <button
+            onClick={() => fp.setTab("sites")}
+            className={cn(
+              "rounded-sm px-2 py-1 transition-colors",
+              fp.tab === "sites"
+                ? "font-medium text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            站点
+          </button>
+        )}
         {onClose && (
           <button
             title="收起"
@@ -82,6 +96,11 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
       </div>
       {fp.tab === "git" && source?.projectId != null ? (
         <GitPaneDesktop projectId={source.projectId} onMsg={fp.setMsg} />
+      ) : fp.tab === "sites" && source?.projectId != null ? (
+        /* 站点面板:复用项目详情页的 SitesCard(列表/状态灯/探活/暂停/恢复/发布),自取数 */
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
+          <SitesCard projectId={source.projectId} />
+        </div>
       ) : (
         <>
           {/* 工具行:面包屑(预览态换「返回」)+ 增改图标 */}

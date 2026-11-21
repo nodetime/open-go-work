@@ -44,7 +44,7 @@ export interface GitPaneProps {
 /** 文件栏主逻辑:目录加载 + 预览/编辑 + 增删上传;错误回执走 msg。 */
 export function useFilePanel(source: FileSource | null) {
   const [path, setPath] = useState("")
-  const [tab, setTab] = useState<"files" | "git">("files")
+  const [tab, setTab] = useState<"files" | "git" | "sites">("files")
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [preview, setPreview] = useState<{ path: string; content: FileContent } | null>(null)
   const [editing, setEditing] = useState(false)

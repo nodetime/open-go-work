@@ -46,8 +46,19 @@ export const pauseSite = (projectId: number, name: string) =>
   siteAction(projectId, name, "pause")
 export const resumeSite = (projectId: number, name: string) =>
   siteAction(projectId, name, "resume")
-export const probeSite = (projectId: number, name: string) =>
-  siteAction(projectId, name, "probe")
+
+/** 探活回执:后端 probe 端点回 {ok, site}(ok=false 时 site 已被标 dead)。 */
+export interface ProbeResult {
+  ok: boolean
+  site: SiteItem
+}
+
+export function probeSite(projectId: number, name: string): Promise<ProbeResult> {
+  return req<ProbeResult>(
+    "POST",
+    `/api/projects/${projectId}/sites/${encodeURIComponent(name)}/probe`
+  )
+}
 
 export async function deleteSite(projectId: number, name: string): Promise<void> {
   await req<unknown>(

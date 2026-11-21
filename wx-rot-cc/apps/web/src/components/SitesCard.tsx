@@ -2,10 +2,10 @@
  *  API 未上线(404/500)或未装配时以错误/空态兜底,不炸项目详情页。 */
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { deleteSite, fetchSites, pauseSite, publishSite, resumeSite } from "@/lib/sitesApi"
+import { deleteSite, fetchSites, pauseSite, probeSite, publishSite, resumeSite } from "@/lib/sitesApi"
 import { parseSitePort, siteStatusMeta, siteUrl, type SiteItem } from "@/lib/sitesMeta"
 import { cn } from "@/lib/utils"
-import { Globe, Plus, RefreshCw } from "lucide-react"
+import { Activity, Globe, Plus, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 
 const EMPTY_FORM = { name: "", dir: ".", cmd: "", port: "" }
@@ -18,6 +18,7 @@ export function SitesCard({ projectId }: { projectId: number }) {
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
+  const [probing, setProbing] = useState<string | null>(null) // 正在手动探活的站点名
 
   const load = useCallback(() => {
     fetchSites(projectId)
@@ -36,6 +37,19 @@ export function SitesCard({ projectId }: { projectId: number }) {
       .then(() => { setMsg(ok); load() })
       .catch((e: Error) => setMsg(e.message))
       .finally(() => setBusy(false))
+  }
+
+  /** 手动探活:即时回显存活与否;挂了(探活 ✗)状态灯转红、出「恢复」钮拉起。 */
+  const probe = (name: string) => {
+    setMsg("")
+    setProbing(name)
+    probeSite(projectId, name)
+      .then((r) => {
+        setMsg(r.ok ? `「${name}」存活 ✓` : `「${name}」探活 ✗ —— 已挂,点「恢复」拉起`)
+        load()
+      })
+      .catch((e: Error) => setMsg(e.message))
+      .finally(() => setProbing(null))
   }
 
   const publish = () => {
@@ -170,15 +184,29 @@ export function SitesCard({ projectId }: { projectId: number }) {
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {s.status === "running" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs"
-                      disabled={busy}
-                      onClick={() => act(() => pauseSite(projectId, s.name), "已暂停,端口保留")}
-                    >
-                      暂停
-                    </Button>
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 w-7 px-0"
+                        title="探活"
+                        disabled={probing != null || busy}
+                        onClick={() => probe(s.name)}
+                      >
+                        <Activity
+                          className={cn("size-3.5", probing === s.name && "animate-pulse")}
+                        />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        disabled={busy}
+                        onClick={() => act(() => pauseSite(projectId, s.name), "已暂停,端口保留")}
+                      >
+                        暂停
+                      </Button>
+                    </>
                   )}
                   {resumable && s.status !== "registered" && (
                     <Button
