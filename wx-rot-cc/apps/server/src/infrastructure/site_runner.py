@@ -30,6 +30,7 @@ ExecStart=/bin/sh -c "exec {cmd}"
 Environment=WXROT_SERVE_IP={serve_ip}
 Environment=PORT={port}
 Environment=WXROT_PORT={port}
+Environment=PATH={path}
 Restart=on-failure
 RestartSec=3
 StandardOutput=append:{log}
