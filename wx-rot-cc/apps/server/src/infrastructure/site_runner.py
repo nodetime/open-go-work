@@ -58,6 +58,18 @@ def _sh_quote(cmd: str) -> str:
     嵌进 systemd 双引号段,转义 \\ " % 三个会破坏 unit 语法/配置的字符。"""
     return cmd.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
 
+def _unit_path_env() -> str:
+    """unit 内进程的 PATH:补 nvm node 与 ~/.local/bin(systemd 默认极瘦,
+    nvm 装的 node 在 systemd 环境直接找不到——2026-11-21 验收实案)。"""
+    import glob
+
+    dirs = ["/usr/local/bin", str(Path.home() / ".local/bin")]
+    dirs += sorted(glob.glob(str(Path.home() / ".nvm/versions/node/*/bin")),
+                   reverse=True)
+    dirs += ["/usr/bin", "/bin"]
+    return ":".join(d for d in dirs if Path(d).is_dir())
+
+
 
 class SystemdSiteRunner:
     """SiteRunner 端口的 systemd user 实现;unit_dir 可注入(测试/容器内自检)。"""
@@ -84,6 +96,7 @@ class SystemdSiteRunner:
             workdir=root / site.dir,
             cmd=_sh_quote(site.cmd),
             serve_ip=self._serve_ip,
+            path=_unit_path_env(),
             port=site.port if site.port is not None else 0,
             log=log_dir / f"{site.name}.log",
         )
