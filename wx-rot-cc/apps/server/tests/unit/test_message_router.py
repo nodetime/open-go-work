@@ -132,3 +132,21 @@ def test_模式命令_中英双名与带参():
     assert p.slash == "mode" and p.slash_arg == "2"
     p = R.parse("/mode")
     assert p.slash == "mode"
+
+
+def test_站点命令_无参即列表():
+    p = R.parse("/站点")
+    assert p.slash == "site" and p.slash_arg == ""
+    assert p.tags == () and p.prompt == ""
+
+
+def test_站点命令_带子命令参数():
+    p = R.parse("/站点 发布 web . node index.js")
+    assert p.slash == "site"
+    assert p.slash_arg == "发布 web . node index.js"
+
+
+def test_站点命令_引号命令原样保留():
+    p = R.parse('/站点 发布 web . "node index.js" 4705')
+    assert p.slash == "site"
+    assert p.slash_arg == '发布 web . "node index.js" 4705'

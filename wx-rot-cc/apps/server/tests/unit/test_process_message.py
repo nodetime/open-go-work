@@ -4,7 +4,7 @@
 + 斜杠命令直回 + 井号分流(项目/技能包)。
 """
 import asyncio
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from application.ports import ClaudeExecutionError, ClaudeResult
 from application.process_message import ProcessMessage
@@ -329,6 +329,8 @@ def make_use_case(
     turn_events=None,
     rewind_transcript=None,
     transcript_exists=None,
+    site_service=None,
+    site_base_url: str = "",
 ) -> tuple[
     ProcessMessage,
     FakeReplier,
@@ -359,6 +361,8 @@ def make_use_case(
         turn_events=turn_events,
         rewind_transcript=rewind_transcript,
         transcript_exists=transcript_exists,
+        site_service=site_service,
+        site_base_url=site_base_url,
     )
     return uc, replier, claude, sharer, ledger, projects
 
@@ -1323,3 +1327,194 @@ async def test_档案尾非auto带模式标():
     await uc.execute(make_msg("/模式 2"))
     await uc.execute(make_msg("再干一个"))
     assert "📋方案" in replier.replies[-1]  # 非 auto 可感知
+
+
+# ---- /站点 指令族(ADR-013) ----------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class FakeSite:
+    """§0 契约 domain.Site 的测试替身(B 不 import A 的真实实现)。"""
+
+    id: int
+    project_id: int
+    name: str
+    dir: str
+    cmd: str
+    port: int | None
+    status: str
+    created_at: str = ""
+    updated_at: str = ""
+    last_probe_at: str = ""
+    probe_ok: bool | None = None
+
+
+class FakeSiteError(Exception):
+    """§0 SiteError 族的测试替身(消息按用户可读口径写)。"""
+
+
+class FakeSiteService:
+    """SiteService fake(§0 签名):内存表 + 调用记录,给 /站点 全族用例。"""
+
+    def __init__(self, sites: list[FakeSite] | None = None,
+                 error: Exception | None = None) -> None:
+        self.sites = list(sites or [])
+        self.calls: list[tuple] = []
+        self.error = error
+
+    def _note(self, op: str, *args: object) -> None:
+        self.calls.append((op, *args))
+        if self.error is not None:
+            raise self.error
+
+    def _set_status(self, project_id: int, name: str, status: str) -> FakeSite:
+        for i, s in enumerate(self.sites):
+            if s.project_id == project_id and s.name == name:
+                self.sites[i] = replace(s, status=status)
+                return self.sites[i]
+        raise FakeSiteError(f"站点「{name}」不存在,发 /站点 看列表")
+
+    def publish(self, project_id: int, name: str, dir: str, cmd: str,
+                port: int | None = None) -> FakeSite:
+        self._note("publish", project_id, name, dir, cmd, port)
+        s = FakeSite(id=len(self.sites) + 1, project_id=project_id, name=name,
+                     dir=dir, cmd=cmd,
+                     port=port if port is not None else 4700,
+                     status="running", probe_ok=True)
+        self.sites.append(s)
+        return s
+
+    def pause(self, project_id: int, name: str) -> FakeSite:
+        self._note("pause", project_id, name)
+        return self._set_status(project_id, name, "paused")
+
+    def resume(self, project_id: int, name: str) -> FakeSite:
+        self._note("resume", project_id, name)
+        return self._set_status(project_id, name, "running")
+
+    def delete(self, project_id: int, name: str) -> None:
+        self._note("delete", project_id, name)
+        self.sites = [s for s in self.sites
+                      if not (s.project_id == project_id and s.name == name)]
+
+    def list(self, project_id: int) -> list[FakeSite]:
+        self.calls.append(("list", project_id))
+        return [s for s in self.sites if s.project_id == project_id]
+
+
+async def test_站点_无服务时回未装配引导文案():
+    uc, replier, _c, _sh, _l, _p = make_use_case()  # site_service 缺省 None
+    await uc.execute(make_msg("/站点"))
+    assert replier.replies[-1].startswith("站点能力未装配")
+    await uc.execute(make_msg("/站点 发布 web . node index.js"))
+    assert "未装配" in replier.replies[-1]
+
+
+async def test_站点发布_回执带URL且不进claude():
+    svc = FakeSiteService()
+    uc, replier, claude, _sh, _l, _p = make_use_case(
+        site_service=svc, site_base_url="http://10.0.0.2")
+    assert await uc.execute(
+        make_msg('/站点 发布 web . "node index.js" 4705')) == "replied"
+    assert svc.calls == [("publish", 1, "web", ".", "node index.js", 4705)]
+    assert "http://10.0.0.2:4705" in replier.replies[-1]
+    assert "web" in replier.replies[-1]
+    assert claude.prompts == []  # 斜杠命令不进 Claude
+
+
+async def test_站点发布_命令尾数字段外不误判为端口():
+    svc = FakeSiteService()
+    uc, _r, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点 发布 web . python -m http.server 8080"))
+    assert svc.calls == [
+        ("publish", 1, "web", ".", "python -m http.server 8080", None)]
+
+
+async def test_站点列表_带状态灯与配额计数():
+    svc = FakeSiteService([
+        FakeSite(id=1, project_id=1, name="web", dir=".",
+                 cmd="node index.js", port=4701, status="running", probe_ok=True),
+        FakeSite(id=2, project_id=1, name="api", dir="api",
+                 cmd="python main.py", port=4702, status="paused"),
+    ])
+    uc, replier, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点"))
+    text = replier.replies[-1]
+    assert "(2/3)" in text  # 配额可感知
+    assert "web" in text and "4701" in text and "api" in text
+    assert "🟢" in text and "⏸" in text  # 状态灯
+    assert "探活✓" in text
+    assert "发布" in text  # 用法引导
+
+
+async def test_站点列表_空态带用法():
+    svc = FakeSiteService()
+    uc, replier, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点"))
+    assert "还没有站点" in replier.replies[-1]
+    assert "发布" in replier.replies[-1]
+
+
+async def test_站点暂停与恢复_同端口复活():
+    svc = FakeSiteService([FakeSite(id=1, project_id=1, name="web", dir=".",
+                                    cmd="node index.js", port=4701,
+                                    status="running", probe_ok=True)])
+    uc, replier, _c, _sh, _l, _p = make_use_case(
+        site_service=svc, site_base_url="http://10.0.0.2")
+    await uc.execute(make_msg("/站点 暂停 web"))
+    assert svc.calls == [("pause", 1, "web")]
+    assert "已暂停" in replier.replies[-1] and "4701" in replier.replies[-1]
+    assert svc.sites[0].status == "paused"
+    await uc.execute(make_msg("/站点 恢复 web"))
+    assert svc.calls[-1] == ("resume", 1, "web")
+    assert "http://10.0.0.2:4701" in replier.replies[-1]  # 同端口复活
+    assert svc.sites[0].status == "running"
+
+
+async def test_站点删除_全链清():
+    svc = FakeSiteService([FakeSite(id=1, project_id=1, name="web", dir=".",
+                                    cmd="node index.js", port=4701,
+                                    status="running")])
+    uc, replier, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点 删除 web"))
+    assert svc.calls == [("delete", 1, "web")]
+    assert "已删除" in replier.replies[-1]
+    assert svc.sites == []
+
+
+async def test_站点操作失败_错误透出可读():
+    svc = FakeSiteService(error=FakeSiteError("端口 4701 已被项目 2 的「api」占用"))
+    uc, replier, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点 发布 web . node index.js"))
+    assert replier.replies[-1].startswith("❌")
+    assert "占用" in replier.replies[-1]  # 冲突原因精确到占用者
+
+
+async def test_站点操作_名字不存在报错提示():
+    svc = FakeSiteService()
+    uc, replier, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点 暂停 web"))
+    assert "不存在" in replier.replies[-1]
+
+
+async def test_站点发布缺参数_回用法():
+    svc = FakeSiteService()
+    uc, replier, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点 发布 web"))
+    assert "用法" in replier.replies[-1]
+    assert svc.calls == []
+
+
+async def test_站点未知子命令_回帮助():
+    svc = FakeSiteService()
+    uc, replier, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点 foo bar"))
+    assert "用法" in replier.replies[-1]
+    assert svc.calls == []
+
+
+async def test_站点带参直达_作废旧数字菜单():
+    svc = FakeSiteService()
+    uc, _r, _c, _sh, _l, _p = make_use_case(site_service=svc)
+    await uc.execute(make_msg("/站点 发布 web . node index.js"))
+    picked = uc._choices.take(make_msg("2").sender, "2")
+    assert picked is None  # 带参命令清掉可能悬挂的菜单,裸数字不再误吞

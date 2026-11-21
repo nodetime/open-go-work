@@ -13,10 +13,11 @@ import asyncio
 import contextlib
 import json
 import logging
+import shlex
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, Protocol
 
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
@@ -70,6 +71,24 @@ PLAN_MODE_HINT = (
 )
 
 
+class _SiteOps(Protocol):
+    """站点服务端口(ADR-013 §0 契约;真身 application/site_service.py,
+    由组装根注入——上层只认协议不认实现,测试注入 fake)。"""
+
+    def publish(
+        self, project_id: int, name: str, dir: str, cmd: str,
+        port: int | None = None,
+    ) -> Any: ...
+
+    def pause(self, project_id: int, name: str) -> Any: ...
+
+    def resume(self, project_id: int, name: str) -> Any: ...
+
+    def delete(self, project_id: int, name: str) -> object: ...
+
+    def list(self, project_id: int) -> list[Any]: ...
+
+
 class ProcessMessage:
     def __init__(
         self,
@@ -94,6 +113,8 @@ class ProcessMessage:
         rewind_transcript=None,
         transcript_exists=None,
         file_sender=None,  # callable(to, Path) -> None:微信文件消息(rootless 迁移新能力)
+        site_service: _SiteOps | None = None,  # 站点服务(ADR-013);缺省 = 未装配
+        site_base_url: str = "",  # 站点 URL 前缀(如 http://192.168.1.5);空则回环兜底
     ) -> None:
         self._policy = policy
         self._claude = claude
@@ -103,6 +124,8 @@ class ProcessMessage:
         self._rewind_transcript = rewind_transcript  # /rewind:transcript 三函数(main 代持注入)
         self._transcript_exists = transcript_exists  # ADR-007:平台派 id 防撞预检
         self._file_sender = file_sender
+        self._site_service = site_service  # ADR-013:/站点 指令族的控制面入口
+        self._site_base_url = site_base_url
         self._replier = replier
         self._sharer = sharer
         self._ledger = ledger
@@ -419,6 +442,9 @@ class ProcessMessage:
             text = await self._rewind_command(msg, current, parsed.slash_arg)
         elif parsed.slash == "rename":
             text = self._rename_current(current, parsed.slash_arg)
+        elif parsed.slash == "site":
+            self._choices.clear(msg.sender)  # 子命令直达:作废旧菜单防裸数字误吞
+            text = self._site_reply(current, parsed.slash_arg)
         else:  # pragma: no cover - 词法层已挡未知斜杠
             text = "未知命令"
         await self._replier.reply(msg, text)
@@ -645,6 +671,130 @@ class ProcessMessage:
         title = title[:64]
         self._sessions.rename(session.id, title)
         return f"✅ 已改名为「{title}」。"
+
+    # -- /站点:项目站点发布与管理(ADR-013 控制面 IM 层) --------------------
+    # §0 契约常量(SITE_PORT_MIN/MAX、SITE_QUOTA_PER_PROJECT)的本地镜像:
+    # B 侧不 import A 的 domain/site.py,合并时由主会话统一收口
+    _SITE_PORT_MIN: ClassVar[int] = 4700
+    _SITE_PORT_MAX: ClassVar[int] = 4799
+    _SITE_QUOTA: ClassVar[int] = 3
+    _SITE_ICONS: ClassVar[dict[str, str]] = {
+        "running": "🟢", "paused": "⏸", "registered": "⚪",
+        "failed": "🔴", "dead": "🔴",
+    }
+    _SITE_HELP: ClassVar[str] = (
+        "用法:/站点 看列表;"
+        "发布:/站点 发布 名字 目录 命令 [端口]\n"
+        '例:/站点 发布 web . "node index.js" 4705\n'
+        "管理:/站点 暂停|恢复|删除 名字"
+        "(端口段 4700-4799,每项目最多 3 个)"
+    )
+
+    def _site_reply(self, project: Project, arg: str) -> str:
+        """/站点 分发:无参即列表;发布/暂停/恢复/删除直达(词法见 _site_tokens)。"""
+        if self._site_service is None:
+            return (
+                "站点能力未装配:这一版平台还没接入站点发布,升级后再试。\n"
+                "届时发 /站点 管理当前项目的临时站点。"
+            )
+        tokens = self._site_tokens(arg)
+        if not tokens or tokens[0] in ("列表", "list", "帮助", "help"):
+            return self._site_list(project)
+        op, rest = tokens[0], tokens[1:]
+        if op in ("发布", "publish"):
+            return self._site_publish(project, rest)
+        if op in ("暂停", "停", "pause"):
+            return self._site_toggle(project, rest, "pause")
+        if op in ("恢复", "resume"):
+            return self._site_toggle(project, rest, "resume")
+        if op in ("删除", "删", "delete"):
+            return self._site_toggle(project, rest, "delete")
+        return f"不认识的子命令「{op}」。\n{self._SITE_HELP}"
+
+    @staticmethod
+    def _site_tokens(arg: str) -> list[str]:
+        """词法:引号包命令(如 "node index.js")整体成词;引号不配对退空白切分。"""
+        try:
+            return shlex.split(arg)
+        except ValueError:
+            return arg.split()
+
+    def _site_publish(self, project: Project, rest: list[str]) -> str:
+        """/站点 发布 名 目录 命令... [端口]:段内尾数字视作显式端口,
+        段外(如 http.server 8080)留在命令里——端口识别靠 4700-4799 消歧。"""
+        assert self._site_service is not None
+        if len(rest) < 3:
+            return f"缺参数(名字/目录/命令至少三样)。\n{self._SITE_HELP}"
+        port: int | None = None
+        if (len(rest) >= 4 and rest[-1].isdigit()
+                and self._SITE_PORT_MIN <= int(rest[-1]) <= self._SITE_PORT_MAX):
+            port = int(rest[-1])
+            rest = rest[:-1]
+        try:
+            site = self._site_service.publish(
+                project.id, rest[0], rest[1], " ".join(rest[2:]), port)
+        except Exception as e:  # SiteError 族消息本就用户可读(含占用者描述)
+            return f"❌ 发布失败:{e}"
+        return (
+            f"✅ 站点「{site.name}」已发布:{self._site_url(site.port)}\n"
+            f"目录 {site.dir} · 命令 {site.cmd}\n"
+            f"暂停:/站点 暂停 {site.name} · 删除:/站点 删除 {site.name}"
+        )
+
+    def _site_toggle(self, project: Project, rest: list[str], action: str) -> str:
+        """/站点 暂停|恢复|删除 名字:三态直达,回执带端口去向。"""
+        assert self._site_service is not None
+        if not rest:
+            return f"缺站点名。\n{self._SITE_HELP}"
+        name = rest[0]
+        svc = self._site_service
+        try:
+            if action == "pause":
+                site = svc.pause(project.id, name)
+                return (
+                    f"⏸ 站点「{name}」已暂停,端口 {site.port} 保留;"
+                    f"恢复:/站点 恢复 {name}"
+                )
+            if action == "resume":
+                site = svc.resume(project.id, name)
+                return f"✅ 站点「{name}」已恢复:{self._site_url(site.port)}"
+            svc.delete(project.id, name)
+            return f"🗑 站点「{name}」已删除(进程停止、端口已回收)。"
+        except Exception as e:
+            return f"❌ {e}"
+
+    def _site_list(self, project: Project) -> str:
+        """/站点 列表:状态灯 + 端口 + 探活,一行一站;空态带发布用法。"""
+        assert self._site_service is not None
+        sites = self._site_service.list(project.id)
+        if not sites:
+            return (
+                f"项目「{project.name}」还没有站点"
+                f"(每项目最多 {self._SITE_QUOTA} 个)。\n{self._SITE_HELP}"
+            )
+        lines = [
+            f"🌐 项目「{project.name}」的站点({len(sites)}/{self._SITE_QUOTA}):"
+        ]
+        for s in sites:
+            icon = self._SITE_ICONS.get(s.status, "⚪")
+            probe = ""
+            if s.probe_ok is True:
+                probe = " · 探活✓"
+            elif s.probe_ok is False:
+                probe = " · 探活✗"
+            port = f" :{s.port}" if s.port else ""
+            lines.append(f"{icon} {s.name}{port} · {s.dir} · {s.cmd}{probe}")
+        lines.append(
+            "管理:/站点 暂停|恢复|删除 名字 · 发布:/站点 发布 名字 目录 命令 [端口]"
+        )
+        return "\n".join(lines)
+
+    def _site_url(self, port: Any) -> str:
+        """站点访问 URL:base 由组装根注入(部署机地址);空则回环地址兜底。"""
+        if not port:
+            return "(端口待分配)"
+        base = self._site_base_url.rstrip("/") or "http://127.0.0.1"
+        return f"{base}:{port}"
 
     # -- Plan 模式:先请示后动手 -------------------------------------------
     async def _make_plan(self, msg: InboundMessage, in_id: int, task: str) -> None:

@@ -18,7 +18,7 @@ class Parsed:
     """词法解析结果。"""
 
     # slash 值:switch | list | plan | new_session | sessions | model | compact
-    #           | rename | rewind | mode;
+    #           | rename | rewind | mode | site;
     # None = 未知斜杠,留给正文
     slash: str | None = None
     slash_arg: str = ""
@@ -48,6 +48,7 @@ _KNOWN_SLASH = {
     "回滚": "rewind",  # 中文别名,对齐切换/会话/模型惯例
     "模式": "mode",  # 会话三模式(auto/plan/全放权):无参出菜单,带数字直达
     "mode": "mode",  # 英文名,与 /mode 惯例对齐
+    "站点": "site",  # 项目站点发布与管理(ADR-013):无参即列表,带子命令直达
 }
 
 
