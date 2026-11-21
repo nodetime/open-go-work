@@ -113,6 +113,41 @@ def test_port_bindable_真实bind实测(runner: SystemdSiteRunner):
     assert runner.port_bindable(free) is True  # 关闭后可复用(无连接无 TIME_WAIT)
 
 
+def test_port_bindable_挥手残留放行_活跃LISTEN照拦(runner: SystemdSiteRunner):
+    """暂停→立即恢复实案(2026-11-22):手机 4G 公网 keep-alive 连接,杀进程时
+    server 发 FIN 但对端 ACK/FIN 迟迟不到,连接停在 FIN_WAIT_2(分钟级);
+    裸 socket 试占撞上 EADDRINUSE,误报「登记外进程占用」(回环复刻不了——
+    挥手瞬时完成,这正是当时实验成功、用户真机失败的分叉点)。
+    真实服务(node/nginx)listen 都带 SO_REUSEADDR——试占必须同语义:
+    挥手残留放行,活跃 LISTEN 照样拦。"""
+    # 制造 FIN_WAIT_2:listen → 建连 → 摘 listener → server 侧关,对端不回 FIN
+    # 前身 listen 必须带 SO_REUSEADDR(node/nginx 等真实服务默认带)——
+    # 残留 socket 的 reuse 位由此继承,放行判定要求两边都有(内核规则)
+    lst = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    lst.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    lst.bind(("127.0.0.1", 0))
+    fin_port = lst.getsockname()[1]
+    lst.listen(1)
+    cli = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    cli.connect(("127.0.0.1", fin_port))
+    conn, _ = lst.accept()
+    lst.close()   # 先摘 listener
+    conn.close()  # server 发 FIN;cli 不关 → 停 FIN_WAIT_2(模拟慢 4G)
+    try:
+        assert runner.port_bindable(fin_port) is True  # 挥手残留不是活人占用
+    finally:
+        cli.close()
+    # 活跃 LISTEN:SO_REUSEADDR 不放行真占用(除非两边 SO_REUSEPORT,平台不做)
+    l2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    l2.bind(("0.0.0.0", 0))
+    listen_port = l2.getsockname()[1]
+    l2.listen(1)
+    try:
+        assert runner.port_bindable(listen_port) is False
+    finally:
+        l2.close()
+
+
 def test_probe_HTTP通_纯TCP回退(runner: SystemdSiteRunner):
     # HTTP 服务:任何状态码(含 404)都算活——dev server 常对 / 回 404
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:

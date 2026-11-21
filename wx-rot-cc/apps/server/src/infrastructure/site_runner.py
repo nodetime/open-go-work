@@ -123,8 +123,14 @@ class SystemdSiteRunner:
 
     # ---- 系统级探活原语 ----
     def port_bindable(self, port: int, bind_ip: str = "0.0.0.0") -> bool:
-        """仲裁第二查:一次性 bind 试占(关即还),防登记段外的程序占港。"""
+        """仲裁第二查:一次性 bind 试占(关即还),防登记段外的程序占港。
+
+        试占必须带 SO_REUSEADDR——与真实服务(node/nginx)listen 语义对齐:
+        TIME_WAIT 残留(暂停杀进程时 server 主动关 keep-alive 连接所留,存活
+        60s)不是活人占用,放行;活跃 LISTEN 照样 EADDRINUSE 拦下。
+        2026-11-22 实案:暂停→60s 内恢复,裸 socket 撞 TIME_WAIT 误报冲突。"""
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.settimeout(1.0)
             try:
                 s.bind((bind_ip, port))
