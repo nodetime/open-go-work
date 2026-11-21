@@ -1,0 +1,249 @@
+"""SiteService 发布编排:配额 → 仲裁两查 → 启动 → 探活 → 双写(ADR-013 §3.2)。
+
+FakeRunner 替身 systemd;port_registry 用真实现(双写语义端到端验)。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Protocol
+
+import pytest
+
+from application.site_service import SiteService
+from domain.site import (
+    Site,
+    SiteError,
+    SiteNotFound,
+    SitePortConflict,
+    SiteQuotaExceeded,
+    SiteStartError,
+    validate_site_name,
+)
+from infrastructure.db import make_engine
+from infrastructure.repositories import SqlitePortRegistry, SqliteProjectStore
+from infrastructure.site_store import SqliteSiteStore
+
+
+class FakeRunner:
+    """SiteRunner 替身:记录启停,端口可占/探活可编。"""
+
+    def __init__(self) -> None:
+        self.started: list[str] = []
+        self.stopped: list[str] = []
+        self.blocked_ports: set[int] = set()
+        self.probe_ok = True
+        self.start_error: Exception | None = None
+
+    def port_bindable(self, port: int, bind_ip: str = "0.0.0.0") -> bool:
+        return port not in self.blocked_ports
+
+    def start(self, site: Site, *, cwd: str) -> None:
+        if self.start_error is not None:
+            raise self.start_error
+        self.started.append(site.name)
+
+    def stop(self, site: Site, *, cwd: str) -> None:
+        self.stopped.append(site.name)
+
+    def is_active(self, site: Site, *, cwd: str) -> bool:
+        return site.name in self.started
+
+    def probe(self, site: Site, *, cwd: str) -> bool:
+        return self.probe_ok
+
+
+class FakeAlerter:
+    def __init__(self, sink: list[str]) -> None:
+        self._sink = sink
+
+    async def alert(self, text: str) -> None:
+        self._sink.append(text)
+
+
+class _AlerterProto(Protocol):
+    async def alert(self, text: str) -> None: ...
+
+
+@pytest.fixture()
+def env(tmp_path: Path):
+    engine = make_engine(f"sqlite:///{tmp_path}/reg.db")
+    registry = SqlitePortRegistry(engine)
+    projects = SqliteProjectStore(engine, work_root=tmp_path / "work")
+    project = projects.create("wxid_t", "demo")
+    runner = FakeRunner()
+    alerts: list[str] = []
+    alerter: _AlerterProto = FakeAlerter(alerts)
+    svc = SiteService(
+        projects=projects,
+        site_stores=SqliteSiteStore.for_project,
+        registry=registry,
+        runner=runner,
+        alerter=alerter,
+    )
+    return SimpleNamespace(
+        svc=svc, projects=projects, registry=registry, runner=runner,
+        alerts=alerts, project=project, tmp_path=tmp_path,
+    )
+
+
+def _store(env) -> SqliteSiteStore:
+    return SqliteSiteStore.for_project(env.project.cwd)
+
+
+def test_发布全流程_平台分配端口_running双写(env):
+    site = env.svc.publish(env.project.id, "web", "repos/demo", "node index.js")
+    assert site.port == 4700  # 段内首个空闲
+    assert site.status == "running" and site.probe_ok is True
+    assert env.runner.started == ["web"]
+    entry = env.registry.lookup(4700)
+    assert entry is not None and entry.site_name == "web"
+    assert entry.project_id == env.project.id and entry.status == "running"
+    row = _store(env).get(env.project.id, "web")
+    assert row is not None and row.created_at.endswith("+08:00")
+    assert site.last_probe_at.endswith("+08:00")
+
+
+def test_发布指定端口_与沿用声明端口(env):
+    site = env.svc.publish(env.project.id, "web", ".", "node index.js", port=4705)
+    assert site.port == 4705
+
+    # CC 自治路径:先直写 site.db 声明(port=4710),再经平台发布不重报端口
+    _store(env).upsert(Site(
+        id=0, project_id=env.project.id, name="api", dir=".",
+        cmd="python -m http.server 4710", port=4710, status="registered",
+        created_at="", updated_at="", last_probe_at="", probe_ok=None))
+    site2 = env.svc.publish(env.project.id, "api", ".", "python -m http.server 4710")
+    assert site2.port == 4710  # 沿用声明端口,不再另分配
+    assert env.registry.lookup(4710).site_name == "api"
+
+
+def test_配额第4个抛SiteQuotaExceeded(env):
+    for i in range(3):
+        env.svc.publish(env.project.id, f"site{i}", ".", f"cmd{i}")
+    with pytest.raises(SiteQuotaExceeded):
+        env.svc.publish(env.project.id, "site3", ".", "cmd3")
+    assert len(_store(env).list_of(env.project.id)) == 3  # 超额声明不落库
+
+
+def test_端口冲突_occupied_by指向占用者(env):
+    env.registry.register(4700, project_id=999, site_name="api")  # 别的项目先占
+    with pytest.raises(SitePortConflict) as ei:
+        env.svc.publish(env.project.id, "web", ".", "node index.js", port=4700)
+    assert "api" in ei.value.occupied_by and "999" in ei.value.occupied_by
+
+    env.runner.blocked_ports = {4711}  # 登记没占、但系统 bind 实测占着(段外程序)
+    with pytest.raises(SitePortConflict) as ei2:
+        env.svc.publish(env.project.id, "web", ".", "node index.js", port=4711)
+    assert "4711" in ei2.value.occupied_by
+
+
+def test_段外端口与非法名与目录穿越(env):
+    with pytest.raises(SiteError):  # 段外端口一律拒(422 族)
+        env.svc.publish(env.project.id, "web", ".", "node index.js", port=8080)
+    with pytest.raises(SiteError):
+        env.svc.publish(env.project.id, "站点一号", ".", "cmd")  # 名字只认英文/数字
+    with pytest.raises(SiteError):
+        env.svc.publish(env.project.id, "escape", "../outside", "cmd")  # 目录越界
+    ok, _ = validate_site_name("web-1")
+    assert ok
+
+
+def test_启动失败_声明保留置failed(env):
+    env.runner.start_error = SiteStartError("systemctl start 失败")
+    with pytest.raises(SiteStartError):
+        env.svc.publish(env.project.id, "web", ".", "node index.js", port=4702)
+    row = _store(env).get(env.project.id, "web")
+    assert row is not None and row.status == "failed"  # 声明保留
+    assert env.registry.lookup(4702) is None  # 端口天然未占登记
+
+
+def test_暂停恢复_同端口复活(env):
+    site = env.svc.publish(env.project.id, "web", ".", "node index.js")
+    paused = env.svc.pause(env.project.id, "web")
+    assert paused.status == "paused"
+    assert env.runner.stopped == ["web"]
+    entry = env.registry.lookup(site.port)
+    assert entry.status == "paused"  # 端口保留登记(防抢占)
+
+    resumed = env.svc.resume(env.project.id, "web")
+    assert resumed.status == "running" and resumed.port == site.port  # 同端口复活
+    assert env.registry.lookup(site.port).status == "running"
+    assert env.runner.started.count("web") == 2
+
+
+def test_probe三连败置dead并告警(env):
+    env.svc.publish(env.project.id, "web", ".", "node index.js")
+    env.runner.probe_ok = False
+    for _ in range(3):
+        result = env.svc.probe_all()
+        assert result == [(env.project.id, "web", False)]
+    row = _store(env).get(env.project.id, "web")
+    assert row.status == "dead"
+    assert env.registry.lookup(4700).status == "dead"
+    assert len(env.alerts) == 1  # 告警一次,不重复轰炸
+    assert "web" in env.alerts[0] and "demo" in env.alerts[0]
+
+    # dead 不再进探活轮(状态终态,恢复走 resume)
+    assert env.svc.probe_all() == []
+
+
+def test_探活偶败不误杀_恢复即清零(env):
+    env.svc.publish(env.project.id, "web", ".", "node index.js")
+    env.runner.probe_ok = False
+    env.svc.probe_all()
+    env.svc.probe_all()
+    env.runner.probe_ok = True  # 第三轮自己好了
+    assert env.svc.probe_all() == [(env.project.id, "web", True)]
+    env.runner.probe_ok = False
+    env.svc.probe_all()
+    env.svc.probe_all()
+    env.runner.probe_ok = False
+    env.svc.probe_all()  # 新一轮连败 3 次(计数已清零)→ 现在才判死
+    assert _store(env).get(env.project.id, "web").status == "dead"
+
+
+def test_删除_全链清(env):
+    site = env.svc.publish(env.project.id, "web", ".", "node index.js")
+    env.svc.delete(env.project.id, "web")
+    assert env.runner.stopped == ["web"]
+    assert env.registry.lookup(site.port).status == "released"
+    assert _store(env).get(env.project.id, "web") is None
+    with pytest.raises(SiteNotFound):
+        env.svc.delete(env.project.id, "web")
+
+
+def test_未知项目与未知站点(env):
+    with pytest.raises(SiteNotFound):
+        env.svc.publish(424242, "web", ".", "cmd")
+    env.svc.publish(env.project.id, "web", ".", "node index.js")
+    with pytest.raises(SiteNotFound):
+        env.svc.pause(env.project.id, "ghost")
+    with pytest.raises(SiteNotFound):
+        env.svc.resume(env.project.id, "ghost")
+
+
+def test_手动单点探活(env):
+    env.svc.publish(env.project.id, "web", ".", "node index.js")
+    ok, site = env.svc.probe_one(env.project.id, "web")
+    assert ok is True and site.probe_ok is True
+    env.runner.probe_ok = False
+    ok2, site2 = env.svc.probe_one(env.project.id, "web")
+    assert ok2 is False and site2.probe_ok is False
+    assert _store(env).get(env.project.id, "web").status == "running"  # 判死只归定时器
+    with pytest.raises(SiteNotFound):
+        env.svc.probe_one(env.project.id, "ghost")
+
+
+async def test_探活定时器幂等(env):
+    svc = env.svc
+    svc.start_probe_timer()
+    t1 = svc._probe_task
+    assert t1 is not None
+    svc.start_probe_timer()  # 重复调用不叠加
+    assert svc._probe_task is t1
+    t1.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await t1

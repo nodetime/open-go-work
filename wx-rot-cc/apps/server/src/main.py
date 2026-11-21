@@ -263,6 +263,19 @@ async def lifespan(app: FastAPI):
     )
     app.state.schedule = schedule
     app.state.scripts = scripts
+    # 项目级站点(ADR-013):平台级端口仲裁 + systemd user 托管,声明自治在
+    # 各项目 sites/site.db。start_probe_timer() 由主会话合并阶段接线(M1)。
+    from application.site_service import SiteService
+    from infrastructure.repositories import SqlitePortRegistry
+    from infrastructure.site_runner import SystemdSiteRunner
+    from infrastructure.site_store import SqliteSiteStore
+    app.state.site_service = SiteService(
+        projects=projects,
+        site_stores=SqliteSiteStore.for_project,
+        registry=SqlitePortRegistry(engine),
+        runner=SystemdSiteRunner(),
+        alerter=_WxAlerter(bridge, contacts),
+    )
     app.state.turn_events = process_message._turn_events
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
     from application.pw_service import PwService
