@@ -543,3 +543,43 @@ class PwUninstallIn(BaseModel):
 
 class PwHeadlessIn(BaseModel):
     headless: bool
+
+
+# ---------------------------------------------------------------- 站点(ADR-013)
+class SiteCreateIn(BaseModel):
+    """发布请求:port 空缺 = 平台在 4700-4799 段分配;dir 相对项目根。"""
+
+    name: str
+    dir: str = "."
+    cmd: str
+    port: int | None = None
+
+
+class SiteItem(BaseModel):
+    """站点一行:声明 + 运行态 + 探活(项目站点卡片)。"""
+
+    id: int
+    project_id: int
+    name: str
+    dir: str
+    cmd: str
+    port: int | None
+    status: str  # registered/running/paused/failed/dead
+    created_at: str
+    updated_at: str
+    last_probe_at: str
+    probe_ok: bool | None
+
+
+class PortRegistryItem(BaseModel):
+    """全局端口登记一行(平台级登记页):project_name 由 routes 拼(项目改名不漂)。"""
+
+    port: int
+    project_id: int
+    project_name: str = ""
+    site_name: str
+    bind_ip: str
+    status: str  # running/paused/dead/released
+    registered_at: str
+    last_probe_at: str
+    probe_ok: bool | None

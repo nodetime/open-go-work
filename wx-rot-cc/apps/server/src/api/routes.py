@@ -66,6 +66,7 @@ from api.schemas import (
     PlanCreateIn,
     PlanDirIn,
     PlanItem,
+    PortRegistryItem,
     ProbeResultOut,
     ProjectItem,
     PwHeadlessIn,
@@ -76,6 +77,8 @@ from api.schemas import (
     SessionItem,
     SessionPatchIn,
     SessionUsage,
+    SiteCreateIn,
+    SiteItem,
     SkillPackItem,
     StatusResponse,
     TurnBlockItem,
@@ -104,10 +107,12 @@ from application.ports import (
 from application.rewind_service import RewindError, rewind_session
 from application.schedule_service import ScheduleService
 from application.session_issuer import issue_for_turn
+from application.site_service import SiteService
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, resolve_model
 from domain.permission_mode import cc_arg, normalize
 from domain.session import ChatSession
+from domain.site import Site, SiteError, SiteNotFound, SitePortConflict, SiteQuotaExceeded
 from domain.skill_router import SkillPack, SkillRouter
 from domain.timeutil import now_utc, to_display
 
@@ -2588,3 +2593,123 @@ async def schedule_runs(request: Request, job_id: int) -> list[CronRunItem]:
         for r in svc.runs(job_id)
         if r.id is not None
     ]
+
+
+# ---------------------------------------------------------------- 站点(ADR-013)
+def _site_service(request: Request) -> SiteService:
+    svc = getattr(request.app.state, "site_service", None)
+    if svc is None:
+        raise HTTPException(503, "站点能力未装配")
+    return svc
+
+
+def _site_error(e: SiteError) -> HTTPException:
+    """SiteError 族 → HTTP:冲突/配额 409(端口冲突带占用者),不存在 404,其余 422。"""
+    if isinstance(e, SitePortConflict):
+        return HTTPException(409, f"端口冲突:{e.occupied_by}")
+    if isinstance(e, SiteQuotaExceeded):
+        return HTTPException(409, str(e))
+    if isinstance(e, SiteNotFound):
+        return HTTPException(404, str(e))
+    return HTTPException(422, str(e))
+
+
+def _site_item(s: Site) -> SiteItem:
+    return SiteItem(
+        id=s.id, project_id=s.project_id, name=s.name, dir=s.dir, cmd=s.cmd,
+        port=s.port, status=s.status, created_at=s.created_at,
+        updated_at=s.updated_at, last_probe_at=s.last_probe_at, probe_ok=s.probe_ok,
+    )
+
+
+@router.get("/api/projects/{project_id}/sites", response_model=list[SiteItem])
+async def sites_list(request: Request, project_id: int) -> list[SiteItem]:
+    """项目站点列表(项目站点卡片数据源):声明 + 运行态 + 探活。"""
+    _admin(request)
+    try:
+        return [_site_item(s) for s in _site_service(request).list(project_id)]
+    except SiteError as e:
+        raise _site_error(e) from e
+
+
+@router.post("/api/projects/{project_id}/sites", response_model=SiteItem)
+async def sites_publish(
+    request: Request, project_id: int, body: SiteCreateIn
+) -> SiteItem:
+    """发布:配额 → 端口仲裁两查(登记查重 + bind 实测)→ 启动 → 探活 → 双写。"""
+    _admin(request)
+    try:
+        site = _site_service(request).publish(
+            project_id, body.name.strip(), body.dir.strip(), body.cmd.strip(), body.port)
+    except SiteError as e:
+        raise _site_error(e) from e
+    return _site_item(site)
+
+
+@router.post("/api/projects/{project_id}/sites/{name}/pause", response_model=SiteItem)
+async def sites_pause(request: Request, project_id: int, name: str) -> SiteItem:
+    """暂停:停 unit 保声明,端口保留登记(防抢占)。"""
+    _admin(request)
+    try:
+        return _site_item(_site_service(request).pause(project_id, name))
+    except SiteError as e:
+        raise _site_error(e) from e
+
+
+@router.post("/api/projects/{project_id}/sites/{name}/resume", response_model=SiteItem)
+async def sites_resume(request: Request, project_id: int, name: str) -> SiteItem:
+    """恢复:同端口重启 → 探活 → running(dead/failed/paused 皆可拉起)。"""
+    _admin(request)
+    try:
+        return _site_item(_site_service(request).resume(project_id, name))
+    except SiteError as e:
+        raise _site_error(e) from e
+
+
+@router.post("/api/projects/{project_id}/sites/{name}/probe")
+async def sites_probe(request: Request, project_id: int, name: str) -> dict:
+    """手动单点探活:刷新两级表探活痕迹;不判死(判死只归 60s 定时器)。"""
+    _admin(request)
+    try:
+        ok, site = _site_service(request).probe_one(project_id, name)
+    except SiteError as e:
+        raise _site_error(e) from e
+    return {"ok": ok, "site": _site_item(site)}
+
+
+@router.delete("/api/projects/{project_id}/sites/{name}")
+async def sites_delete(request: Request, project_id: int, name: str) -> dict:
+    """删除:停进程 + 回收登记 + 删声明(全链清,不可恢复)。"""
+    _admin(request)
+    try:
+        _site_service(request).delete(project_id, name)
+    except SiteError as e:
+        raise _site_error(e) from e
+    return {"ok": True}
+
+
+@router.get("/api/port-registry", response_model=list[PortRegistryItem])
+async def port_registry_list(request: Request) -> list[PortRegistryItem]:
+    """全局端口登记页(平台级):项目/ip/端口/站点/登记时间/状态/探活一屏。"""
+    _admin(request)
+    svc = _site_service(request)
+    by_pid = {p.id: p.name for p in request.app.state.projects.list_all()}
+    return [
+        PortRegistryItem(
+            port=e.port, project_id=e.project_id,
+            project_name=by_pid.get(e.project_id, f"项目{e.project_id}(已删)"),
+            site_name=e.site_name, bind_ip=e.bind_ip, status=e.status,
+            registered_at=e.registered_at, last_probe_at=e.last_probe_at,
+            probe_ok=e.probe_ok,
+        )
+        for e in svc.registry_list()
+    ]
+
+
+@router.delete("/api/port-registry/{port}")
+async def port_registry_release(request: Request, port: int) -> dict:
+    """手动释放登记(平台级):仅撤登记不动进程——活着占用者的 bind 实测仍拦新人。"""
+    _admin(request)
+    if not _site_service(request).registry_release(port):
+        raise HTTPException(404, f"端口 {port} 未登记")
+    return {"ok": True}
