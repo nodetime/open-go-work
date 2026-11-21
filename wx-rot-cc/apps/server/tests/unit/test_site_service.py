@@ -160,6 +160,42 @@ def test_启动失败_声明保留置failed(env):
     assert env.registry.lookup(4702) is None  # 端口天然未占登记
 
 
+def test_启动后探活有重试窗口_慢启动不误杀(env, monkeypatch):
+    """systemctl start 返回 ≠ 端口可服务:进程有初始化窗口,单次即探必竞态
+    (2026-11-22 demo 实案:Started 同秒被判死回滚)。前两次不通第三次通,须过。"""
+    monkeypatch.setattr("application.site_service._START_PROBE_WINDOW_SEC", 2.0)
+    monkeypatch.setattr("application.site_service._START_PROBE_INTERVAL_SEC", 0.05)
+    calls = {"n": 0}
+
+    def slow_start_probe(site: Site, *, cwd: str) -> bool:
+        calls["n"] += 1
+        return calls["n"] >= 3  # 模拟 node/dev server 起来前的窗口期
+
+    env.runner.probe = slow_start_probe
+    site = env.svc.publish(env.project.id, "web", ".", "node index.js")
+    assert site.status == "running" and site.probe_ok is True
+    assert calls["n"] >= 3  # 确实轮询等待过,而非单次
+
+    # resume 同链路:暂停后恢复同样享受窗口
+    env.svc.pause(env.project.id, "web")
+    calls["n"] = 0
+    resumed = env.svc.resume(env.project.id, "web")
+    assert resumed.status == "running" and calls["n"] >= 3
+
+
+def test_启动探活窗口超时_回滚failed并杀进程(env, monkeypatch):
+    """窗口内一直不通:抛 SiteStartError、置 failed、回滚杀进程(原语义保留)。"""
+    monkeypatch.setattr("application.site_service._START_PROBE_WINDOW_SEC", 0.3)
+    monkeypatch.setattr("application.site_service._START_PROBE_INTERVAL_SEC", 0.05)
+    env.runner.probe_ok = False
+    with pytest.raises(SiteStartError) as ei:
+        env.svc.publish(env.project.id, "web", ".", "node index.js")
+    assert "探活不通" in str(ei.value)
+    row = _store(env).get(env.project.id, "web")
+    assert row is not None and row.status == "failed"
+    assert "web" in env.runner.stopped  # 回滚杀进程
+
+
 def test_暂停恢复_同端口复活(env):
     site = env.svc.publish(env.project.id, "web", ".", "node index.js")
     paused = env.svc.pause(env.project.id, "web")

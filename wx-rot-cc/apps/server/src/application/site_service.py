@@ -9,6 +9,7 @@ import asyncio
 import builtins
 import contextlib
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -32,6 +33,13 @@ from domain.site import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 启动首次探活的轮询窗口:systemctl start 返回(Type=simple)只保证 fork 成功,
+# 进程到端口可服务还有初始化窗口;单次即探必竞态(2026-11-22 demo 实案:
+# journal Started/Stopped 同秒——node 还没监听就被判死回滚)。窗口内任一次通
+# 即过,超时仍不通才判死回滚。
+_START_PROBE_WINDOW_SEC = 10.0
+_START_PROBE_INTERVAL_SEC = 0.4
 
 
 class SiteAlerter(Protocol):
@@ -273,18 +281,29 @@ class SiteService:
             raise SitePortConflict(f"端口 {port} 被登记外进程占用(系统 bind 实测)")
 
     def _start_and_probe(self, project: Project, store: SiteStore, site: Site) -> None:
-        """启动 + 首次探活;失败回滚为 failed(杀进程、声明保留),抛 SiteStartError。"""
+        """启动 + 首次探活(轮询窗口);失败回滚为 failed(杀进程、声明保留),抛 SiteStartError。"""
         try:
             self._runner.start(site, cwd=project.cwd)
         except SiteStartError:
             store.set_status(site.project_id, site.name, "failed")
             raise
-        if not self._runner.probe(site, cwd=project.cwd):
+        if not self._probe_until_up(site, cwd=project.cwd):
             with contextlib.suppress(Exception):
                 self._runner.stop(site, cwd=project.cwd)
             store.set_status(site.project_id, site.name, "failed")
             raise SiteStartError(
                 f"站点 {site.name} 进程已起但探活不通(端口 {site.port}),已回滚为 failed")
+
+    def _probe_until_up(self, site: Site, *, cwd: str) -> bool:
+        """启动探活轮询:窗口内任一次通即过(覆盖 node/dev server 初始化窗口),
+        超时仍不通才判死。周期探活(probe_all)无此问题,仅启动链路需要。"""
+        deadline = time.monotonic() + _START_PROBE_WINDOW_SEC
+        while True:
+            if self._runner.probe(site, cwd=cwd):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(_START_PROBE_INTERVAL_SEC)
 
     def _registry_mark(self, site: Site, status: str) -> None:
         if site.port is not None:
