@@ -6,7 +6,6 @@ oss 复用 oss-share check(读的正是同步后的 .env,天然闭环)。"""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import re
 from pathlib import Path
@@ -53,53 +52,14 @@ async def _zhihu(zc0: str) -> dict:
 
 
 async def _zhipu(key: str) -> dict:
-    """按业务闭环验:打 CC 实际走的 MCP 端点(Streamable HTTP)。
+    """按业务闭环验:打 CC 实际走的智谱 MCP 端点(web_search_prime)。
 
-    MCP 2.0 语义:客户端以最新 protocolVersion 握手,服务器协商回落属
-    正常;成败看 SSE 帧 body 的 result/error,不看裸 HTTP 码——200 也
-    可能包着 JSON-RPC error。握手成功回报协商版本与 serverInfo。"""
-    import httpx
+    端点/厂商是注册数据(本用例知道自己在验哪个连接器);握手机制
+    在 MCP 域 connector_probe(机制与实例分离,2026-11-22 域收敛)。"""
+    from domains.mcp.infrastructure.connector_probe import probe_mcp_endpoint
 
-    try:
-        async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.post(
-                "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp",
-                headers={"Authorization": f"Bearer {key}",
-                         "Accept": "application/json, text/event-stream"},
-                json={"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                      "params": {"protocolVersion": "2025-06-18",
-                                 "capabilities": {},
-                                 "clientInfo": {"name": "wxrot-cred-probe",
-                                                "version": "1.0"}}},
-            )
-    except Exception as e:
-        return {"state": "blocked", "detail": f"网络不通:{type(e).__name__}"}
-    if r.status_code in (401, 403):
-        return {"state": "invalid", "detail": "key 无效或已过期"}
-    if r.status_code == 429:
-        return {"state": "blocked", "detail": "限流中(429),key 未必失效"}
-    if r.status_code != 200:
-        return {"state": "blocked", "detail": f"HTTP {r.status_code}"}
-    # Streamable HTTP:解析 SSE 帧里的 JSON-RPC 结果
-    import json as _json
-
-    payload = {}
-    for line in r.text.splitlines():
-        if line.startswith("data:"):
-            with contextlib.suppress(Exception):
-                payload = _json.loads(line[5:].strip())
-    result = payload.get("result") or {}
-    if result.get("serverInfo"):
-        proto = result.get("protocolVersion", "?")
-        srv = result["serverInfo"]
-        return {"state": "ok",
-                "detail": f"MCP 握手成功 · 协商协议 {proto} · "
-                          f"{srv.get('name', '?')} v{srv.get('version', '?')}"}
-    err = payload.get("error") or {}
-    if err:
-        return {"state": "invalid",
-                "detail": f"MCP 握手被拒:{err.get('message', '?')}"}
-    return {"state": "blocked", "detail": "响应无 result/error,形态未知"}
+    return await probe_mcp_endpoint(
+        "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp", key)
 
 
 async def _oss() -> dict:

@@ -1,31 +1,16 @@
 import { useEffect, useState } from "react"
-import { getKey } from "@/lib/api"
 import { PlugZap } from "lucide-react"
 
-/** 设置页:平台 MCP 板块——挂给 CC 子进程的服务清单、工具与健康。
- *  现役 wxrot 热审批桥;扩展位(出站消息/外部 MCP 桥接)随体系生长。 */
-interface McpServer {
-  name: string
-  title: string
-  description: string
-  transport: string
-  status: "healthy" | "degraded"
-  detail: string
-  window_sec: number
-  tools: { name: string; description: string }[]
-}
-interface McpInfo {
-  servers: McpServer[]
-  recent: { tool_name: string; kind: string; status: string; at: number | null }[]
-}
+import { fetchMcpInfo, type McpInfo } from "./api"
 
+/** 设置页:平台 MCP 板块——挂给 CC 子进程的服务清单、工具与健康。
+ *  现役 wxrot 热审批桥;扩展位(出站消息/已注册外部连接器)随体系生长。
+ *  (2026-11-22 MCP 域收敛:自 components/desktop/McpCard.tsx 迁入,
+ *  fetch 收拢至同目录 api.ts;渲染零变化。) */
 export function McpCard() {
   const [info, setInfo] = useState<McpInfo | null>(null)
   useEffect(() => {
-    fetch("/api/mcp", { headers: { "X-Admin-Key": getKey() } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(setInfo)
-      .catch(() => setInfo(null))
+    fetchMcpInfo().then(setInfo)
   }, [])
   return (
     <section className="rounded-lg border border-border bg-card p-4">

@@ -490,24 +490,27 @@ class ClaudeCliRunner:
                                 new_session_id=new_session_id, **kw)
 
     def _approval_args(self) -> tuple[list[str], dict[str, str]]:
-        """热审批三件套+超时抬高(2026-10-12 spike 实证 CC 默认肯等完整
-        窗口;MCP_TIMEOUT 再垫 10 分钟,防 CC 升级收紧默认)。"""
-        return (
-            ["--strict-mcp-config",
-             "--mcp-config", str(self._s.approval_mcp_config),
-             "--permission-prompt-tool", "mcp__pilot__approve"],
-            {"MCP_TIMEOUT": "600000"},
-        )
+        """热审批接线(MCP 域 wiring 用例;2026-11-22 域收敛,行为零变化)。"""
+        from domains.mcp.application.wiring import approval_args
+
+        return approval_args(self._s.approval_mcp_config)
 
     def _assemble(
         self, *, packs: Sequence[str], model: str | None, direct_model: str | None,
         approval: bool = False,
     ) -> tuple[list[str], dict[str, str] | None, list[str]]:
         """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。"""
+        from domains.mcp.application.wiring import passthrough_env
+
         model_argv, env = self._model_args(model, direct_model)
-        if self._s.zhipu_api_key:
-            # 连接器 key 随行所有通道:插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开
-            env = {**(env or {}), "ZHIPU_API_KEY": self._s.zhipu_api_key}
+        # 连接器凭证随行(机制在 MCP 域 wiring):厂商 key 名单是装配数据
+        # (settings),注入机制不认识具体厂商
+        credentials = (
+            {"ZHIPU_API_KEY": self._s.zhipu_api_key}
+            if self._s.zhipu_api_key else {})
+        passthrough = passthrough_env(credentials)
+        if passthrough:
+            env = {**(env or {}), **passthrough}
         if approval:
             a_argv, a_env = self._approval_args()
             model_argv = model_argv + a_argv

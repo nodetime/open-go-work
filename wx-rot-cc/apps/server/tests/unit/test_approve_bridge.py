@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-from infrastructure.approve_bridge import serve
+from domains.mcp.infrastructure.approve_bridge import serve
 
 
 class FakeHttp:

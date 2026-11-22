@@ -1,7 +1,7 @@
 /** 移动版审批卡(<768px):窄屏优先——纵向堆叠、触控目标≥40px、问题
  *  选项纵向大按钮(description 随行显示,无 hover 只有点按)、提交/取消
  *  吸底(sticky);长文本 break-all/truncate、密度收紧(延续 wxrot 设计
- *  语言)。逻辑全在 approvalShared,此处只渲染。范例参照 mobile/McpCard。 */
+ *  语言)。逻辑全在 approvalShared,此处只渲染。范例参照 features/mcp/McpCard.mobile。 */
 import { useState } from "react"
 import { DocViewer } from "@/components/DocViewer"
 import type { ApprovalItem } from "@/lib/approvalsApi"

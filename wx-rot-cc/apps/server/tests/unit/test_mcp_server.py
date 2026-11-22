@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from infrastructure.mcp_server import create_site_mcp
+from domains.mcp.infrastructure.site_tools import create_site_mcp
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

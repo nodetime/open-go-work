@@ -5,7 +5,7 @@ import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
 import { OssCard } from "@/components/OssCard"
 import { CredsCard } from "@/components/CredsCard"
-import { McpCard } from "@/components/desktop/McpCard"
+import { McpCard } from "@/features/mcp/McpCard.desktop"
 import { PwCard } from "@/components/PwCard"
 import { SkillBackupCard } from "@/components/SkillBackupCard"
 import {

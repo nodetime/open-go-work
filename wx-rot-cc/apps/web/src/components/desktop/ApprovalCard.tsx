@@ -1,6 +1,6 @@
 /** 桌面版审批卡:现有布局收编(对话页消息流内嵌)——计划/问题/权限
  *  三形态,小字号高密度、hover 提示走 title。逻辑全在 approvalShared,
- *  此处只渲染。范例参照 desktop/McpCard。 */
+ *  此处只渲染。范例参照 features/mcp/McpCard.desktop。 */
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { DocViewer } from "@/components/DocViewer"

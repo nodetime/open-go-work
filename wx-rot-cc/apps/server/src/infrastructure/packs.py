@@ -89,25 +89,14 @@ def read_pack_detail(pack_root: Path, name: str) -> PackDetail:
     agents = [
         _parse_md(a) for a in sorted((pdir / "agents").glob("*.md"))
     ] if (pdir / "agents").is_dir() else []
-    connectors: list[PackMember] = []
-    mcpf = pdir / ".mcp.json"
-    if mcpf.is_file():
-        with contextlib.suppress(json.JSONDecodeError, OSError):
-            servers = json.loads(
-                mcpf.read_text(encoding="utf-8")).get("mcpServers", {})
-            for key, cfg in servers.items():
-                headers = cfg.get("headers")
-                auth = (headers.get("Authorization", "") if isinstance(
-                    headers, dict) else "")
-                desc = " ".join(filter(None, [
-                    str(cfg.get("command", "")),
-                    " ".join(cfg.get("args", [])) if isinstance(
-                        cfg.get("args"), list) else "",
-                    str(cfg.get("url", "")),
-                    str(auth),  # ${ENV} 引用字面量,非明文
-                ])).strip()
-                connectors.append(PackMember(
-                    name=key, description=desc or "mcp server", body=""))
+    # 连接器扫描已抽至 MCP 域(pack_connectors;2026-11-22 域收敛,
+    # 扫描即通用机制);此处只做 McpConnector → PackMember 的展示映射
+    from domains.mcp.infrastructure.pack_connectors import read_connectors
+
+    connectors = [
+        PackMember(name=c.name, description=c.description, body="")
+        for c in read_connectors(pdir, source_pack=name)
+    ]
     has_hooks = (pdir / "hooks" / "hooks.json").is_file()
     return PackDetail(
         name=str(manifest.get("name", name)),

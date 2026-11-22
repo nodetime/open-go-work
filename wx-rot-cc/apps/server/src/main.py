@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.routes import router
+from domains.mcp import create_site_mcp, mcp_router  # MCP 域门面(2026-11-22 域收敛)
 from application.aggregator import MessageAggregator
 from application.cc_version_service import CCVersionService
 from application.lanes import SenderLanes
@@ -32,7 +33,6 @@ from infrastructure.db import make_engine
 from infrastructure.files import SafeFileBrowser
 from infrastructure.gitops import GitError, GitOps, repo_name_of
 from infrastructure.ilink_bridge import Bridge, IlinkReplier
-from infrastructure.mcp_server import create_site_mcp
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
 from infrastructure.oss_admin import OssAdmin
@@ -215,9 +215,10 @@ async def lifespan(app: FastAPI):
     # 热审批(specs/2026-10-12-hot-approval-design):桥两配置(幂等)+ 内存
     # 审批表;redact 复用 runner 的脱敏(组装根可 import infra)
     from application.approval_service import ApprovalService
-    from infrastructure.approve_bridge import ensure_files
     from infrastructure.claude_runner import _redact
-    mcp_cfg, bridge_token = ensure_files(Path.home() / ".config" / "wxrot")
+    from domains.mcp import ensure_approval_files
+    mcp_cfg, bridge_token = ensure_approval_files(
+        Path.home() / ".config" / "wxrot")
     settings.approval_mcp_config = Path(mcp_cfg)  # runner 与本表同源一配置
     app.state.approvals = ApprovalService(
         redact=_redact, window_sec=settings.approval_window_sec)
@@ -414,6 +415,7 @@ app = FastAPI(
 # T1:纯 ASGI trace 中间件(外带透传/自生成,响应头回写)
 app.add_middleware(TraceMiddleware)
 app.include_router(router)
+app.include_router(mcp_router)  # MCP 域路由(/api/mcp;2026-11-22 域收敛)
 
 
 @app.middleware("http")
