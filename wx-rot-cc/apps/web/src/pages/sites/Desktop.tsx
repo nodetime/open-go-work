@@ -3,7 +3,7 @@
 import { siteStatusMeta } from "@/lib/sitesMeta"
 import { cn } from "@/lib/utils"
 import { RefreshCw } from "lucide-react"
-import { probeText, projLabel, useRegistry } from "./shared"
+import { probeText, projName, useRegistry } from "./shared"
 
 export function SitesDesktop() {
   const ctl = useRegistry()
@@ -48,7 +48,7 @@ export function SitesDesktop() {
           <table className="w-full min-w-[720px] text-left text-[13px]">
             <thead>
               <tr className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
-                <th className="px-4 py-2.5 font-medium">项目</th>
+                <th className="px-4 py-2.5 font-medium">项目名称</th>
                 <th className="px-4 py-2.5 font-medium">IP</th>
                 <th className="px-4 py-2.5 font-medium">端口</th>
                 <th className="px-4 py-2.5 font-medium">站点</th>
@@ -63,7 +63,12 @@ export function SitesDesktop() {
                 const meta = siteStatusMeta(r.status)
                 return (
                   <tr key={r.port} className="hover:bg-muted/40">
-                    <td className="px-4 py-2.5">{projLabel(r)}</td>
+                    <td className="px-4 py-2.5">
+                      {projName(r)}{" "}
+                      <span className="text-[11px] text-muted-foreground">
+                        #{r.project_id}
+                      </span>
+                    </td>
                     <td className="px-4 py-2.5 font-mono text-[11px] text-muted-foreground">
                       {r.bind_ip}
                     </td>
