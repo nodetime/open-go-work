@@ -5,9 +5,8 @@
 平台 port_registry)。容器化路线落地后 runner 换 compose 实现,
 DB 模型与协议通用。
 """
+from modules.site.api.routes import router as site_router  # noqa: F401
 from modules.site.application.site_service import SiteService  # noqa: F401
 from modules.site.infrastructure.port_registry import SqlitePortRegistry  # noqa: F401
 from modules.site.infrastructure.site_runner import SystemdSiteRunner  # noqa: F401
 from modules.site.infrastructure.site_store import SqliteSiteStore  # noqa: F401
-
-from modules.site.api.routes import router as site_router  # noqa: F401

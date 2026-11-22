@@ -2,7 +2,7 @@
  *  跑法:npm test(node --test,零依赖,不进 vite/tsc 链)。 */
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { parseSitePort, siteStatusMeta, siteUrl } from "../src/lib/sitesMeta.ts"
+import { parseSitePort, siteStatusMeta, siteUrl } from "../src/features/site/meta.ts"
 
 test("端口解析:段内数字直达", () => {
   assert.equal(parseSitePort("4700"), 4700)

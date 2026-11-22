@@ -12,8 +12,8 @@ from pathlib import Path
 from sqlalchemy import Engine, Integer, String, Text, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from modules.site.domain.site import Site
 from domain.timeutil import now_utc, to_display
+from modules.site.domain.site import Site
 
 _FMT = "%Y-%m-%dT%H:%M:%S+08:00"
 

@@ -11,7 +11,7 @@ MCP 段收拢;2026-11-23 自 application 层移入 domain——纯策略常量�
 from __future__ import annotations
 
 
-def approval_args(mcp_config_path: str) -> tuple[list[str], dict[str, str]]:
+def approval_args(mcp_config_path) -> tuple[list[str], dict[str, str]]:
     """热审批三件套 + MCP_TIMEOUT 抬高。
 
     (2026-10-12 spike 实证 CC 默认肯等完整窗口;MCP_TIMEOUT 再垫 10 分钟,

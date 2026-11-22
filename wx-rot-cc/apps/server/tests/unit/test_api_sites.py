@@ -11,12 +11,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from modules.site.api.routes import router
-from modules.site.application.site_service import SiteService
 from config import Settings
 from infrastructure.db import make_engine
-from modules.site.infrastructure.port_registry import SqlitePortRegistry
 from infrastructure.repositories import SqliteProjectStore
+from modules.site.api.routes import router
+from modules.site.application.site_service import SiteService
+from modules.site.infrastructure.port_registry import SqlitePortRegistry
 from modules.site.infrastructure.site_store import SqliteSiteStore
 
 

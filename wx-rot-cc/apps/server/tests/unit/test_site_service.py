@@ -12,7 +12,6 @@ from typing import Protocol
 
 import pytest
 
-from modules.site.application.site_service import SiteService
 from domain.site import (
     Site,
     SiteError,
@@ -23,9 +22,10 @@ from domain.site import (
     validate_site_name,
 )
 from infrastructure.db import make_engine
-from modules.site.infrastructure.port_registry import SqlitePortRegistry
 from infrastructure.repositories import SqliteProjectStore
 from infrastructure.site_store import SqliteSiteStore
+from modules.site.application.site_service import SiteService
+from modules.site.infrastructure.port_registry import SqlitePortRegistry
 
 
 class FakeRunner:

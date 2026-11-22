@@ -10,9 +10,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from domain.timeutil import to_display
 from infrastructure.db_base import Base
-from modules.site.domain.site import PortEntry
-
 from modules.site.domain.ports import PortRegistry as _PortRegistryPort  # noqa: F401
+from modules.site.domain.site import PortEntry
 
 
 class PortRegistryRow(Base):

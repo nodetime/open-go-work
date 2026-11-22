@@ -11,12 +11,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from api.auth import admin_gate  # 鉴权原语(挂载门用)
 from api.routes import router
-from modules.mcp import create_site_mcp, mcp_router  # MCP 域门面
-from modules.site import site_router  # site 域门面(2026-11-23 域抽取)
 from application.aggregator import MessageAggregator
 from application.cc_version_service import CCVersionService
 from application.lanes import SenderLanes
@@ -62,6 +60,8 @@ from infrastructure.transcripts import delete_transcript, read_history
 from infrastructure.usage import scan_usage
 from infrastructure.workflow_watcher import nudge as workflow_nudge
 from infrastructure.workflow_watcher import watching_workflow
+from modules.mcp import create_site_mcp, mcp_router  # MCP 域门面
+from modules.site import site_router  # site 域门面(2026-11-23 域抽取)
 
 # T1:jsonl 双写(console→journald/容器 + data/logs/app.jsonl 按天切)
 # 取代 basicConfig;Settings 两级驱动(WXROT_LOG_LEVEL/LOG_FILE/RETAIN_DAYS)。
@@ -486,8 +486,6 @@ mcp_sub = create_site_mcp(
 ).streamable_http_app()
 
 
-# mount 子应用不继承平台中间件:X-Admin-Key 校验套共享原语的 ASGI 门
-# (api/auth.admin_gate,全仓唯一出处;2026-11-23 收敛,原 _AdminKeyGate 删)
-from api.auth import admin_gate
-
+# mount 子应用不继承平台中间件:X-Admin-Key 校验套共享原语的
+# ASGI 门 api/auth.admin_gate(全仓唯一出处;2026-11-23 收敛)
 app.mount("/mcp", admin_gate(mcp_sub, _settings))

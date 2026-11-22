@@ -11,7 +11,13 @@ from fastapi import APIRouter, HTTPException, Request
 from api.auth import require_admin
 from api.schemas import PortRegistryItem, SiteCreateIn, SiteItem
 from modules.site.application.site_service import SiteService
-from modules.site.domain.site import Site, SiteError, SiteNotFound, SitePortConflict, SiteQuotaExceeded
+from modules.site.domain.site import (
+    Site,
+    SiteError,
+    SiteNotFound,
+    SitePortConflict,
+    SiteQuotaExceeded,
+)
 
 router = APIRouter()
 

@@ -22,6 +22,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Respon
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from httpx import HTTPError as HttpxHTTPError
 
+from api.auth import require_admin as _require_admin  # 单一鉴权原语(2026-11-23 收敛)
 from api.schemas import (
     ApprovalCreateIn,
     ApprovalDecideIn,
@@ -66,7 +67,6 @@ from api.schemas import (
     PlanCreateIn,
     PlanDirIn,
     PlanItem,
-    PortRegistryItem,
     ProbeResultOut,
     ProjectItem,
     PwHeadlessIn,
@@ -77,8 +77,6 @@ from api.schemas import (
     SessionItem,
     SessionPatchIn,
     SessionUsage,
-    SiteCreateIn,
-    SiteItem,
     SkillPackItem,
     StatusResponse,
     TurnBlockItem,
@@ -160,9 +158,6 @@ def _chat_context(
     model = choice.alias if choice.via_gateway else None
     direct = None if choice.via_gateway else choice.alias
     return selection.prompt, packs, model, direct
-
-
-from api.auth import require_admin as _require_admin
 
 
 def _admin(request: Request) -> None:

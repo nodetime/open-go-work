@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 from domain.site import Site, SiteStartError
-from modules.site.infrastructure import site_runner as sr
 from infrastructure.site_runner import SystemdSiteRunner
+from modules.site.infrastructure import site_runner as sr
 
 
 def _site(**over) -> Site:

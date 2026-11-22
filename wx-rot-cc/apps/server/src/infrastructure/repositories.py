@@ -27,10 +27,10 @@ from domain.session import ChatSession
 from domain.skill_router import SkillPack
 from domain.timeutil import to_display
 from domain.turn_event import TurnEvent
+from infrastructure.db_base import (
+    Base,  # Base 已抽 db_base(2026-11-23 解环);re-export 保旧
+)
 from tracectx import cur_trace
-
-
-from infrastructure.db_base import Base  # noqa: E402,F401  # Base 已抽 db_base(2026-11-23 解环);re-export 保旧
 
 
 class ContactRow(Base):
