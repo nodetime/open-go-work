@@ -491,7 +491,7 @@ class ClaudeCliRunner:
 
     def _approval_args(self) -> tuple[list[str], dict[str, str]]:
         """热审批接线(MCP 域 wiring 用例;2026-11-22 域收敛,行为零变化)。"""
-        from domains.mcp.application.wiring import approval_args
+        from modules.mcp.domain.wiring import approval_args
 
         return approval_args(self._s.approval_mcp_config)
 
@@ -500,7 +500,7 @@ class ClaudeCliRunner:
         approval: bool = False,
     ) -> tuple[list[str], dict[str, str] | None, list[str]]:
         """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。"""
-        from domains.mcp.application.wiring import passthrough_env
+        from modules.mcp.domain.wiring import passthrough_env
 
         model_argv, env = self._model_args(model, direct_model)
         # 连接器凭证随行(机制在 MCP 域 wiring):厂商 key 名单是装配数据

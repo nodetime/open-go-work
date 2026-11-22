@@ -2,8 +2,8 @@
  *  API 未上线(404/500)或未装配时以错误/空态兜底,不炸项目详情页。 */
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { deleteSite, fetchSites, pauseSite, probeSite, publishSite, resumeSite } from "@/lib/sitesApi"
-import { parseSitePort, siteStatusMeta, siteUrl, type SiteItem } from "@/lib/sitesMeta"
+import { deleteSite, fetchSites, pauseSite, probeSite, publishSite, resumeSite } from "@/features/site/api"
+import { parseSitePort, siteStatusMeta, siteUrl, type SiteItem } from "@/features/site/meta"
 import { cn } from "@/lib/utils"
 import { Activity, Globe, Plus, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"

@@ -56,7 +56,7 @@ async def _zhipu(key: str) -> dict:
 
     端点/厂商是注册数据(本用例知道自己在验哪个连接器);握手机制
     在 MCP 域 connector_probe(机制与实例分离,2026-11-22 域收敛)。"""
-    from domains.mcp.infrastructure.connector_probe import probe_mcp_endpoint
+    from modules.mcp.infrastructure.connector_probe import probe_mcp_endpoint
 
     return await probe_mcp_endpoint(
         "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp", key)

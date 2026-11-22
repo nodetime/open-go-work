@@ -11,12 +11,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.routes import router
-from application.site_service import SiteService
+from modules.site.api.routes import router
+from modules.site.application.site_service import SiteService
 from config import Settings
 from infrastructure.db import make_engine
-from infrastructure.repositories import SqlitePortRegistry, SqliteProjectStore
-from infrastructure.site_store import SqliteSiteStore
+from modules.site.infrastructure.port_registry import SqlitePortRegistry
+from infrastructure.repositories import SqliteProjectStore
+from modules.site.infrastructure.site_store import SqliteSiteStore
 
 
 class FakeRunner:

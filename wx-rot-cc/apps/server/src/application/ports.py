@@ -20,8 +20,12 @@ from domain.plan import PlanRequest
 from domain.project import Project
 from domain.schedule import CronJob, CronRun
 from domain.session import ChatSession
-from domain.site import PortEntry, Site
 from domain.skill_router import SkillPack
+
+# site 域三协议(SiteStore/PortRegistry/SiteRunner)已迁
+# modules/site/domain/ports.py(2026-11-23 域抽取)。此处不可 re-export:
+# modules.site 包 __init__ 会拉 site_service → 回环。旧消费方直接改走
+# `from modules.site.domain.ports import ...`。
 
 
 class ClaudeExecutionError(RuntimeError):
@@ -486,46 +490,7 @@ class PwRuntime(Protocol):
     async def install_deps(self, names: list[str]) -> str: ...
 
 
-# ---------------------------------------------------------------- 站点(ADR-013)
-class SiteStore(Protocol):
-    """项目级 sites/site.db:站点声明自治真源(CC/AI 程序可不经平台直写),
-    平台发布/探活经此读写;每项目一个库文件,工厂形态见 SiteStoreFactory。"""
-
-    def upsert(self, site: Site) -> Site: ...
-    def get(self, project_id: int, name: str) -> Site | None: ...
-    def list_of(self, project_id: int) -> list[Site]: ...
-    def set_status(self, project_id: int, name: str, status: str) -> Site | None: ...
-    def set_probe(self, project_id: int, name: str, *, ok: bool) -> Site | None: ...
-    def delete(self, project_id: int, name: str) -> bool: ...
-
-
-class PortRegistry(Protocol):
-    """平台级 port_registry:端口全局仲裁真源(发布两查的第一查,登记页数据源)。
-
-    released 行留档可覆写(审计可溯);register 返回 False 即端口被活跃占用。
-    """
-
-    def lookup(self, port: int) -> PortEntry | None: ...
-    def register(
-        self, port: int, project_id: int, site_name: str, bind_ip: str = "0.0.0.0"
-    ) -> bool: ...
-    def set_status(self, port: int, status: str) -> bool: ...
-    def set_probe(self, port: int, *, ok: bool) -> None: ...
-    def release(self, port: int) -> bool: ...
-    def list_all(self) -> list[PortEntry]: ...
-
-
-class SiteRunner(Protocol):
-    """站点进程执行器:v1 = systemd user unit 模板实例化,容器化路线落地后
-    换 compose 实现(DB 模型通用,ADR-013 §2)。
-
-    start 失败抛 SiteStartError(域错误,基础设施 import domain 合法);
-    probe = TCP 连通 + HTTP GET / 的系统级实测;port_bindable = 仲裁第二查
-    (防段外程序占港),实现用一次性 bind 试占。
-    """
-
-    def port_bindable(self, port: int, bind_ip: str = "0.0.0.0") -> bool: ...
-    def start(self, site: Site, *, cwd: str) -> None: ...
-    def stop(self, site: Site, *, cwd: str) -> None: ...
-    def is_active(self, site: Site, *, cwd: str) -> bool: ...
-    def probe(self, site: Site, *, cwd: str) -> bool: ...
+# site 域三协议(SiteStore/PortRegistry/SiteRunner)已迁
+# modules/site/domain/ports.py(2026-11-23 域抽取)。此处不可 re-export
+# 也不留副本:modules.site 包 __init__ 会拉 site_service → 回环。
+# 旧消费方直接 `from modules.site.domain.ports import ...`。

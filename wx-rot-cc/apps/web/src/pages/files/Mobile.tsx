@@ -17,7 +17,7 @@ import {
   Upload,
   X,
 } from "lucide-react"
-import { SitesCard } from "@/components/SitesCard"
+import { SitesCard } from "@/features/site/SitesCard"
 import { cn } from "@/lib/utils"
 import {
   DiffView,

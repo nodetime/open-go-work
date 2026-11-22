@@ -7,10 +7,10 @@
 设计:work/p1/deliver/2026-11-22-mcp-domain-design.md(2026-11-22 收敛,
 决策:B 单域 / 前端同批 / 旧路径留一版 re-export shim)。
 """
-from domains.mcp.application.registry_service import bridge_entry, overview  # noqa: F401
-from domains.mcp.infrastructure.approve_bridge import (  # noqa: F401
+from modules.mcp.application.registry_service import bridge_entry, overview  # noqa: F401
+from modules.mcp.infrastructure.approve_bridge import (  # noqa: F401
     ensure_files as ensure_approval_files,
 )
-from domains.mcp.infrastructure.site_tools import create_site_mcp  # noqa: F401
+from modules.mcp.infrastructure.site_tools import create_site_mcp  # noqa: F401
 
-from domains.mcp.api.routes import router as mcp_router  # noqa: F401
+from modules.mcp.api.routes import router as mcp_router  # noqa: F401

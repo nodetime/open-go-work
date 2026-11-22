@@ -1,6 +1,6 @@
 /** 站点/端口登记页·桌面版(≥768px):全平台端口登记表格——项目/ip/端口/
  *  站点/登记时间/状态/探活 + 手动释放;逻辑在 shared,此处只做渲染。 */
-import { siteStatusMeta } from "@/lib/sitesMeta"
+import { siteStatusMeta } from "@/features/site/meta"
 import { cn } from "@/lib/utils"
 import { RefreshCw } from "lucide-react"
 import { probeText, projName, useRegistry } from "./shared"

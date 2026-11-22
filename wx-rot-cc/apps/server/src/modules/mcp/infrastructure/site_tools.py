@@ -12,7 +12,7 @@ site_list / site_probe)一律带 project_id;返回结构化 JSON 文本
 实测,三处坑:子应用 lifespan、端点子路径、Host 校验——配方如下):
 
     from contextlib import asynccontextmanager
-    from domains.mcp import create_site_mcp
+    from modules.mcp import create_site_mcp
 
     mcp_app = create_site_mcp(
         app.state.site_service, base_url=站点对外前缀).streamable_http_app()
@@ -42,7 +42,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from domains.mcp.domain.ports import SiteOps
+from modules.mcp.domain.ports import SiteOps
 
 __all__ = ["create_site_mcp"]
 

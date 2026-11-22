@@ -9,8 +9,11 @@ import { fetchMcpInfo, type McpInfo } from "./api"
  *  fetch 收拢至同目录 api.ts;渲染零变化。) */
 export function McpCard() {
   const [info, setInfo] = useState<McpInfo | null>(null)
+  const [err, setErr] = useState("")
   useEffect(() => {
-    fetchMcpInfo().then(setInfo)
+    fetchMcpInfo()
+      .then((v) => setInfo(v))
+      .catch((e: Error) => setErr(e.message))
   }, [])
   return (
     <section className="rounded-lg border border-border bg-card p-3.5">
@@ -21,7 +24,9 @@ export function McpCard() {
           数字员工 ↔ 平台
         </span>
       </div>
-      {!info ? (
+      {err ? (
+        <p className="mt-2 text-xs text-red-500">MCP 清单加载失败:{err}</p>
+      ) : !info ? (
         <p className="mt-2 text-xs text-muted-foreground">加载中…</p>
       ) : (
         <div className="mt-2.5 space-y-2.5">

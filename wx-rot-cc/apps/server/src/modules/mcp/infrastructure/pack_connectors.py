@@ -11,7 +11,7 @@ import contextlib
 import json
 from pathlib import Path
 
-from domains.mcp.domain.connector import McpConnector
+from modules.mcp.domain.connector import McpConnector
 
 
 def read_connectors(pack_dir: Path, *, source_pack: str = "") -> list[McpConnector]:

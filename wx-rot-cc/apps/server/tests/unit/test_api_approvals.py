@@ -91,8 +91,8 @@ def test_mcp清单_健康与降级(tmp_path):
 
     from application.approval_service import ApprovalService
     from config import Settings
-    from domains.mcp.api.routes import router
-    from domains.mcp.infrastructure.approve_bridge import ensure_files
+    from modules.mcp.api.routes import router
+    from modules.mcp.infrastructure.approve_bridge import ensure_files
 
     for cfg_dir, want in ((tmp_path / "a", "degraded"), (tmp_path / "b", "degraded")):
         app = FastAPI()

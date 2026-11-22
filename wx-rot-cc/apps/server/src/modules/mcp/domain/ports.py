@@ -1,7 +1,6 @@
 """MCP 域端口:跨域协作只经协议,不 import 别域实现;组装根(main.py)注入。
 
-SiteOps 迁自 infrastructure/mcp_server.py(ADR-013 §0 契约原样);
-McpProber 是通用端点探测的抽象(基础设施 connector_probe 实现)。
+SiteOps 迁自 infrastructure/mcp_server.py(ADR-013 §0 契约原样)。
 """
 from __future__ import annotations
 
@@ -28,13 +27,3 @@ class SiteOps(Protocol):
     def list(self, project_id: int) -> builtins.list[Any]: ...
 
     def probe_all(self) -> builtins.list[tuple[int, str, bool]]: ...
-
-
-class McpProber(Protocol):
-    """外部 MCP 端点探测端口:端点+凭证 → 三态(ok/invalid/blocked)。
-
-    机制与实例分离:探测任何 Streamable HTTP MCP 端点,不认识具体厂商;
-    真身 mcp/infrastructure/connector_probe,凭证域测活经此端口复用。
-    """
-
-    async def __call__(self, endpoint: str, credential: str) -> dict: ...

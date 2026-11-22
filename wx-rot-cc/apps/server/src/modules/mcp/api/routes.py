@@ -8,23 +8,17 @@ _admin 与 api/routes._admin 同语义——域路由不反向 import 主路由(
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 
-from domains.mcp.application.registry_service import bridge_entry, overview
+from api.auth import require_admin
+from modules.mcp.application.registry_service import bridge_entry, overview
 
 router = APIRouter()
 
 
 def _admin(request: Request) -> None:
-    key = request.app.state.settings.admin_key
-    if not key:
-        # 未设 key:仅放行本机回环——公网部署裸奔的最后防线
-        host = request.client.host if request.client else ""
-        if host not in ("127.0.0.1", "::1", "localhost"):
-            raise HTTPException(401, "管理台未设置 admin_key,仅允许本机访问")
-        return
-    if request.headers.get("x-admin-key") != key:
-        raise HTTPException(401, "无效的 X-Admin-Key")
+    """管理台鉴权:共享原语 api/auth.require_admin(全仓唯一出处)。"""
+    require_admin(request)
 
 
 @router.get("/api/mcp")

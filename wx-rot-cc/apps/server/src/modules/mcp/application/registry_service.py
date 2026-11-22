@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Iterable
 
-from domains.mcp.domain.registry import (
+from modules.mcp.domain.registry import (
     HealthStatus,
     McpServiceEntry,
     McpToolRef,
@@ -32,8 +32,10 @@ def bridge_entry(bridge_cfg_path: Path) -> McpServiceEntry:
         detail = f"桥配置未生成({bridge_cfg_path}),首次热审批时自动生成"
     except Exception as e:
         detail = f"桥配置读取失败:{e}"
+    from modules.mcp.domain.constants import PILOT_SERVER_NAME
+
     return McpServiceEntry(
-        name="pilot",
+        name=PILOT_SERVER_NAME,
         title="Pilot · 审批通道",
         description="CC 子进程的权限/计划/提问经此递到网页审批卡;"
         "通道故障或超时(无人应答)自动拒绝,降级两段式兜底",

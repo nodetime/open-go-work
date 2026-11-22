@@ -1,7 +1,7 @@
 """通用 MCP 端点握手探测(机制层,零厂商耦合)。
 
 (2026-11-22 MCP 域收敛:自 cred_probe._zhipu 泛化迁入——端点与凭证由
-调用方作为数据传入,本模块不认识任何具体厂商;实现 domain.ports.McpProber。)
+调用方作为数据传入,本模块不认识任何具体厂商;函数签名即契约。)
 
 输入任意 Streamable HTTP MCP 端点 + 凭证,按 MCP 2.0 语义 initialize
 握手,返回与凭证探测对齐的三态:ok / invalid(凭证坏)/ blocked(网络

@@ -12,7 +12,7 @@ from typing import Protocol
 
 import pytest
 
-from application.site_service import SiteService
+from modules.site.application.site_service import SiteService
 from domain.site import (
     Site,
     SiteError,
@@ -23,7 +23,8 @@ from domain.site import (
     validate_site_name,
 )
 from infrastructure.db import make_engine
-from infrastructure.repositories import SqlitePortRegistry, SqliteProjectStore
+from modules.site.infrastructure.port_registry import SqlitePortRegistry
+from infrastructure.repositories import SqliteProjectStore
 from infrastructure.site_store import SqliteSiteStore
 
 
@@ -163,8 +164,8 @@ def test_启动失败_声明保留置failed(env):
 def test_启动后探活有重试窗口_慢启动不误杀(env, monkeypatch):
     """systemctl start 返回 ≠ 端口可服务:进程有初始化窗口,单次即探必竞态
     (2026-11-22 demo 实案:Started 同秒被判死回滚)。前两次不通第三次通,须过。"""
-    monkeypatch.setattr("application.site_service._START_PROBE_WINDOW_SEC", 2.0)
-    monkeypatch.setattr("application.site_service._START_PROBE_INTERVAL_SEC", 0.05)
+    monkeypatch.setattr("modules.site.application.site_service._START_PROBE_WINDOW_SEC", 2.0)
+    monkeypatch.setattr("modules.site.application.site_service._START_PROBE_INTERVAL_SEC", 0.05)
     calls = {"n": 0}
 
     def slow_start_probe(site: Site, *, cwd: str) -> bool:
@@ -185,8 +186,8 @@ def test_启动后探活有重试窗口_慢启动不误杀(env, monkeypatch):
 
 def test_启动探活窗口超时_回滚failed并杀进程(env, monkeypatch):
     """窗口内一直不通:抛 SiteStartError、置 failed、回滚杀进程(原语义保留)。"""
-    monkeypatch.setattr("application.site_service._START_PROBE_WINDOW_SEC", 0.3)
-    monkeypatch.setattr("application.site_service._START_PROBE_INTERVAL_SEC", 0.05)
+    monkeypatch.setattr("modules.site.application.site_service._START_PROBE_WINDOW_SEC", 0.3)
+    monkeypatch.setattr("modules.site.application.site_service._START_PROBE_INTERVAL_SEC", 0.05)
     env.runner.probe_ok = False
     with pytest.raises(SiteStartError) as ei:
         env.svc.publish(env.project.id, "web", ".", "node index.js")

@@ -1,6 +1,6 @@
 /** 站点/端口登记页·移动版:纵向堆叠——每条登记一张卡(端口大字 +
  *  站点/项目/状态灯),释放钮独立整行(触控目标≥40px);逻辑在 shared。 */
-import { siteStatusMeta } from "@/lib/sitesMeta"
+import { siteStatusMeta } from "@/features/site/meta"
 import { cn } from "@/lib/utils"
 import { probeText, projLabel, useRegistry } from "./shared"
 

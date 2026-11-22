@@ -27,9 +27,11 @@ export async function rebind(onChanged: () => void) {
   }
 }
 
-/** 退出控制台会话:清凭据并整页重载。 */
+/** 退出控制台会话:清凭据并整页重载。
+ *  2026-11-23 修复:此前误清 "admin_key",真实键名是 lib/api.ts 的
+ *  KEY_STORAGE("wxrot_key")——退出从未真正清凭据,靠 401 兜底才没穿帮。 */
 export function signOut() {
-  localStorage.removeItem("admin_key")
+  localStorage.removeItem("wxrot_key")
   location.reload()
 }
 

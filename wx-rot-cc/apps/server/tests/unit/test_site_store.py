@@ -8,8 +8,8 @@ from pathlib import Path
 
 from domain.site import PortEntry, Site
 from infrastructure.db import make_engine
-from infrastructure.repositories import SqlitePortRegistry
-from infrastructure.site_store import SqliteSiteStore
+from modules.site.infrastructure.port_registry import SqlitePortRegistry
+from modules.site.infrastructure.site_store import SqliteSiteStore
 
 
 def _site(**over) -> Site:

@@ -91,7 +91,7 @@ def read_pack_detail(pack_root: Path, name: str) -> PackDetail:
     ] if (pdir / "agents").is_dir() else []
     # 连接器扫描已抽至 MCP 域(pack_connectors;2026-11-22 域收敛,
     # 扫描即通用机制);此处只做 McpConnector → PackMember 的展示映射
-    from domains.mcp.infrastructure.pack_connectors import read_connectors
+    from modules.mcp.infrastructure.pack_connectors import read_connectors
 
     connectors = [
         PackMember(name=c.name, description=c.description, body="")

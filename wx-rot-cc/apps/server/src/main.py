@@ -15,7 +15,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.routes import router
-from domains.mcp import create_site_mcp, mcp_router  # MCP 域门面(2026-11-22 域收敛)
+from modules.mcp import create_site_mcp, mcp_router  # MCP 域门面
+from modules.site import site_router  # site 域门面(2026-11-23 域抽取)
 from application.aggregator import MessageAggregator
 from application.cc_version_service import CCVersionService
 from application.lanes import SenderLanes
@@ -156,10 +157,12 @@ async def lifespan(app: FastAPI):
 
     # 项目级站点(ADR-013):平台级端口仲裁 + systemd user 托管,声明自治在
     # 各项目 sites/site.db。构造须先于 process_message(/站点 指令依赖注入)。
-    from application.site_service import SiteService
-    from infrastructure.repositories import SqlitePortRegistry
-    from infrastructure.site_runner import SystemdSiteRunner
-    from infrastructure.site_store import SqliteSiteStore
+    from modules.site import (
+        SiteService,
+        SqlitePortRegistry,
+        SqliteSiteStore,
+        SystemdSiteRunner,
+    )
     app.state.site_service = SiteService(
         projects=projects,
         site_stores=SqliteSiteStore.for_project,
@@ -216,7 +219,7 @@ async def lifespan(app: FastAPI):
     # 审批表;redact 复用 runner 的脱敏(组装根可 import infra)
     from application.approval_service import ApprovalService
     from infrastructure.claude_runner import _redact
-    from domains.mcp import ensure_approval_files
+    from modules.mcp import ensure_approval_files
     mcp_cfg, bridge_token = ensure_approval_files(
         Path.home() / ".config" / "wxrot")
     settings.approval_mcp_config = Path(mcp_cfg)  # runner 与本表同源一配置
@@ -415,7 +418,8 @@ app = FastAPI(
 # T1:纯 ASGI trace 中间件(外带透传/自生成,响应头回写)
 app.add_middleware(TraceMiddleware)
 app.include_router(router)
-app.include_router(mcp_router)  # MCP 域路由(/api/mcp;2026-11-22 域收敛)
+app.include_router(mcp_router)  # MCP 域路由(/api/mcp)
+app.include_router(site_router)  # site 域路由(/api/projects/*/sites、/api/port-registry)
 
 
 @app.middleware("http")
@@ -482,33 +486,8 @@ mcp_sub = create_site_mcp(
 ).streamable_http_app()
 
 
-class _AdminKeyGate:
-    """mount 子应用不继承平台中间件:X-Admin-Key 校验在此兜底(照 routes._admin 语义)。"""
+# mount 子应用不继承平台中间件:X-Admin-Key 校验套共享原语的 ASGI 门
+# (api/auth.admin_gate,全仓唯一出处;2026-11-23 收敛,原 _AdminKeyGate 删)
+from api.auth import admin_gate
 
-    def __init__(self, inner):
-        self._inner = inner
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
-            key = _settings.admin_key
-            supplied = ""
-            for h, v in scope.get("headers") or []:
-                if h == b"x-admin-key":
-                    supplied = v.decode("latin-1")
-                    break
-            host = (scope.get("client") or [None])[0]
-            if key and supplied != key:
-                await JSONResponse(
-                    {"detail": "无效的 X-Admin-Key"}, status_code=401
-                )(scope, receive, send)
-                return
-            if not key and host not in ("127.0.0.1", "::1", "localhost"):
-                await JSONResponse(
-                    {"detail": "管理台未设置 admin_key,仅允许本机访问"},
-                    status_code=401,
-                )(scope, receive, send)
-                return
-        await self._inner(scope, receive, send)
-
-
-app.mount("/mcp", _AdminKeyGate(mcp_sub))
+app.mount("/mcp", admin_gate(mcp_sub, _settings))

@@ -1,7 +1,7 @@
 /** 站点(ADR-013)API 客户端:项目站点卡片 + 全局端口登记页共用。
  *  端点形状按实施计划 Task A4;API 未上线时调用方以错误态兜底。 */
 import { getKey, NeedKeyError } from "@/lib/api"
-import type { PortRegistryItem, SiteCreateIn, SiteItem } from "@/lib/sitesMeta"
+import type { PortRegistryItem, SiteCreateIn, SiteItem } from "@/features/site/meta"
 
 /** 统一发请求:带 key;401 抛 NeedKeyError;失败读 body 的 detail。 */
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {

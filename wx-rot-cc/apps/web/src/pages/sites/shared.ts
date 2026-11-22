@@ -1,8 +1,8 @@
 /** 站点/端口登记页共享逻辑(desktop/mobile 同源,只分皮):
  *  全局端口登记加载、手动释放、轮询刷新;两版 UI 只做渲染。 */
 import { useCallback, useEffect, useState } from "react"
-import { fetchPortRegistry, releasePort } from "@/lib/sitesApi"
-import type { PortRegistryItem } from "@/lib/sitesMeta"
+import { fetchPortRegistry, releasePort } from "@/features/site/api"
+import type { PortRegistryItem } from "@/features/site/meta"
 
 /** 登记页主逻辑。rows===null 表示首拉中(未上线时停在错误态)。 */
 export function useRegistry() {

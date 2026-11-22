@@ -15,9 +15,6 @@ class HealthStatus:
     state: str  # "healthy" | "degraded"
     detail: str = ""
 
-    @property
-    def is_healthy(self) -> bool:
-        return self.state == "healthy"
 
 
 @dataclass(frozen=True, slots=True)
