@@ -3,7 +3,8 @@
  *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
  *  点按)、长文本 truncate/break-all、密度收紧(延续 wxrot 设计语言)。 */
 import { useState } from "react"
-import { Activity, ArrowUp, ChevronDown, Gauge, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, History, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { cn } from "@/lib/utils"
@@ -23,7 +24,7 @@ import {
   PendingChips,
 } from "./shared"
 
-export function Mobile({ chat }: { chat: ChatView }) {
+export function Mobile({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   // 会话列表开关:纯 UI 状态(全屏覆盖层),不进 shared 逻辑
   const [sesOpen, setSesOpen] = useState(false)
   const {
@@ -42,6 +43,34 @@ export function Mobile({ chat }: { chat: ChatView }) {
   } = chat
 
   const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
+
+  /** 项目详情态(IA 2026-11-23):整页切换,返回回到会话。 */
+  if (workbench.detailPid != null && workbench.detailNode) {
+    return (
+      <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] flex-col">
+        <header className="flex items-center gap-1 border-b border-border pb-2">
+          <button
+            title="返回会话"
+            aria-label="返回会话"
+            onClick={workbench.closeDetail}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
+          >
+            <ChevronDown className="size-5 rotate-90" strokeWidth={2} />
+          </button>
+          <div className="min-w-0 flex-1 truncate text-sm">
+            <span className="text-muted-foreground/70">项目详情</span>
+            <span className="mx-1.5 text-muted-foreground/40">/</span>
+            <span className="font-medium">
+              {chat.projects.find((x) => x.id === workbench.detailPid)?.name ?? "…"}
+            </span>
+          </div>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto py-4">
+          <div className="px-2 pb-4">{workbench.detailNode}</div>
+        </div>
+      </div>
+    )
+  }
 
   /** 选会话(移动):切线即关列表回到消息流。 */
   function pickAndClose(s: Parameters<typeof pickSession>[0]) {
@@ -332,7 +361,7 @@ export function Mobile({ chat }: { chat: ChatView }) {
               disabled={projectId == null}
               className="flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-3 text-[11px] text-muted-foreground transition-colors active:border-primary/40 active:text-primary disabled:opacity-40"
             >
-              <Plus className="size-3.5" /> 新会话
+              <Plus className="size-3.5" /> 新聊天
             </button>
             <button
               title="关闭"
@@ -350,9 +379,10 @@ export function Mobile({ chat }: { chat: ChatView }) {
               const open = isCur || !collapsed[p.id] // 当前项目强制展开
               return (
                 <div key={p.id}>
+                  <div className="flex items-center">
                   <button
                     onClick={() => toggleProject(p.id)}
-                    className="flex w-full items-center gap-1.5 rounded px-1 py-2 text-left text-xs transition-colors active:bg-muted"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-2 text-left text-xs transition-colors active:bg-muted"
                   >
                     <ChevronDown
                       className={cn(
@@ -367,6 +397,18 @@ export function Mobile({ chat }: { chat: ChatView }) {
                       {list.length}
                     </span>
                   </button>
+                  <button
+                    title="项目详情"
+                    aria-label={`项目详情 ${p.name}`}
+                    onClick={() => {
+                      setSesOpen(false)
+                      workbench.openDetail(p.id)
+                    }}
+                    className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground/50 transition-colors active:bg-muted active:text-foreground"
+                  >
+                    <FolderCog className="size-4" strokeWidth={1.75} />
+                  </button>
+                  </div>
                   {open && (
                     <div className="mt-0.5 space-y-0.5">
                       {list.map((s) => (
@@ -443,6 +485,37 @@ export function Mobile({ chat }: { chat: ChatView }) {
                 </div>
               )
             })}
+          </div>
+          {workbench.recent.length > 0 && (
+            <div className="border-t border-border px-3 py-2">
+              <h2 className="flex items-center gap-1 pb-1 text-xs font-medium text-muted-foreground">
+                <History className="size-3" strokeWidth={1.75} /> 最近
+              </h2>
+              {workbench.recent.map((r) => (
+                <button
+                  key={r.sid}
+                  onClick={() => {
+                    setSesOpen(false)
+                    workbench.openRecent(r)
+                  }}
+                  className="flex w-full items-center gap-2 truncate rounded-lg px-2 py-2 text-left text-[13px] text-foreground/75 transition-colors active:bg-muted/60"
+                >
+                  <span className="size-1 shrink-0 rounded-full bg-primary/40" />
+                  <span className="truncate">{r.title || "未命名"}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="border-t border-border px-3 py-2">
+            <button
+              onClick={workbench.toggleCreating}
+              className="flex w-full items-center gap-1 rounded-lg px-2 py-2 text-left text-[13px] text-muted-foreground transition-colors active:bg-muted/60"
+            >
+              <Plus className="size-3.5" /> 新项目
+            </button>
+            {workbench.newProjectNode && (
+              <div className="mt-1">{workbench.newProjectNode}</div>
+            )}
           </div>
         </div>
       )}

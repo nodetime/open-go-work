@@ -99,7 +99,7 @@ export function ProjectsDesktop({ projects, selected, onSelect, onChanged }: Pro
   )
 }
 
-function NewProjectForm({
+export function NewProjectForm({
   senders,
   onDone,
 }: {
@@ -136,7 +136,7 @@ function NewProjectForm({
 }
 
 /** 从 git 远端导入建项目(clone 到工作区,项目即仓库根)。 */
-function GitImportForm({ onDone }: { onDone: () => void }) {
+export function GitImportForm({ onDone }: { onDone: () => void }) {
   const f = useGitImportForm(onDone)
 
   return (
@@ -171,7 +171,7 @@ function GitImportForm({ onDone }: { onDone: () => void }) {
   )
 }
 
-function ProjectDetail({
+export function ProjectDetail({
   project,
   onChanged,
 }: {

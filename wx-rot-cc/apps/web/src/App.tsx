@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
-import { ChatPage } from "@/pages/ChatPage"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { ModelsPage } from "@/pages/ModelsPage"
 import { OverviewPage } from "@/pages/OverviewPage"
@@ -21,7 +20,6 @@ import {
 import { fetchProjects, type Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
 import {
-  Bot,
   Cpu,
   Gauge,
   Globe,
@@ -38,7 +36,6 @@ declare const __BUILD_TIME__: string
 
 type View =
   | "overview"
-  | "chat"
   | "projects"
   | "messages"
   | "packs"
@@ -49,8 +46,7 @@ type View =
 
 const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "overview", label: "概览", icon: Gauge },
-  { key: "chat", label: "对话", icon: Bot },
-  { key: "projects", label: "项目管理", icon: Workflow },
+  { key: "projects", label: "项目", icon: Workflow },
   { key: "messages", label: "消息", icon: MessageSquareText },
   { key: "packs", label: "插件", icon: Package },
   { key: "models", label: "模型", icon: Cpu },
@@ -59,13 +55,13 @@ const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
   { key: "settings", label: "设置", icon: Settings },
 ]
 
-/** 移动端底部 tab(拇指区,≤5 格规范):4 个高频直达 + 「更多」收低频。 */
-const TAB_BAR: View[] = ["chat", "projects", "messages", "packs"]
-const MORE_VIEWS: View[] = ["overview", "models", "schedules", "sites", "settings"]
+/** 移动端底部 tab(拇指区,≤5 格规范):4 个高频直达 + 「更多」收低频。
+ *  IA 2026-11-23:「对话」tab 退役,「项目」工作台(会话在内)进首格。 */
+const TAB_BAR: View[] = ["projects", "messages", "packs", "overview"]
+const MORE_VIEWS: View[] = ["models", "schedules", "sites", "settings"]
 
 /** 重页面 memo:props 引用稳定后,App 轮询/切 tab 不再触发其重渲染。 */
 const MOverviewPage = memo(OverviewPage)
-const MChatPage = memo(ChatPage)
 const MProjectsPage = memo(ProjectsPage)
 const MMessagesPage = memo(MessagesPage)
 const MPacksPage = memo(PacksPage)
@@ -97,7 +93,6 @@ const VIEW_KEY = "wxrot.view"
 /** 视图 ↔ 英文路径:URL 首段即视图名,可直书可收藏。 */
 const VIEW_PATHS: Record<View, string> = {
   overview: "/overview",
-  chat: "/chat",
   projects: "/projects",
   messages: "/messages",
   packs: "/packs",
@@ -110,10 +105,12 @@ const PATH_VIEWS: Record<string, View> = Object.fromEntries(
   (Object.keys(VIEW_PATHS) as View[]).map((v) => [VIEW_PATHS[v].slice(1), v])
 )
 
-/** localStorage 上次视图:/ 兜底的数据源,默认对话(Codex 口子习惯)。 */
+/** localStorage 上次视图:/ 兜底的数据源,默认项目工作台(IA 2026-11-23
+ *  起「对话」退役;老用户存的 chat 一律映射到 projects)。 */
 function savedView(): View {
   const saved = localStorage.getItem(VIEW_KEY)
-  return saved && saved in PATH_VIEWS ? (saved as View) : "chat"
+  if (saved === "chat") return "projects"
+  return saved && saved in PATH_VIEWS ? (saved as View) : "projects"
 }
 
 /** 视图派生自 URL 首段;/ 与未知路径暂取 savedView,随后 replace 收口。 */
@@ -121,14 +118,20 @@ function viewFromPath(pathname: string): View {
   return PATH_VIEWS[pathname.split("/")[1] ?? ""] ?? savedView()
 }
 
-/** /chat/:projectId/s/:ccSessionId 解析;会话段用 cc_session_id(UUID,ADR-007
+/** /projects/:projectId/s/:ccSessionId 解析;会话段用 cc_session_id(UUID,ADR-007
  * 公开标识),不用库内自增行号——行号重建库即漂移且泄露内部计数。 */
 function chatRouteIds(pathname: string): { projectId: number | null; sessionCc: string | null } {
-  const m = /^\/chat(?:\/(\d+))?(?:\/s\/([A-Za-z0-9-]{8,64}))?/.exec(pathname)
+  const m = /^\/projects(?:\/(\d+))?(?:\/s\/([A-Za-z0-9-]{8,64}))?/.exec(pathname)
   return {
     projectId: m && m[1] ? Number(m[1]) : null,
     sessionCc: (m && m[2]) || null,
   }
+}
+
+/** 旧 /chat/… 深链 → /projects/…(微信推送的历史卡片全是旧链,必须兼容)。 */
+function chatLegacyRedirect(pathname: string): string | null {
+  if (!pathname.startsWith("/chat")) return null
+  return "/projects" + pathname.slice("/chat".length)
 }
 
 export default function App() {
@@ -140,7 +143,6 @@ export default function App() {
   const [records, setRecords] = useState<MessageRecord[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [needKey, setNeedKey] = useState(false)
-  const [projectId, setProjectId] = useState<number | null>(null)
   // 访问过即保活:切 tab 只切 hidden,不卸载——不重拉数据、图表动画不重放
   const [visited, setVisited] = useState<Set<View>>(() => new Set([view]))
   const [moreOpen, setMoreOpen] = useState(false) // 移动端「更多」弹层
@@ -166,6 +168,11 @@ export default function App() {
 
   // 路由落位:累加保活集合;/ 与未知路径 replace 到上次视图(写透的 wxrot.view)
   useEffect(() => {
+    const legacy = chatLegacyRedirect(location.pathname)
+    if (legacy) {
+      navigate(legacy, { replace: true })
+      return
+    }
     setVisited((prev) => (prev.has(view) ? prev : new Set(prev).add(view)))
     const seg = location.pathname.split("/")[1] ?? ""
     if (!(seg in PATH_VIEWS)) navigate(VIEW_PATHS[view], { replace: true })
@@ -183,9 +190,9 @@ export default function App() {
   // 那一拍若读到旧路径,会把用户刚 push 的 /projects 拽回 chat
   const syncChatRoute = useCallback(
     (pid: number | null, cc: string | null) => {
-      if (!location.pathname.startsWith("/chat")) return
+      if (!location.pathname.startsWith("/projects")) return
       navigate(
-        pid == null ? "/chat" : `/chat/${pid}${cc == null ? "" : `/s/${cc}`}`,
+        pid == null ? "/projects" : `/projects/${pid}${cc == null ? "" : `/s/${cc}`}`,
         { replace: true },
       )
     },
@@ -194,9 +201,8 @@ export default function App() {
   const chatIds = chatRouteIds(location.pathname)
 
   const openProject = useCallback((id: number) => {
-    setProjectId(id)
-    switchView("projects")
-  }, [switchView])
+    navigate(`/projects/${id}`)
+  }, [navigate])
   const openMessages = useCallback(() => switchView("messages"), [switchView])
 
   if (needKey && !getKey()) {
@@ -292,14 +298,7 @@ export default function App() {
             {n.key === "projects" && (
               <MProjectsPage
                 projects={projects}
-                selected={projectId}
-                onSelect={setProjectId}
                 onChanged={load}
-              />
-            )}
-            {n.key === "chat" && (
-              <MChatPage
-                projects={projects}
                 routeProjectId={chatIds.projectId}
                 routeSessionCc={chatIds.sessionCc}
                 syncRoute={syncChatRoute}

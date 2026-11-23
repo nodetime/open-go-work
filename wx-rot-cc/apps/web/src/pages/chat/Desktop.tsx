@@ -2,7 +2,8 @@
  *  消息流/输入卡)+ FilePanel 抽屉。逻辑全在 @/hooks/useChat,此处只渲染。
  *  移动分支已剥离(归 Mobile.tsx),保留桌面增强:双击复制锚点、hover
  *  行内改名/删除、Enter 发送提示等。 */
-import { Activity, ArrowUp, ChevronDown, Gauge, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, History, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, Zap } from "lucide-react"
+import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { cn } from "@/lib/utils"
@@ -22,7 +23,7 @@ import {
   PendingChips,
 } from "./shared"
 
-export function Desktop({ chat }: { chat: ChatView }) {
+export function Desktop({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   const {
     projects, sessionsMap, projectId, setProjectId, collapsed, toggleProject,
     newSession, pickSession, renaming, setRenaming, commitRename, removeSession,
@@ -51,11 +52,14 @@ export function Desktop({ chat }: { chat: ChatView }) {
             <p className="text-[10px] leading-tight text-muted-foreground/50">按项目分组</p>
           </div>
           <button
-            onClick={() => void newSession()}
+            onClick={() => {
+              workbench.closeDetail()
+              void newSession()
+            }}
             disabled={projectId == null}
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
           >
-            <Plus className="size-3" /> 新会话
+            <Plus className="size-3" /> 新聊天
           </button>
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
@@ -65,7 +69,7 @@ export function Desktop({ chat }: { chat: ChatView }) {
             const open = isCur || !collapsed[p.id] // 当前项目强制展开
             return (
               <div key={p.id}>
-                <div className="flex items-center">
+                <div className="group/proj flex items-center">
                   <button
                     onClick={() => toggleProject(p.id)}
                     title={open ? "收拢" : "展开"}
@@ -91,6 +95,18 @@ export function Desktop({ chat }: { chat: ChatView }) {
                     <span className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground/50">
                       {list.length}
                     </span>
+                  </button>
+                  <button
+                    title="项目详情(技能包/站点/流水)"
+                    onClick={() => workbench.openDetail(p.id)}
+                    className={cn(
+                      "hidden shrink-0 rounded p-0.5 transition-colors group-hover/proj:block",
+                      workbench.detailPid === p.id
+                        ? "text-primary"
+                        : "text-muted-foreground/50 hover:bg-muted hover:text-foreground"
+                    )}
+                  >
+                    <FolderCog className="size-3.5" strokeWidth={1.75} />
                   </button>
                 </div>
                 <div
@@ -179,8 +195,60 @@ export function Desktop({ chat }: { chat: ChatView }) {
             )
           })}
         </div>
+        {workbench.recent.length > 0 && (
+          <div className="mt-3 border-t border-border pt-2">
+            <h2 className="flex items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
+              <History className="size-3" strokeWidth={1.75} /> 最近
+            </h2>
+            {workbench.recent.map((r) => (
+              <button
+                key={r.sid}
+                onClick={() => workbench.openRecent(r)}
+                className="flex w-full items-center gap-2 truncate rounded-lg px-2.5 py-1.5 text-left text-[12px] text-foreground/70 transition-colors hover:bg-muted/60"
+              >
+                <span className="size-1 shrink-0 rounded-full bg-primary/40" />
+                <span className="truncate">{r.title || "未命名"}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="mt-3 border-t border-border pt-2">
+          <button
+            onClick={workbench.toggleCreating}
+            className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          >
+            <Plus className="size-3" /> 新项目
+          </button>
+          {workbench.newProjectNode && (
+            <div className="mt-1 px-1">{workbench.newProjectNode}</div>
+          )}
+        </div>
       </aside>
 
+      {workbench.detailPid != null && workbench.detailNode ? (
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex items-center gap-2 border-b border-border pb-2">
+            <button
+              title="返回会话"
+              onClick={workbench.closeDetail}
+              className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ChevronDown className="size-4 rotate-90" strokeWidth={1.75} />
+            </button>
+            <div className="min-w-0 flex-1 truncate text-sm">
+              <span className="text-muted-foreground/70">项目详情</span>
+              <span className="mx-1.5 text-muted-foreground/40">/</span>
+              <span className="font-medium">
+                {chat.projects.find((x) => x.id === workbench.detailPid)?.name ?? "…"}
+              </span>
+            </div>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto py-5">
+            <div className="mx-auto w-full max-w-3xl px-2 pb-4">{workbench.detailNode}</div>
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="flex min-w-0 flex-1 flex-col">
       <header className="border-b border-border pb-2">
         {/* 面包屑:项目 / 会话(层级一眼可辨);口号降级为 title */}
@@ -448,13 +516,14 @@ export function Desktop({ chat }: { chat: ChatView }) {
         </div>
       </div>
       </div>
-
       {filesOpen && (
         <FilePanel
           key={project?.id ?? "none"}
           source={projectFileSource}
           onClose={() => setFilesOpen(false)}
         />
+      )}
+        </>
       )}
     </div>
   )
