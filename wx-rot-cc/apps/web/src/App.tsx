@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
-import { ProjectTree } from "@/components/ProjectTree"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { ModelsPage } from "@/pages/ModelsPage"
 import { OverviewPage } from "@/pages/OverviewPage"
@@ -256,11 +255,7 @@ export default function App() {
             <div className="text-[11px] text-sidebar-muted">数字员工控制台</div>
           </div>
         </div>
-        {/* IA 二次校正(2026-11-23):项目树长在全局左栏(Codex 一栏到底),
-            会话是项目子资源;「项目」一级 tab 保留(用户明确要求),
-            其余低频导航小字下沉树底 */}
-        <ProjectTree projects={projects} activePid={chatIds.projectId} activeCc={chatIds.sessionCc} />
-        <nav className="mt-3 shrink-0 space-y-0.5 border-t border-sidebar-active/60 pt-2">
+        <nav className="space-y-0.5">
           {NAV.map((n) => {
             const Icon = n.icon
             const active = view === n.key
@@ -269,16 +264,16 @@ export default function App() {
                 key={n.key}
                 onClick={() => switchView(n.key)}
                 className={cn(
-                  "relative flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[13px] transition-colors",
+                  "relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
                   active
                     ? "bg-sidebar-active font-medium text-sidebar-foreground"
                     : "text-sidebar-muted hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
                 )}
               >
                 {active && (
-                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-emerald-400/90" />
+                  <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-emerald-400/90" />
                 )}
-                <Icon className="size-3.5" strokeWidth={1.75} />
+                <Icon className="size-4" strokeWidth={1.75} />
                 {n.label}
               </button>
             )
