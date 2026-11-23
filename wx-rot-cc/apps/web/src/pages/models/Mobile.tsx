@@ -472,7 +472,7 @@ function ModelForm({
   onDone: () => void
   onCancel: () => void
 }) {
-  const { f, set, msg, submit } = useModelForm(editing, preset, onDone)
+  const { f, set, msg, submit, test, testState } = useModelForm(editing, preset, onDone)
 
   return (
     <section className="rounded-lg border border-border bg-card p-3.5">
@@ -547,11 +547,28 @@ function ModelForm({
         <Button size="lg" className="flex-1" onClick={() => void submit()}>
           {editing ? "保存" : "创建"}
         </Button>
+        <Button
+          size="lg"
+          variant="outline"
+          disabled={testState === "loading"}
+          onClick={() => void test()}
+        >
+          {testState === "loading" ? "测试中…" : "测试"}
+        </Button>
         <Button size="lg" variant="outline" onClick={onCancel}>
           取消
         </Button>
       </div>
       {msg && <p className="mt-2 break-all text-xs text-destructive">{msg}</p>}
+      {testState && testState !== "loading" && (
+        <p
+          className={`mt-1 break-all text-xs ${testState.ok ? "text-emerald-600" : "text-destructive"}`}
+        >
+          {testState.ok
+            ? `✓ ${testState.detail}(${testState.latency_ms}ms)`
+            : `✗ ${testState.detail}`}
+        </p>
+      )}
     </section>
   )
 }

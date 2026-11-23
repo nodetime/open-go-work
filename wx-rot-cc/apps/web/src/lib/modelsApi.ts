@@ -116,6 +116,16 @@ export function probeModel(id: number): Promise<ProbeResult> {
   return sendJson<ProbeResult>("POST", `/api/models/${id}/probe`, {})
 }
 
+/** 表单直测(保存前):id 带上且 key 留空时后端借库存凭据。 */
+export function probeModelDraft(body: {
+  id?: number
+  litellm_model: string
+  base_url?: string
+  api_key?: string
+}): Promise<ProbeResult> {
+  return sendJson<ProbeResult>("POST", "/api/models/probe", body)
+}
+
 export type GatewayStatusDto = ModelsResponse["gateway"]
 
 /** 手动启动网关(幂等;start 要等健康检查,最长约 30s)。 */

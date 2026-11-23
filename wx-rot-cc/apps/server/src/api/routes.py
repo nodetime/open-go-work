@@ -58,6 +58,7 @@ from api.schemas import (
     MessageRecordItem,
     MkdirIn,
     ModelCreateIn,
+    ModelDraftProbeIn,
     ModelItem,
     ModelPatchIn,
     ModelsResponse,
@@ -2088,10 +2089,18 @@ async def models_key(request: Request, model_id: int) -> dict:
     return {"api_key": entry.api_key}
 
 
+def _reject_url_key(api_key: str) -> None:
+    """API Key 栏拒收 URL(11-23 实案:本服务地址被粘进 Key 栏存库,probe 恒 401)。"""
+    if api_key.strip().startswith(("http://", "https://")):
+        raise HTTPException(
+            422, "API Key 不能是 URL——是不是把地址粘到 Key 栏了?")
+
+
 @router.post("/api/models", response_model=ModelItem)
 async def models_create(request: Request, body: ModelCreateIn) -> ModelItem:
     """新增模型条目;置默认/视觉位时经 store 先清后置收回旧行,随后热重启网关。"""
     _admin(request)
+    _reject_url_key(body.api_key)
     store: ModelStore = request.app.state.models
     try:
         mid = store.create(
@@ -2139,6 +2148,8 @@ async def models_patch(
         raise HTTPException(422, "alias 不支持修改(删除重建)")
     if fields.get("api_key") == "":
         fields.pop("api_key")  # 空串 = 不变;不允许经 PATCH 清 key
+    if "api_key" in fields:
+        _reject_url_key(fields["api_key"])
     if fields:  # 置 is_default/is_vision 时 store 先清后置,唯一性成立
         store.update(model_id, **fields)
         await request.app.state.gateway.restart()  # no-op(null 检查/空串 pop 后无字段)不重启
@@ -2156,6 +2167,30 @@ async def models_delete(request: Request, model_id: int) -> object:
         raise HTTPException(404, f"模型 {model_id} 不存在")
     await request.app.state.gateway.restart()
     return {"ok": True}
+
+
+@router.post("/api/models/probe", response_model=ProbeResultOut)
+async def models_draft_probe(request: Request, body: ModelDraftProbeIn) -> ProbeResultOut:
+    """表单直测:保存前用表单值打上游——不落库、不重启网关。
+
+    编辑态表单 key 恒从空开始:id 带上且 key 留空时,借库存条目的凭据
+    (改了 base_url/模型名想先试试连通,key 没动就不用重粘)。
+    """
+    _admin(request)
+    store: ModelStore = request.app.state.models
+    saved = store.get(body.id) if body.id is not None else None
+    if body.id is not None and saved is None:
+        raise HTTPException(404, f"模型 {body.id} 不存在")
+    entry = ModelEntry(
+        alias=(body.alias or (saved.alias if saved else "")).strip() or "draft",
+        litellm_model=(body.litellm_model
+                       or (saved.litellm_model if saved else "")).strip(),
+        base_url=body.base_url.strip() or (saved.base_url if saved else ""),
+        api_key=body.api_key.strip() or (saved.api_key if saved else ""),
+    )
+    prober: ModelProber = request.app.state.prober
+    r = await prober.probe(entry)
+    return ProbeResultOut(ok=r.ok, latency_ms=r.latency_ms, detail=r.detail)
 
 
 @router.post("/api/models/{model_id}/probe", response_model=ProbeResultOut)

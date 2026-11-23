@@ -143,6 +143,16 @@ class ModelCreateIn(BaseModel):
     remark: str = ""
 
 
+class ModelDraftProbeIn(BaseModel):
+    """表单直测(保存前试连):id 带上且 api_key 留空时,用库存条目的凭据。"""
+
+    id: int | None = None
+    alias: str = ""
+    litellm_model: str = ""
+    base_url: str = ""
+    api_key: str = ""
+
+
 class ModelPatchIn(BaseModel):
     """模型补丁:exclude_unset 语义,未传不动。
 

@@ -9,6 +9,7 @@ import {
   gatewayStart,
   gatewayStop,
   probeModel,
+  probeModelDraft,
   updateModel,
   type ModelEntryItem,
   type ModelPatchBody,
@@ -276,5 +277,31 @@ export function useModelForm(
     }
   }
 
-  return { f, set, msg, submit }
+  /** 表单直测(保存前):用当前表单值打上游;编辑态 key 留空借库存凭据。 */
+  const [testState, setTestState] = useState<ProbeState | null>(null)
+  async function test() {
+    if (!f.litellm_model.trim()) {
+      setTestState({ ok: false, latency_ms: 0, detail: "litellm_model 要先填" })
+      return
+    }
+    setTestState("loading")
+    try {
+      setTestState(
+        await probeModelDraft({
+          id: editing?.id,
+          litellm_model: f.litellm_model.trim(),
+          base_url: f.base_url.trim(),
+          api_key: f.api_key,
+        }),
+      )
+    } catch (e) {
+      setTestState({
+        ok: false,
+        latency_ms: 0,
+        detail: e instanceof Error ? e.message : "未知错误",
+      })
+    }
+  }
+
+  return { f, set, msg, submit, test, testState }
 }

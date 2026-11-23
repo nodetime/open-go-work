@@ -23,6 +23,7 @@ class FakeProber:
 
     def __init__(self):
         self.probed: list[str] = []
+        self.creds: list[tuple[str, str, str]] = []  # (alias, base_url, api_key)
         self.fetched: dict[str, str] | None = None
         self.upstream: list[str] = []
         self.error: Exception | None = None
@@ -30,6 +31,7 @@ class FakeProber:
     async def probe(self, entry):
         from domain.model_probe import ProbeResult
         self.probed.append(entry.alias)
+        self.creds.append((entry.alias, entry.base_url, entry.api_key))
         return ProbeResult(True, 12, f"HTTP 200 · {entry.alias} 链路通")
 
     async def fetch_models(self, base_url, api_key):
@@ -298,3 +300,51 @@ def test_网关手动启停_幂等与状态回传(env):
     r = client.post("/api/gateway/start")
     assert r.json()["state"] == "running"
     assert gateway.starts == 1
+
+
+def test_表单直测_不落库不碰网关(env):
+    """保存前试连:POST /api/models/probe 用表单值直打上游,零写入零重启。"""
+    client, models, gateway = env
+    prober = client.app.state.prober
+    r = client.post("/api/models/probe", json={
+        "alias": "glm-x", "litellm_model": "anthropic/glm-x",
+        "base_url": "https://x.cn", "api_key": "sk-draft"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True and "glm-x" in prober.probed
+    assert all(e.alias != "glm-x" for e in models.list_all())  # 未落库
+    assert gateway.restarts == 0  # 未动网关
+
+
+def test_表单直测_编辑态留空key用库存凭据(env):
+    """编辑表单 key 恒从空开始:直测带 id 且 key 空时,用库存 key 打上游。"""
+    client, _models, _gateway = env
+    prober: FakeProber = client.app.state.prober
+    mid = client.post("/api/models", json={
+        "alias": "glm", "litellm_model": "anthropic/glm",
+        "base_url": "https://x.cn", "api_key": "sk-saved"}).json()["id"]
+    prober.probed.clear()
+    r = client.post("/api/models/probe", json={
+        "id": mid, "alias": "glm", "litellm_model": "anthropic/glm",
+        "base_url": "https://x.cn", "api_key": ""})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert prober.creds[-1] == ("glm", "https://x.cn", "sk-saved")
+
+
+def test_创建时key长得像URL_422(env):
+    """11-23 实案:本服务地址被粘进 Key 栏存库,probe 恒 401——入口闭掉。"""
+    client, models, _gateway = env
+    r = client.post("/api/models", json={
+        "alias": "glm-5.4", "litellm_model": "anthropic/glm-5.4",
+        "base_url": "https://open.bigmodel.cn/api/anthropic",
+        "api_key": "http://8.218.79.152:8300/"})
+    assert r.status_code == 422
+    assert all(e.alias != "glm-5.4" for e in models.list_all())
+
+
+def test_补丁时key长得像URL_422(env):
+    client, _models, _gateway = env
+    mid = client.post("/api/models", json={
+        "alias": "glm", "litellm_model": "anthropic/glm",
+        "base_url": "https://x.cn", "api_key": "sk-1"}).json()["id"]
+    r = client.patch(f"/api/models/{mid}", json={"api_key": "https://x.cn/v1"})
+    assert r.status_code == 422
