@@ -113,6 +113,10 @@ function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void
           onKeyDown={(e) => e.key === "Enter" && f.submit()}
         />
       </label>
+      <p className="flex items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+        <FolderPlus className="size-3.5 shrink-0" strokeWidth={1.75} />
+        工作区文件夹:创建时自动分配在服务器 data/work/ 下,暂不开放自定义位置
+      </p>
       {f.msg && <p className="text-[11px] text-destructive">{f.msg}</p>}
       <div className="flex justify-end pt-1">
         <button
@@ -165,6 +169,10 @@ function GitForm({ onDone }: { onDone: () => void }) {
         </label>
       </div>
       {f.msg && <p className="text-[11px] text-destructive">{f.msg}</p>}
+      <p className="flex items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+        <FolderPlus className="size-3.5 shrink-0" strokeWidth={1.75} />
+        工作区文件夹:即该 Git 仓库本身(克隆到服务器),暂不开放自定义位置
+      </p>
       <div className="flex justify-end pt-1">
         <button
           onClick={f.doImport}
