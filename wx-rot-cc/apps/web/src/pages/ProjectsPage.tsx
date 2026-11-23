@@ -4,6 +4,7 @@
  *  项目详情插槽,按视口选皮(desktop/mobile);逻辑各自留在
  *  hooks/useChat 与 pages/projects/shared,此处只做装配。 */
 import { useCallback, useState } from "react"
+import { useNavigate } from "react-router-dom"
 import { useIsMobile } from "@/hooks/useIsMobile"
 import { useChat } from "@/hooks/useChat"
 import type { Project } from "@/lib/projectsApi"
@@ -34,16 +35,20 @@ export function ProjectsPage({
   onChanged,
   routeProjectId,
   routeSessionCc,
+  routeDetailPid,
   syncRoute,
 }: {
   projects: Project[]
   onChanged: () => void
   routeProjectId: number | null
   routeSessionCc: string | null
+  routeDetailPid: number | null
   syncRoute: (pid: number | null, cc: string | null) => void
 }) {
+  const navigate = useNavigate()
   const chat = useChat({ projects, routeProjectId, routeSessionCc, syncRoute })
-  const [detailPid, setDetailPid] = useState<number | null>(null)
+  // 详情态 URL 化(/projects/:pid/d):全局左栏 ⚙ 与壳内同源联动
+  const detailPid = routeDetailPid
   const [recent, setRecent] = useState<RecentChat[]>(readRecent)
   // 原 projects 页的新建表单逻辑(senders 从项目列表去重)原样复用
   const { senders, creating, toggleCreating, closeCreating } = useProjectsPage(
@@ -63,7 +68,6 @@ export function ProjectsPage({
   /** 最近会话直达:切项目 + 选线(pickSession 需要对象,经 sessionsMap 找)。 */
   const openRecent = useCallback(
     (r: RecentChat) => {
-      setDetailPid(null)
       if (chat.projectId !== r.pid) chat.setProjectId(r.pid)
       const s = (chat.sessionsMap[r.pid] ?? []).find((x) => x.id === r.sid)
       if (s) chat.pickSession(s)
@@ -75,8 +79,8 @@ export function ProjectsPage({
 
   const workbench: WorkbenchSlot = {
     detailPid,
-    openDetail: (pid) => setDetailPid(pid),
-    closeDetail: () => setDetailPid(null),
+    openDetail: (pid) => navigate(`/projects/${pid}/d`),
+    closeDetail: () => navigate(`/projects${detailPid != null ? `/${detailPid}` : ""}`),
     detailNode: detailProject ? (
       <ProjectDetail project={detailProject} onChanged={onChanged} />
     ) : null,

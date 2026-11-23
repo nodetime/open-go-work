@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
+import { ProjectTree } from "@/components/ProjectTree"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { ModelsPage } from "@/pages/ModelsPage"
 import { OverviewPage } from "@/pages/OverviewPage"
@@ -120,11 +121,17 @@ function viewFromPath(pathname: string): View {
 
 /** /projects/:projectId/s/:ccSessionId 解析;会话段用 cc_session_id(UUID,ADR-007
  * 公开标识),不用库内自增行号——行号重建库即漂移且泄露内部计数。 */
-function chatRouteIds(pathname: string): { projectId: number | null; sessionCc: string | null } {
-  const m = /^\/projects(?:\/(\d+))?(?:\/s\/([A-Za-z0-9-]{8,64}))?/.exec(pathname)
+/** /d = 项目详情态(IA 二次校正:详情入口在全局左栏,URL 化跨栏同步)。 */
+function chatRouteIds(pathname: string): {
+  projectId: number | null
+  sessionCc: string | null
+  detailPid: number | null
+} {
+  const m = /^\/projects(?:\/(\d+))?(?:\/s\/([A-Za-z0-9-]{8,64})|(\/d))?/.exec(pathname)
   return {
     projectId: m && m[1] ? Number(m[1]) : null,
     sessionCc: (m && m[2]) || null,
+    detailPid: m && m[3] && m[1] ? Number(m[1]) : null,
   }
 }
 
@@ -191,6 +198,7 @@ export default function App() {
   const syncChatRoute = useCallback(
     (pid: number | null, cc: string | null) => {
       if (!location.pathname.startsWith("/projects")) return
+      if (/\/d$/.test(location.pathname)) return // 详情态:选中回写不抹 /d 段
       navigate(
         pid == null ? "/projects" : `/projects/${pid}${cc == null ? "" : `/s/${cc}`}`,
         { replace: true },
@@ -240,7 +248,7 @@ export default function App() {
       </header>
 
       {/* 桌面侧栏:唯一的重色块 */}
-      <aside className="sticky top-0 hidden h-dvh flex-col bg-sidebar px-3 py-5 text-sidebar-foreground lg:flex">
+      <aside className="sticky top-0 hidden h-dvh flex-col bg-sidebar px-3 py-5 text-sidebar-foreground lg:flex min-h-0">
         <div className="mb-8 flex items-center gap-2.5 px-2">
           <Mark dark />
           <div>
@@ -248,8 +256,11 @@ export default function App() {
             <div className="text-[11px] text-sidebar-muted">数字员工控制台</div>
           </div>
         </div>
-        <nav className="space-y-0.5">
-          {NAV.map((n) => {
+        {/* IA 二次校正(2026-11-23):项目树长在全局左栏(Codex 一栏到底),
+            会话是项目子资源;低频导航收小字下沉树底 */}
+        <ProjectTree projects={projects} activePid={chatIds.projectId} activeCc={chatIds.sessionCc} />
+        <nav className="mt-3 shrink-0 space-y-0.5 border-t border-sidebar-active/60 pt-2">
+          {NAV.filter((n) => n.key !== "projects").map((n) => {
             const Icon = n.icon
             const active = view === n.key
             return (
@@ -257,16 +268,16 @@ export default function App() {
                 key={n.key}
                 onClick={() => switchView(n.key)}
                 className={cn(
-                  "relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
+                  "relative flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[13px] transition-colors",
                   active
                     ? "bg-sidebar-active font-medium text-sidebar-foreground"
                     : "text-sidebar-muted hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
                 )}
               >
                 {active && (
-                  <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-emerald-400/90" />
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-emerald-400/90" />
                 )}
-                <Icon className="size-4" strokeWidth={1.75} />
+                <Icon className="size-3.5" strokeWidth={1.75} />
                 {n.label}
               </button>
             )
@@ -301,6 +312,7 @@ export default function App() {
                 onChanged={load}
                 routeProjectId={chatIds.projectId}
                 routeSessionCc={chatIds.sessionCc}
+                routeDetailPid={chatIds.detailPid}
                 syncRoute={syncChatRoute}
               />
             )}
