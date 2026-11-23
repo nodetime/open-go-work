@@ -2,7 +2,7 @@
  *  (项目分组,归属「项目」一级 tab 的二级内容,Codex 形态)+ 主区(聊天/
  *  项目详情态)。树组件同时存在于全局左栏的版本已回退(ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
-import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, Gauge, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
@@ -25,8 +25,6 @@ import {
 
 export function Desktop({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   const {
-    projects, sessionsMap, projectId, setProjectId, collapsed, toggleProject,
-    newSession, pickSession, renaming, setRenaming, commitRename, removeSession,
     copyAnchor, sessionId,
     project, session, ccLink, copiedAnchor, filesOpen, setFilesOpen,
     scrollRef, handleScroll, loadingEarlier, turns, planAction, rewindTo,
@@ -43,187 +41,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
   const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
 
   return (
-    <div className="flex h-[calc(100dvh-4.5rem)] gap-4">
-      <aside className="flex w-56 shrink-0 flex-col pr-5">
-        <button
-          onClick={() => {
-            workbench.closeDetail()
-            void newSession()
-          }}
-          disabled={projectId == null}
-          className="mb-2 flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[12px] font-medium text-foreground/80 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
-        >
-          <Plus className="size-3.5" strokeWidth={2} /> 新建聊天
-        </button>
-        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-          {/* 区头:项目(IA 四定稿,对齐 Codex:项目→项目本体→会话;最近平级) */}
-          <h2 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">项目</h2>
-          <div className="space-y-1">
-          {projects.map((p) => {
-            const list = sessionsMap[p.id] ?? []
-            const isCur = projectId === p.id
-            // 折叠归用户控制(当前项目不再强制展开)
-            const open = !collapsed[p.id]
-            return (
-              <div key={p.id}>
-                <div className="group/proj flex items-center">
-                  <button
-                    onClick={() => toggleProject(p.id)}
-                    title={open ? "收拢" : "展开"}
-                    className="rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <ChevronDown
-                      className={cn(
-                        "size-3 transition-transform duration-200",
-                        !open && "-rotate-90"
-                      )}
-                    />
-                  </button>
-                  <button
-                    onClick={() => setProjectId(p.id)}
-                    className={cn(
-                      "ml-0.5 flex min-w-0 flex-1 items-baseline gap-1.5 truncate rounded px-1.5 py-1 text-left text-xs transition-colors",
-                      isCur
-                        ? "font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <span className="truncate">{p.name}</span>
-                    <span className="shrink-0 text-[10px] font-normal tabular-nums text-muted-foreground/50">
-                      {list.length}
-                    </span>
-                  </button>
-                  <button
-                    title="项目详情(技能包/站点/流水)"
-                    onClick={() => workbench.openDetail(p.id)}
-                    className={cn(
-                      "hidden shrink-0 rounded p-0.5 transition-colors group-hover/proj:block",
-                      workbench.detailPid === p.id
-                        ? "text-primary"
-                        : "text-muted-foreground/50 hover:bg-muted hover:text-foreground"
-                    )}
-                  >
-                    <FolderCog className="size-3.5" strokeWidth={1.75} />
-                  </button>
-                </div>
-                <div
-                  className={cn(
-                    "grid transition-[grid-template-rows] duration-200",
-                    open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
-                  )}
-                >
-                  <div className="overflow-hidden">
-                    <div className="mt-0.5 space-y-0.5">
-                      {list.map((s) => (
-                        <div
-                          key={s.id}
-                          className={cn(
-                            "group/ses flex w-full items-center gap-1 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
-                            sessionId === s.id
-                              ? "bg-primary/10 font-medium text-primary"
-                              : "text-foreground/75 hover:bg-muted/60"
-                          )}
-                        >
-                          {renaming === s.id ? (
-                            <input
-                              autoFocus
-                              defaultValue={s.title}
-                              maxLength={64}
-                              className="min-w-0 flex-1 rounded border border-input bg-background px-1.5 py-0.5 text-[13px] outline-none focus:border-primary/50"
-                              onBlur={(e) => void commitRename(s, e.target.value)}
-                              onKeyDown={(e) => {
-                                // 组合期放行:中文候选窗的 Enter 是上屏不是提交
-                                if (e.nativeEvent.isComposing) return
-                                if (e.key === "Enter") {
-                                  e.preventDefault()
-                                  void commitRename(s, e.currentTarget.value)
-                                }
-                                if (e.key === "Escape") setRenaming(null)
-                              }}
-                            />
-                          ) : (
-                            <>
-                              <button
-                                onClick={() => pickSession(s)}
-                                title={s.cc_session_id ? `${s.cc_session_id}(双击复制)` : undefined}
-                                onDoubleClick={() => s.cc_session_id && void copyAnchor(s.cc_session_id)}
-                                className="flex min-w-0 flex-1 items-center gap-2"
-                              >
-                                <span
-                                  className={cn(
-                                    "size-1.5 shrink-0 rounded-full",
-                                    sessionId === s.id && busy
-                                      ? "animate-pulse bg-amber-500"
-                                      : sessionId === s.id
-                                        ? "bg-primary"
-                                        : s.has_history
-                                          ? "bg-primary/40"
-                                          : "bg-border"
-                                  )}
-                                  title={sessionId === s.id && busy ? "执行中" : undefined}
-                                />
-                                <span className="truncate">{s.title || "未命名"}</span>
-                              </button>
-                              <button
-                                title="重命名"
-                                onClick={() => setRenaming(s.id)}
-                                className="hidden shrink-0 rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground group-hover/ses:block"
-                              >
-                                <Pencil className="size-3.5" strokeWidth={1.75} />
-                              </button>
-                              <button
-                                title="删除会话"
-                                onClick={() => void removeSession(s)}
-                                className="hidden shrink-0 rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-destructive/10 hover:text-destructive group-hover/ses:block"
-                              >
-                                <Trash2 className="size-3.5" strokeWidth={1.75} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      ))}
-                      {open && list.length === 0 && (
-                        <p className="px-2.5 py-1.5 text-[11px] text-muted-foreground/60">无会话</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-          </div>
-
-          {/* 最近:平级区头(与「项目」并排,IA 四定稿) */}
-          {workbench.recent.length > 0 && (
-            <div className="mt-3">
-              <h2 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">最近</h2>
-              {workbench.recent.map((r) => (
-                <button
-                  key={r.sid}
-                  onClick={() => workbench.openRecent(r)}
-                  className="flex w-full items-center gap-2 truncate rounded-lg px-2.5 py-1.5 text-left text-[12px] text-foreground/70 transition-colors hover:bg-muted/60"
-                >
-                  <span className="size-1 shrink-0 rounded-full bg-primary/40" />
-                  <span className="truncate">{r.title || "未命名"}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* 新项目:树底固定入口(IA 四定稿,Codex 底部风格) */}
-        <div className="shrink-0 border-t border-border pt-2">
-          <button
-            onClick={workbench.toggleCreating}
-            className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-          >
-            <Plus className="size-3" /> 新项目
-          </button>
-          {workbench.newProjectNode && (
-            <div className="mt-1 px-1">{workbench.newProjectNode}</div>
-          )}
-        </div>
-      </aside>
+    <div className="flex h-[calc(100dvh-4.5rem)]">
 
       {workbench.detailPid != null && workbench.detailNode ? (
         <div className="flex min-w-0 flex-1 flex-col">

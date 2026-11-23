@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
+import { ProjectTree } from "@/components/ProjectTree"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { ModelsPage } from "@/pages/ModelsPage"
 import { OverviewPage } from "@/pages/OverviewPage"
@@ -255,29 +256,18 @@ export default function App() {
             <div className="text-[11px] text-sidebar-muted">数字员工控制台</div>
           </div>
         </div>
+        {/* IA 五定稿:项目树区域整体常驻左栏,挂在「项目」tab 行正下方
+            (用户标注:中栏整块移入;树自足——新聊天/项目→会话/最近/新项目) */}
         <nav className="space-y-0.5">
-          {NAV.map((n) => {
-            const Icon = n.icon
-            const active = view === n.key
-            return (
-              <button
-                key={n.key}
-                onClick={() => switchView(n.key)}
-                className={cn(
-                  "relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
-                  active
-                    ? "bg-sidebar-active font-medium text-sidebar-foreground"
-                    : "text-sidebar-muted hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
-                )}
-              >
-                {active && (
-                  <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-emerald-400/90" />
-                )}
-                <Icon className="size-4" strokeWidth={1.75} />
-                {n.label}
-              </button>
-            )
-          })}
+          {NAV.filter((n) => ["overview", "projects"].includes(n.key)).map((n) => (
+            <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
+          ))}
+        </nav>
+        <ProjectTree projects={projects} activePid={chatIds.projectId} activeCc={chatIds.sessionCc} />
+        <nav className="mt-3 space-y-0.5 border-t border-sidebar-active/60 pt-2">
+          {NAV.filter((n) => !["overview", "projects"].includes(n.key)).map((n) => (
+            <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
+          ))}
         </nav>
         <div className="mt-auto px-3 py-2 text-[11px] leading-relaxed text-sidebar-muted">
           <span className="mr-1.5 inline-block size-1.5 rounded-full align-middle"
@@ -401,6 +391,36 @@ export default function App() {
         </button>
       </nav>
     </div>
+  )
+}
+
+/** 左栏 tab 行(五定稿:概览/项目在上,树居中,其余在下) */
+function NavBtn({
+  n,
+  active,
+  onClick,
+}: {
+  n: { key: View; label: string; icon: typeof Gauge }
+  active: boolean
+  onClick: () => void
+}) {
+  const Icon = n.icon
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
+        active
+          ? "bg-sidebar-active font-medium text-sidebar-foreground"
+          : "text-sidebar-muted hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
+      )}
+    >
+      {active && (
+        <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-emerald-400/90" />
+      )}
+      <Icon className="size-4" strokeWidth={1.75} />
+      {n.label}
+    </button>
   )
 }
 
