@@ -257,10 +257,11 @@ export default function App() {
           </div>
         </div>
         {/* IA 二次校正(2026-11-23):项目树长在全局左栏(Codex 一栏到底),
-            会话是项目子资源;低频导航收小字下沉树底 */}
+            会话是项目子资源;「项目」一级 tab 保留(用户明确要求),
+            其余低频导航小字下沉树底 */}
         <ProjectTree projects={projects} activePid={chatIds.projectId} activeCc={chatIds.sessionCc} />
         <nav className="mt-3 shrink-0 space-y-0.5 border-t border-sidebar-active/60 pt-2">
-          {NAV.filter((n) => n.key !== "projects").map((n) => {
+          {NAV.map((n) => {
             const Icon = n.icon
             const active = view === n.key
             return (

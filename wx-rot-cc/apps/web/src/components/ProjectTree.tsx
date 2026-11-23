@@ -94,12 +94,13 @@ export function ProjectTree({
         {projects.map((p) => {
           const list = sessions[p.id] ?? []
           const isCur = activePid === p.id
-          const open = isCur || !collapsed[p.id]
+          // 折叠完全归用户控制(修正:此前当前项目强制展开,点箭头收不动)
+          const open = !collapsed[p.id]
           return (
             <div key={p.id}>
               <div className="group/proj flex items-center">
                 <button
-                  onClick={() => setCollapsed((c) => ({ ...c, [p.id]: !open }))}
+                  onClick={() => setCollapsed((c) => ({ ...c, [p.id]: open }))}
                   title={open ? "收拢" : "展开"}
                   className="rounded p-0.5 text-sidebar-muted/50 transition-colors hover:bg-sidebar-active hover:text-sidebar-foreground"
                 >
@@ -111,7 +112,10 @@ export function ProjectTree({
                   />
                 </button>
                 <button
-                  onClick={() => navigate(`/projects/${p.id}`)}
+                  onClick={() => {
+                    setCollapsed((c) => ({ ...c, [p.id]: false })) // 点名即展开
+                    navigate(`/projects/${p.id}`)
+                  }}
                   className={cn(
                     "ml-0.5 flex min-w-0 flex-1 items-baseline gap-1.5 truncate rounded px-1.5 py-1.5 text-left text-[13px] transition-colors",
                     isCur
