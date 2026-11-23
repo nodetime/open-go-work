@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input"
 import { BarList, Heatmap, LineChart } from "@/components/charts"
 import { fmtTokens } from "@/lib/usageApi"
 import { fetchModelKey } from "@/lib/modelsApi"
-import { Eye, EyeOff } from "lucide-react"
+import { Check as CheckIcon, Copy, Eye, EyeOff } from "lucide-react"
 import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
 import { CloudDownload, Cpu, Plus, X } from "lucide-react"
@@ -21,13 +21,24 @@ import {
  *  逻辑全在 shared,此处只做渲染。 */
 export function ModelsDesktop({ onChanged }: { onChanged?: () => void }) {
   const ctl = useModelsCatalog(onChanged)
-  // 小眼睛:按需查看密钥明文(单条展开;再点收起)
+  // 小眼睛:按需查看密钥明文(单条展开;再点收起);明文可一键复制
   const [revealed, setRevealed] = useState<{ id: number; key: string } | null>(null)
+  const [copied, setCopied] = useState(false)
   const reveal = (id: number) => {
     if (revealed?.id === id) return setRevealed(null)
+    setCopied(false)
     fetchModelKey(id)
       .then((k: string) => setRevealed(k ? { id, key: k } : null))
       .catch(() => setRevealed(null))
+  }
+  const copyKey = (k: string) => {
+    navigator.clipboard
+      ?.writeText(k)
+      .then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      })
+      .catch(() => {})
   }
 
   return (
@@ -180,9 +191,28 @@ export function ModelsDesktop({ onChanged }: { onChanged?: () => void }) {
                         {m.has_key ? (
                           revealed?.id === m.id ? (
                             <span className="flex items-center gap-1.5">
-                              <code className="max-w-44 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/85">
+                              <code
+                                title="点击复制"
+                                onClick={() => copyKey(revealed.key)}
+                                className="max-w-40 cursor-copy truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/85"
+                              >
                                 {revealed.key}
                               </code>
+                              <button
+                                title="复制密钥"
+                                aria-label="复制密钥"
+                                onClick={() => copyKey(revealed.key)}
+                                className={
+                                  "shrink-0 transition-colors " +
+                                  (copied
+                                    ? "text-emerald-500"
+                                    : "text-muted-foreground/60 hover:text-primary")
+                                }
+                              >
+                                {copied
+                                  ? <CheckIcon className="size-3.5" strokeWidth={2} />
+                                  : <Copy className="size-3.5" strokeWidth={1.75} />}
+                              </button>
                               <button
                                 title="隐藏密钥"
                                 onClick={() => setRevealed(null)}
