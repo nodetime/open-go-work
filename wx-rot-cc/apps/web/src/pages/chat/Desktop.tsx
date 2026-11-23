@@ -2,7 +2,7 @@
  *  (项目分组,归属「项目」一级 tab 的二级内容,Codex 形态)+ 主区(聊天/
  *  项目详情态)。树组件同时存在于全局左栏的版本已回退(ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
-import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, History, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
@@ -45,27 +45,25 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
   return (
     <div className="flex h-[calc(100dvh-4.5rem)] gap-4">
       <aside className="flex w-56 shrink-0 flex-col pr-5">
-        <div className="flex items-center justify-between px-2 pb-2">
-          <div>
-            <h2 className="text-xs font-medium text-muted-foreground">会话</h2>
-            <p className="text-[10px] leading-tight text-muted-foreground/50">按项目分组</p>
-          </div>
-          <button
-            onClick={() => {
-              workbench.closeDetail()
-              void newSession()
-            }}
-            disabled={projectId == null}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
-          >
-            <Plus className="size-3" /> 新聊天
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+        <button
+          onClick={() => {
+            workbench.closeDetail()
+            void newSession()
+          }}
+          disabled={projectId == null}
+          className="mb-2 flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[12px] font-medium text-foreground/80 transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
+        >
+          <Plus className="size-3.5" strokeWidth={2} /> 新建聊天
+        </button>
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+          {/* 区头:项目(IA 四定稿,对齐 Codex:项目→项目本体→会话;最近平级) */}
+          <h2 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">项目</h2>
+          <div className="space-y-1">
           {projects.map((p) => {
             const list = sessionsMap[p.id] ?? []
             const isCur = projectId === p.id
-            const open = isCur || !collapsed[p.id] // 当前项目强制展开
+            // 折叠归用户控制(当前项目不再强制展开)
+            const open = !collapsed[p.id]
             return (
               <div key={p.id}>
                 <div className="group/proj flex items-center">
@@ -193,25 +191,28 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               </div>
             )
           })}
-        </div>
-        {workbench.recent.length > 0 && (
-          <div className="mt-3 border-t border-border pt-2">
-            <h2 className="flex items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
-              <History className="size-3" strokeWidth={1.75} /> 最近
-            </h2>
-            {workbench.recent.map((r) => (
-              <button
-                key={r.sid}
-                onClick={() => workbench.openRecent(r)}
-                className="flex w-full items-center gap-2 truncate rounded-lg px-2.5 py-1.5 text-left text-[12px] text-foreground/70 transition-colors hover:bg-muted/60"
-              >
-                <span className="size-1 shrink-0 rounded-full bg-primary/40" />
-                <span className="truncate">{r.title || "未命名"}</span>
-              </button>
-            ))}
           </div>
-        )}
-        <div className="mt-3 border-t border-border pt-2">
+
+          {/* 最近:平级区头(与「项目」并排,IA 四定稿) */}
+          {workbench.recent.length > 0 && (
+            <div className="mt-3">
+              <h2 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">最近</h2>
+              {workbench.recent.map((r) => (
+                <button
+                  key={r.sid}
+                  onClick={() => workbench.openRecent(r)}
+                  className="flex w-full items-center gap-2 truncate rounded-lg px-2.5 py-1.5 text-left text-[12px] text-foreground/70 transition-colors hover:bg-muted/60"
+                >
+                  <span className="size-1 shrink-0 rounded-full bg-primary/40" />
+                  <span className="truncate">{r.title || "未命名"}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 新项目:树底固定入口(IA 四定稿,Codex 底部风格) */}
+        <div className="shrink-0 border-t border-border pt-2">
           <button
             onClick={workbench.toggleCreating}
             className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"

@@ -3,7 +3,7 @@
  *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
  *  点按)、长文本 truncate/break-all、密度收紧(延续 wxrot 设计语言)。 */
 import { useState } from "react"
-import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, History, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
@@ -352,17 +352,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
       {sesOpen && (
         <div className="fixed inset-0 z-40 flex flex-col bg-background">
           <div className="flex items-center gap-2 border-b border-border px-2 py-1.5">
-            <div className="min-w-0 flex-1 pl-1">
-              <h2 className="text-sm font-medium">会话</h2>
-              <p className="text-[10px] leading-tight text-muted-foreground/50">按项目分组</p>
-            </div>
-            <button
-              onClick={() => void newSession()}
-              disabled={projectId == null}
-              className="flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border px-3 text-[11px] text-muted-foreground transition-colors active:border-primary/40 active:text-primary disabled:opacity-40"
-            >
-              <Plus className="size-3.5" /> 新聊天
-            </button>
+            <div className="min-w-0 flex-1 pl-1 text-[11px] font-medium text-muted-foreground">项目</div>
             <button
               title="关闭"
               aria-label="关闭会话列表"
@@ -372,11 +362,24 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
               <X className="size-5" strokeWidth={2} />
             </button>
           </div>
+          <div className="px-2 pt-2">
+            <button
+              onClick={() => {
+                setSesOpen(false)
+                void newSession()
+              }}
+              disabled={projectId == null}
+              className="flex h-10 w-full items-center justify-center gap-1.5 rounded-md border border-border text-[13px] font-medium text-foreground/80 transition-colors active:border-primary/40 active:text-primary disabled:opacity-40"
+            >
+              <Plus className="size-3.5" strokeWidth={2} /> 新建聊天
+            </button>
+          </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
             {projects.map((p) => {
               const list = sessionsMap[p.id] ?? []
               const isCur = projectId === p.id
-              const open = isCur || !collapsed[p.id] // 当前项目强制展开
+              // 折叠归用户控制(当前项目不再强制展开)
+              const open = !collapsed[p.id]
               return (
                 <div key={p.id}>
                   <div className="flex items-center">
@@ -487,10 +490,8 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             })}
           </div>
           {workbench.recent.length > 0 && (
-            <div className="border-t border-border px-3 py-2">
-              <h2 className="flex items-center gap-1 pb-1 text-xs font-medium text-muted-foreground">
-                <History className="size-3" strokeWidth={1.75} /> 最近
-              </h2>
+            <div className="px-3 pb-2 pt-1">
+              <h2 className="pb-1 text-[11px] font-medium text-muted-foreground">最近</h2>
               {workbench.recent.map((r) => (
                 <button
                   key={r.sid}
