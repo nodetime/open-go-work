@@ -1,22 +1,193 @@
-/** 新建项目卡片(2026-11-23:入口与表单都做成卡片式大点击区域——
- *  PC 居中弹卡、移动端贴底上拉;替代此前树底窄行展开的小区域)。
- *  表单复用 pages/projects 的 NewProjectForm / GitImportForm(逻辑零变化),
- *  创建成功后自动关卡(项目列表由 App 5s 轮询自刷新)。 */
+/** 新建项目卡片(2026-11-23 v2:弹层 review 重做)。
+ *  - 弹层内真 tab 切换(手动创建 | Git 导入),替代两卡片堆叠
+ *  - 表单竖排(label 上/输入下/主钮右下独占行),统一两 tab 节奏
+ *  - 遮罩加 backdrop-blur 聚焦;PC 居中卡,移动端贴底上拉
+ *  - 左栏一级动作 tab「＋ 新建项目」复用 NewProjectDialog(App 层)
+ *  表单逻辑复用 pages/projects/shared 的 hooks(逻辑零变化,只重排 UI)。 */
 import { useState } from "react"
-import { GitBranch, Plus, X } from "lucide-react"
-import { GitImportForm, NewProjectForm } from "@/pages/projects/Desktop"
+import { FolderPlus, GitBranch, Plus, X } from "lucide-react"
+import { useGitImportForm, useNewProjectForm } from "@/pages/projects/shared"
 
+type Tab = "manual" | "git"
+
+/** 纯弹层(受控):左栏动作 tab 与树底入口共用。 */
+export function NewProjectDialog({
+  open,
+  onClose,
+  senders,
+}: {
+  open: boolean
+  onClose: () => void
+  senders: string[]
+}) {
+  const [tab, setTab] = useState<Tab>("manual")
+  if (!open) return null
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 backdrop-blur-[2px] sm:items-center sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-card shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-5 pb-3 pt-4">
+          <h2 className="text-[15px] font-semibold">新建项目</h2>
+          <button
+            aria-label="关闭"
+            onClick={onClose}
+            className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        {/* tab 胶囊:两个入口二选一 */}
+        <div className="mx-5 mb-4 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+          {(
+            [
+              ["manual", "手动创建", Plus],
+              ["git", "Git 导入", GitBranch],
+            ] as const
+          ).map(([key, label, Icon]) => (
+            <button
+              key={key}
+              onClick={() => setTab(key)}
+              className={
+                "flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[13px] transition-colors " +
+                (tab === key
+                  ? "bg-background font-medium text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground")
+              }
+            >
+              <Icon className="size-3.5" strokeWidth={1.75} />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="px-5 pb-5">
+          {tab === "manual" ? (
+            <ManualForm senders={senders} onDone={onClose} />
+          ) : (
+            <GitForm onDone={onClose} />
+          )}
+        </div>
+
+        <p className="border-t border-dashed border-border px-5 py-2.5 text-center text-[10px] text-muted-foreground/60">
+          创建后项目会自动出现在左侧项目树
+        </p>
+      </div>
+    </div>
+  )
+}
+
+/** 手动创建:竖排表单(联系人/项目名),创建钮右下独占行。 */
+function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void }) {
+  const f = useNewProjectForm(senders, onDone)
+  return (
+    <div className="space-y-3.5">
+      <label className="block space-y-1.5 text-xs text-muted-foreground">
+        联系人 sender
+        {senders.length > 1 || !senders[0] ? (
+          <input
+            className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus:border-primary/50"
+            placeholder="微信发送者的 id"
+            value={f.sender}
+            onChange={(e) => f.setSender(e.target.value)}
+          />
+        ) : (
+          <span className="block break-all rounded-md bg-muted px-2.5 py-2 font-mono text-[11px] text-foreground/70">
+            {f.sender}
+          </span>
+        )}
+      </label>
+      <label className="block space-y-1.5 text-xs text-muted-foreground">
+        项目名称
+        <input
+          className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus:border-primary/50"
+          placeholder="如 店铺运营"
+          value={f.name}
+          onChange={(e) => f.setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && f.submit()}
+        />
+      </label>
+      {f.msg && <p className="text-[11px] text-destructive">{f.msg}</p>}
+      <div className="flex justify-end pt-1">
+        <button
+          onClick={f.submit}
+          className="flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
+        >
+          <Plus className="size-3.5" strokeWidth={2} /> 创建项目
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Git 导入:竖排表单(远端/项目名/分支),导入钮右下独占行。 */
+function GitForm({ onDone }: { onDone: () => void }) {
+  const f = useGitImportForm(onDone)
+  return (
+    <div className="space-y-3.5">
+      <label className="block space-y-1.5 text-xs text-muted-foreground">
+        Git 远端地址
+        <input
+          className="h-9 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12px] outline-none focus:border-primary/50"
+          placeholder="https://github.com/u/repo"
+          value={f.url}
+          onChange={(e) => f.setUrl(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !f.busy && f.doImport()}
+          disabled={f.busy}
+        />
+      </label>
+      <div className="grid grid-cols-[1fr_130px] gap-3">
+        <label className="block space-y-1.5 text-xs text-muted-foreground">
+          项目名
+          <input
+            className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus:border-primary/50"
+            placeholder="缺省用仓库名"
+            value={f.name}
+            onChange={(e) => f.setName(e.target.value)}
+            disabled={f.busy}
+          />
+        </label>
+        <label className="block space-y-1.5 text-xs text-muted-foreground">
+          分支
+          <input
+            className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus:border-primary/50"
+            placeholder="默认"
+            value={f.branch}
+            onChange={(e) => f.setBranch(e.target.value)}
+            disabled={f.busy}
+          />
+        </label>
+      </div>
+      {f.msg && <p className="text-[11px] text-destructive">{f.msg}</p>}
+      <div className="flex justify-end pt-1">
+        <button
+          onClick={f.doImport}
+          disabled={f.busy}
+          className="flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          <GitBranch className="size-3.5" strokeWidth={2} />
+          {f.busy ? "拉取中…" : "从 Git 导入"}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** 树底/抽屉入口(自带触发钮 + 弹层)。 */
 export function NewProjectCard({
   senders,
   variant = "sidebar",
 }: {
   senders: string[]
-  /** sidebar=深色左栏里的虚线卡入口;sheet=移动抽屉里的普通卡入口 */
   variant?: "sidebar" | "sheet"
 }) {
   const [open, setOpen] = useState(false)
-  const done = () => setOpen(false)
-
   return (
     <>
       <button
@@ -27,52 +198,10 @@ export function NewProjectCard({
             : "flex w-full items-center gap-2 rounded-lg border border-dashed border-border px-3 py-3 text-left text-[13px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
         }
       >
-        <Plus className="size-4 shrink-0" strokeWidth={2} />
+        <FolderPlus className="size-4 shrink-0" strokeWidth={1.75} />
         新建项目
       </button>
-
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-6"
-          onClick={done}
-        >
-          <div
-            className="max-h-[85dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-xl border border-border bg-card p-4 shadow-2xl sm:p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">新建项目</h2>
-              <button
-                aria-label="关闭"
-                onClick={done}
-                className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <section>
-              <h3 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <Plus className="size-3.5" /> 手动创建
-              </h3>
-              <NewProjectForm senders={senders} onDone={done} />
-            </section>
-
-            <div className="border-t border-dashed border-border" />
-
-            <section>
-              <h3 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <GitBranch className="size-3.5" /> 从 Git 导入
-              </h3>
-              <GitImportForm onDone={done} />
-            </section>
-
-            <p className="text-right text-[10px] text-muted-foreground/60">
-              创建后项目会自动出现在左侧项目树
-            </p>
-          </div>
-        </div>
-      )}
+      <NewProjectDialog open={open} onClose={() => setOpen(false)} senders={senders} />
     </>
   )
 }

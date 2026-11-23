@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
 import { ProjectTree } from "@/components/ProjectTree"
+import { NewProjectDialog } from "@/components/NewProjectCard"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { ModelsPage } from "@/pages/ModelsPage"
 import { OverviewPage } from "@/pages/OverviewPage"
@@ -22,6 +23,7 @@ import { fetchProjects, type Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
 import {
   Cpu,
+  FolderPlus,
   Gauge,
   Globe,
   MessageSquareText,
@@ -153,6 +155,7 @@ export default function App() {
   // 访问过即保活:切 tab 只切 hidden,不卸载——不重拉数据、图表动画不重放
   const [visited, setVisited] = useState<Set<View>>(() => new Set([view]))
   const [moreOpen, setMoreOpen] = useState(false) // 移动端「更多」弹层
+  const [newProjOpen, setNewProjOpen] = useState(false) // 新建项目弹卡(一级动作)
 
   const load = useCallback(() => {
     Promise.all([fetchStatus(), fetchMessages(), fetchProjects()])
@@ -262,6 +265,14 @@ export default function App() {
           {NAV.filter((n) => ["overview", "projects"].includes(n.key)).map((n) => (
             <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
           ))}
+          {/* 一级动作 tab:新建项目(2026-11-23,用户要求显眼入口;非视图,点击开弹卡不高亮) */}
+          <button
+            onClick={() => setNewProjOpen(true)}
+            className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm text-sidebar-muted transition-colors hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
+          >
+            <FolderPlus className="size-4" strokeWidth={1.75} />
+            新建项目
+          </button>
         </nav>
         <ProjectTree projects={projects} activePid={chatIds.projectId} activeCc={chatIds.sessionCc} />
         <nav className="mt-3 space-y-0.5 border-t border-sidebar-active/60 pt-2">
@@ -311,6 +322,13 @@ export default function App() {
           </div>
         ))}
       </main>
+
+      {/* 新建项目弹卡(一级动作 tab 与树底入口共用;senders 从项目列表派生) */}
+      <NewProjectDialog
+        open={newProjOpen}
+        onClose={() => setNewProjOpen(false)}
+        senders={[...new Set(projects.map((p) => p.sender))]}
+      />
 
       {/* 移动端「更多」弹层:低频视图(概览/模型/设置)从底栏唤起 */}
       {moreOpen && (
