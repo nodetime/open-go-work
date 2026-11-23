@@ -8,7 +8,7 @@ import { ChevronDown, FolderCog, Plus } from "lucide-react"
 import { fetchSessions, type ChatSession } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
-import { GitImportForm, NewProjectForm } from "@/pages/projects/Desktop"
+import { NewProjectCard } from "@/components/NewProjectCard"
 
 const RECENT_KEY = "wxrot.recentChats"
 const RECENT_MAX = 5
@@ -42,7 +42,6 @@ export function ProjectTree({
   const navigate = useNavigate()
   const [sessions, setSessions] = useState<Record<number, ChatSession[]>>({})
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({})
-  const [creating, setCreating] = useState(false)
   const [recent, setRecent] = useState<RecentChat[]>(readRecent)
 
   const load = useCallback((pid: number) => {
@@ -204,20 +203,9 @@ export function ProjectTree({
           </div>
         )}
 
-        {/* 新项目:原项目页新建入口收进树底 */}
+        {/* 新建项目:卡片式(大点击区,弹层表单;2026-11-23) */}
         <div className="mt-2 border-t border-sidebar-active/60 pt-2">
-          <button
-            onClick={() => setCreating((v) => !v)}
-            className="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-[12.5px] text-sidebar-muted transition-colors hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
-          >
-            <Plus className="size-3" /> 新项目
-          </button>
-          {creating && (
-            <div className="mt-1 space-y-2 px-1 pb-2">
-              <NewProjectForm senders={senders} onDone={() => setCreating(false)} />
-              <GitImportForm onDone={() => setCreating(false)} />
-            </div>
-          )}
+          <NewProjectCard senders={senders} />
         </div>
       </div>
     </div>

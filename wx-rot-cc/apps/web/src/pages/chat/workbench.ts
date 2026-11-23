@@ -20,10 +20,6 @@ export interface WorkbenchSlot {
   openDetail: (pid: number) => void
   closeDetail: () => void
   detailNode: ReactNode
-  /** 新建项目表单(creating 展开时渲染 newProjectNode) */
-  creating: boolean
-  toggleCreating: () => void
-  newProjectNode: ReactNode
   /** 最近会话(跨项目快进) */
   recent: RecentChat[]
   openRecent: (r: RecentChat) => void

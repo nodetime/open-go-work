@@ -1,8 +1,10 @@
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { BarList, Heatmap, LineChart } from "@/components/charts"
 import { fmtTokens } from "@/lib/usageApi"
+import { fetchModelKey } from "@/lib/modelsApi"
+import { Eye, EyeOff } from "lucide-react"
 import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
 import { CloudDownload, Cpu, Plus, X } from "lucide-react"
@@ -19,6 +21,14 @@ import {
  *  逻辑全在 shared,此处只做渲染。 */
 export function ModelsDesktop({ onChanged }: { onChanged?: () => void }) {
   const ctl = useModelsCatalog(onChanged)
+  // 小眼睛:按需查看密钥明文(单条展开;再点收起)
+  const [revealed, setRevealed] = useState<{ id: number; key: string } | null>(null)
+  const reveal = (id: number) => {
+    if (revealed?.id === id) return setRevealed(null)
+    fetchModelKey(id)
+      .then((k: string) => setRevealed(k ? { id, key: k } : null))
+      .catch(() => setRevealed(null))
+  }
 
   return (
     <div className="space-y-6">
@@ -167,7 +177,35 @@ export function ModelsDesktop({ onChanged }: { onChanged?: () => void }) {
                         {m.base_url || "—"}
                       </td>
                       <td className="px-4 py-2.5 text-[12px]">
-                        {m.has_key ? "已配置" : <span className="text-muted-foreground">未配置</span>}
+                        {m.has_key ? (
+                          revealed?.id === m.id ? (
+                            <span className="flex items-center gap-1.5">
+                              <code className="max-w-44 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/85">
+                                {revealed.key}
+                              </code>
+                              <button
+                                title="隐藏密钥"
+                                onClick={() => setRevealed(null)}
+                                className="text-muted-foreground/60 transition-colors hover:text-foreground"
+                              >
+                                <EyeOff className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1.5">
+                              已配置
+                              <button
+                                title="查看密钥"
+                                onClick={() => reveal(m.id)}
+                                className="text-muted-foreground/60 transition-colors hover:text-primary"
+                              >
+                                <Eye className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-muted-foreground">未配置</span>
+                        )}
                       </td>
                       <td className="px-4 py-2.5">
                         <Tag tone={m.enabled ? "primary" : undefined}>

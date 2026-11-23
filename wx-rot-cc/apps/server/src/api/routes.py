@@ -2076,6 +2076,18 @@ async def gateway_stop(request: Request) -> GatewayStatus:
     return _gateway_status(request)
 
 
+@router.get("/api/models/{model_id}/key")
+async def models_key(request: Request, model_id: int) -> dict:
+    """按需查看模型密钥明文(2026-11-23:列表接口照旧永不回传,三不原则
+    不破;单条查看是显式动作,语义等同凭证页的显示——管理台前端小眼睛)。"""
+    _admin(request)
+    entry = next(
+        (x for x in request.app.state.models.list_all() if x.id == model_id), None)
+    if entry is None:
+        raise HTTPException(404, "模型不存在")
+    return {"api_key": entry.api_key}
+
+
 @router.post("/api/models", response_model=ModelItem)
 async def models_create(request: Request, body: ModelCreateIn) -> ModelItem:
     """新增模型条目;置默认/视觉位时经 store 先清后置收回旧行,随后热重启网关。"""

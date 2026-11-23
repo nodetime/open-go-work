@@ -1,8 +1,10 @@
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { BarList, Heatmap, LineChart } from "@/components/charts"
 import { fmtTokens } from "@/lib/usageApi"
+import { fetchModelKey } from "@/lib/modelsApi"
+import { Eye, EyeOff } from "lucide-react"
 import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
 import { Activity, CloudDownload, Cpu, Pencil, Plus, Trash2, X } from "lucide-react"
@@ -19,6 +21,13 @@ import {
  *  触控目标≥40px、长文本 break-all、密度收紧;逻辑全在 shared。 */
 export function ModelsMobile({ onChanged }: { onChanged?: () => void }) {
   const ctl = useModelsCatalog(onChanged)
+  const [revealed, setRevealed] = useState<{ id: number; key: string } | null>(null)
+  const reveal = (id: number) => {
+    if (revealed?.id === id) return setRevealed(null)
+    fetchModelKey(id)
+      .then((k: string) => setRevealed(k ? { id, key: k } : null))
+      .catch(() => setRevealed(null))
+  }
 
   return (
     <div className="space-y-4">
@@ -167,7 +176,23 @@ export function ModelsMobile({ onChanged }: { onChanged?: () => void }) {
                   </p>
                   <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
                     <p className="break-all font-mono">{m.base_url || "—"}</p>
-                    <p>{m.has_key ? "密钥已配置" : "密钥未配置"}</p>
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      {m.has_key
+                        ? revealed?.id === m.id
+                          ? <>
+                              <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground/85">{revealed.key}</code>
+                              <button aria-label="隐藏密钥" onClick={() => setRevealed(null)} className="text-muted-foreground/60 active:text-foreground">
+                                <EyeOff className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                            </>
+                          : <>
+                              密钥已配置
+                              <button aria-label="查看密钥" onClick={() => reveal(m.id)} className="text-muted-foreground/60 active:text-primary">
+                                <Eye className="size-3.5" strokeWidth={1.75} />
+                              </button>
+                            </>
+                        : "密钥未配置"}
+                    </p>
                     {m.remark && <p className="break-all">{m.remark}</p>}
                   </div>
                   <ProbeBadge state={ctl.probing[m.id]} />

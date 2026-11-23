@@ -102,6 +102,16 @@ export async function deleteModel(id: number): Promise<void> {
 }
 
 /** 探测单条可用性:直打上游(不依赖网关状态);只读,不动网关。 */
+/** 按需查看单条模型密钥明文(小眼睛;列表接口照旧永不回传)。 */
+export async function fetchModelKey(id: number): Promise<string> {
+  const res = await fetch(`/api/models/${id}/key`, {
+    headers: { "X-Admin-Key": getKey() },
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return ((await res.json()) as { api_key: string }).api_key
+}
+
 export function probeModel(id: number): Promise<ProbeResult> {
   return sendJson<ProbeResult>("POST", `/api/models/${id}/probe`, {})
 }

@@ -5,6 +5,7 @@
 import { useState } from "react"
 import { Activity, ArrowUp, ChevronDown, FolderCog, Gauge, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
+import { NewProjectCard } from "@/components/NewProjectCard"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { cn } from "@/lib/utils"
@@ -43,6 +44,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
   } = chat
 
   const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
+  const senders = [...new Set(chat.projects.map((p) => p.sender))]
 
   /** 项目详情态(IA 2026-11-23):整页切换,返回回到会话。 */
   if (workbench.detailPid != null && workbench.detailNode) {
@@ -508,15 +510,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             </div>
           )}
           <div className="border-t border-border px-3 py-2">
-            <button
-              onClick={workbench.toggleCreating}
-              className="flex w-full items-center gap-1 rounded-lg px-2 py-2 text-left text-[13px] text-muted-foreground transition-colors active:bg-muted/60"
-            >
-              <Plus className="size-3.5" /> 新项目
-            </button>
-            {workbench.newProjectNode && (
-              <div className="mt-1">{workbench.newProjectNode}</div>
-            )}
+            <NewProjectCard senders={senders} variant="sheet" />
           </div>
         </div>
       )}

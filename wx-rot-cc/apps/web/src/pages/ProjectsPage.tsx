@@ -10,12 +10,7 @@ import { useChat } from "@/hooks/useChat"
 import type { Project } from "@/lib/projectsApi"
 import { Desktop as ChatDesktop } from "@/pages/chat/Desktop"
 import { Mobile as ChatMobile } from "@/pages/chat/Mobile"
-import {
-  GitImportForm,
-  NewProjectForm,
-  ProjectDetail,
-} from "@/pages/projects/Desktop"
-import { useProjectsPage } from "@/pages/projects/shared"
+import { ProjectDetail } from "@/pages/projects/Desktop"
 import type { RecentChat, WorkbenchSlot } from "@/pages/chat/workbench"
 
 const RECENT_KEY = "wxrot.recentChats"
@@ -51,10 +46,6 @@ export function ProjectsPage({
   const detailPid = routeDetailPid
   const [recent, setRecent] = useState<RecentChat[]>(readRecent)
   // 原 projects 页的新建表单逻辑(senders 从项目列表去重)原样复用
-  const { senders, creating, toggleCreating, closeCreating } = useProjectsPage(
-    projects,
-    detailPid,
-  )
   const isMobile = useIsMobile()
 
   const pushRecent = useCallback((r: RecentChat) => {
@@ -83,25 +74,6 @@ export function ProjectsPage({
     closeDetail: () => navigate(`/projects${detailPid != null ? `/${detailPid}` : ""}`),
     detailNode: detailProject ? (
       <ProjectDetail project={detailProject} onChanged={onChanged} />
-    ) : null,
-    creating,
-    toggleCreating,
-    newProjectNode: creating ? (
-      <div className="space-y-2">
-        <NewProjectForm
-          senders={senders}
-          onDone={() => {
-            closeCreating()
-            onChanged()
-          }}
-        />
-        <GitImportForm
-          onDone={() => {
-            closeCreating()
-            onChanged()
-          }}
-        />
-      </div>
     ) : null,
     recent,
     openRecent,
