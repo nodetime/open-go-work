@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>技能包 · DDD 架构落地设计(工程版)</title>
+<style>
+  :root { --ink:#1a1f2e; --sub:#5a6274; --accent:#1d5bbf; --line:#e5e8ef; --bg:#f7f8fb; --ok:#0a7d3f; --warn:#b3261e; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; color:var(--ink); background:var(--bg); line-height:1.75; }
+  .page { max-width:820px; margin:0 auto; padding:44px 26px 60px; background:#fff; min-height:100vh; }
+  .kicker { font-size:13px; letter-spacing:2px; color:var(--accent); font-weight:600; }
+  h1 { font-size:24px; margin:6px 0 4px; }
+  .meta { color:var(--sub); font-size:13px; margin-bottom:22px; }
+  h2 { font-size:18px; margin:32px 0 10px; padding-left:12px; border-left:4px solid var(--accent); }
+  p { font-size:14px; margin:8px 0; }
+  pre { background:#f4f6fa; border:1px solid var(--line); border-radius:8px; padding:14px 16px; font-size:12.5px; overflow-x:auto; line-height:1.6; margin:10px 0; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  code { background:#f4f6fa; padding:1px 5px; border-radius:4px; font-size:12.5px; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:13.5px; }
+  th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { background:#f2f5fa; font-weight:600; }
+  .ok { color:var(--ok); font-weight:600; } .warn { color:var(--warn); font-weight:600; }
+  .box { background:#fff7e8; border-radius:8px; padding:14px 18px; font-size:14px; margin:14px 0; border:1px solid #f0e0c0; }
+  svg { display:block; margin:12px auto; max-width:100%; }
+  footer { margin-top:36px; font-size:12px; color:var(--sub); border-top:1px solid var(--line); padding-top:12px; }
+  .lbl { font-size:13px; fill:#1a1f2e; font-weight:700; }
+  .note { font-size:11px; fill:#5a6274; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="kicker">工程设计 · 技能包(临时插件套件)</div>
+  <h1>DDD 四层下怎么改代码</h1>
+  <div class="meta">2026-09-15 · 对应代码 open-go-work@056ea49 · 机制已真机验证(--plugin-dir 会话级生效)</div>
+
+  <h2>一、一句话需求</h2>
+  <p>用户消息 → 按规则选中若干「技能包」 → 该次 claude 执行追加 <code>--plugin-dir &lt;包目录&gt;</code> → 进程结束插件自然消失。<b>包的归属按用户隔离,路由规则是领域逻辑,参数拼接是基础设施细节。</b></p>
+
+  <h2>二、分层落点总览(先看这张)</h2>
+  <svg viewBox="0 0 780 320" width="780">
+    <rect x="10" y="14" width="750" height="52" rx="8" fill="#f2f5fa" stroke="#5a6274"/>
+    <text class="lbl" x="385" y="36" text-anchor="middle">api 层(薄路由)</text>
+    <text class="note" x="385" y="54" text-anchor="middle">/api/packs CRUD · /api/contacts/{sender}/packs 开通 · 管理台卡片</text>
+    <rect x="10" y="78" width="750" height="52" rx="8" fill="#eef7f0" stroke="#0a7d3f"/>
+    <text class="lbl" x="385" y="100" text-anchor="middle">application 层(编排,已有 ProcessMessage 扩展)</text>
+    <text class="note" x="385" y="118" text-anchor="middle">execute 里加一步:取用户的包 → 喂给 domain 路由 → 把选中包传给 ClaudeRunner</text>
+    <rect x="10" y="142" width="750" height="52" rx="8" fill="#f2f5fa" stroke="#1d5bbf" stroke-width="1.5"/>
+    <text class="lbl" x="385" y="164" text-anchor="middle">domain 层(纯 Python,零框架)</text>
+    <text class="note" x="385" y="182" text-anchor="middle">SkillRouter:消息文本 + 用户已开通包 → 选中包列表(#前缀/关键词/常驻) — 纯函数,单测覆盖</text>
+    <rect x="10" y="206" width="750" height="52" rx="8" fill="#fdf6f5" stroke="#b3261e" stroke-width="1.5"/>
+    <text class="lbl" x="385" y="228" text-anchor="middle">infrastructure 层(实现端口)</text>
+    <text class="note" x="385" y="246" text-anchor="middle">ClaudeCliRunner:packs → args 追加 --plugin-dir(白名单校验) · SqliteSkillPackStore 两张表</text>
+    <rect x="10" y="264" width="750" height="46" rx="8" fill="#fafafa" stroke="#5a6274" stroke-dasharray="5 4"/>
+    <text class="note" x="385" y="283" text-anchor="middle">架构契约不变:api→application→domain 单向依赖,上层不碰 infrastructure,domain 纯净</text>
+    <text class="note" x="385" y="299" text-anchor="middle">组装仍在 main.py(唯一允许同时看见两层的接线点)</text>
+  </svg>
+
+  <h2>三、domain:SkillRouter(新文件,本次唯一的领域规则)</h2>
+  <pre>// src/domain/skill_router.py —— 纯函数,不认识 SQLite/claude/微信
+
+class SkillRouter:
+    """消息 → 技能包 选择规则。"""
+    def __init__(self, *, keyword_map: dict[str, list[str]]): ...
+
+    def select(self, text: str, owned_packs: list[str]) -> list[str]:
+        # 1) 「#文案 帮我写…」:井号前缀精确点名,最强意图
+        # 2) 关键词命中:「小红书/标题」 → 文案包(仅限 owned_packs 内)
+        # 3) 常驻包:用户设置 always_on 的包无条件带上
+        # 返回去重后的包名列表;规则只做选择,不负责加载</pre>
+  <div class="box">为什么放 domain:选包规则是<b>业务决策</b>(哪个消息配哪个包),会被产品反复调整——必须纯函数 + 全量单测,和 ReplyPolicy 同等待遇。<b>不新建 SkillPack 领域实体</b>:包本身没有行为,只是数据(参照 Contact 的处理,值对象放 ports 层即可)。</div>
+
+  <h2>四、application:端口与编排</h2>
+  <pre>// src/application/ports.py 扩展
+
+@dataclass(frozen=True, slots=True)
+class SkillPack:
+    name: str          # 目录名(白名单键)
+    title: str
+    keywords: tuple[str, ...] = ()
+    always_on: bool = False   # 该用户视角下是否常驻
+
+class SkillPackStore(Protocol):
+    def packs_of(self, sender: str) -> list[SkillPack]: ...
+    def grant(self, sender: str, pack: str) -> bool: ...
+    def revoke(self, sender: str, pack: str) -> bool: ...
+
+class ClaudeRunner(Protocol):
+    async def run(self, prompt: str, session_id: str | None = None,
+                  *, packs: Sequence[str] = ()) -> ClaudeResult: ...</pre>
+  <pre>// src/application/process_message.py —— execute 中插入两行
+        owned = self._packs.packs_of(msg.sender)              # 端口取包
+        packs = self._router.select(msg.text, [p.name for p in owned])
+        result = await self._run_with_heartbeat(msg, session_id, packs)
+        # _run_with_heartbeat 透传 packs → self._claude.run(..., packs=packs)
+        # 心跳/超时/流水逻辑零改动;packs 为空时行为与现在完全一致(向后兼容)</pre>
+
+  <h2>五、infrastructure:两个实现</h2>
+  <pre>// src/infrastructure/claude_runner.py —— _exec 改动(核心 4 行)
+    def _exec(self, prompt, session_id, packs=()):
+        args = ["claude", "-p", prompt, "--output-format", "json"]
+        root = self._s.pack_root                     # 如 /data/packs
+        for name in packs:                           # 白名单校验,防路径注入
+            d = (root / name).resolve()
+            if not d.is_relative_to(root) or not (d / ".claude-plugin").is_dir():
+                raise ClaudeExecutionError(f"非法技能包: {name}")
+            args += ["--plugin-dir", str(d)]
+        ...
+        # create_subprocess_exec 数组传参,天然无 shell 注入</pre>
+  <pre>// src/infrastructure/repositories.py —— 两张表
+    skill_pack   (name PK, title, keywords 逗号分隔, updated_at)   -- 全局目录
+    user_pack    (sender+name PK, always_on, granted_at)            -- 用户开通</pre>
+  <pre>// migrations/versions/e005_skill_packs.py
+    create_table skill_pack / user_pack;(downgrade 对称 drop)</pre>
+
+  <h2>六、api:管理面(薄)</h2>
+  <table>
+    <tr><th>端点</th><th>作用</th><th>鉴权</th></tr>
+    <tr><td><code>GET/POST/DELETE /api/packs</code></td><td>包目录 CRUD(name/title/keywords)</td><td>admin</td></tr>
+    <tr><td><code>POST/DELETE /api/contacts/{sender}/packs</code></td><td>给用户开通/收回某包,可设 always_on</td><td>admin</td></tr>
+    <tr><td><code>GET /api/contacts/{sender}/packs</code></td><td>查某用户的包</td><td>admin</td></tr>
+  </table>
+  <p>管理台前端加一张 PackCard(照 SubscribeCard 的壳,不复活订阅逻辑)。包内容本体(目录/zip)放服务器 <code>PackRoot</code>,由部署脚本或后续 <code>--plugin-url</code> 远程拉取,不进 git。</p>
+
+  <h2>七、TDD 顺序(与工程门禁)</h2>
+  <table>
+    <tr><th>#</th><th>测试</th><th>层</th></tr>
+    <tr><td>1</td><td>SkillRouter:井号前缀/关键词/常驻/未开通不选/去重</td><td>domain 纯函数</td></tr>
+    <tr><td>2</td><td>ProcessMessage:fake runner 断言收到 packs;空包时现有 47 测全绿不动</td><td>application</td></tr>
+    <tr><td>3</td><td>SqliteSkillPackStore:开通/收回/列表</td><td>integration</td></tr>
+    <tr><td>4</td><td>_exec args 构造:合法包追加、非法包拒止(不真起进程,只测参数)</td><td>unit(mock exec)</td></tr>
+    <tr><td>5</td><td>端到端:真机发「#文案 …」收到套用技能的回复(人工验收)</td><td>验收</td></tr>
+  </table>
+
+  <h2>八、关键决策与边界</h2>
+  <table>
+    <tr><th>决策</th><th>理由</th></tr>
+    <tr><td>packs 作为 run() 关键字参数下推,而非全局配置</td><td>每消息每次执行独立选择——与「帮工上工发书」模型一一对应</td></tr>
+    <tr><td>包目录白名单 + resolve 校验</td><td>防路径穿越;包名只允许出现在库中</td></tr>
+    <tr><td>keyword_map 存库而非硬编码</td><td>运营调词不动代码</td></tr>
+    <tr><td>暂不做 zip/url 分发、计费扣次</td><td>先用本地目录跑通;远程分发(<code>--plugin-url</code>)与配额记账留到有付费用户时</td></tr>
+    <tr><td>容器化(玻璃房)不在本次范围</td><td>独立大项,按隔离方案 v2 单独排期</td></tr>
+  </table>
+
+  <footer>open-go-work 会话生成 · 2026-09-15 · 实现约 1.5 天(含测试与三个首发包内容)</footer>
+</div>
+</body>
+</html>

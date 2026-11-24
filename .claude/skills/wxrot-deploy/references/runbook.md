@@ -5,7 +5,7 @@
 ## 服务起不来 / 起了就挂
 
 ```bash
-journalctl --user -u wx-rot-cc -n 50 --no-pager -o cat
+journalctl --user -u open-go-work -n 50 --no-pager -o cat
 ```
 - **`claude: command not found`** → unit 的 PATH 丢了 nvm bin:重跑
   bootstrap 的 systemd 段(幂等重写 unit)
@@ -43,11 +43,11 @@ journalctl --user -u wx-rot-cc -n 50 --no-pager -o cat
 
 ## 数据要迁走 / 备份
 
-三件套 = `apps/server/data/`(整目录)+ `~/.config/wxrot/`(技能包等)
+三件套 = `apps/server/data/`(整目录)+ `~/.config/open-go-work/`(技能包等)
 + unit 文件。详见 checklist.md 迁移段。
 
 ## 禁止动作
 
 - ❌ `kill -9` uvicorn 主进程绕过 graceful(在途轮全部变残影)
-- ❌ 手改 data/wxrot.db 结构(migrations 走 alembic)
+- ❌ 手改 data/open-go-work.db 结构(migrations 走 alembic)
 - ❌ 把 .env / creds.json 内容贴进任何外部输出

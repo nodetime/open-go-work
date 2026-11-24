@@ -1,10 +1,10 @@
-# 单机拓扑(wx-rot-cc)
+# 单机拓扑(open-go-work)
 
 ## 进程树
 
 ```
 systemd --user
-└── wx-rot-cc.service(uvicorn,FastAPI 单进程,端口 8300)
+└── open-go-work.service(uvicorn,FastAPI 单进程,端口 8300)
     ├── Bridge daemon 线程(iLink SDK 长轮询:微信收发)
     ├── SenderLanes(每微信联系人一条 FIFO 协程道)
     ├── MessageAggregator(ADR-008 合并窗:20s 固定/3 条封轮)
@@ -35,7 +35,7 @@ systemd --user
 | 路径 | 内容 |
 |---|---|
 | creds.json(+.sync) | iLink 登录凭据(绑定微信后生成;丢了=重新扫码) |
-| wxrot.db | 主库:消息流水/轮次事件/项目/会话/方案/审批 |
+| open-go-work.db | 主库:消息流水/轮次事件/项目/会话/方案/审批 |
 | schedule.db | 定时任务库 |
 | litellm.yaml | 网关生成配置 |
 | work/pN/ | 各项目工作区(三流:uploads/deliver/tmp/repos) |
@@ -44,4 +44,4 @@ systemd --user
 
 - **PATH 必须显式带 nvm bin**:systemd 干净环境找不到 claude CLI(unit 模板已固化)
 - **graceful-shutdown 120**:在途 CC 轮的排干窗口,不许改小
-- 日志:`journalctl --user -u wx-rot-cc -f`
+- 日志:`journalctl --user -u open-go-work -f`

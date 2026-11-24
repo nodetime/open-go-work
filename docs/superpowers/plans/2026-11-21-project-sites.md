@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI + SQLAlchemy 2.0 + systemd user unit + pytest(后端);React+TS+Tailwind+shadcn(前端);FastMCP(MCP server)
 
-**Spec:** `wx-rot-cc/docs/adr/2026-11-21-project-sites-publishing.md`(ADR-013,先读它)
+**Spec:** `open-go-work/docs/adr/2026-11-21-project-sites-publishing.md`(ADR-013,先读它)
 
 ## Global Constraints
 
@@ -86,7 +86,7 @@ class SiteService:
 
 ### Task A3: SiteRunner(systemd user)+ SiteService 编排
 
-**Files:** Create `src/infrastructure/site_runner.py`(SystemdSiteRunner:unit 名 `wxrot-site-p{pid}-{name}.service`,生成 unit 到 `~/.config/systemd/user/`,daemon-reload,start/stop/is_active 经 `systemctl --user`(**带 XDG_RUNTIME_DIR 回填**,抄 `_common._subprocess_env` 模式),`StandardOutput=append:{dir}/logs/{name}.log`,`Restart=on-failure`;构造参数 `serve_ip: str = "0.0.0.0"` 备用);Create `src/application/site_service.py`(SiteService,构造:`projects: ProjectStore, site_stores: SiteStoreFactory, registry: PortRegistry, runner: SiteRunner, alerter=None`;publish 流程:配额→仲裁两查→runner.start→探活一次→双写;probe_all 3 连败置 dead + alerter);Modify `src/main.py`:构造与 `app.state.site_service`(探活定时器启动留给主会话合并阶段)
+**Files:** Create `src/infrastructure/site_runner.py`(SystemdSiteRunner:unit 名 `open-go-work-site-p{pid}-{name}.service`,生成 unit 到 `~/.config/systemd/user/`,daemon-reload,start/stop/is_active 经 `systemctl --user`(**带 XDG_RUNTIME_DIR 回填**,抄 `_common._subprocess_env` 模式),`StandardOutput=append:{dir}/logs/{name}.log`,`Restart=on-failure`;构造参数 `serve_ip: str = "0.0.0.0"` 备用);Create `src/application/site_service.py`(SiteService,构造:`projects: ProjectStore, site_stores: SiteStoreFactory, registry: PortRegistry, runner: SiteRunner, alerter=None`;publish 流程:配额→仲裁两查→runner.start→探活一次→双写;probe_all 3 连败置 dead + alerter);Modify `src/main.py`:构造与 `app.state.site_service`(探活定时器启动留给主会话合并阶段)
 **Test:** `tests/unit/test_site_service.py`(FakeRunner/FakeRegistry/临时项目;全流程:发布→running、配额第4个抛 SiteQuotaExceeded、端口冲突抛 SitePortConflict 且 occupied_by 指向占用者、暂停/恢复同端口、probe 3 连败→dead+alerter 收到告警)、`tests/unit/test_site_runner.py`(unit 文件内容含 Restart=on-failure 与 append 日志行;monkeypatch subprocess 断言 systemctl 调用)
 
 - [ ] 红→绿(全流程逐条)→ commit `feat(sites): 运行器与发布编排(配额/仲裁/探活)`

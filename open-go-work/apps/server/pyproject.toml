@@ -1,0 +1,64 @@
+[project]
+name = "open-go-work"
+version = "0.1.0"
+description = "微信 iLink 机器人桥接 Claude Code:普通微信群收发消息,后台调度 claude CLI 执行"
+authors = [
+    { name = "CodeYang", email = "32859257+1207575273@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.141.1",
+    "httpx>=0.28.1",
+    "pydantic-settings>=2.15.0",
+    "qrcode>=8.2",
+    "weixin-ilink>=0.3.5",
+    "uvicorn[standard]>=0.52.4",
+    "sqlalchemy>=2.0.52",
+    "alembic>=1.20.0",
+    "python-multipart>=0.0.32",
+    "pyyaml>=6.0",
+    "apscheduler>=3.11.3",
+    "mcp>=1.30.0",
+]
+
+# 网关可选组:litellm 体积大,运行时探测(未装则网关 off,CC 降级直连)。
+# 启用:uv sync --extra gateway
+[project.optional-dependencies]
+gateway = ["litellm[proxy]>=1.65.0", "prisma>=0.15.0"]
+
+# 平铺布局:src/ 下直接是 api/application/domain/... 顶级模块,不打包安装自身,
+# uv 只管依赖(虚拟项目)。运行:uv run uvicorn --app-dir src main:app
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "mypy==2.3.1",  # 精确锁版:CI 新版规则漂移会把绿灯打红(2026-11-20 实案)
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "ruff==0.16.7",  # 同上,与本地 .venv 验证过的版本一致
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+ignore_missing_imports = true # weixin-ilink 等第三方暂无类型标注
+
+# 领域层是纯 Python,类型要求最严(报告:domain 纯净由类型系统背书)
+[[tool.mypy.overrides]]
+module = "domain.*"
+disallow_untyped_defs = true
+disallow_any_generics = true
+warn_return_any = true

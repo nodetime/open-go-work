@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: wx-rot-cc/apps/server
+        working-directory: open-go-work/apps/server
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -37,14 +37,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: wx-rot-cc/apps/web
+        working-directory: open-go-work/apps/web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: wx-rot-cc/apps/web/package-lock.json
+          cache-dependency-path: open-go-work/apps/web/package-lock.json
       - name: 安装依赖(npm ci 锁定语义)
         run: npm ci
       - name: 构建(tsc 严格检查 + vite build)

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Docker 全面收敛 Rootless 模式 · 迁移报告</title>
+<style>
+  :root{
+    --paper:#FAF9F3; --ink:#24332C; --pine:#2F5D50; --pine-deep:#182820;
+    --line:#E6E5DC; --muted:#8A938D; --amber:#C77E2E; --danger:#B3453A; --card:#FFFFFF; --ok:#2F855A;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--paper);color:var(--ink);font:14.5px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:24px 14px 80px}
+  .wrap{max-width:980px;margin:0 auto}
+  .kicker{font-size:12px;letter-spacing:.35em;color:var(--pine);font-weight:600}
+  h1{font-size:26px;line-height:1.4;margin:12px 0 6px}
+  h1 em{font-style:normal;color:var(--pine);border-bottom:4px solid var(--amber);padding-bottom:2px}
+  .meta{color:var(--muted);font-size:12.5px;margin-bottom:18px}
+  .verdict{background:var(--pine-deep);color:var(--pine-fg);border-radius:14px;padding:18px 22px;font-size:15px}
+  .verdict b{color:#F0C892}
+  h2{font-size:19px;color:var(--pine);margin:34px 0 12px}
+  h2 .no{display:inline-block;width:28px;height:28px;border-radius:50%;background:var(--pine);color:#fff;text-align:center;line-height:28px;font-size:13px;margin-right:9px}
+  .card{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:14px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:10px}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:500;font-size:12.5px}
+  .pill{display:inline-block;font-size:11px;border-radius:9px;padding:1px 9px;white-space:nowrap}
+  .pill.ok{background:#D9EEE3;color:var(--ok);font-weight:600}
+  .pill.warn{background:#F6E8D8;color:var(--amber)}
+  .pill.bad{background:#F3E4E2;color:var(--danger)}
+  code{font:12.5px/1.6 ui-monospace,Consolas,monospace;background:#F2F1E8;padding:1px 6px;border-radius:4px}
+  img.full{width:100%;border-radius:12px;border:1.5px solid var(--line);margin:10px 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:700px){.grid2{grid-template-columns:1fr}}
+  .story{font-size:13.5px;color:var(--muted);padding:10px 14px;border-left:3px solid var(--line);margin:8px 0;background:#FDFDFB;border-radius:0 8px 8px 0}
+  .story b{color:var(--ink)}
+  .final{margin-top:30px;background:#FDF8F1;border:1.5px solid var(--amber);border-radius:14px;padding:18px 22px}
+  .final h3{color:var(--amber);font-size:16px;margin-bottom:10px}
+  .final li{margin:6px 0 6px 20px;font-size:14px}
+  .ref{font-size:12px;color:var(--muted);margin-top:26px;padding-top:12px;border-top:1px dashed var(--line)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kicker">OPS REPORT · WXROT 生产机</div>
+  <h1>Docker 全面收敛 <em>Rootless 模式</em> · 迁移报告</h1>
+  <p class="meta">执行日期:2026-11-06 · 执行者:数字员工(admin 授权) · 依据:docs/2026-10-20-docker-rootless-ops.md + 本日实时盘点</p>
+
+  <div class="verdict">
+    迁移完成:rootful daemon 上 <b>8 个容器全部收编至 rootless</b>(headlamp 除外——依赖已卸载的 k3s,经授权退役),
+    网站以 <b>真证书 HTTPS 200</b> 复活,evacuation 公网隧道 200,certbot 续期链路已重建。
+    rootful daemon 已停用,<b>服务器上不再有任何以 root 身份运行的 Docker 组件</b>。
+  </div>
+
+  <h2><span class="no">1</span>迁移前后对比</h2>
+  <img class="full" src="fig-before-after.png" alt="迁移前后对比图">
+
+  <h2><span class="no">2</span>执行时间线(六阶段实录)</h2>
+  <div class="card">
+    <table>
+      <tr><th style="width:16%">阶段</th><th>动作</th><th style="width:20%">结果</th></tr>
+      <tr><td>Phase 0 备份</td><td>5 个 named volumes tar 至 /data/docker-migration-backup + compose 目录归档(pgdata 9.4M / certbot-conf 7.6K / evac-data 1.1K 等)</td><td><span class="pill ok">PASS</span></td></tr>
+      <tr><td>Phase 1 镜像</td><td>save/load 迁移 <b>失败</b>——发现 rootful 镜像 blob 已丢失(指向被 k3s 卸载清掉的 /var/lib/containerd);改道:<b>源码重建 + 官方镜像重拉</b></td><td><span class="pill warn">改道成功</span></td></tr>
+      <tr><td>Phase 2 特权端口</td><td>rootlesskit setcap cap_net_bind_service(80/443 前置)</td><td><span class="pill ok">PASS</span></td></tr>
+      <tr><td>Phase 3 构建与起栈</td><td>codeyang 三镜像 build + 4 官方镜像 pull + evacuation build;rootful 停栈释放端口 → 卷数据中转灌入 → rootless 起栈</td><td><span class="pill ok">PASS(经三轮排障)</span></td></tr>
+      <tr><td>Phase 4 验证</td><td>8 容器全 Up / 真证书 HTTPS 200 / 80→443 跳转 301 / 隧道公网 200 / certbot 演练</td><td><span class="pill ok">PASS</span></td></tr>
+      <tr><td>Phase 5 收官</td><td>rootful daemon disable --now(不卸载不删数据,7 天观察期后清理)</td><td><span class="pill ok">PASS</span></td></tr>
+    </table>
+  </div>
+
+  <h2><span class="no">3</span>排障实录(三次红灯,三次归因)</h2>
+  <div class="card">
+    <div class="story"><b>红灯① alpine blob 损坏</b>:rootful 里连 alpine 都跑不起来,save 全灭。归因:该 daemon 使用 containerd 存储后端,blob 目录随 k3s 卸载被清,505M 残壳只剩元数据。<b>推论:运行中的 8 容器全靠「挂载保持」续命,一旦停止永远起不来</b>——迁移因此改为源码重建路线,塞翁失马。</div>
+    <div class="story"><b>红灯② certbot/evacuation 灌卷被 entrypoint 劫持</b>:certbot 镜像 entrypoint 把 sh -c 当成了子命令;evacuation-mgmt 镜像直接把服务跑起来了(3 分钟超时被系统回收)。修正:统一 <code>--entrypoint sh</code> 覆盖,数据用 <code>cp -a _data/. .</code>(保留隐藏文件 .well-known)。</div>
+    <div class="story"><b>红灯③ nginx crash loop</b>:双重根因——a) daemon 重启恢复容器时挂到了网络快照,DNS 解析不到 server(重建解决);b) nginx 配置反代了 headlamp,而 headlamp 已随 k3s 退役(配置文件两处 headlamp 引用注释停用,原文件备份 .bak-headlamp)。</div>
+  </div>
+
+  <h2><span class="no">4</span>验证矩阵</h2>
+  <div class="card">
+    <table>
+      <tr><th>验证项</th><th>方法</th><th>结果</th></tr>
+      <tr><td>容器在线</td><td>docker ps(9 个,含 rootless 原驻 gw-pg)</td><td><span class="pill ok">9/9 Up</span></td></tr>
+      <tr><td>HTTPS 主站</td><td>curl --cacert 真证书链验证 resume.nodetime.top</td><td><span class="pill ok">200</span></td></tr>
+      <tr><td>HTTP 跳转</td><td>80 端口 → 301 https</td><td><span class="pill ok">301</span></td></tr>
+      <tr><td>证书续期</td><td>certbot renew --dry-run(staging 环境)</td><td><span class="pill ok">演练全过:两域名 staging 续期成功</span></td></tr>
+      <tr><td>公网隧道</td><td>trycloudflare URL 外网回访 /data 与 /</td><td><span class="pill ok">200 / 200</span></td></tr>
+      <tr><td>数据库</td><td>PG 18 数据目录(18/docker)结构核验 + db 容器 healthy</td><td><span class="pill ok">PASS</span></td></tr>
+      <tr><td>平台无感</td><td>open-go-work /health 全程 200(gw-pg 在 rootless 未动)</td><td><span class="pill ok">200</span></td></tr>
+    </table>
+  </div>
+
+  <h2><span class="no">5</span>风险与遗留</h2>
+  <div class="card">
+    <table>
+      <tr><th>项</th><th>说明</th><th>处置</th></tr>
+      <tr><td>rootful 残壳</td><td>/var/lib/docker 505M(镜像 blob 已空,仅元数据)+ daemon disabled 但未卸载</td><td><span class="pill warn">观察 7 天后清理</span></td></tr>
+      <tr><td>k3s.nodetime.top 证书</td><td>certbot-conf 卷内遗留(k3s UI 用,k3s 已卸)</td><td><span class="pill warn">随下次 certbot 清理</span></td></tr>
+      <tr><td>evacuation quick tunnel</td><td>cloudflare 免费快隧道,<b>每次重启 URL 会变</b>(当前:contributing-strengthen-reid-salvador.trycloudflare.com)</td><td><span class="pill warn">生产化需换 named tunnel</span></td></tr>
+      <tr><td>headlamp 配置</td><td>nginx conf 中两处引用已注释停用,原文件备份 .bak-headlamp;k3s 回归时可恢复</td><td><span class="pill ok">可控</span></td></tr>
+      <tr><td>sysctl 持久化</td><td>net.ipv4.ip_unprivileged_port_start=80 已写入 /etc/sysctl.d/99-rootless-ports.conf(rootlesskit 的 setcap 与之双保险)</td><td><span class="pill ok">已固化</span></td></tr>
+    </table>
+  </div>
+
+  <div class="final">
+    <h3>最终形态与收益</h3>
+    <li>服务器上 <b>零 root Docker</b>:daemon 停用、权限归零,容器逃逸类风险面整体收敛</li>
+    <li>9 个容器统一由 <b>admin 用户级 systemd + linger</b> 托管,开机自启链路一处管理</li>
+    <li>所有容器的卷数据备份固化在 <b>/data/docker-migration-backup</b>(数据盘,56G 空闲)</li>
+    <li>运维手册(docs/2026-10-20-docker-rootless-ops.md)的双 daemon 章节已过时,待本次报告归档后合并改写</li>
+  </div>
+
+  <p class="ref">报告生成:数字员工(admin)· 2026-11-06 · 配图:迁移前后对比实拍 · 相关:docs/2026-10-20-docker-rootless-ops.md</p>
+</div>
+</body>
+</html>
