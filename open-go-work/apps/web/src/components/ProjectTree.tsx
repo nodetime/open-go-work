@@ -1,14 +1,14 @@
 /** 项目树(全局左栏主体,IA 2026-11-23 二次校正:Codex 形态一栏到底)。
- *  左栏 = ＋新聊天 → 项目分组(内嵌会话,缩进)→ 最近 → 新项目;
+ *  左栏 = ＋新聊天 → 项目分组(内嵌会话,缩进)→ 最近;
  *  点击经 URL 导航(路由是唯一真源,与主区 useChat 天然同步)。
- *  会话列表懒拉:项目展开时 fetchSessions;选中态由 routeProps 派生。 */
+ *  会话列表懒拉:项目展开时 fetchSessions;选中态由 routeProps 派生。
+ *  IA 六定稿:新建项目收一级 tab(树底入口删);整树可被「项目」tab 行收起。 */
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { ChevronDown, FolderCog, Plus } from "lucide-react"
 import { fetchSessions, type ChatSession } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
-import { NewProjectCard } from "@/components/NewProjectCard"
 
 const RECENT_KEY = "open-go-work.recentChats"
 const RECENT_MAX = 5
@@ -76,7 +76,6 @@ export function ProjectTree({
     else if (r.cc) navigate(`/projects/${r.pid}/s/${r.cc}`)
   }
 
-  const senders = [...new Set(projects.map((p) => p.sender))]
   const newPid = activePid ?? projects[0]?.id ?? null
 
   return (
@@ -202,11 +201,7 @@ export function ProjectTree({
             ))}
           </div>
         )}
-
-        {/* 新建项目:卡片式(大点击区,弹层表单;2026-11-23) */}
-        <div className="mt-2 border-t border-sidebar-active/60 pt-2">
-          <NewProjectCard senders={senders} />
-        </div>
+        {/* 新建项目:IA 六定稿收一级 tab 唯一入口(树底不再放重复按钮) */}
       </div>
     </div>
   )

@@ -1,5 +1,6 @@
 import { useState } from "react"
 import type { MessageRecord } from "@/lib/api"
+import { statsFrom, type StatsRow } from "@/features/messages/stats"
 import { cn } from "@/lib/utils"
 import {
   deliveryIcon,
@@ -15,14 +16,16 @@ import {
 
 /** 消息页·移动版:行式布局收紧——纵向堆叠、筛选改原生下拉(点按弹出),
  *  触控目标≥40px、长文本 truncate/break-all、active 替代 hover;
- *  入站/出站仍用左边线区分,不做聊天气泡;逻辑全在 shared。 */
-export function MessagesMobile({ records, onChanged }: MessagesPageProps) {
+ *  入站/出站仍用左边线区分,不做聊天气泡;逻辑全在 shared。
+ *  IA 六定稿:概览退役,统计条并入头部(移动版横向单行小数字)。 */
+export function MessagesMobile({ status, records, onChanged }: MessagesPageProps) {
   const { direction, setDirection, list } = useMessagesFlow(records)
 
   return (
     <div className="space-y-3">
       <header className="space-y-2.5 border-b border-border pb-3">
         <h1 className="text-lg font-semibold tracking-tight">消息</h1>
+        <StatsRowInline row={statsFrom(status)} />
         <div className="flex items-center gap-2">
           <p className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
             人机双向全量流水,点一条展开全文
@@ -52,6 +55,29 @@ export function MessagesMobile({ records, onChanged }: MessagesPageProps) {
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+/** 统计条·移动版:横向单行(数字+标签紧凑排),失败>0 标红;null 不渲染。 */
+function StatsRowInline({ row }: { row: StatsRow | null }) {
+  if (row == null) return null
+  const items: [string, number, boolean][] = [
+    ["收到", row.received, false],
+    ["回复", row.replied, false],
+    ["失败", row.failed, row.failed > 0],
+    ["排队", row.queued, row.queued > 0],
+  ]
+  return (
+    <div className="flex items-baseline gap-x-4 tabular-nums">
+      {items.map(([label, value, warn]) => (
+        <span key={label} className="flex items-baseline gap-1">
+          <span className={cn("text-[15px] font-semibold", warn && "text-destructive")}>
+            {value}
+          </span>
+          <span className="text-[11px] text-muted-foreground">{label}</span>
+        </span>
+      ))}
     </div>
   )
 }

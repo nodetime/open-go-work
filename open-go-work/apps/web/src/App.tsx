@@ -5,7 +5,6 @@ import { ProjectTree } from "@/components/ProjectTree"
 import { NewProjectDialog } from "@/components/NewProjectCard"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { ModelsPage } from "@/pages/ModelsPage"
-import { OverviewPage } from "@/pages/OverviewPage"
 import { PacksPage } from "@/pages/PacksPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
 import { SchedulesPage } from "@/pages/SchedulesPage"
@@ -19,52 +18,30 @@ import {
   type MessageRecord,
   type StatusResponse,
 } from "@/lib/api"
+import {
+  NAV,
+  TAB_BAR,
+  MORE_VIEWS,
+  VIEW_PATHS,
+  PATH_VIEWS,
+  savedView,
+  viewFromPath,
+  type View,
+} from "@/lib/navViews"
+import { useVitals } from "@/hooks/useVitals"
+import { vitalLamps } from "@/features/vitals/meta"
 import { fetchProjects, type Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
 import {
-  Cpu,
+  ChevronDown,
   FolderPlus,
-  Gauge,
-  Globe,
-  MessageSquareText,
   MoreHorizontal,
-  Package,
-  Settings,
-  Workflow,
   X,
-  Clock3,
 } from "lucide-react"
 
 declare const __BUILD_TIME__: string
 
-type View =
-  | "overview"
-  | "projects"
-  | "messages"
-  | "packs"
-  | "models"
-  | "schedules"
-  | "sites"
-  | "settings"
-
-const NAV: { key: View; label: string; icon: typeof Gauge }[] = [
-  { key: "overview", label: "概览", icon: Gauge },
-  { key: "projects", label: "项目", icon: Workflow },
-  { key: "messages", label: "消息", icon: MessageSquareText },
-  { key: "packs", label: "插件", icon: Package },
-  { key: "models", label: "模型", icon: Cpu },
-  { key: "schedules", label: "定时", icon: Clock3 },
-  { key: "sites", label: "站点", icon: Globe },
-  { key: "settings", label: "设置", icon: Settings },
-]
-
-/** 移动端底部 tab(拇指区,≤5 格规范):4 个高频直达 + 「更多」收低频。
- *  IA 2026-11-23:「对话」tab 退役,「项目」工作台(会话在内)进首格。 */
-const TAB_BAR: View[] = ["projects", "messages", "packs", "overview"]
-const MORE_VIEWS: View[] = ["models", "schedules", "sites", "settings"]
-
 /** 重页面 memo:props 引用稳定后,App 轮询/切 tab 不再触发其重渲染。 */
-const MOverviewPage = memo(OverviewPage)
 const MProjectsPage = memo(ProjectsPage)
 const MMessagesPage = memo(MessagesPage)
 const MPacksPage = memo(PacksPage)
@@ -90,36 +67,8 @@ function sameStatus(a: StatusResponse | null, b: StatusResponse): boolean {
  *
  * / 与未知路径兜底读 localStorage 的上次视图(老用户与 device_matrix 无感);
  * chat 三层路径 /chat/:pid/s/:sid 透传 ChatPage,选中项变化 replace 回写。
- */
+ * 视图表/兜底映射在 lib/navViews.ts(纯源,tests 直测;IA 六定稿:概览退役)。 */
 const VIEW_KEY = "open-go-work.view"
-
-/** 视图 ↔ 英文路径:URL 首段即视图名,可直书可收藏。 */
-const VIEW_PATHS: Record<View, string> = {
-  overview: "/overview",
-  projects: "/projects",
-  messages: "/messages",
-  packs: "/packs",
-  models: "/models",
-  schedules: "/schedules",
-  sites: "/sites",
-  settings: "/settings",
-}
-const PATH_VIEWS: Record<string, View> = Object.fromEntries(
-  (Object.keys(VIEW_PATHS) as View[]).map((v) => [VIEW_PATHS[v].slice(1), v])
-)
-
-/** localStorage 上次视图:/ 兜底的数据源,默认项目工作台(IA 2026-11-23
- *  起「对话」退役;老用户存的 chat 一律映射到 projects)。 */
-function savedView(): View {
-  const saved = localStorage.getItem(VIEW_KEY)
-  if (saved === "chat") return "projects"
-  return saved && saved in PATH_VIEWS ? (saved as View) : "projects"
-}
-
-/** 视图派生自 URL 首段;/ 与未知路径暂取 savedView,随后 replace 收口。 */
-function viewFromPath(pathname: string): View {
-  return PATH_VIEWS[pathname.split("/")[1] ?? ""] ?? savedView()
-}
 
 /** /projects/:projectId/s/:ccSessionId 解析;会话段用 cc_session_id(UUID,ADR-007
  * 公开标识),不用库内自增行号——行号重建库即漂移且泄露内部计数。 */
@@ -146,8 +95,9 @@ function chatLegacyRedirect(pathname: string): string | null {
 export default function App() {
   const location = useLocation()
   const navigate = useNavigate()
-  // 视图不再是 state:URL 首段派生,刷新/分享/前进后退天然一致
-  const view = viewFromPath(location.pathname)
+  // 视图不再是 state:URL 首段派生,刷新/分享/前进后退天然一致;
+  // 未知路径(含退役的 /overview)以 localStorage 存量收口
+  const view = viewFromPath(location.pathname) ?? savedView(localStorage.getItem(VIEW_KEY))
   const [status, setStatus] = useState<StatusResponse | null>(null)
   const [records, setRecords] = useState<MessageRecord[]>([])
   const [projects, setProjects] = useState<Project[]>([])
@@ -156,6 +106,8 @@ export default function App() {
   const [visited, setVisited] = useState<Set<View>>(() => new Set([view]))
   const [moreOpen, setMoreOpen] = useState(false) // 移动端「更多」弹层
   const [newProjOpen, setNewProjOpen] = useState(false) // 新建项目弹卡(一级动作)
+  // IA 六定稿:树区折叠态——「项目」tab 行是开关(项目视图内点行收/放)
+  const [treeCollapsed, setTreeCollapsed] = useState(false)
 
   const load = useCallback(() => {
     Promise.all([fetchStatus(), fetchMessages(), fetchProjects()])
@@ -211,11 +163,6 @@ export default function App() {
   )
   const chatIds = chatRouteIds(location.pathname)
 
-  const openProject = useCallback((id: number) => {
-    navigate(`/projects/${id}`)
-  }, [navigate])
-  const openMessages = useCallback(() => switchView("messages"), [switchView])
-
   if (needKey && !getKey()) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-sidebar p-4">
@@ -234,6 +181,7 @@ export default function App() {
   }
 
   const running = status?.state === "running"
+  const vitals = useVitals() // 命脉灯(概览退役,灯位下沉左栏底部)
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[216px_1fr]">
@@ -259,13 +207,32 @@ export default function App() {
             <div className="text-[11px] text-sidebar-muted">数字员工控制台</div>
           </div>
         </div>
-        {/* IA 五定稿:项目树区域整体常驻左栏,挂在「项目」tab 行正下方
-            (用户标注:中栏整块移入;树自足——新聊天/项目→会话/最近/新项目) */}
+        {/* IA 六定稿(2026-11-25):概览退役——上组 = 项目/消息;
+            「项目」tab 行是树区开关:不在项目视图点行=切过去并展开,
+            在项目视图再点一次=收/放整棵树(垂直空间还给左栏)。 */}
         <nav className="space-y-0.5">
-          {NAV.filter((n) => ["overview", "projects"].includes(n.key)).map((n) => (
-            <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
-          ))}
-          {/* 一级动作 tab:新建项目(2026-11-23,用户要求显眼入口;非视图,点击开弹卡不高亮) */}
+          {NAV.filter((n) => ["projects", "messages"].includes(n.key)).map((n) =>
+            n.key === "projects" ? (
+              <NavBtn
+                key={n.key}
+                n={n}
+                active={view === n.key}
+                onClick={() => {
+                  if (view !== "projects") {
+                    setTreeCollapsed(false)
+                    switchView("projects")
+                  } else {
+                    setTreeCollapsed((v) => !v)
+                  }
+                }}
+                chevron={!treeCollapsed}
+              />
+            ) : (
+              <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
+            )
+          )}
+          {/* 一级动作 tab:新建项目(2026-11-23,用户要求显眼入口;非视图,点击开弹卡不高亮;
+              IA 六定稿:唯一入口——树底不再放) */}
           <button
             onClick={() => setNewProjOpen(true)}
             className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm text-sidebar-muted transition-colors hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
@@ -274,19 +241,52 @@ export default function App() {
             新建项目
           </button>
         </nav>
-        <ProjectTree projects={projects} activePid={chatIds.projectId} activeCc={chatIds.sessionCc} />
+        {/* 树区折叠:grid-rows 过渡(与树内项目收合同款技巧),0fr 时 flex 让位 */}
+        <div
+          className={cn(
+            "grid min-h-0 transition-[grid-template-rows] duration-200",
+            treeCollapsed ? "grid-rows-[0fr] flex-none" : "grid-rows-[1fr] flex-1"
+          )}
+        >
+          <div className="flex min-h-0 flex-col overflow-hidden">
+            <ProjectTree
+              projects={projects}
+              activePid={chatIds.projectId}
+              activeCc={chatIds.sessionCc}
+            />
+          </div>
+        </div>
         <nav className="mt-3 space-y-0.5 border-t border-sidebar-active/60 pt-2">
-          {NAV.filter((n) => !["overview", "projects"].includes(n.key)).map((n) => (
+          {NAV.filter((n) => !["projects", "messages"].includes(n.key)).map((n) => (
             <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
           ))}
         </nav>
+        {/* 底部状态(IA 六定稿:概览退役,命脉灯下沉至此):在线/运行 + 双灯 */}
         <div className="mt-auto px-3 py-2 text-[11px] leading-relaxed text-sidebar-muted">
-          <span className="mr-1.5 inline-block size-1.5 rounded-full align-middle"
-            style={{ background: running ? "var(--primary)" : "var(--destructive)" }} />
-          {status ? (running ? "机器人在线" : "机器人离线") : "连接中"}
-          {status?.uptime_sec != null && (
-            <div className="mt-0.5 tabular-nums">运行 {fmtUptime(status.uptime_sec)}</div>
-          )}
+          <div>
+            <span className="mr-1.5 inline-block size-1.5 rounded-full align-middle"
+              style={{ background: running ? "var(--primary)" : "var(--destructive)" }} />
+            {status ? (running ? "机器人在线" : "机器人离线") : "连接中"}
+            {status?.uptime_sec != null && (
+              <span className="ml-1.5 tabular-nums">已运行 {fmtUptime(status.uptime_sec)}</span>
+            )}
+          </div>
+          <div className="mt-0.5">
+            {vitalLamps(vitals).map((l) => (
+              <span
+                key={l.key}
+                title={l.ok ? l.note : `${l.note}`}
+                className="mr-2.5 inline-flex items-center gap-1"
+              >
+                <span
+                  className="inline-block size-1.5 rounded-full align-middle"
+                  style={{ background: l.ok ? "var(--primary)" : "var(--destructive)" }}
+                />
+                {l.key}
+                {!l.ok && <span className="text-destructive">{l.note}</span>}
+              </span>
+            ))}
+          </div>
         </div>
       </aside>
 
@@ -294,15 +294,6 @@ export default function App() {
         {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden */}
         {NAV.filter((n) => visited.has(n.key)).map((n) => (
           <div key={n.key} className={view === n.key ? "block" : "hidden"}>
-            {n.key === "overview" && (
-              <MOverviewPage
-                status={status}
-                records={records}
-                projects={projects}
-                onOpenProject={openProject}
-                onOpenMessages={openMessages}
-              />
-            )}
             {n.key === "projects" && (
               <MProjectsPage
                 projects={projects}
@@ -313,7 +304,9 @@ export default function App() {
                 syncRoute={syncChatRoute}
               />
             )}
-            {n.key === "messages" && <MMessagesPage records={records} onChanged={load} />}
+            {n.key === "messages" && (
+              <MMessagesPage status={status} records={records} onChanged={load} />
+            )}
             {n.key === "packs" && <MPacksPage projects={projects} onChanged={load} />}
             {n.key === "models" && <MModelsPage onChanged={load} />}
             {n.key === "settings" && <MSettingsPage status={status} onChanged={load} />}
@@ -330,7 +323,7 @@ export default function App() {
         senders={[...new Set(projects.map((p) => p.sender))]}
       />
 
-      {/* 移动端「更多」弹层:低频视图(概览/模型/设置)从底栏唤起 */}
+      {/* 移动端「更多」弹层:低频视图(模型/定时/站点/设置)从底栏唤起 */}
       {moreOpen && (
         <>
           <div
@@ -412,20 +405,24 @@ export default function App() {
   )
 }
 
-/** 左栏 tab 行(五定稿:概览/项目在上,树居中,其余在下) */
+/** 左栏 tab 行(六定稿:项目/消息在上;项目行带树区折叠 chevron) */
 function NavBtn({
   n,
   active,
   onClick,
+  chevron,
 }: {
-  n: { key: View; label: string; icon: typeof Gauge }
+  n: { key: View; label: string; icon: typeof ChevronDown }
   active: boolean
   onClick: () => void
+  /** 项目行专用:树区展开态(箭头朝下);收起时 -rotate-90 朝右 */
+  chevron?: boolean
 }) {
   const Icon = n.icon
   return (
     <button
       onClick={onClick}
+      title={chevron !== undefined ? (chevron ? "收起项目树" : "展开项目树") : undefined}
       className={cn(
         "relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
         active
@@ -438,6 +435,15 @@ function NavBtn({
       )}
       <Icon className="size-4" strokeWidth={1.75} />
       {n.label}
+      {chevron !== undefined && (
+        <ChevronDown
+          className={cn(
+            "ml-auto size-3.5 shrink-0 text-sidebar-muted/70 transition-transform duration-200",
+            !chevron && "-rotate-90"
+          )}
+          strokeWidth={1.75}
+        />
+      )}
     </button>
   )
 }

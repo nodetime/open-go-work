@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { MessageRecord } from "@/lib/api"
+import { statsFrom, type StatsRow } from "@/features/messages/stats"
 import { cn } from "@/lib/utils"
 import {
   deliveryIcon,
@@ -15,8 +16,9 @@ import {
 } from "./shared"
 
 /** 消息页·桌面版:现有布局收编——双向流水的电报式呈现,
- *  入站/出站用左边线区分,不做聊天气泡;逻辑全在 shared,此处只做渲染。 */
-export function MessagesDesktop({ records, onChanged }: MessagesPageProps) {
+ *  入站/出站用左边线区分,不做聊天气泡;逻辑全在 shared,此处只做渲染。
+ *  IA 六定稿:概览退役,统计条并入头部(纸面直落一行,不套卡片)。 */
+export function MessagesDesktop({ status, records, onChanged }: MessagesPageProps) {
   const { direction, setDirection, list } = useMessagesFlow(records)
 
   return (
@@ -27,6 +29,7 @@ export function MessagesDesktop({ records, onChanged }: MessagesPageProps) {
           <p className="mt-0.5 text-[13px] text-muted-foreground">
             人机双向全量流水,点击任意一条展开全文
           </p>
+          <StatsBar row={statsFrom(status)} />
         </div>
         <Tabs value={direction} onValueChange={setDirection}>
           <TabsList>
@@ -48,6 +51,29 @@ export function MessagesDesktop({ records, onChanged }: MessagesPageProps) {
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+/** 统计条(概览退役迁入):四数纸面直落,失败>0 标红;row 为 null 不渲染。 */
+function StatsBar({ row }: { row: StatsRow | null }) {
+  if (row == null) return null
+  const items: [string, number, boolean][] = [
+    ["收到", row.received, false],
+    ["回复", row.replied, false],
+    ["失败", row.failed, row.failed > 0],
+    ["排队", row.queued, row.queued > 0],
+  ]
+  return (
+    <div className="mt-2.5 flex divide-x divide-border text-center">
+      {items.map(([label, value, warn], i) => (
+        <div key={label} className={cn("px-4", i === 0 && "pl-0")}>
+          <div className={cn("text-base font-semibold tabular-nums", warn && "text-destructive")}>
+            {value}
+          </div>
+          <div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div>
+        </div>
+      ))}
     </div>
   )
 }

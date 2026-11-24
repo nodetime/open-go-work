@@ -2,10 +2,11 @@
  *  方向筛选、流水时间格式化、改备注名、投递回执文案映射;
  *  两版 UI 只做渲染,禁止复制逻辑。 */
 import { useState } from "react"
-import { renameContact, type Delivery, type MessageRecord } from "@/lib/api"
+import { renameContact, type Delivery, type MessageRecord, type StatusResponse } from "@/lib/api"
 
-/** 页面入参(App.tsx 注入:全量消息 + 变更回调)。 */
+/** 页面入参(App.tsx 注入:状态(统计条数据源,IA 六定稿概览退役并入)+ 消息 + 变更回调)。 */
 export interface MessagesPageProps {
+  status: StatusResponse | null
   records: MessageRecord[]
   onChanged: () => void
 }
