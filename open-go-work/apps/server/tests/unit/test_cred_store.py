@@ -29,7 +29,7 @@ def test_读未知凭证返回空(tmp_path, monkeypatch):
 def test_掩码_短值全星_长值留头尾(tmp_path):
     assert mask("") == ""
     assert mask("short") == "*****"
-    assert mask("LTAI5t8VxzmmSw4UmsBMmGVb") == "LTAI****mGVb"
+    assert mask("LTAI5t8VEXAMPLEAK1234") == "LTAI****1234"
 
 
 def test_旧cookie文件迁移兼容(tmp_path, monkeypatch):
