@@ -236,9 +236,11 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             onKeyDown={handleInputKeyDown}
           />
         </div>
-        <div className="mt-1 flex flex-nowrap items-center gap-0.5 border-t border-foreground/15 pt-1.5">
-          {/* 一行锁定:发送钮不许被挤下坠(用户实报孤行);超宽由各件收缩消化。
-              重排(2026-11-26,通义式):+ 居最左,模型/上下文归右与发送同侧 */}
+        <div className="mt-1 flex min-w-0 flex-nowrap items-center gap-0.5 overflow-hidden border-t border-foreground/15 pt-1.5">
+          {/* 一行锁定:发送钮不许被挤下坠;超宽由收缩链消化,绝不穿卡(实拍
+              2026-11-26:发送钮穿透卡片右缘)。策略——保底件 shrink-0(+/指令/
+              发送),徽章与模型可缩(truncate),上下文钮极窄屏隐藏,
+              中间空隙 flex-1 可被吃掉;整行 overflow-hidden 兜底。 */}
           {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
           <input
             ref={fileInputRef}
@@ -277,7 +279,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
                 : "自动模式:直接干活,边干边汇报"}
             onClick={() => void cycleMode()}
             className={
-              "flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors " +
+              "flex h-8 min-w-0 shrink items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors " +
               (sessionMode === "plan"
                 ? "bg-amber-500/20 text-amber-600 ring-1 ring-amber-500/40 dark:text-amber-400"
                 : sessionMode === "bypass"
@@ -291,9 +293,9 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
               ? "📋 方案"
               : sessionMode === "bypass" ? "⚡ 全放权" : "💬 自动"}
           </button>
-          <span className="ml-auto" />
-          {/* 模型切换:点开向上弹菜单(点按语义) */}
-          <div ref={modelMenuRef} className="relative shrink-0">
+          <span className="min-w-0 flex-1" />
+          {/* 模型切换:点开向上弹菜单(点按语义);窄屏名字更紧 */}
+          <div ref={modelMenuRef} className="relative min-w-0 shrink">
             {modelMenu && (
               <ModelMenuList
                 models={enabledModels}
@@ -316,12 +318,12 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
               className="flex h-10 min-w-0 shrink items-center gap-0.5 rounded-full px-1.5 text-[11px] text-muted-foreground transition-colors active:bg-muted disabled:opacity-40"
             >
               <Zap className="size-3.5" strokeWidth={1.75} />
-              <span className="max-w-16 truncate">{session?.model_alias || "默认模型"}</span>
+              <span className="max-w-14 truncate max-[400px]:max-w-9">{session?.model_alias || "默认模型"}</span>
               <ChevronDown className="size-3" strokeWidth={2} />
             </button>
           </div>
           {ctxUsage && ctxUsage.requests > 0 && (
-            <div ref={ctxMenuRef} className="relative shrink-0">
+            <div ref={ctxMenuRef} className="relative shrink-0 max-[400px]:hidden">
               {ctxMenu && <CtxPopup usage={ctxUsage} />}
               <button
                 title="上下文构成"
