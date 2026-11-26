@@ -361,8 +361,9 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           >
             ⌸ {sessions.length}
           </span>
-          {/* 上下文构成(用户定调 2026-11-26:从工具栏移项目区右端):项目区
-              无 overflow-hidden,absolute 弹卡不再被裁;右对齐防溢出屏缘 */}
+          {/* 上下文构成(用户定调 2026-11-26:输入卡下方、发送按钮正下方
+              那行的最右端):此处无 overflow-hidden,absolute 弹卡不被裁,
+              右对齐防溢出屏缘 */}
           {ctxUsage && ctxUsage.requests > 0 && (
             <div ref={ctxMenuRef} className="relative shrink-0">
               {ctxMenu && <CtxPopup usage={ctxUsage} align="right" />}
@@ -370,7 +371,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
                 title="上下文构成"
                 aria-label="上下文构成"
                 onClick={() => setCtxMenu((v) => !v)}
-                className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-1 text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted"
+                className="ml-1 flex shrink-0 items-center gap-1 rounded-full px-1.5 py-1 text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted"
               >
                 <Gauge className="size-3.5" strokeWidth={1.75} />
                 {fmtTokens(ctxUsage.context_tokens)}
