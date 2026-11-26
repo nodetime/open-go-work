@@ -3,7 +3,7 @@
  *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
  *  点按)、长文本 truncate/break-all、密度收紧(延续 open-go-work 设计语言)。 */
 import { useState } from "react"
-import { Activity, ArrowUp, ChevronDown, FolderCog, FolderOpen, Gauge, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import { Activity, ArrowUp, CheckCircle2, ChevronDown, FolderCog, FolderOpen, Gauge, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { NewProjectCard } from "@/components/NewProjectCard"
 import { FilePanel } from "@/pages/FilePanel"
@@ -20,7 +20,6 @@ import {
   EmptyHero,
   ResPanel,
   ExecIndicator,
-  ModelMenuList,
   MTurnBubble,
   NewMsgsPill,
   PendingChips,
@@ -31,6 +30,10 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
   const [sesOpen, setSesOpen] = useState(false)
   // 项目快切 sheet(输入条项目区胶囊点开)
   const [projSheet, setProjSheet] = useState(false)
+  // 模型切换 sheet(工具栏模型图标点开):菜单不走 chat 的 modelMenu——
+  // 工具栏 overflow-hidden(收缩链兜底)会裁掉 absolute 弹层,手机实拍
+  // 2026-11-26:点击模型/上下文后弹层完全不可见;改底部 sheet 免疫裁剪
+  const [modelSheet, setModelSheet] = useState(false)
   const {
     projects, sessionsMap, projectId, setProjectId, sessions, setSessionId,
     collapsed, toggleProject, sessionId,
@@ -41,7 +44,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
     inputRef, handleInputChange, handleInputPaste, handleInputKeyDown,
     sessionMode, cycleMode, planActive,
-    modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, enabledModels,
+    refreshModels, changeModel, enabledModels,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send,
     openCmdPanel, typeCommand, projectFileSource,
@@ -241,8 +244,9 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
         <div className="mt-1 flex min-w-0 flex-nowrap items-center gap-0.5 overflow-hidden border-t border-foreground/15 pl-2 pr-1.5 pt-1.5">
           {/* 一行锁定:发送钮不许被挤下坠;超宽由收缩链消化,绝不穿卡(实拍
               2026-11-26:发送钮穿透卡片右缘)。策略——保底件 shrink-0(+/指令/
-              发送),徽章与模型可缩(truncate),上下文钮极窄屏隐藏,
-              中间空隙 flex-1 可被吃掉;整行 overflow-hidden 兜底。 */}
+              发送),模型钮瘦身纯图标,中间空隙 flex-1 可被吃掉;整行
+              overflow-hidden 兜底(用户定调 2026-11-26:上下文移项目区右端,
+              此区只留模型图标 + 发送)。 */}
           {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
           <input
             ref={fileInputRef}
@@ -296,49 +300,21 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
               : sessionMode === "bypass" ? "⚡ 全放权" : "💬 自动"}
           </button>
           <span className="min-w-0 flex-1" />
-          {/* 模型切换:点开向上弹菜单(点按语义);窄屏名字更紧 */}
-          <div ref={modelMenuRef} className="relative min-w-0 shrink">
-            {modelMenu && (
-              <ModelMenuList
-                models={enabledModels}
-                current={session?.model_alias}
-                onPick={(alias) => {
-                  void changeModel(alias)
-                  setModelMenu(false)
-                }}
-              />
-            )}
-            <button
-              title={session?.model_alias ? `模型:${session.model_alias}` : "切换会话模型"}
-              aria-label="会话模型"
-              disabled={!session}
-              onFocus={refreshModels}
-              onClick={() => {
-                refreshModels()
-                setModelMenu((v) => !v)
-              }}
-              className="flex h-10 min-w-0 shrink items-center gap-0.5 rounded-full px-1.5 text-[11px] text-muted-foreground transition-colors active:bg-muted disabled:opacity-40"
-            >
-              <Zap className="size-3.5" strokeWidth={1.75} />
-              <span className="max-w-14 truncate max-[400px]:max-w-9">{session?.model_alias || "默认模型"}</span>
-              <ChevronDown className="size-3" strokeWidth={2} />
-            </button>
-          </div>
-          {ctxUsage && ctxUsage.requests > 0 && (
-            <div ref={ctxMenuRef} className="relative shrink-0 max-[400px]:hidden">
-              {ctxMenu && <CtxPopup usage={ctxUsage} />}
-              <button
-                title="上下文构成"
-                aria-label="上下文构成"
-                onClick={() => setCtxMenu((v) => !v)}
-                className="flex h-10 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted"
-              >
-                <Gauge className="size-3.5" strokeWidth={1.75} />
-                {fmtTokens(ctxUsage.context_tokens)}
-                <ChevronDown className="size-3" strokeWidth={2} />
-              </button>
-            </div>
-          )}
+          {/* 模型切换:纯图标(用户定调 2026-11-26),菜单走底部 sheet——
+              工具栏 overflow-hidden 裁 absolute 弹层,向上弹在手机上不可见 */}
+          <button
+            title={session?.model_alias ? `模型:${session.model_alias}` : "切换会话模型"}
+            aria-label="会话模型"
+            disabled={!session}
+            onFocus={refreshModels}
+            onClick={() => {
+              refreshModels()
+              setModelSheet(true)
+            }}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground disabled:opacity-40"
+          >
+            <Zap className="size-4.5" strokeWidth={1.75} />
+          </button>
           {/* 主按钮合一(2026-11-26):空闲=发送(↑)/ busy=停止(■),任何时刻只有一个;
               busy 时排队发送走 Enter;按钮态只看 busy 不看输入内容(防误触歧义) */}
           <button
@@ -385,6 +361,23 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           >
             ⌸ {sessions.length}
           </span>
+          {/* 上下文构成(用户定调 2026-11-26:从工具栏移项目区右端):项目区
+              无 overflow-hidden,absolute 弹卡不再被裁;右对齐防溢出屏缘 */}
+          {ctxUsage && ctxUsage.requests > 0 && (
+            <div ref={ctxMenuRef} className="relative shrink-0">
+              {ctxMenu && <CtxPopup usage={ctxUsage} align="right" />}
+              <button
+                title="上下文构成"
+                aria-label="上下文构成"
+                onClick={() => setCtxMenu((v) => !v)}
+                className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-1 text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted"
+              >
+                <Gauge className="size-3.5" strokeWidth={1.75} />
+                {fmtTokens(ctxUsage.context_tokens)}
+                <ChevronDown className="size-3" strokeWidth={2} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -425,6 +418,52 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
                 <Plus className="size-4 shrink-0 text-primary" strokeWidth={2.25} />
                 新建项目
               </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* 模型切换 sheet:底部上拉(与项目快切同形态);工具栏 overflow-hidden
+          裁 absolute 弹层的替代方案,列表与 Desktop ModelMenuList 同源语义 */}
+      {modelSheet && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setModelSheet(false)} />
+          <div className="fixed inset-x-0 bottom-0 z-40 rounded-t-2xl border-t border-border bg-card pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-2xl">
+            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-muted" />
+            <p className="px-4 pb-1 text-[10px] tracking-widest text-muted-foreground/70">切换模型</p>
+            <div className="max-h-[50dvh] overflow-y-auto px-2 pb-1">
+              <button
+                onClick={() => {
+                  void changeModel("")
+                  setModelSheet(false)
+                }}
+                className={cn(
+                  "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
+                  !session?.model_alias ? "bg-primary/10 text-primary" : "active:bg-muted"
+                )}
+              >
+                <Zap className="size-4 shrink-0" strokeWidth={1.75} />
+                <span className="min-w-0 flex-1 truncate text-left">默认模型</span>
+                <span className="shrink-0 text-[10px] text-muted-foreground">跟随项目</span>
+                {!session?.model_alias && <CheckCircle2 className="size-4 shrink-0" />}
+              </button>
+              {enabledModels.map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => {
+                    void changeModel(m.alias)
+                    setModelSheet(false)
+                  }}
+                  className={cn(
+                    "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
+                    session?.model_alias === m.alias ? "bg-primary/10 text-primary" : "active:bg-muted"
+                  )}
+                >
+                  <Zap className="size-4 shrink-0" strokeWidth={1.75} />
+                  <span className="min-w-0 flex-1 truncate text-left">{m.alias}</span>
+                  {session?.model_alias === m.alias && <CheckCircle2 className="size-4 shrink-0" />}
+                </button>
+              ))}
             </div>
           </div>
         </>

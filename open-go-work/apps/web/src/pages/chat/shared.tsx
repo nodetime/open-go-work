@@ -880,8 +880,9 @@ export function ModelMenuList({ models, current, onPick }: {
   )
 }
 
-/** 上下文弹卡内容(两版共用):占用总量 + 构成(估算)+ 最大的轮次。 */
-export function CtxPopup({ usage }: { usage: UsageContext }) {
+/** 上下文弹卡内容(两版共用):占用总量 + 构成(估算)+ 最大的轮次。
+ *  align:锚定按钮左缘/右缘展开(Mobile 项目区右端用 right 防溢出屏缘)。 */
+export function CtxPopup({ usage, align = "left" }: { usage: UsageContext; align?: "left" | "right" }) {
   const cachePct = Math.round(
     (usage.cache_read /
       Math.max(
@@ -894,7 +895,10 @@ export function CtxPopup({ usage }: { usage: UsageContext }) {
   const fixed = usage.fixed_tokens ?? 0
   const histPct = Math.round((hist / Math.max(hist + fixed, 1)) * 100)
   return (
-    <div className="absolute bottom-full left-0 z-10 mb-2 w-64 rounded-lg border border-border bg-card py-2 shadow-lg">
+    <div className={
+      "absolute bottom-full z-10 mb-2 w-64 rounded-lg border border-border bg-card py-2 shadow-lg " +
+      (align === "right" ? "right-0" : "left-0")
+    }>
       <div className="px-3">
         <span className="block text-base font-semibold tabular-nums text-foreground">
           {usage.context_tokens.toLocaleString()}
