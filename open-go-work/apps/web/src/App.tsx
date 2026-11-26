@@ -162,6 +162,10 @@ export default function App() {
     [navigate, location.pathname]
   )
   const chatIds = chatRouteIds(location.pathname)
+  // 命脉灯(概览退役,灯位下沉左栏底部)。必须在下方 needKey early return
+  // 之前调用:挂在 return 后会在 401→needKey 翻转时跳过该 hook,炸
+  // "Rendered fewer hooks"(实测偶发白屏的根因,2026-11-26 修复)
+  const vitals = useVitals()
 
   if (needKey && !getKey()) {
     return (
@@ -181,7 +185,6 @@ export default function App() {
   }
 
   const running = status?.state === "running"
-  const vitals = useVitals() // 命脉灯(概览退役,灯位下沉左栏底部)
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[216px_1fr]">

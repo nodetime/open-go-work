@@ -220,7 +220,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             onKeyDown={handleInputKeyDown}
           />
         </div>
-        <div className="flex items-center gap-1 pt-0.5">
+        <div className="mt-1 flex items-center gap-1 border-t border-foreground/15 pt-1.5">
           {/* 工具栏重排(2026-11-26,通义式):+ 上传居最左,模型/上下文归右
               与发送同侧——附加功能靠左,核心操作(模型+发送)靠右 */}
           {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}

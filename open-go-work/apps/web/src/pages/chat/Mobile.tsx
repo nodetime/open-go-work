@@ -236,7 +236,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             onKeyDown={handleInputKeyDown}
           />
         </div>
-        <div className="flex flex-nowrap items-center gap-0.5 pt-0.5">
+        <div className="mt-1 flex flex-nowrap items-center gap-0.5 border-t border-foreground/15 pt-1.5">
           {/* 一行锁定:发送钮不许被挤下坠(用户实报孤行);超宽由各件收缩消化。
               重排(2026-11-26,通义式):+ 居最左,模型/上下文归右与发送同侧 */}
           {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
