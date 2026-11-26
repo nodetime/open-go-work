@@ -100,6 +100,13 @@ function WorkflowSteps({ steps, live }: { steps: TurnStep[]; live?: boolean }) {
   )
 }
 
+/** 项目工作区路径表述(输入条项目区共用):取尾两段(work/p1 形态),无路径空串。 */
+export function cwdTail(cwd?: string | null): string {
+  if (!cwd) return ""
+  const parts = cwd.split("/").filter(Boolean)
+  return parts.slice(-2).join("/")
+}
+
 /** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
 function StepsDisclosure({ steps, duration, live }: {
   steps: TurnStep[]; duration?: number; live?: boolean

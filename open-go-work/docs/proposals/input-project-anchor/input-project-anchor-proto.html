@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>输入条项目锚点 · 原型 · open-go-work</title>
+<style>
+  :root{
+    --ink:#22302a;          /* 深墨绿(品牌) */
+    --ink-2:#2c3d34;
+    --ink-3:#3a4f44;
+    --paper:#f5f3ec;        /* 米白纸感 */
+    --paper-2:#efede6;
+    --line:#e2dfd5;
+    --muted:#8a9188;
+    --coral:#e8582f;        /* 珊瑚红:全放权/发送 */
+    --coral-bg:#fde8e4;
+    --green-ok:#3f9d6e;
+    font-size:15px;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    background:#0e1512;color:var(--ink);height:100vh;overflow:hidden;
+  }
+  /* ===== 顶栏(原型控制) ===== */
+  .proto-bar{
+    height:44px;background:#0e1512;border-bottom:1px solid #233029;
+    display:flex;align-items:center;gap:10px;padding:0 14px;color:#cfd8d0;
+    font-size:12.5px;
+  }
+  .proto-bar .title{font-weight:600;color:#eef2ec;letter-spacing:.5px}
+  .proto-bar .tag{background:#1a241f;border:1px solid #2a3830;border-radius:4px;padding:2px 8px;color:#9db3a4}
+  .seg{margin-left:auto;display:flex;background:#1a241f;border:1px solid #2a3830;border-radius:8px;overflow:hidden}
+  .seg button{
+    border:0;background:transparent;color:#9db3a4;padding:5px 14px;cursor:pointer;
+    font-size:12.5px;font-family:inherit;
+  }
+  .seg button.on{background:var(--ink);color:#fff}
+  .hint{color:#6d7a71}
+
+  /* ===== 应用画布 ===== */
+  .app{display:flex;height:calc(100vh - 44px)}
+  .side{
+    width:218px;background:var(--ink);color:#c9d4cb;display:flex;flex-direction:column;flex-shrink:0;
+  }
+  .side .logo{display:flex;align-items:center;gap:9px;padding:14px 14px 10px}
+  .side .logo .mark{
+    width:30px;height:30px;border-radius:8px;background:#e8582f;color:#fff;
+    display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;
+  }
+  .side .logo b{color:#fff;font-size:14px;display:block}
+  .side .logo small{font-size:10.5px;color:#8fa094;display:block;margin-top:1px}
+  .nav-item{
+    display:flex;align-items:center;gap:9px;padding:7px 14px;font-size:13px;color:#aebbb0;cursor:pointer;
+  }
+  .nav-item:hover{background:#28362e}
+  .nav-item.on{background:#33453a;color:#fff}
+  .nav-item .ic{width:15px;text-align:center;opacity:.85;font-size:13px}
+  .tree{padding:2px 8px 6px;font-size:12.5px}
+  .tree .grp{color:#71806f;font-size:11px;padding:6px 8px 3px;letter-spacing:1px}
+  .tree .proj{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;color:#c9d4cb;cursor:pointer}
+  .tree .proj:hover{background:#28362e}
+  .tree .proj.on{background:#33453a;color:#fff}
+  .tree .proj .cnt{margin-left:auto;font-size:10.5px;color:#7d8f81;background:#28362e;border-radius:8px;padding:0 6px}
+  .tree .sess{padding:4px 8px 4px 26px;color:#9dab9f;cursor:pointer;font-size:12px;border-radius:6px}
+  .tree .sess:hover{background:#28362e}
+  .tree .sess.on{background:#3d5245;color:#fff}
+  .new-chat{
+    margin:6px 14px 4px;border:1px dashed #4a5c4f;border-radius:8px;color:#aebbb0;
+    text-align:center;padding:6px;font-size:12.5px;cursor:pointer;
+  }
+  .new-chat:hover{border-color:#6e8371;color:#fff}
+  .side .foot{margin-top:auto;padding:12px 14px;font-size:11.5px;color:#7d8f81;border-top:1px solid #2a3830}
+  .side .foot .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green-ok);margin-right:6px}
+
+  /* ===== 主区 ===== */
+  .main{flex:1;display:flex;flex-direction:column;background:var(--paper);min-width:0;position:relative}
+  .crumb{
+    padding:12px 26px 10px;border-bottom:1px solid var(--line);
+    display:flex;align-items:baseline;gap:8px;
+  }
+  .crumb b{font-size:15px;font-weight:600}
+  .crumb .sep{color:var(--muted)}
+  .crumb .sid{font-size:11.5px;color:var(--muted)}
+  .crumb .right{margin-left:auto;font-size:12px;color:var(--muted)}
+
+  .stream{flex:1;overflow-y:auto;padding:22px 26px 8px;display:flex;flex-direction:column;gap:16px}
+  .msg-user{align-self:flex-end;max-width:72%;background:var(--ink);color:#f3f6f1;border-radius:14px 14px 4px 14px;padding:11px 15px;font-size:14px;line-height:1.75;box-shadow:0 3px 10px rgba(34,48,42,.16)}
+  .msg-ai{max-width:86%}
+  .ai-head{font-size:11.5px;color:var(--muted);margin-bottom:5px}
+  .steps{
+    display:inline-flex;align-items:center;gap:7px;background:var(--paper-2);border:1px solid var(--line);
+    border-radius:99px;padding:3px 12px 3px 9px;font-size:11.5px;color:#6d7a71;cursor:pointer;margin-bottom:8px;
+  }
+  .steps:hover{background:#e8e5da}
+  .msg-ai .body{font-size:14px;line-height:1.8;color:var(--ink)}
+  .msg-ai .body b{font-weight:650}
+  .codeblk{
+    background:var(--paper-2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.7;color:#4b5a4f;margin:8px 0;
+  }
+
+  /* ===== 输入卡 ===== */
+  .composer-wrap{padding:6px 26px 10px}
+  .composer{
+    background:#fff;border:1px solid var(--line);border-radius:16px;
+    box-shadow:0 6px 24px rgba(34,48,42,.07);overflow:visible;
+  }
+  .composer .ta{padding:13px 16px 6px;font-size:14px;color:#98a096;min-height:52px}
+  .toolbar{display:flex;align-items:center;gap:8px;padding:6px 12px 10px}
+  .tool-ic{
+    width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    color:#7d857c;cursor:pointer;font-size:15px;
+  }
+  .tool-ic:hover{background:var(--paper-2)}
+  .pill{
+    display:inline-flex;align-items:center;gap:5px;border-radius:99px;padding:5px 11px;font-size:12.5px;
+    cursor:pointer;border:1px solid transparent;user-select:none;
+  }
+  .pill.mode{background:var(--coral-bg);color:var(--coral);font-weight:600}
+  .pill.mode:hover{background:#fbdcd5}
+  .pill.plain{color:#5c665e}
+  .pill.plain:hover{background:var(--paper-2)}
+  /* ↓↓↓ 新方案主角:输入卡下方的项目上下文区(全新区域) ↓↓↓ */
+  .projbar{
+    display:flex;align-items:center;gap:10px;padding:8px 6px 0;font-size:12.5px;
+  }
+  .ctx-pill{
+    display:inline-flex;align-items:center;gap:6px;background:var(--ink);color:#eef2ec;
+    font-weight:600;border-radius:9px;padding:5px 13px;cursor:pointer;user-select:none;
+    box-shadow:0 2px 8px rgba(34,48,42,.2);transition:all .15s;
+  }
+  .ctx-pill:hover{background:#2c3d34}
+  .ctx-pill.active{outline:2px solid rgba(232,88,47,.45);outline-offset:1px}
+  .ctx-pill .brk{color:#8fa89a;font-weight:400;font-family:ui-monospace,monospace;font-size:12px}
+  .ctx-pill .caret{font-size:9px;opacity:.7}
+  .ctx-desc{color:#6d7a71}
+  .ctx-desc b{color:#3d4a41;font-weight:600}
+  .ctx-desc .sep{color:#c3c8bd;margin:0 4px}
+  .ctx-meta{margin-left:auto;display:flex;gap:14px;color:#8a9188;font-size:11.5px;align-items:center}
+  .spacer{flex:1}
+  .send{
+    width:34px;height:34px;border-radius:10px;border:1.5px solid var(--coral);color:var(--coral);
+    display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px;background:#fff;
+    transition:all .15s;
+  }
+  .send:hover{background:var(--coral);color:#fff}
+  /* 主按钮合一:工作中=停止态 */
+  .send.stop{border-color:#c4371b;background:#fff;color:#c4371b}
+  .send.stop:hover{background:#c4371b;color:#fff}
+  .send.stop .sq{
+    width:11px;height:11px;background:currentColor;border-radius:2px;display:block;
+    animation:pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+  .stat{
+    margin-left:10px;font-size:11px;color:#9db3a4;border:1px solid #2a3830;border-radius:4px;padding:2px 8px;
+  }
+  .stat b{color:#e8b04a;font-weight:600}
+  .kbd-hint{text-align:right;font-size:11px;color:#a0a89e;padding:6px 4px 0}
+
+  /* ===== 快切浮层 ===== */
+  .pop{
+    position:absolute;bottom:118px;left:26px;width:264px;background:#fff;border:1px solid var(--line);
+    border-radius:14px;box-shadow:0 18px 48px rgba(20,30,24,.18);padding:8px;display:none;z-index:30;
+  }
+  .pop.open{display:block;animation:pop .14s ease-out}
+  @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .pop .cap{font-size:11px;color:var(--muted);letter-spacing:1.5px;padding:6px 10px 4px}
+  .pop .item{
+    display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;cursor:pointer;font-size:13.5px;color:var(--ink);
+  }
+  .pop .item:hover{background:var(--paper-2)}
+  .pop .item.on{background:#e9f2ec}
+  .pop .item .fld{width:15px;text-align:center;color:#6d7a71}
+  .pop .item .cur{margin-left:auto;font-size:10.5px;color:var(--green-ok);border:1px solid #cbe7d8;background:#f0f9f4;border-radius:99px;padding:1px 8px}
+  .pop .newp{
+    margin-top:6px;border-top:1px solid var(--line);padding-top:8px;display:flex;align-items:center;gap:9px;
+    padding:9px 10px 5px;cursor:pointer;font-size:13px;color:#5c665e;border-radius:9px;
+  }
+  .pop .newp:hover{background:var(--paper-2)}
+  .pop .newp .plus{width:15px;text-align:center;color:var(--coral);font-weight:700}
+
+  /* 新建项目弹卡 */
+  .newproj{
+    position:absolute;inset:0;background:rgba(20,28,23,.32);display:none;z-index:40;align-items:center;justify-content:center;
+  }
+  .newproj.open{display:flex}
+  .newproj .card{
+    width:340px;background:#fff;border-radius:16px;box-shadow:0 24px 64px rgba(20,30,24,.3);padding:20px;
+  }
+  .newproj h3{font-size:15px;margin-bottom:4px}
+  .newproj p{font-size:12px;color:var(--muted);margin-bottom:14px}
+  .newproj input{
+    width:100%;border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:14px;
+    font-family:inherit;outline:none;margin-bottom:14px;
+  }
+  .newproj input:focus{border-color:var(--ink-3)}
+  .newproj .row{display:flex;gap:8px;justify-content:flex-end}
+  .newproj button{
+    border:0;border-radius:9px;padding:8px 16px;font-size:13px;cursor:pointer;font-family:inherit;
+  }
+  .newproj .cancel{background:var(--paper-2);color:#5c665e}
+  .newproj .ok{background:var(--ink);color:#fff}
+
+  /* 教学标注 */
+  .callout{
+    position:absolute;top:14px;right:26px;z-index:20;background:#fff;border:1px solid var(--line);
+    border-left:3px solid var(--coral);border-radius:10px;padding:9px 13px;font-size:12px;color:#4b5a4f;
+    max-width:300px;box-shadow:0 8px 22px rgba(34,48,42,.1);display:none;line-height:1.65;
+  }
+  .callout.show{display:block}
+  .callout b{color:var(--ink)}
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <span class="title">输入条项目锚点 + 主按钮合一</span>
+  <span class="tag">抄通义「< workspace」· 单机去机器维</span>
+  <span class="stat">任务<b id="stat-word">空闲</b>·点发送可试切换</span>
+  <div class="seg">
+    <button id="segNow" onclick="setMode('now')">现状</button>
+    <button id="segNew" class="on" onclick="setMode('new')">新方案</button>
+  </div>
+  <span class="hint">点输入卡下方「默认 ▾」</span>
+</div>
+
+<div class="app">
+  <div class="side">
+    <div class="logo">
+      <div class="mark">开</div>
+      <div><b>open-go-work</b><small>数字员工控制台</small></div>
+    </div>
+    <div class="nav-item on"><span class="ic">▤</span>项目</div>
+    <div class="new-chat">+ 新建聊天</div>
+    <div class="tree">
+      <div class="grp">项目</div>
+      <div class="proj" id="tree-p-default"><span>▸</span>默认<span class="cnt">²</span></div>
+      <div class="sess on" data-proj="default" data-name="历史会话">历史会话</div>
+      <div class="sess" data-proj="default" data-name="改名111">改名111</div>
+      <div class="proj" id="tree-p-e2e"><span>▸</span>e2e-check<span class="cnt">¹</span></div>
+      <div class="grp" style="margin-top:8px">最近</div>
+      <div class="sess" data-proj="default" data-name="历史会话">历史会话</div>
+    </div>
+    <div class="foot"><span class="dot"></span>机器人在线<br><span style="padding-left:13px">运行 6 小时</span></div>
+  </div>
+
+  <div class="main">
+    <div class="crumb">
+      <b id="crumb-proj">默认</b><span class="sep">/</span><span id="crumb-sess">历史会话</span>
+      <span class="sid" id="crumb-id">92be2a64</span>
+      <span class="right">⚡ 0% · 206M</span>
+    </div>
+
+    <div class="callout show" id="callout">
+      <b>项目上下文区</b>:输入卡下方新开的一块区域——左侧深绿胶囊 <code>&lt; 默认 ▾</code> 点开即切项目;后面跟<b>当前会话线与项目表述</b>;右侧三个小统计(上传▲ / 交付◆ / 会话线⌸)。对标通义「机器+项目」位,我们单机只留项目维。
+    </div>
+
+    <div class="stream">
+      <div class="msg-user">把开源前仓库体检做了,顺便处理下单测里写死的密钥</div>
+      <div class="msg-ai">
+        <div class="ai-head">数字员工 00:38 12.4s</div>
+        <div class="steps">▸ 6 步 9.8s</div>
+        <div class="body">
+          单测密钥已清:<b>test_cred_store 掩码用例</b>的真实 AccessKeyId 换成同形态假值,tracked 代码密钥清零,729 测试全绿。
+          <div class="codeblk">b2bf79a security(tests): 单测硬编码真实 OSS AK 假值化
+7575bc4 chore(license): LICENSE 标题旧名修复</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer-wrap">
+      <div class="composer">
+        <div class="ta">全放权模式:零询问自动执行…</div>
+        <div class="toolbar">
+          <div class="tool-ic" title="附件">🗂</div>
+          <div class="pill mode" title="自动→方案→全放权">⚡ 全放权</div>
+          <div class="pill plain">⚙ glm-5.3 ▾</div>
+          <div class="pill plain">⏱ 75.8k ▾</div>
+          <div class="spacer"></div>
+          <div class="tool-ic" title="更多">+</div>
+          <div class="send" id="send" title="发送" onclick="mainBtn()">↑</div>
+        </div>
+      </div>
+      <!-- ↓ 输入卡下方的全新区域:项目上下文条(通义「机器+项目」位,我们只留项目) -->
+      <div class="projbar" id="projbar" style="display:none">
+        <div class="ctx-pill" id="anchor" onclick="togglePop(event)">
+          <span class="brk">&lt;</span><span id="anchor-name">默认</span><span class="caret">▾</span>
+        </div>
+        <span class="ctx-desc">
+          <b id="ctx-sess">历史会话</b>线<span class="sep">·</span>数字员工日常<span class="sep">·</span>四流工作区
+        </span>
+        <span class="ctx-meta">
+          <span class="m" title="uploads 只读输入">▲ 12</span>
+          <span class="m" title="deliver 交付物">◆ 58</span>
+          <span class="m" title="会话线">⌸ 2</span>
+        </span>
+      </div>
+      <div class="kbd-hint">Enter 发送,Shift+Enter 换行 / 指令:# 技能点名</div>
+    </div>
+
+    <!-- 项目快切浮层 -->
+    <div class="pop" id="pop">
+      <div class="cap">切换项目</div>
+      <div class="item on" data-proj="default" data-label="默认" onclick="pick(this)">
+        <span class="fld">▣</span>默认<span class="cur">当前</span>
+      </div>
+      <div class="item" data-proj="e2e" data-label="e2e-check" onclick="pick(this)">
+        <span class="fld">▣</span>e2e-check
+      </div>
+      <div class="newp" onclick="openNew()"><span class="plus">+</span>新建项目</div>
+    </div>
+
+    <!-- 新建项目弹卡 -->
+    <div class="newproj" id="newproj" onclick="if(event.target===this)closeNew()">
+      <div class="card">
+        <h3>新建项目</h3>
+        <p>项目 = 一个独立工作区(uploads / deliver / tmp / repos 四流)</p>
+        <input id="np-name" placeholder="项目名,如 open-go-work" onkeydown="if(event.key==='Enter')createNew()">
+        <div class="row">
+          <button class="cancel" onclick="closeNew()">取消</button>
+          <button class="ok" onclick="createNew()">创建</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const $ = s => document.querySelector(s);
+  const state = { proj:'default', label:'默认', sess:'历史会话' };
+  setMode('new');  // 初始即新方案(与分段按钮默认态一致)
+
+  function setMode(m){
+    $('#segNow').classList.toggle('on', m==='now');
+    $('#segNew').classList.toggle('on', m==='new');
+    $('#projbar').style.display = m==='new' ? 'flex' : 'none';
+    $('#callout').classList.toggle('show', m==='new');
+    if(m==='now') closePop();
+  }
+  function togglePop(e){ e.stopPropagation(); syncAnchor(); }
+  function syncAnchor(){
+    const open = $('#pop').classList.toggle('open');
+    $('#anchor').classList.toggle('active', open);
+  }
+  function closePop(){ $('#pop').classList.remove('open'); $('#anchor').classList.remove('active'); }
+  document.addEventListener('click', e => { if(!e.target.closest('#pop')) closePop(); });
+
+  const SESS = { default:'历史会话', e2e:'你好' };
+
+  function pick(el){
+    state.proj = el.dataset.proj;
+    state.label = el.dataset.label;
+    state.sess = SESS[state.proj] ?? '新会话线';
+    document.querySelectorAll('#pop .item').forEach(x=>x.classList.toggle('on', x===el));
+    // 上下文条 + 面包屑 + 侧边栏联动
+    $('#anchor-name').textContent = state.label;
+    $('#ctx-sess').textContent = state.sess;
+    $('#crumb-proj').textContent = state.label;
+    $('#crumb-sess').textContent = state.sess;
+    $('#crumb-id').textContent = state.proj==='default' ? '92be2a64' : '4f10c8e2';
+    document.querySelectorAll('.tree .sess').forEach(s=>{
+      s.classList.toggle('on', s.dataset.proj===state.proj && s.dataset.name===state.sess);
+    });
+    closePop();
+  }
+
+  function openNew(){ closePop(); $('#newproj').classList.add('open'); $('#np-name').focus(); }
+  function closeNew(){ $('#newproj').classList.remove('open'); $('#np-name').value=''; }
+  function createNew(){
+    const name = $('#np-name').value.trim() || '未命名项目';
+    state.label = name; state.sess = '新会话线';
+    $('#anchor-name').textContent = name;
+    $('#ctx-sess').textContent = state.sess;
+    $('#crumb-proj').textContent = name;
+    $('#crumb-sess').textContent = state.sess;
+    closeNew();
+  }
+
+  // 主按钮合一:空闲=发送(↑) / 工作中=停止(■)。永远只有一个按钮。
+  let busy = false;
+  function mainBtn(){
+    busy = !busy;
+    const b = $('#send');
+    if(busy){
+      b.classList.add('stop');
+      b.title = '强制停止任务';
+      b.innerHTML = '<span class="sq"></span>';
+      $('#stat-word').textContent = '进行中';
+    }else{
+      b.classList.remove('stop');
+      b.title = '发送';
+      b.textContent = '↑';
+      $('#stat-word').textContent = '空闲';
+    }
+  }
+</script>
+</body>
+</html>

@@ -23,4 +23,6 @@ export interface WorkbenchSlot {
   /** 最近会话(跨项目快进) */
   recent: RecentChat[]
   openRecent: (r: RecentChat) => void
+  /** 打开新建项目弹卡(壳层受控;输入条项目区/浮层共用入口) */
+  openNewProject: () => void
 }

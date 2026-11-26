@@ -2,7 +2,8 @@
  *  (项目分组,归属「项目」一级 tab 的二级内容,Codex 形态)+ 主区(聊天/
  *  项目详情态)。树组件同时存在于全局左栏的版本已回退(ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
-import { Activity, ArrowUp, ChevronDown, Gauge, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, FolderOpen, Gauge, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
+import { useState } from "react"
 import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
@@ -13,6 +14,7 @@ import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import {
   CmdPanel,
   CtxPopup,
+  cwdTail,
   DispatchCopy,
   EmptyHero,
   ResPanel,
@@ -26,7 +28,8 @@ import {
 export function Desktop({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   const {
     copyAnchor, sessionId,
-    project, session, ccLink, copiedAnchor, filesOpen, setFilesOpen,
+    project, projectId, setProjectId, sessions, sessionsMap, setSessionId,
+    session, ccLink, copiedAnchor, filesOpen, setFilesOpen,
     scrollRef, handleScroll, loadingEarlier, turns, planAction, rewindTo,
     busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
@@ -37,6 +40,16 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send,
     openCmdPanel, typeCommand, projectFileSource,
   } = chat
+
+  const [projMenu, setProjMenu] = useState(false)
+  /** 快切项目(输入条项目区):切项目 + 落到该项目当前/首条会话线;
+   *  无线则置空——发消息即新建线。 */
+  const pickProject = (pid: number) => {
+    if (pid === projectId) return
+    setProjectId(pid)
+    const lines = sessionsMap[pid] ?? []
+    setSessionId(lines.find((s) => s.is_current)?.id ?? lines[0]?.id ?? null)
+  }
 
   const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
 
@@ -208,7 +221,27 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           />
         </div>
         <div className="flex items-center gap-1 pt-0.5">
-          {/* 指令面板入口:收进工具条(不再独占正文列);键盘党直接打 /  */}
+          {/* 工具栏重排(2026-11-26,通义式):+ 上传居最左,模型/上下文归右
+              与发送同侧——附加功能靠左,核心操作(模型+发送)靠右 */}
+          {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              stageFiles(e.target.files)
+              e.target.value = ""
+            }}
+          />
+          <button
+            title="上传附件"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Plus className="size-4" strokeWidth={2.25} />
+          </button>
+          {/* 指令面板入口:键盘党直接打 / */}
           <button
             title="指令面板(/)"
             onClick={openCmdPanel}
@@ -216,8 +249,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           >
             <SquareSlash className="size-4" strokeWidth={1.75} />
           </button>
-          {/* 会话三模式徽标(CC 原生 Shift+Tab 同款):点击或 Shift+Tab 循环
-              自动→方案→全放权;方案流进行中(待批/执行)也亮起 */}
+          {/* 会话三模式徽标(CC 原生 Shift+Tab 同款,≈通义「自动审批」位):
+              点击或 Shift+Tab 循环 自动→方案→全放权;方案流进行中也亮起 */}
           <button
             type="button"
             title={sessionMode === "plan"
@@ -241,6 +274,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               ? "📋 方案"
               : sessionMode === "bypass" ? "⚡ 全放权" : "💬 自动"}
           </button>
+          <span className="ml-auto" />
           {/* 模型切换(学 Claude app「⚡快速 ▾」):图标+当前档名,点开向上弹菜单 */}
           <div ref={modelMenuRef} className="relative shrink-0">
             {modelMenu && (
@@ -284,49 +318,98 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               </button>
             </div>
           )}
-          <span className="ml-auto" />
-          {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              stageFiles(e.target.files)
-              e.target.value = ""
-            }}
-          />
+          {/* 主按钮合一(2026-11-26):空闲=发送(↑)/ busy=停止(■)——输入条任何
+              时刻只有一个主按钮;busy 时排队发送走 Enter(提示行明示)。
+              按钮态只看 busy,不看输入框内容,杜绝"看着像发送点了却是停止"的歧义 */}
           <button
-            title="上传附件"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Plus className="size-4" strokeWidth={2.25} />
-          </button>
-          {busy && (
-            <button
-              title="强制停止任务"
-              onClick={() => void killRunning()}
-              className="flex size-9 shrink-0 items-center justify-center rounded-full border border-destructive/50 text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground active:scale-95"
-            >
-              <Square className="size-3.5 fill-current" />
-            </button>
-          )}
-          <button
-            title={busy ? "发送(排队执行)" : "发送"}
+            title={busy ? "强制停止任务" : "发送"}
+            aria-label={busy ? "强制停止任务" : "发送"}
+            onClick={() => (busy ? void killRunning() : void send())}
             className={cn(
-              // 圆形发送钮(桌面 36px);进行中仍可发送(排队)
               "flex size-9 shrink-0 items-center justify-center rounded-full transition-colors",
-              input.trim()
-                ? "bg-primary text-primary-foreground hover:opacity-90"
-                : "bg-muted text-muted-foreground"
+              busy
+                ? "border border-destructive/60 text-destructive hover:bg-destructive hover:text-destructive-foreground active:scale-95"
+                : input.trim()
+                  ? "bg-primary text-primary-foreground hover:opacity-90"
+                  : "bg-muted text-muted-foreground"
             )}
-            disabled={!input.trim()}
-            onClick={() => void send()}
           >
-            <ArrowUp className="size-4" strokeWidth={2.25} />
+            {busy ? (
+              <Square className="size-3.5 animate-pulse fill-current" />
+            ) : (
+              <ArrowUp className="size-4" strokeWidth={2.25} />
+            )}
           </button>
         </div>
+        </div>
+        {/* 项目上下文区(2026-11-26,抄通义「机器+项目」位;单机只留项目维):
+            输入卡下方独立区域——左胶囊点开快切浮层,中当前会话线+工作区表述,
+            右会话线数。切换=切项目+落到该项目当前/首条线(见 pickProject)。 */}
+        <div className="relative mt-1.5 flex items-center gap-2 px-1 text-[11px]">
+          {projMenu && (
+            <>
+              <div className="fixed inset-0 z-20" onClick={() => setProjMenu(false)} />
+              <div className="absolute bottom-full left-0 z-30 mb-2 w-64 rounded-xl border border-border bg-card p-1.5 shadow-xl">
+                <p className="px-2.5 pb-1 pt-1.5 text-[10px] tracking-widest text-muted-foreground/70">切换项目</p>
+                {chat.projects.map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => {
+                      pickProject(p.id)
+                      setProjMenu(false)
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors",
+                      p.id === project?.id
+                        ? "bg-primary/10 text-primary"
+                        : "hover:bg-muted"
+                    )}
+                  >
+                    <FolderOpen className="size-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
+                    {p.id === project?.id && (
+                      <span className="shrink-0 rounded-full border border-primary/30 px-1.5 py-px text-[10px]">当前</span>
+                    )}
+                  </button>
+                ))}
+                <button
+                  onClick={() => {
+                    setProjMenu(false)
+                    workbench.openNewProject()
+                  }}
+                  className="mt-1 flex w-full items-center gap-2 border-t border-border px-2.5 pb-1.5 pt-2.5 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <Plus className="size-3.5 shrink-0 text-primary" strokeWidth={2.25} />
+                  新建项目
+                </button>
+              </div>
+            </>
+          )}
+          <button
+            title="切换项目"
+            aria-label="切换项目"
+            aria-expanded={projMenu}
+            onClick={() => setProjMenu((v) => !v)}
+            className={cn(
+              "flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground shadow-sm transition-all hover:opacity-90",
+              projMenu && "ring-2 ring-red-500/40 ring-offset-1"
+            )}
+          >
+            <span className="font-mono text-[10px] opacity-70">&lt;</span>
+            <span className="max-w-36 truncate">{project?.name ?? "…"}</span>
+            <ChevronDown className="size-3 opacity-70" strokeWidth={2} />
+          </button>
+          <span className="min-w-0 truncate text-muted-foreground" title={project?.cwd ?? ""}>
+            <span className="font-medium text-foreground/70">{session?.title || "新对话"}</span>线
+            <span className="mx-1.5 text-muted-foreground/40">·</span>
+            {cwdTail(project?.cwd)}
+          </span>
+          <span
+            className="ml-auto shrink-0 tabular-nums text-muted-foreground/80"
+            title={`会话线 ${sessions.length} 条`}
+          >
+            ⌸ {sessions.length}
+          </span>
         </div>
         <p className="mt-1.5 pr-1 text-right text-[10px] text-muted-foreground/60">
           Enter 发送,Shift+Enter 换行;/ 指令,# 技能点名

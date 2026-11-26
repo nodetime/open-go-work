@@ -11,6 +11,7 @@ import type { Project } from "@/lib/projectsApi"
 import { Desktop as ChatDesktop } from "@/pages/chat/Desktop"
 import { Mobile as ChatMobile } from "@/pages/chat/Mobile"
 import { ProjectDetail } from "@/pages/projects/Desktop"
+import { NewProjectDialog } from "@/components/NewProjectCard"
 import type { RecentChat, WorkbenchSlot } from "@/pages/chat/workbench"
 
 const RECENT_KEY = "open-go-work.recentChats"
@@ -45,7 +46,9 @@ export function ProjectsPage({
   // 详情态 URL 化(/projects/:pid/d):全局左栏 ⚙ 与壳内同源联动
   const detailPid = routeDetailPid
   const [recent, setRecent] = useState<RecentChat[]>(readRecent)
-  // 原 projects 页的新建表单逻辑(senders 从项目列表去重)原样复用
+  // 新建项目弹卡(受控):输入条项目区的「+ 新建项目」共用此入口;
+  // 关闭即 onChanged 刷新列表——新建后快切浮层立刻见到新项目
+  const [newProjOpen, setNewProjOpen] = useState(false)
   const isMobile = useIsMobile()
 
   const pushRecent = useCallback((r: RecentChat) => {
@@ -77,6 +80,7 @@ export function ProjectsPage({
     ) : null,
     recent,
     openRecent,
+    openNewProject: () => setNewProjOpen(true),
   }
 
   // 会话点击包装:pick + 记最近(不动 useChat,壳层收口)
@@ -103,8 +107,28 @@ export function ProjectsPage({
     )
   }
   return isMobile ? (
-    <ChatMobile chat={chatWithRecent} workbench={workbench} />
+    <>
+      <ChatMobile chat={chatWithRecent} workbench={workbench} />
+      <NewProjectDialog
+        open={newProjOpen}
+        onClose={() => {
+          setNewProjOpen(false)
+          onChanged()
+        }}
+        senders={[...new Set(projects.map((p) => p.sender))]}
+      />
+    </>
   ) : (
-    <ChatDesktop chat={chatWithRecent} workbench={workbench} />
+    <>
+      <ChatDesktop chat={chatWithRecent} workbench={workbench} />
+      <NewProjectDialog
+        open={newProjOpen}
+        onClose={() => {
+          setNewProjOpen(false)
+          onChanged()
+        }}
+        senders={[...new Set(projects.map((p) => p.sender))]}
+      />
+    </>
   )
 }
