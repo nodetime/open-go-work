@@ -185,10 +185,12 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
       <div className="min-w-0 pt-3">
         <div className="mx-auto w-full max-w-3xl">
         <PendingChips files={pending} onRemove={(f) => setPending((p) => p.filter((x) => x !== f))} />
-        {/* 输入卡片分两层(学 Claude app):层1 textarea 独占整行,层2 工具条左右分区 */}
+        {/* 输入卡片分两层(学 Claude app):层1 textarea 独占整行,层2 工具条左右分区。
+            水平 padding 下放各层自持(卡只留 py)——工具栏 border-t 才能
+            通栏抵到卡左右缘,不被卡 padding 截断留豁口(用户实报 2026-11-26) */}
         <div
           className={
-            "relative rounded-2xl border bg-card p-1.5 pl-2 focus-within:border-primary/50 transition-colors " +
+            "relative rounded-2xl border bg-card py-1.5 focus-within:border-primary/50 transition-colors " +
             (sessionMode === "plan" ? "border-amber-500/60" : "border-input")}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
@@ -196,7 +198,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             stageFromDataTransfer(e.dataTransfer)
           }}
         >
-        <div className="flex items-end gap-1">
+        <div className="flex items-end gap-1 pl-2 pr-1.5">
           {/* 指令按钮:/ 显式入口,键盘党直接打 /;面板浮层贴输入卡上缘 */}
           {cmdOpen && cmdMatches.length > 0 && (
             <CmdPanel
@@ -220,7 +222,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             onKeyDown={handleInputKeyDown}
           />
         </div>
-        <div className="mt-1 flex items-center gap-1 border-t border-foreground/15 pt-1.5">
+        <div className="mt-1 flex items-center gap-1 border-t border-foreground/15 pl-2 pr-1.5 pt-1.5">
           {/* 工具栏重排(2026-11-26,通义式):+ 上传居最左,模型/上下文归右
               与发送同侧——附加功能靠左,核心操作(模型+发送)靠右 */}
           {/* + 上传:附件进项目 uploads/,chips 显示、随消息发送 */}

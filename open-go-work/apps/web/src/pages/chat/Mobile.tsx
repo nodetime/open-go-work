@@ -199,12 +199,14 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
         </div>
       </div>
 
-      {/* 输入卡:全宽两层(textarea 整行 + 工具条),触控目标≥40px */}
+      {/* 输入卡:全宽两层(textarea 整行 + 工具条),触控目标≥40px。
+          水平 padding 下放各层自持(卡只留 py)——工具栏 border-t 通栏
+          抵到卡左右缘,不被卡 padding 截断留豁口(用户实报 2026-11-26) */}
       <div className="min-w-0 pt-2">
         <PendingChips files={pending} onRemove={(f) => setPending((p) => p.filter((x) => x !== f))} />
         <div
           className={
-            "relative rounded-2xl border bg-card p-1.5 pl-2 focus-within:border-primary/50 transition-colors " +
+            "relative rounded-2xl border bg-card py-1.5 focus-within:border-primary/50 transition-colors " +
             (sessionMode === "plan" ? "border-amber-500/60" : "border-input")}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
@@ -213,7 +215,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             stageFromDataTransfer(e.dataTransfer)
           }}
         >
-        <div className="flex items-end gap-1">
+        <div className="flex items-end gap-1 pl-2 pr-1.5">
           {cmdOpen && cmdMatches.length > 0 && (
             <CmdPanel
               matches={cmdMatches}
@@ -236,7 +238,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             onKeyDown={handleInputKeyDown}
           />
         </div>
-        <div className="mt-1 flex min-w-0 flex-nowrap items-center gap-0.5 overflow-hidden border-t border-foreground/15 pt-1.5">
+        <div className="mt-1 flex min-w-0 flex-nowrap items-center gap-0.5 overflow-hidden border-t border-foreground/15 pl-2 pr-1.5 pt-1.5">
           {/* 一行锁定:发送钮不许被挤下坠;超宽由收缩链消化,绝不穿卡(实拍
               2026-11-26:发送钮穿透卡片右缘)。策略——保底件 shrink-0(+/指令/
               发送),徽章与模型可缩(truncate),上下文钮极窄屏隐藏,
