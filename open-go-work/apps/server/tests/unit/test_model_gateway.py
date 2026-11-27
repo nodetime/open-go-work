@@ -34,7 +34,8 @@ class DeadProc(FakeProc):
 
 
 def gw(tmp_path, entries) -> LitellmGateway:
-    s = Settings(db_path=tmp_path / "db.sqlite")
+    # _env_file=None:与生产 .env(可能已配 external 三项)完全隔离
+    s = Settings(_env_file=None, db_path=tmp_path / "db.sqlite")
     return LitellmGateway(s, FakeModelStore(*entries))
 
 
@@ -118,6 +119,16 @@ def test_external模式_base_url去尾斜杠_api_key直返(tmp_path):
     g = ext_gw(tmp_path)
     assert g.base_url() == "https://litellm.example"  # 尾斜杠剥掉
     assert g.api_key() == "sk-ext"
+
+
+def test_port按模式解析_external_URL口_local监听口(tmp_path):
+    """GatewayStatus.port 数据源:external=URL 解析口(scheme 兜底),
+    local=本地 gateway_port(现状不变);external URL 空=回落本地口。"""
+    assert ext_gw(tmp_path, url="http://127.0.0.1:4000").port() == 4000
+    assert ext_gw(tmp_path, url="https://gw.example").port() == 443  # https 缺省
+    assert ext_gw(tmp_path, url="http://gw.example").port() == 80  # http 缺省
+    assert ext_gw(tmp_path, url="  ").port() == 4600  # URL 空:回落 local 口
+    assert gw(tmp_path, []).port() == 4600  # local 模式原样
 
 
 def test_external模式_is_running只看state(tmp_path):

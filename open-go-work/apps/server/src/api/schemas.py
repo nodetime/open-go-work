@@ -110,7 +110,10 @@ class StatusResponse(BaseModel):
 
 
 class GatewayStatus(BaseModel):
-    """LiteLLM 网关状态:off | starting | running | failed;port 为本机监听端口。"""
+    """LiteLLM 网关状态:off | starting | running | failed。
+
+    port:local=本地监听口;external=外部端点 URL 解析口(ADR-014,
+    https/http 缺省按 scheme 兜底 443/80)。"""
 
     state: str
     port: int

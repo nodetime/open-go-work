@@ -17,6 +17,7 @@ import secrets
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 import httpx
 import yaml
@@ -56,6 +57,14 @@ class LitellmGateway:
         if self._is_external():
             return self._s.gateway_key
         return self._master_key
+
+    def port(self) -> int:
+        """对外呈现的网关端口:local=本地监听口;external=URL 解析口
+        (缺省按 scheme 兜底 443/80)——GatewayStatus.port 的唯一数据源。"""
+        if self._is_external() and self._s.gateway_url.strip():
+            u = urlparse(self._s.gateway_url.rstrip("/"))
+            return u.port or (443 if u.scheme == "https" else 80)
+        return self._s.gateway_port
 
     def enabled_entries(self) -> list:
         return [e for e in self._models.list_all() if e.enabled]

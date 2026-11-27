@@ -734,7 +734,10 @@ class ClaudeCliRunner:
         unrecognized_model)。网关不可用抛 GatewayUnavailableError,不降级
         直连(此前降级路径是静默绕网,违背"必须走网关"语义,已砍)。
         网关 env 在 _spawn 里显式覆盖项目 settings.json 与 os.environ 的
-        同名变量(全局直连配置只留给人工 CLI,不进项目 spawn 链路)。
+        同名变量;但 CC 启动还会用 user settings(~/.claude/settings.json)
+        的 env 块反向覆盖继承变量(一期发版实查:注入正确、生效值仍被改回
+        直连)——因此网关通道同时追加 --settings 文件把变量钉死在 CLI 内
+        (优先级高于 user settings;D6 保留的人工 CLI 直连不受影响)。
         """
         final_model = model or self._s.claude_model  # 单次路由优先于全局默认
         if not final_model:
@@ -746,10 +749,36 @@ class ClaudeCliRunner:
                 f"模型网关不可用(state={state},mode={self._s.gateway_mode}):"
                 f"模型 {final_model} 须走 LiteLLM 网关,不降级直连;"
                 "请启动网关或检查 OGW_GATEWAY_* 配置")
-        return ["--model", final_model], {
+        env = {
             "ANTHROPIC_BASE_URL": self._gateway.base_url(),
             "ANTHROPIC_API_KEY": self._gateway.api_key(),
         }
+        return ["--model", final_model, *self._gateway_settings_args(env)], env
+
+    def _gateway_settings_args(self, env: dict[str, str]) -> list[str]:
+        """网关通道的 --settings 覆盖文件:只含 env.ANTHROPIC_* 两键。
+
+        key 走 0600 文件绝不进 argv(ps 可见=泄露面);落服务数据目录
+        (db 同级,同 litellm.yaml 落位),不进任何项目 workspace;路径必须
+        绝对化——CC spawn 的 cwd 是各项目目录,相对路径会在项目下解析而
+        失焦(Settings file not found);内容随网关 url/key 变化按差异重写
+        (原子替换),幂等。
+        """
+        content = json.dumps(
+            {"env": {
+                "ANTHROPIC_BASE_URL": env["ANTHROPIC_BASE_URL"],
+                "ANTHROPIC_API_KEY": env["ANTHROPIC_API_KEY"],
+            }},
+            ensure_ascii=False, indent=2)
+        path = Path(self._s.db_path).resolve().parent / "cc-gateway-settings.json"
+        if not path.exists() or path.read_text("utf-8") != content:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(content, encoding="utf-8")
+            tmp.chmod(0o600)
+            tmp.replace(path)
+        path.chmod(0o600)  # 幂等兜底:历史文件/异常中断后权限漂移归位
+        return ["--settings", str(path)]
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
         """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。"""

@@ -2045,16 +2045,15 @@ async def models_list(request: Request) -> ModelsResponse:
     _admin(request)
     store: ModelStore = request.app.state.models
     gateway = request.app.state.gateway
-    settings = request.app.state.settings
     return ModelsResponse(
-        gateway=GatewayStatus(state=gateway.state(), port=settings.gateway_port),
+        gateway=GatewayStatus(state=gateway.state(), port=gateway.port()),
         models=[_model_item(e) for e in store.list_all()],
     )
 
 
 def _gateway_status(request: Request) -> GatewayStatus:
     return GatewayStatus(state=request.app.state.gateway.state(),
-                         port=request.app.state.settings.gateway_port)
+                         port=request.app.state.gateway.port())
 
 
 @router.post("/api/gateway/start", response_model=GatewayStatus)

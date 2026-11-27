@@ -28,6 +28,15 @@ health probe(3 次退避),不起本地子进程;`local` 模式保留为回滚开
 `GatewayUnavailableError`(快速失败 + UI 系统状态红灯)。子进程 env 显式覆盖
 继承自 settings.json 的全局直连变量,杜绝"漏注回落"。
 
+实施记录(2026-11-27 发版实查补):仅靠子进程 env 注入不够——CC CLI 启动时
+会用 user settings(`~/.claude/settings.json`)的 env 块**反向覆盖**父进程
+继承的 `ANTHROPIC_*`,exec 时 environ 正确、进程内生效值仍被改回直连端点
+(对照实验:网关零记账)。修复:网关通道 spawn 的 argv 追加
+`--settings <服务数据目录>/cc-gateway-settings.json`(只含 env.ANTHROPIC_*
+两键,0600,内容随 url/key 差异刷新)——`--settings` 优先级高于 user
+settings,网关变量在 CLI 内部钉死;key 走文件不进 argv(ps 不可见)。
+D6 保留的人工 CLI 直连不受影响(不经项目 spawn 链路)。
+
 ### D3:GLM 套餐委托网关持钥
 
 LM 码从项目侧(model_config 注入 / settings.json)迁至外部 LiteLLM 的模型配置;

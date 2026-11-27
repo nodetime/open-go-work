@@ -53,6 +53,9 @@ class FakeGateway:
     def state(self) -> str:
         return self._state
 
+    def port(self) -> int:
+        return 4600
+
     def is_running(self) -> bool:
         return self._state == "running"
 

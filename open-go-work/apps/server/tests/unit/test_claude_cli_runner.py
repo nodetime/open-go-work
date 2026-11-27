@@ -13,6 +13,7 @@
 """
 import asyncio
 import inspect
+import json
 import logging
 from pathlib import Path
 from typing import cast
@@ -147,8 +148,10 @@ def make_runner(
     return calls, envs
 
 
-def settings() -> Settings:
-    return Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."), claude_timeout=5)
+def settings(**over) -> Settings:
+    """runner 测试 Settings 工厂:over 覆盖项直传(db_path 等)。"""
+    return Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
+                    claude_timeout=5, **over)
 
 
 async def test_带resume失败_自动降级新会话重跑一次(monkeypatch):
@@ -262,9 +265,9 @@ async def test_permission_mode透传(monkeypatch):
     assert argv[i + 1] == "plan"
 
 
-async def test_有模型且网关运行_注入env且传model(monkeypatch):
+async def test_有模型且网关运行_注入env且传model(monkeypatch, tmp_path):
     calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(settings(), gateway=FakeGateway())
+    r = ClaudeCliRunner(settings(db_path=tmp_path / "t.db"), gateway=FakeGateway())
     await r.run("问题", model="glm")
     argv = calls[0]
     assert argv[argv.index("--model") + 1] == "glm"
@@ -313,6 +316,65 @@ async def test_无模型_不注入env_现状不变(monkeypatch):
     assert envs[0] is None and "--model" not in calls[0]
 
 
+async def test_网关通道_argv含settings_文件内容与权限正确(monkeypatch, tmp_path):
+    """ADR-014 D2 补实施:CC 启动会用 user settings 的 env 块覆盖继承变量,
+    仅父进程注入不够——网关通道须 --settings 文件钉死(env 注入保留)。"""
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(db_path=tmp_path / "t.db"), gateway=FakeGateway())
+    await r.run("问题", model="glm")
+    argv = calls[0]
+    i = argv.index("--settings")
+    p = Path(argv[i + 1])
+    assert p == tmp_path / "cc-gateway-settings.json"  # 服务数据目录,非 workspace
+    data = json.loads(p.read_text("utf-8"))
+    assert data == {"env": {
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:4600",
+        "ANTHROPIC_API_KEY": "sk-master"}}
+    assert p.stat().st_mode & 0o777 == 0o600
+    # 父进程 env 注入保留(双层保险)
+    assert envs[0]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"
+    assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
+
+
+async def test_网关key绝不进argv(monkeypatch, tmp_path):
+    """key 走 0600 文件:argv 任一项(ps 可见面)不得含 key 明文。"""
+    calls, _envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(db_path=tmp_path / "t.db"), gateway=FakeGateway())
+    await r.run("问题", model="glm")
+    assert all("sk-master" not in a for a in calls[0])
+
+
+async def test_非网关通道_不追加settings(monkeypatch):
+    """无模型路由(final_model 空)不绑网关:argv 不带 --settings,零变化。"""
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway())  # claude_model 空
+    await r.run("问题")
+    assert "--settings" not in calls[0]
+    assert envs[0] is None
+
+
+async def test_settings文件随网关端点变化刷新(monkeypatch, tmp_path):
+    """网关 url/key 变化 → 同一文件按内容差异重写(无残留旧端点)。"""
+
+    class OtherGateway(FakeGateway):
+        def base_url(self) -> str:
+            return "http://10.0.0.8:4000"
+
+    calls, _envs = make_runner(
+        monkeypatch, [FakeProc(0, stdout=OK_JSON), FakeProc(0, stdout=OK_JSON)])
+    db = tmp_path / "t.db"
+    r = ClaudeCliRunner(settings(db_path=db), gateway=FakeGateway())
+    await r.run("一", model="glm")
+    p = tmp_path / "cc-gateway-settings.json"
+    assert json.loads(p.read_text("utf-8"))["env"]["ANTHROPIC_BASE_URL"] == (
+        "http://127.0.0.1:4600")
+    r2 = ClaudeCliRunner(settings(db_path=db), gateway=OtherGateway())
+    await r2.run("二", model="glm")
+    now = json.loads(p.read_text("utf-8"))["env"]["ANTHROPIC_BASE_URL"]
+    assert now == "http://10.0.0.8:4000"  # 刷新生效
+    assert calls[1][calls[1].index("--settings") + 1] == str(p)
+
+
 def test_direct_model通道已删除_新旧契约签名均无此参数():
     """ADR-014 D2:direct_model 参数从实现与端口契约同步移除,
     旧调用传此参将直接 TypeError(不再有静默直连语义)。"""
@@ -334,16 +396,17 @@ async def test_配了zhipu_key_所有通道都注入子进程env(monkeypatch):
         "ANTHROPIC_BASE_URL")) == os.environ.get("ANTHROPIC_BASE_URL")
 
 
-async def test_zhipu_key与网关env并存(monkeypatch):
+async def test_zhipu_key与网关env并存(monkeypatch, tmp_path):
     _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5,
+    r = ClaudeCliRunner(Settings(_env_file=None, claude_cwd=Path("."), claude_timeout=5,
+                                 db_path=tmp_path / "t.db",
                                  zhipu_api_key="zk-1"), gateway=FakeGateway())
     await r.run("问题", model="glm")
     assert envs[0]["ZHIPU_API_KEY"] == "zk-1"
     assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
 
 
-async def test_全局默认模型_网关运行_同样注入env(monkeypatch):
+async def test_全局默认模型_网关运行_同样注入env(monkeypatch, tmp_path):
     """回归(10-05 定时任务事故):全局默认 claude_model 此前只传 --model
     不注网关 env,CLI 直连对网关别名报 unrecognized_model、退出码 1。
     全局默认与单次别名同规:网关运行即注入 BASE_URL/API_KEY。
@@ -351,7 +414,8 @@ async def test_全局默认模型_网关运行_同样注入env(monkeypatch):
     calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
     r = ClaudeCliRunner(
         Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
-                 claude_timeout=5, claude_model="glm-5.3"),
+                 claude_timeout=5, claude_model="glm-5.3",
+                 db_path=tmp_path / "t.db"),
         gateway=FakeGateway(),
     )
     await r.run("问题")
@@ -550,7 +614,7 @@ async def test_网关env显式覆盖项目settings与继承变量(monkeypatch, t
         '{"env": {"ANTHROPIC_BASE_URL": "http://legacy-direct",'
         ' "ANTHROPIC_API_KEY": "sk-legacy"}}', encoding="utf-8")
     _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(settings(), gateway=FakeGateway())
+    r = ClaudeCliRunner(settings(db_path=proj / "srv" / "t.db"), gateway=FakeGateway())
     await r.run("问题", model="glm", cwd=str(proj))
     merged = envs[0]
     assert merged is not None
