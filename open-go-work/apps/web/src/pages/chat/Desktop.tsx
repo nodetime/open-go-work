@@ -148,10 +148,12 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
 
       {/* 相对定位外壳:滚动容器铺满,消息目录轨浮在它右缘(不随内容滚动) */}
       <div className="relative min-h-0 min-w-0 flex-1">
+      {/* 消息区隐藏原生滚动条(scrollbar-none,与文件页同款):滚动照常(滚轮/触控板/
+          键盘/触摸),纵向位置改由右侧消息目录轨指示;轨道随之贴到最右缘 */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="h-full overflow-y-auto py-5"
+        className="scrollbar-none h-full overflow-y-auto py-5"
       >
         {/* 消息列限宽居中:长文档最佳行宽 */}
         <div className="mx-auto w-full max-w-3xl space-y-6 px-2 pb-1">
