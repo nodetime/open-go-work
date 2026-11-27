@@ -3,7 +3,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
+  CHAT_POST_MAX_WAIT_MS,
   adoptServerTurns,
+  classifySendFailure,
+  hasServerEcho,
   mergeTurns,
   needsWiderWindow,
   turnsFromBlocks,
@@ -154,4 +157,26 @@ test("指纹未变 / 窗口有块 / 真 legacy(无更早事件):都不重取", (
     needsWiderWindow({ blocks: [], has_more: false, oldest_seq: null, fingerprint: 0 }, null),
     false,
   )
+})
+
+test("服务端回显:带轮号的同文 user 轮才算送达(本地乐观份不算)", () => {
+  const optimistic = u("继续")
+  const echoed = u("继续", { turnNo: 12 })
+  assert.equal(hasServerEcho([optimistic], "继续"), false)
+  assert.equal(hasServerEcho([optimistic, echoed], "继续"), true)
+  assert.equal(hasServerEcho([u("继续", { turnNo: 3 }), echoed], "继续"), true)
+  assert.equal(hasServerEcho([u("别的话", { turnNo: 5 })], "继续"), false)
+})
+
+test("发送没拿到响应时的处置优先级:到点放手 > 急停 > 真失败", () => {
+  const abortErr = Object.assign(new Error("The user aborted a request."), { name: "AbortError" })
+  assert.equal(classifySendFailure(true, abortErr), "handoff")
+  assert.equal(classifySendFailure(false, abortErr), "stopped")
+  assert.equal(classifySendFailure(false, new TypeError("Load failed")), "error")
+  assert.equal(classifySendFailure(false, new Error("HTTP 502")), "error")
+})
+
+test("放手时限要远早于链路重发同一个请求的时刻(实测 591~599 秒)", () => {
+  assert.ok(CHAT_POST_MAX_WAIT_MS >= 60_000, "太短:短任务也会被放手")
+  assert.ok(CHAT_POST_MAX_WAIT_MS <= 540_000, "太晚:还没放手就已被重发")
 })

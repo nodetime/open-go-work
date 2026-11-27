@@ -180,3 +180,27 @@ export function needsWiderWindow(
     res.fingerprint !== knownFp
   )
 }
+
+/** 发送请求(/api/chat 同步等 CC 整轮)最多直挂多久(毫秒)。
+ *
+ *  回复本来就有 5s 轮询带回,请求不必一直挂着。实测请求挂到约 10 分钟时,链路上
+ *  有环节会把同一个请求原样重发(2026-11-27/28 共四次,间隔 591~599 秒)——一条
+ *  消息被执行两遍。到点主动放手:我们自己断开,那个环节就没有机会重发。 */
+export const CHAT_POST_MAX_WAIT_MS = 300_000
+
+/** 服务端是否已回显这条提问(轮询带回了带轮号的同文 user 轮)——放手的前提:
+ *  没回显就断开,等于把可能没送达的消息悄悄弄丢。本地乐观份没有轮号,不算。 */
+export function hasServerEcho(turns: Turn[], text: string): boolean {
+  return turns.some((t) => t.role === "user" && t.turnNo != null && t.text === text)
+}
+
+/** 发送请求没拿到正常响应时的处置:
+ *  - handoff:到点放手(服务端已回显、仍在后台跑)——不还原输入、不报错,回复由轮询带回;
+ *  - stopped:用户点了停止(急停掐断了本地请求);
+ *  - error:真失败——还原输入让用户可以重发。 */
+export type SendFailure = "handoff" | "stopped" | "error"
+
+export function classifySendFailure(handedOff: boolean, e: unknown): SendFailure {
+  if (handedOff) return "handoff"
+  return e instanceof Error && e.name === "AbortError" ? "stopped" : "error"
+}

@@ -41,7 +41,15 @@ import {
   getPlan,
   type PlanItem,
 } from "@/lib/plansApi"
-import { adoptServerTurns, needsWiderWindow, turnsFromBlocks, type Turn } from "@/lib/turns"
+import {
+  CHAT_POST_MAX_WAIT_MS,
+  adoptServerTurns,
+  classifySendFailure,
+  hasServerEcho,
+  needsWiderWindow,
+  turnsFromBlocks,
+  type Turn,
+} from "@/lib/turns"
 import { clipboardFiles } from "@/lib/clipboard"
 
 export function useChat({
@@ -97,9 +105,22 @@ export function useChat({
       clearInterval(t)
     }
   }, [])
+  // CC 长链接状态(ADR-004 池的观察口):5s 心跳,切会话即换锚重拉。声明在 busy
+  // 之前——池里在途/排队也算 busy:发送请求到点放手后(CHAT_POST_MAX_WAIT_MS),
+  // 执行指示与停止钮靠它撑住,不再依赖那个 HTTP 请求挂着
+  const [ccLink, setCcLink] = useState<CcLink | null>(null)
+  const ccTickRef = useRef<(() => Promise<unknown>) | null>(null)
+  // turns 的最新值(给定时回调读,不吃发送那一刻的闭包快照)
+  const turnsRef = useRef<Turn[]>([])
+  useEffect(() => {
+    turnsRef.current = turns
+  }, [turns])
+  // busy = 本地请求在途 / 微信链路任务 / 方案执行中 / CC 池忙 / 最后一轮在跑
   const busy =
     inflight > 0 ||
     imBusy ||
+    !!ccLink?.busy ||
+    turns.some((t) => t.executing) ||
     turns.some((t) => t.plan?.status === "running")
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
@@ -406,6 +427,7 @@ export function useChat({
           if (fpRef.current !== null && res.fingerprint === fpRef.current) return
           fpRef.current = res.fingerprint
           setTurns((prev) => adoptServerTurns(prev, turnsFromBlocks(res.blocks)))
+          void ccTickRef.current?.() // 新事件落屏(多为回复到达):池状态同步刷一拍,busy 不拖到下一拍
           if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
         })
         .catch(() => {})
@@ -478,17 +500,22 @@ export function useChat({
     }
   }, [cc, turns.length])
 
-  // CC 长链接状态(ADR-004 池的观察口):5s 心跳,切会话即换锚重拉
-  const [ccLink, setCcLink] = useState<CcLink | null>(null)
+  // CC 长链接状态:state 声明在上方 busy 处;这里只管心跳,并把「立刻刷一拍」
+  // 挂到 ref 上——发送请求收场(拿到回复/到点放手)时马上对齐池状态,不等下一拍
   useEffect(() => {
-    if (!cc) return setCcLink(null)
+    if (!cc) {
+      ccTickRef.current = null
+      return setCcLink(null)
+    }
     let alive = true
     const tick = () => fetchCcLink(cc).then((l) => alive && setCcLink(l)).catch(() => {})
+    ccTickRef.current = tick
     tick()
     const t = setInterval(tick, 5000)
     return () => {
       alive = false
       clearInterval(t)
+      if (ccTickRef.current === tick) ccTickRef.current = null
     }
   }, [cc])
 
@@ -773,10 +800,22 @@ export function useChat({
     setInflight((n) => n + 1)
     const ctrl = new AbortController()
     abortsRef.current.add(ctrl)
+    let handedOff = false
+    let handoffTimer = 0
+    // 到点放手(CHAT_POST_MAX_WAIT_MS):只放服务端已回显的——没回显说明可能没送达,
+    // 这时断开等于把消息悄悄弄丢,宁可继续等 fetch 自己成功或失败
+    const armHandoff = () => {
+      window.clearTimeout(handoffTimer)
+      handoffTimer = window.setTimeout(() => {
+        if (!hasServerEcho(turnsRef.current, text)) return armHandoff()
+        handedOff = true
+        ctrl.abort()
+      }, CHAT_POST_MAX_WAIT_MS)
+    }
     try {
       // 发送时刻才上传附件(Codex 式):上传与消息同事务,任一失败整条不发
       const attachments = await uploadPending(project.id)
-      const res = await fetch("/api/chat", {
+      const resPromise = fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
         body: JSON.stringify({
@@ -787,6 +826,10 @@ export function useChat({
         }),
         signal: ctrl.signal,
       })
+      void loadSessions(project.id) // 新线首轮:会话列表先刷新,5s 轮询才跟得上(回显是放手的前提)
+      armHandoff()
+      const res = await resPromise
+      window.clearTimeout(handoffTimer)
       if (res.status === 401) throw new NeedKeyError()
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = (await res.json()) as {
@@ -822,22 +865,30 @@ export function useChat({
       // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
       void loadSessions(project.id)
     } catch (e) {
-      setInput(text) // 失败还原输入:长指令不许丢
-      setPending(files) // 暂存附件还原:File 还在内存,零丢失零重传
-      // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
-      setTurns((prev) => {
-        const i = prev.findIndex(
-          (t) => t.role === "user" && t.turnNo == null && t.text === text)
-        return i >= 0 ? prev.filter((_, j) => j !== i) : prev
-      })
-      if (e instanceof Error && e.name === "AbortError") {
-        flashMsg("已强制停止") // 急停触发的中断不是失败,不吓人
-      } else {
-        flashMsg(errText(e, "发送失败"))
+      const failure = classifySendFailure(handedOff, e)
+      if (failure !== "handoff") {
+        // 急停/真失败都还原输入:长指令不许丢
+        setInput(text)
+        setPending(files) // 暂存附件还原:File 还在内存,零丢失零重传
+        // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
+        setTurns((prev) => {
+          const i = prev.findIndex(
+            (t) => t.role === "user" && t.turnNo == null && t.text === text)
+          return i >= 0 ? prev.filter((_, j) => j !== i) : prev
+        })
+        if (failure === "stopped") {
+          flashMsg("已强制停止") // 急停触发的中断不是失败,不吓人
+        } else {
+          flashMsg(errText(e, "发送失败"))
+        }
       }
+      // handoff:已送达、后台继续——输入不还原、不报错,回复由 5s 轮询带回
     } finally {
+      window.clearTimeout(handoffTimer)
       abortsRef.current.delete(ctrl)
       setInflight((n) => Math.max(0, n - 1))
+      // 本地请求收场:busy 立刻改由池状态接手(不等下一拍 5s,指示器不闪)
+      void ccTickRef.current?.()
     }
   }
 
