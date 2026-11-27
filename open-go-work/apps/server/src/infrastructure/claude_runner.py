@@ -76,6 +76,10 @@ def _redact(s: str) -> str:
     return s
 
 
+# env 键名脱敏标记:_redact_env 专用——键名命中即整值打码,与值格式无关
+_SENSITIVE_KEY_MARKS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+
+
 @dataclass
 class _PendingTurn:
     """一次待结算的轮:future 收 result 事件,recorder 是本轮账本。"""
@@ -732,8 +736,17 @@ class ClaudeCliRunner:
 
     @staticmethod
     def _redact_env(env: dict[str, str]) -> dict[str, str]:
-        """env 值逐个脱敏(密钥 mask,其余原样)。"""
-        return {k: _redact(v) for k, v in env.items()}
+        """env 逐项脱敏:键名含 KEY/TOKEN/SECRET/PASSWORD(不区分大小写)
+        整值打码——自定义网关 master key 格式任意,不一定带 sk- 前缀,
+        按值格式打码有洞(线上实测 ZHIPU_API_KEY 49 字明文漏出);其余
+        键的值再走 _redact 的格式模式兜底(sk- 前缀、KEY=value 内嵌等)。"""
+        out: dict[str, str] = {}
+        for k, v in env.items():
+            if any(t in k.upper() for t in _SENSITIVE_KEY_MARKS):
+                out[k] = "***REDACTED***"
+            else:
+                out[k] = _redact(v)
+        return out
 
     def _model_args(
         self, model: str | None

@@ -745,6 +745,53 @@ async def test_密钥模式落账前脱敏(monkeypatch):
     assert "REDACTED" in blob
 
 
+def test_redact_env_任意格式网关key按键名打码():
+    """调度快照脱敏(线上实查补洞):自定义 master key 不一定带 sk- 前缀,
+    按值格式打码有洞——键名含 KEY/TOKEN/SECRET/PASSWORD 即整值打码。"""
+    plain = "my-plain-master-key-1234567890"  # 无 sk- 前缀,格式任意
+    out = ClaudeCliRunner._redact_env({"ANTHROPIC_API_KEY": plain})
+    assert out["ANTHROPIC_API_KEY"] == "***REDACTED***"
+    for key in ("GATEWAY_TOKEN", "CLIENT_SECRET", "DB_PASSWORD",
+                "anthropic_api_key"):  # 大小写不敏感
+        assert ClaudeCliRunner._redact_env({key: "v"})[key] == "***REDACTED***"
+
+
+def test_redact_env_ZHIPU_KEY被打码():
+    """线上实测回归:49 字明文 ZHIPU_API_KEY 曾按值格式漏出。"""
+    out = ClaudeCliRunner._redact_env({"ZHIPU_API_KEY": "x" * 49})
+    assert out["ZHIPU_API_KEY"] == "***REDACTED***"
+    assert "x" * 10 not in str(out)
+
+
+def test_redact_env_非密钥键原样保留():
+    """非密钥键(URL/超时等)不打码;普通值内嵌的密钥格式仍走模式兜底。"""
+    out = ClaudeCliRunner._redact_env({
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000",
+        "MCP_TIMEOUT": "600000",
+        "PLAIN_NOTE": "token=sk-abcdefghijklmnop1234",  # 非密钥键,值走格式兜底
+    })
+    assert out["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4000"
+    assert out["MCP_TIMEOUT"] == "600000"
+    assert "sk-abcdefghijklmnop1234" not in out["PLAIN_NOTE"]  # 模式兜底仍生效
+
+
+async def test_调度快照_网关env密钥按键名打码(monkeypatch):
+    """链路级:真实 run 后 last_dispatch 的 env 里,任意格式网关 key 已打码,
+    BASE_URL 原样(快照在管理台可查看、可一键复制,明文=泄露面)。"""
+
+    class PlainKeyGateway(FakeGateway):
+        def api_key(self) -> str:
+            return "my-plain-master-key-1234567890"  # 无 sk- 前缀
+
+    make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=PlainKeyGateway())
+    await r.run("问题", model="glm")
+    env = r.last_dispatch()["env"]
+    assert env["ANTHROPIC_API_KEY"] == "***REDACTED***"
+    assert "my-plain-master-key" not in str(env)
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"
+
+
 def test_pool_link_如实报告三态():
     """pool_link:不在池/已收 → None;池中 → alive+busy+idle_sec。"""
     from config import Settings
