@@ -129,10 +129,13 @@ class _PooledSession:
             self._err_task = asyncio.create_task(self._drain_err())
 
     async def submit(self, prompt: str, recorder) -> asyncio.Future:
-        """喂一轮:user JSON 行进 stdin,返回收 result 的 future。
+        """喂一轮:返回收 result 的 future。
 
-        空闲则占 current(下一轮立刻开跑),忙则入队(CC 侧 FIFO 排队,
-        实测 T4 语义:排队不打断)。断管 = 进程已死:取消本轮并回收。
+        空闲则占 current 并立即写 stdin;忙则只入队**不写**——当前 CC
+        会把轮中到达的消息并进正在跑的那轮(ADR-004 T4 的"排队成下一轮"
+        已是行为漂移,生产实查曾致事件错位一格且不自愈),串行化到结算后
+        由 _advance 喂入,保证一次 begin = 一轮 CC = 一个 result。
+        断管 = 进程已死:取消本轮并回收。
         """
         async with self._lock:
             if self.closed:
@@ -141,26 +144,32 @@ class _PooledSession:
             turn = _PendingTurn(
                 future=asyncio.get_running_loop().create_future(),
                 recorder=recorder, prompt=prompt)
-            if self._current is None:
+            # 占位须同时看队列:结算间隙(当前轮清位、_advance 未及喂)新到
+            # 消息若只看 _current 会插队于已排队者之前——FIFO 由队列先行
+            if self._current is None and not self._pending:
                 self._current = turn
+                await self._write_turn(turn)
             else:
                 self._pending.append(turn)
-            line = json.dumps(
-                {"type": "user", "message": {"role": "user", "content": prompt}},
-                ensure_ascii=False) + "\n"
-            try:
-                self._proc.stdin.write(line.encode())
-                await self._proc.stdin.drain()
-            except (BrokenPipeError, ConnectionResetError) as e:
-                turn.future.cancel()  # 未送达,不需要结果
-                self.closed = True  # 锁内先封门,close 只做收尾
-                logging.getLogger(__name__).error(
-                    "池会话 %s stdin 断管,进程回收: %s", self.sid[:8], e)
-                await self.close()
-                raise ClaudeExecutionError(
-                    f"stdin 写入失败(进程已回收): {e}") from e
             self.touch()
             return turn.future
+
+    async def _write_turn(self, turn: _PendingTurn) -> None:
+        """把一轮 user 行写进 stdin(须持锁调用;断管即封门回收)。"""
+        line = json.dumps(
+            {"type": "user", "message": {"role": "user", "content": turn.prompt}},
+            ensure_ascii=False) + "\n"
+        try:
+            self._proc.stdin.write(line.encode())
+            await self._proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError) as e:
+            turn.future.cancel()  # 未送达,不需要结果
+            self.closed = True  # 锁内先封门,close 只做收尾
+            logging.getLogger(__name__).error(
+                "池会话 %s stdin 断管,进程回收: %s", self.sid[:8], e)
+            await self.close()
+            raise ClaudeExecutionError(
+                f"stdin 写入失败(进程已回收): {e}") from e
 
     async def close(self, *, grace: float = 15.0, fatal: bool = False) -> None:
         """SIGTERM → wait(grace) → kill 兜底;未完成轮全部报错。幂等。
@@ -198,7 +207,7 @@ class _PooledSession:
 
     # ---- 内部 ----------------------------------------------------------
     async def _reader(self) -> None:
-        """stdout 常驻循环:事件逐行落账,result 结算队首 future。"""
+        """stdout 常驻循环:事件逐行落账,result 结算**发起它的那轮**。"""
         try:
             while True:
                 line = await self._proc.stdout.readline()
@@ -210,15 +219,39 @@ class _PooledSession:
                     cur.recorder if cur is not None else None)
                 if isinstance(got, dict):  # result:本轮终态
                     self.touch()
-                    self._current = (
-                        self._pending.popleft() if self._pending else None)
-                    if cur is not None and not cur.future.done():
+                    if cur is None or cur.future.done():
+                        # 无等待轮的 result(CC 自发/已取消的轮):容错记日志,
+                        # 不炸 reader 也不误结算他人——result 永不挪用
+                        logger.warning(
+                            "池会话 %s 收到无等待轮的 result,已忽略: %s",
+                            self.sid[:8], str(got.get("result") or "")[:80])
+                    else:
+                        self._current = None  # 先清位(锁内由 _advance 重新占)
                         cur.future.set_result(got)
+                        await self._advance()
         finally:
             self.closed = True  # 进程已死:会话报废,池须清除
             detail = self._err_tail()
             self._fail_all(
                 f"池会话 {self.sid[:8]} 进程退出:{detail or 'stdout 断流'}")
+
+    async def _advance(self) -> None:
+        """一轮结算后推进:取下一个排队轮,喂给 CC 开自己的新一轮。
+
+        串行化(ADR-004 D9 原语义恢复):排队消息此刻才进 stdin,CC 为它
+        单独产 result——「一次 begin = 一轮 CC = 一个 result」的归属不变量
+        由此时序保证。锁内原子(与 submit 竞争占位,恰一个赢家)。
+        """
+        async with self._lock:
+            if self.closed or self._current is not None:
+                return  # 会话已死 / 并发 submit 已占位
+            if not self._pending:
+                return
+            nxt = self._pending.popleft()
+            self._current = nxt
+            # 断管:close 已把在途/排队轮全部报错,reader 不外抛
+            with contextlib.suppress(ClaudeExecutionError):
+                await self._write_turn(nxt)
 
     async def _drain_err(self) -> None:
         while True:
