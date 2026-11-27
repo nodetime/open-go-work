@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from application.ports import ClaudeRunner, PlanStore
 from application.session_issuer import issue_session_id
+from domain.model_router import session_model_alias
 from domain.plan import PlanRequest
 
 if TYPE_CHECKING:
@@ -35,11 +36,14 @@ class PlanService:
     """create 同步出方案;approve/create_hot 异步执行(RUF006 持任务引用防 GC)。"""
 
     def __init__(self, *, claude: ClaudeRunner, plans: PlanStore,
-                 approvals=None, transcript_exists=None) -> None:
+                 approvals=None, transcript_exists=None,
+                 models=None, env_default_model: str = "") -> None:
         self._claude = claude
         self._plans = plans
         self._approvals = approvals
         self._transcript_exists = transcript_exists  # ADR-007 派 id 防撞预检
+        self._models = models  # 执行轮模型解析(ADR-014 D1:显式别名,不裸跑)
+        self._env_default_model = env_default_model
         self._tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -155,10 +159,18 @@ class PlanService:
         return self._plans.get(plan_id)
 
     async def _execute(self, plan: PlanRequest) -> None:
+        # 执行轮模型:目录默认(plan_request 无别名列,二期 D5 再随会话;
+        # ADR-014 D1:显式别名,漏给 runner 就是裸跑风险)
+        model = session_model_alias(
+            self._models.list_all() if self._models else [],
+            session_alias=None,
+            env_default=self._env_default_model,
+        )
         try:
             result = await self._claude.run(
                 EXECUTE_PROMPT, session_id=plan.session_id,
-                packs=(), cwd=plan.cwd, permission_mode="bypassPermissions",
+                packs=(), cwd=plan.cwd, model=model,
+                permission_mode="bypassPermissions",
             )
             self._plans.update_status(plan.id, "done", result.text)
         except Exception as e:

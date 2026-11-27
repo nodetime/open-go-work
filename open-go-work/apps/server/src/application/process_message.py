@@ -40,7 +40,7 @@ from application.rewind_service import RewindError, rewind_session
 from application.session_issuer import issue_for_turn
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed, split_workflow
-from domain.model_router import resolve_model
+from domain.model_router import session_model_alias
 from domain.permission_mode import cc_arg
 from domain.plan import PlanRequest
 from domain.project import Project
@@ -216,16 +216,16 @@ class ProcessMessage:
         mode = session.permission_mode or "auto"
         if mode == "plan":
             prompt = PLAN_MODE_HINT + prompt
-        choice = resolve_model(
+        # ADR-014 单通道:解析产出一律按网关别名传(runner 安全网恒绑网关,
+        # 不可用即 GatewayUnavailableError,无直连旁路);解析单点见
+        # session_model_alias(compact/plan 等次级调用同款)
+        model = session_model_alias(
             self._models.list_all() if self._models else [],
             session_alias=session.model_alias,
             has_attachments=bool(attachments),
             env_default=self._env_default_model,
             env_vision=self._env_vision_model,
         )
-        # ADR-014 单通道:解析产出一律按网关别名传(runner 绑网关 env,
-        # 不可用即 GatewayUnavailableError,无直连旁路)
-        model = choice.alias
         self._ledger.annotate_inbound(in_id, project_id=project.id, session_id=session.id)
         recorder = (
             self._turn_events.recorder_for(session.id) if self._turn_events else None
@@ -582,6 +582,17 @@ class ProcessMessage:
                                      status="replied", sender_name=msg.sender_name)
 
     # -- /压缩:上下文窗口回血 ---------------------------------------------
+    def _session_model(self, project: Project) -> str | None:
+        """当前会话的模型别名(compact/plan 等次级调用与普通轮同款解析,
+        ADR-014 D1:解析单点 session_model_alias,不另起逻辑)。"""
+        session = self._sessions.current_of(project.id) if self._sessions else None
+        return session_model_alias(
+            self._models.list_all() if self._models else [],
+            session_alias=session.model_alias if session else None,
+            env_default=self._env_default_model,
+            env_vision=self._env_vision_model,
+        )
+
     async def _compact_current(self, project: Project) -> str:
         """/压缩:对当前会话触发 CC /compact(转录浓缩为摘要)。
 
@@ -592,7 +603,9 @@ class ProcessMessage:
         if session is None or not session.cc_session_id:
             return "这条线还没开过轮,上下文是空的,无需压缩。"
         try:
-            await self._claude.compact(session.cc_session_id, cwd=project.cwd)
+            await self._claude.compact(
+                session.cc_session_id, cwd=project.cwd,
+                model=self._session_model(project))
         except Exception as e:
             return f"❌ 压缩失败:{e}"
         return "✅ 已压缩:历史浓缩为摘要,接着聊不受影响。"
@@ -823,7 +836,7 @@ class ProcessMessage:
         prompt = self._compose_prompt(selection.prompt, attachments)
         result = await self._run_with_heartbeat(
             msg, None, prompt, selection.packs, project.cwd,
-            model=None, permission_mode="plan",
+            model=self._session_model(project), permission_mode="plan",
         )
         self._plans.create_pending(msg.sender, result.text, result.session_id, project.cwd)
         await self._reply_plan_text(
@@ -841,13 +854,15 @@ class ProcessMessage:
         assert self._plans is not None
         self._plans.complete(plan.id, "approved")
         await self._reply_quietly(msg, "🚀 按批准的方案开工…")
+        # 执行轮模型与方案创建轮同源(发起人当前项目/会话的普通轮同款解析)
+        project, _tags = self._resolve_project(msg.sender, ())
         result = await self._run_with_heartbeat(
             msg,
             plan.session_id,
             "计划已获用户批准,请按刚才的计划立即开始执行,完成后汇报改动与验证结果。",
             packs=(),
             cwd=plan.cwd,
-            model=None,
+            model=self._session_model(project),
             # 批准后的执行轮要真干活:Bash/装依赖/跑测试都是 default/acceptEdits
             # 拒之门外的(只放行文件编辑);微信通道无人点确认,全放行
             permission_mode="bypassPermissions",

@@ -162,8 +162,9 @@ class ClaudeRunner(Protocol):
     - 会话接续:传 session_id 则 --resume 续同一上下文,回复里带新 id 滚动前移;
     - 技能包:packs 按 --plugin-dir 挂载,包名白名单校验,防路径穿越;
     - 工作区:cwd 锚定项目目录,不传落到全局默认工作区;
-    - 模型路由:model(网关别名)> 全局默认(claude_model),一律绑网关
-      (ADR-014 单通道:网关不可用抛 GatewayUnavailableError,不降级直连);
+    - 模型路由:model(网关别名)> 全局默认(claude_model);安全网(D1):
+      无论是否解析出模型,所有 spawn 恒绑网关(env + --settings 覆盖文件),
+      网关不可用抛 GatewayUnavailableError,不降级直连;
     - 权限:permission_mode 控制 CC 的工具审批面,通常 plan/acceptEdits;
     - 热审批:supports_approval=True 的实现接受 approval=True,把 CC 的权限/
       计划/提问经审批桥递给宿主裁决(specs/2026-10-12-hot-approval-design);
@@ -173,10 +174,14 @@ class ClaudeRunner(Protocol):
 
     supports_approval: bool = False
 
-    async def compact(self, session_id: str, *, cwd: str | None = None) -> ClaudeResult:
+    async def compact(
+        self, session_id: str, *, cwd: str | None = None, model: str | None = None
+    ) -> ClaudeResult:
         """压缩既有会话上下文(/compact):转录浓缩为摘要,session_id 不变。
 
-        实现方约定:忙线(在途轮)抛 ClaudeExecutionError,调用方给可读回执。
+        model:调用方按该会话普通轮同款解析出的别名(漏传退全局默认,
+        安全网保证仍绑网关)。实现方约定:忙线(在途轮)抛
+        ClaudeExecutionError,调用方给可读回执。
         """
         ...
 

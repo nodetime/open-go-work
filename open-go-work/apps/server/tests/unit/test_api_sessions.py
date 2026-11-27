@@ -40,7 +40,7 @@ class FakeClaude:
         self.error: Exception | None = None
         self.busy_sids: set[str] = set()  # is_busy 命中集(删除防忙线)
         self.closed_sids: list[str] = []  # close_session 收口记录
-        self.compacts: list[tuple[str, str | None]] = []  # compact 调用记录
+        self.compacts: list[tuple[str, str | None, str | None]] = []  # compact 调用记录
 
     def is_busy(self, cc_session_id: str) -> bool:
         return cc_session_id in self.busy_sids
@@ -49,9 +49,9 @@ class FakeClaude:
         self.closed_sids.append(cc_session_id)
 
     async def compact(
-        self, session_id: str, *, cwd: str | None = None
+        self, session_id: str, *, cwd: str | None = None, model: str | None = None
     ) -> ClaudeResult:
-        self.compacts.append((session_id, cwd))
+        self.compacts.append((session_id, cwd, model))
         return ClaudeResult(text="", session_id=session_id)
 
     async def run(
@@ -609,8 +609,23 @@ def test_chat_compact指令_走runner不入CC正文(env):
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/compact"})
     assert r.status_code == 200
     assert "已压缩" in r.json()["reply"]
-    assert fake.compacts == [("cc-long", project.cwd)]  # 锚点 + 项目工作区
+    # 锚点/工作区/模型(目录空 → env 默认,ADR-014 D1 同款解析)
+    assert fake.compacts == [("cc-long", project.cwd, "env-model")]
     assert fake.calls == []  # 斜杠没进 CC 正文
+
+
+def test_chat_compact模型_会话已选用该别名(env):
+    """web 链 compact 模型 = 该会话普通轮同款解析:会话已选优先。"""
+    client, st, fake, project, _engine = env
+    st.models.create(ModelEntry(
+        alias="m-fast", litellm_model="openai/m-fast"))
+    s = st.sessions.ensure_current(project.id, "快线")
+    st.sessions.save_cc_session(s.id, "cc-fast")
+    st.sessions.set_model(s.id, "m-fast")
+
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "/compact"})
+    assert r.status_code == 200
+    assert fake.compacts[-1][2] == "m-fast"
 
 
 def test_chat_compact指令_新线无需压缩(env):

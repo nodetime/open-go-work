@@ -495,7 +495,7 @@ class ClaudeCliRunner:
     def _assemble(
         self, *, packs: Sequence[str], model: str | None,
         approval: bool = False,
-    ) -> tuple[list[str], dict[str, str] | None, list[str]]:
+    ) -> tuple[list[str], dict[str, str], list[str]]:
         """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。
 
         网关不可用时 _model_args 抛 GatewayUnavailableError——发生在 spawn
@@ -676,27 +676,30 @@ class ClaudeCliRunner:
             with contextlib.suppress(Exception):
                 await session.close()
 
-    async def compact(self, session_id: str, *, cwd: str | None = None) -> ClaudeResult:
+    async def compact(
+        self, session_id: str, *, cwd: str | None = None, model: str | None = None
+    ) -> ClaudeResult:
         """对既有会话触发 CC /compact:转录浓缩为摘要,上下文窗口回血。
 
-        实测 2.1.289:stream-json stdin 喂 "/compact" 即真压缩(compact_boundary
-        事件 + isCompactSummary 摘要行落转录),session_id 不变。复用池中该
-        sid 的进程(指纹宽松:compact 不改 model/权限/包,借现有进程提交
-        即可;进程本身已带网关配置);池空则按裸指纹重起(--resume 保连续,
-        argv 同样经 _model_args 绑网关),下次正常轮按指纹切换
+        model 由调用方按该会话普通轮同款解析传入(漏传时退全局默认,
+        安全网保证仍绑网关)。实测 2.1.289:stream-json stdin 喂
+        "/compact" 即真压缩(compact_boundary 事件 + isCompactSummary
+        摘要行落转录),session_id 不变。复用池中该 sid 的进程(指纹宽松:
+        compact 不改 model/权限/包,借现有进程提交即可;进程本身已带网关
+        配置);池空则按裸指纹重起(--resume 保连续,argv 经 _model_args
+        绑网关),下次正常轮按指纹切换
         自然换回。不走 run():降级重试会在新会话里发 "/compact" 文本,毫无
         意义;忙线直接拒绝——排在长任务后面的压缩,用户等到的只是超时。
         """
         if self.is_busy(session_id):
             raise ClaudeExecutionError("该会话有任务在跑,等它完成再压缩")
         if not self._s.cc_persistent:
-            return await self._exec("/compact", session_id, cwd=cwd)
+            return await self._exec("/compact", session_id, cwd=cwd, model=model)
         workdir = cwd or str(self._s.claude_cwd)
-        # 模型路由与非常驻分支 _exec("/compact") 同语义(_model_args(None)
-        # → 全局默认别名):池空重起的进程同样绑网关(env + --settings 覆盖
-        # user settings 的直连 env,ADR-014 D1 无第二条路);网关不可用在
-        # spawn 之前抛 GatewayUnavailableError,绝不起直连裸进程
-        model_argv, gw_env = self._model_args(None)
+        # 两个分支同款模型语义:调用方解析的别名优先,漏传退全局默认;
+        # 安全网恒绑网关(env + --settings 覆盖 user settings 直连 env,
+        # ADR-014 D1 无第二条路);网关不可用在 spawn 之前抛错,不起裸进程
+        model_argv, gw_env = self._model_args(model)
         async with self._pool_lock:
             session = self._pool.get(session_id)
             if session is not None and session.closed:
@@ -710,6 +713,7 @@ class ClaudeCliRunner:
                     "--resume", session_id,
                     *model_argv,
                 ]
+                self._remember_dispatch(args, workdir, gw_env, "/compact")
                 proc = await self._spawn(args, workdir, gw_env)
                 session = _PooledSession(session_id, ("compact",), proc)
                 await session.start()
@@ -733,34 +737,36 @@ class ClaudeCliRunner:
 
     def _model_args(
         self, model: str | None
-    ) -> tuple[list[str], dict[str, str] | None]:
-        """模型路由(ADR-014 单通道):model(网关别名)> 全局默认,一律绑网关。
+    ) -> tuple[list[str], dict[str, str]]:
+        """模型路由(ADR-014 D1 安全网):只要起 CC 进程就必须绑网关,
+        与是否解析出模型无关——final_model 空只影响 --model 传不传,
+        env 注入与 --settings 覆盖文件恒在(防 user settings 直连回落;
+        生产实查:claude_model 配错前缀读空,model=None 调用静默直连)。
 
-        别名只有网关认识:网关运行才放行,env 指向网关让 CC 经它访问任意
-        provider(全局默认同规——10-05 事故:只传 --model 不注 env,CLI 报
-        unrecognized_model)。网关不可用抛 GatewayUnavailableError,不降级
-        直连(此前降级路径是静默绕网,违背"必须走网关"语义,已砍)。
-        网关 env 在 _spawn 里显式覆盖项目 settings.json 与 os.environ 的
-        同名变量;但 CC 启动还会用 user settings(~/.claude/settings.json)
-        的 env 块反向覆盖继承变量(一期发版实查:注入正确、生效值仍被改回
-        直连)——因此网关通道同时追加 --settings 文件把变量钉死在 CLI 内
-        (优先级高于 user settings;D6 保留的人工 CLI 直连不受影响)。
+        模型优先级 model(单次路由)> claude_model(全局默认);别名只有
+        网关认识,env 指向网关让 CC 经它访问任意 provider。网关不可用
+        抛 GatewayUnavailableError,不降级直连。网关 env 在 _spawn 里
+        显式覆盖项目 settings.json 与 os.environ 的同名变量;CC 启动
+        还会用 user settings(~/.claude/settings.json)的 env 块反向覆盖
+        继承变量(一期发版实查),故同时追加 --settings 文件把变量钉死
+        在 CLI 内(优先级高于 user settings;D6 人工 CLI 不受影响)。
         """
-        final_model = model or self._s.claude_model  # 单次路由优先于全局默认
-        if not final_model:
-            return [], None
+        final_model = model or self._s.claude_model or None  # 单次路由优先于全局默认
         if self._gateway is None or not self._gateway.is_running():
             state = (self._gateway.state() if self._gateway is not None
                      else "absent")
             raise GatewayUnavailableError(
                 f"模型网关不可用(state={state},mode={self._s.gateway_mode}):"
-                f"模型 {final_model} 须走 LiteLLM 网关,不降级直连;"
+                "CC 会话必须经 LiteLLM 网关,无第二条路(ADR-014 D1);"
                 "请启动网关或检查 OGW_GATEWAY_* 配置")
         env = {
             "ANTHROPIC_BASE_URL": self._gateway.base_url(),
             "ANTHROPIC_API_KEY": self._gateway.api_key(),
         }
-        return ["--model", final_model, *self._gateway_settings_args(env)], env
+        argv = self._gateway_settings_args(env)
+        if final_model:
+            argv = ["--model", final_model, *argv]
+        return argv, env
 
     def _gateway_settings_args(self, env: dict[str, str]) -> list[str]:
         """网关通道的 --settings 覆盖文件:只含 env.ANTHROPIC_* 两键。

@@ -55,3 +55,16 @@ def resolve_model(
     if has_attachments and vision is not None and chosen != vision.alias:
         return ModelChoice(vision.alias)  # 附件安全网
     return ModelChoice(chosen or (default.alias if default else None))
+
+
+def session_model_alias(
+    entries: Sequence[ModelEntry], *, session_alias: str | None,
+    env_default: str = "", env_vision: str = "",
+    has_attachments: bool = False,
+) -> str | None:
+    """会话级模型解析的共用包装:主对话轮、compact、/plan、定时任务等
+    次级调用一律经此取别名(ADR-014 D1:解析单点,不复制第三份逻辑;
+    次级调用默认无附件)。"""
+    return resolve_model(
+        entries, session_alias=session_alias, has_attachments=has_attachments,
+        env_default=env_default, env_vision=env_vision).alias

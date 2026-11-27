@@ -169,7 +169,7 @@ class FakeClaude:
         self.cwds: list[str | None] = []
         self.models: list[str | None] = []
         self.modes: list[str | None] = []
-        self.compacts: list[tuple[str, str | None]] = []
+        self.compacts: list[tuple[str, str | None, str | None]] = []
         self.compact_error: Exception | None = None
         self.busy = False  # rewind 防忙线
         self.closed: list[str] = []  # rewind 停笔
@@ -181,9 +181,9 @@ class FakeClaude:
         self.closed.append(session_id)
 
     async def compact(
-        self, session_id: str, *, cwd: str | None = None
+        self, session_id: str, *, cwd: str | None = None, model: str | None = None
     ) -> ClaudeResult:
-        self.compacts.append((session_id, cwd))
+        self.compacts.append((session_id, cwd, model))
         if self.compact_error is not None:
             raise self.compact_error
         return ClaudeResult(text="", session_id=session_id)
@@ -933,9 +933,38 @@ async def test_compact命令_当前线触发compact():
     await uc.execute(make_msg("第一问"))  # 自动开会话 1
     sessions.save_cc_session(1, "cc-1")
     await uc.execute(make_msg("/compact"))
-    assert claude.compacts == [("cc-1", "/w/1")]  # 锚点 + 项目工作区
+    assert claude.compacts == [("cc-1", "/w/1", None)]  # 锚点/工作区/模型(空目录无 env)
     assert "已压缩" in replier.replies[-1]
     assert claude.prompts == ["第一问"]  # 斜杠没进 CC 正文
+
+
+async def test_compact模型_会话已选用该别名():
+    """ADR-014 D1:compact 的模型 = 该会话普通轮同款解析(会话已选优先)。"""
+    sessions = FakeSessions()
+    models = FakeModels(ModelEntry(alias="m-default", litellm_model="openai/m",
+                                    is_default=True),
+                        ModelEntry(alias="m-fast", litellm_model="openai/f"))
+    uc, _r, claude, _s, _l, _p = make_use_case(
+        sessions=sessions, models=models)
+    await uc.execute(make_msg("第一问"))
+    sessions.save_cc_session(1, "cc-1")
+    sessions.set_model(1, "m-fast")  # 会话手选
+    await uc.execute(make_msg("/compact"))
+    assert claude.compacts[-1][2] == "m-fast"  # compact 带会话已选别名
+    assert len(claude.prompts) == 1  # 斜杠命令不产生普通轮
+
+
+async def test_compact模型_未选走目录默认():
+    """未选会话模型:compact 解析走目录默认(与普通轮一致)。"""
+    sessions = FakeSessions()
+    models = FakeModels(ModelEntry(alias="m-default", litellm_model="openai/m",
+                                    is_default=True))
+    uc, _r, claude, _s, _l, _p = make_use_case(
+        sessions=sessions, models=models)
+    await uc.execute(make_msg("第一问"))
+    sessions.save_cc_session(1, "cc-1")
+    await uc.execute(make_msg("/compact"))
+    assert claude.compacts[-1][2] == "m-default"
 
 
 async def test_compact命令_新线无需压缩():

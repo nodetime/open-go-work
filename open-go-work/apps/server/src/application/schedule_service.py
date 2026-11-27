@@ -17,6 +17,7 @@ from application.ports import (
     ScheduleStore,
     ScriptRunner,
 )
+from domain.model_router import session_model_alias
 from domain.schedule import CronJob, CronRun, describe_cron, validate_cron, validate_job_kind
 
 logger = logging.getLogger(__name__)
@@ -36,12 +37,16 @@ class ScheduleService:
         claude: ClaudeRunner,
         alerter: ScheduleAlerter | None = None,
         scripts: ScriptRunner | None = None,
+        models=None,
+        env_default_model: str = "",
     ) -> None:
         self._store = store
         self._runner = runner
         self._claude = claude
         self._alerter = alerter
         self._scripts = scripts
+        self._models = models  # 任务轮模型解析(ADR-014 D1:显式别名)
+        self._env_default_model = env_default_model
         self._bg: list[asyncio.Task] = []  # 手动触发的后台任务(强引用防 GC)
         runner.bind(self._fire)
 
@@ -133,10 +138,16 @@ class ScheduleService:
             else:
                 # 无人值守派发:权限提示无处弹,显式全放行(009e5ac 同语义,
                 # 权限收口靠任务脚本与提示词约束)。回归教训:此道漏了热修,
-                # 11-12~14 三天早报全卡死在全局 auto 模式检查器缺席上
+                # 11-12~14 三天早报全卡死在全局 auto 模式检查器缺席上。
+                # 模型:任务无会话上下文,按目录默认/全局默认解析(ADR-014 D1)
+                model = session_model_alias(
+                    self._models.list_all() if self._models else [],
+                    session_alias=None,
+                    env_default=self._env_default_model,
+                )
                 result = await asyncio.wait_for(
                     self._claude.run(
-                        job.prompt, packs=job.packs,
+                        job.prompt, packs=job.packs, model=model,
                         permission_mode="bypassPermissions"),
                     timeout=HARD_CAP_SEC,
                 )

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import pytest
-from test_claude_cli_runner import OK_STREAM, FakeProc
+from test_claude_cli_runner import OK_STREAM, FakeGateway, FakeProc
 
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
@@ -14,7 +14,9 @@ from infrastructure.claude_runner import ClaudeCliRunner
 
 def _runner(tmp_path, monkeypatch) -> tuple[ClaudeCliRunner, list]:
     monkeypatch.setenv("OGW_CC_PERSISTENT", "0")  # one-shot 语义先行
-    r = ClaudeCliRunner(Settings(_env_file=None, admin_key="k"))
+    r = ClaudeCliRunner(Settings(_env_file=None, admin_key="k",
+                             db_path=tmp_path / "t.db"),
+                         gateway=FakeGateway())
     seen: list[dict] = []
 
     async def spawn(args, cwd, env):

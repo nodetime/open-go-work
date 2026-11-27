@@ -229,7 +229,8 @@ async def lifespan(app: FastAPI):
     app.state.plans = plans  # web chat 方案会话模式的待审方案落库(routes 代持)
     app.state.plan_service = PlanService(
         claude=process_message._claude, plans=plans,
-        approvals=app.state.approvals, transcript_exists=_t_exists)
+        approvals=app.state.approvals, transcript_exists=_t_exists,
+        models=models, env_default_model=settings.claude_model)
     app.state.transcript_exists = _t_exists  # web chat 链的派 id 预检(routes 代持)
     # 项目级计划目录(CC plansDirectory 的项目设置口,组装根代持)
     from infrastructure.project_prefs import (
@@ -282,6 +283,7 @@ async def lifespan(app: FastAPI):
         schedule_store, SchedulerRunner(),
         claude=process_message._claude, alerter=_WxAlerter(bridge, contacts),
         scripts=scripts,
+        models=models, env_default_model=settings.claude_model,
     )
     app.state.schedule = schedule
     app.state.scripts = scripts

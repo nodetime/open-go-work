@@ -36,6 +36,25 @@ def _one_shot_mode(monkeypatch):
     池路径的行为在 test_persistent_pool.py 独立覆盖(ADR-004)。"""
     monkeypatch.setenv("OGW_CC_PERSISTENT", "0")
 
+
+# 安全网配套(ADR-014 D1:所有 spawn 恒绑网关):本文件 runner 默认注入
+# FakeGateway 与 tmp db(cc-gateway-settings.json 不落生产 data/);显式
+# 传 gateway(含 None 测网关缺席)不受影响。sentinel 区分"没传"与"传 None"。
+_GW_DEFAULT = object()
+
+
+@pytest.fixture(autouse=True)
+def _runner_safety_net(tmp_path, monkeypatch):
+    orig = ClaudeCliRunner.__init__
+
+    def patched(self, s, *, gateway=_GW_DEFAULT):  # type: ignore[assignment]
+        if gateway is _GW_DEFAULT:
+            gateway = FakeGateway()
+        s.db_path = tmp_path / "t.db"
+        orig(self, s, gateway=gateway)
+
+    monkeypatch.setattr(ClaudeCliRunner, "__init__", patched)
+
 # stream-json 事件流(ADR-001):assistant 正文行 + result 终态行
 OK_STREAM = (
     '{"type":"assistant","message":{"content":[{"type":"text","text":"答案"}]}}\n'
@@ -314,17 +333,33 @@ async def test_网关未注入_有模型同样快速失败(monkeypatch):
     calls, _envs = make_runner(monkeypatch, [])
     r = ClaudeCliRunner(
         Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
-                 claude_timeout=5, claude_model="glm-5.3"))
+                 claude_timeout=5, claude_model="glm-5.3"),
+        gateway=None)  # 显式缺席(不被安全网 fixture 兜底)
     with pytest.raises(GatewayUnavailableError, match=r"state=absent"):
         await r.run("问题")
     assert calls == []
 
 
-async def test_无模型_不注入env_现状不变(monkeypatch):
+async def test_无模型可解析_安全网仍绑网关(monkeypatch, tmp_path):
+    """ADR-014 D1 安全网:final_model 空(调用方漏传且无全局默认)时
+    argv 不带 --model,但 env 恒为网关值、--settings 恒追加——不存在
+    裸 spawn 路径(生产实查:claude_model 配错前缀读空曾致静默直连)。"""
     calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(settings(), gateway=FakeGateway())
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway())  # claude_model 空
     await r.run("问题")
-    assert envs[0] is None and "--model" not in calls[0]
+    assert "--model" not in calls[0]
+    assert "--settings" in calls[0]
+    assert envs[0] and envs[0]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"
+    assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
+
+
+async def test_网关不可用_无模型路径同样抛错零spawn(monkeypatch):
+    """安全网不分模型有无:网关 failed 时即便 final_model 空也快速失败。"""
+    calls, _envs = make_runner(monkeypatch, [])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False, state="off"))
+    with pytest.raises(GatewayUnavailableError, match=r"state=off"):
+        await r.run("问题")
+    assert calls == []
 
 
 async def test_网关通道_argv含settings_文件内容与权限正确(monkeypatch, tmp_path):
@@ -355,13 +390,13 @@ async def test_网关key绝不进argv(monkeypatch, tmp_path):
     assert all("sk-master" not in a for a in calls[0])
 
 
-async def test_非网关通道_不追加settings(monkeypatch):
-    """无模型路由(final_model 空)不绑网关:argv 不带 --settings,零变化。"""
-    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+async def test_所有spawn恒追加settings_无裸进程路径(monkeypatch):
+    """安全网反向断言:无论模型解析结果如何,argv 必带 --settings(旧
+    "非网关通道不追加"语义已随 D1 安全网废弃,不存在第二条路)。"""
+    calls, _envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
     r = ClaudeCliRunner(settings(), gateway=FakeGateway())  # claude_model 空
     await r.run("问题")
-    assert "--settings" not in calls[0]
-    assert envs[0] is None
+    assert "--settings" in calls[0]
 
 
 async def test_settings文件随网关端点变化刷新(monkeypatch, tmp_path):
@@ -394,17 +429,15 @@ def test_direct_model通道已删除_新旧契约签名均无此参数():
 
 
 async def test_配了zhipu_key_所有通道都注入子进程env(monkeypatch):
-    """连接器 key 通道:packs .mcp.json 的 ${ZHIPU_API_KEY} 由子进程环境展开。"""
+    """连接器 key 通道:packs .mcp.json 的 ${ZHIPU_API_KEY} 由子进程环境展开;
+    D1 安全网下网关 env 恒随行(与 zhipu key 并存)。"""
     _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5,
-                                 zhipu_api_key="zk-1"))
+    r = ClaudeCliRunner(Settings(_env_file=None, claude_cwd=Path("."),
+                                 claude_timeout=5, zhipu_api_key="zk-1"))
     await r.run("问题")
     assert envs[0] and envs[0]["ZHIPU_API_KEY"] == "zk-1"
-    # 不误绑网关:不覆盖 os.environ 已有的 ANTHROPIC_*(本测试进程自身可能带)
-    import os
-    assert envs[0].get("ANTHROPIC_API_KEY") != "sk-master"
-    assert envs[0].get("ANTHROPIC_BASE_URL", os.environ.get(
-        "ANTHROPIC_BASE_URL")) == os.environ.get("ANTHROPIC_BASE_URL")
+    assert envs[0]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"
+    assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
 
 
 async def test_zhipu_key与网关env并存(monkeypatch, tmp_path):
@@ -478,6 +511,33 @@ async def test_网关不可用compact_抛错不起进程(monkeypatch, tmp_path):
     with pytest.raises(GatewayUnavailableError, match=r"state=failed.*mode=local"):
         await r.compact("sid-compact", cwd=str(tmp_path))
     assert calls == []  # 未起任何进程(含裸进程)
+
+
+async def test_池空compact_带传入的模型别名(monkeypatch, tmp_path):
+    """compact(model=...) 池空分支:调用方解析的别名优先于全局默认。"""
+    monkeypatch.setenv("OGW_CC_PERSISTENT", "1")
+    calls, _envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(
+        settings(db_path=tmp_path / "t.db", claude_model="glm-5.3"),
+        gateway=FakeGateway())
+    await r.compact("sid-c", cwd=str(tmp_path), model="m-fast")
+    argv = calls[0]
+    assert argv[argv.index("--model") + 1] == "m-fast"  # 传入别名,非全局默认
+    assert "--settings" in argv
+    await r.close_pool()
+
+
+async def test_非常驻compact_带传入的模型别名(monkeypatch, tmp_path):
+    """compact(model=...) 非常驻分支(_exec):同款传参,argv 带 --model。"""
+    monkeypatch.setenv("OGW_CC_PERSISTENT", "0")  # 本测试显式走 one-shot
+    calls, _envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(
+        settings(db_path=tmp_path / "t.db", claude_model="glm-5.3"),
+        gateway=FakeGateway())
+    await r.compact("sid-c2", cwd=str(tmp_path), model="m-fast")
+    argv = calls[0]
+    assert argv[argv.index("--model") + 1] == "m-fast"
+    assert "--settings" in argv
 
 
 class _Rec:

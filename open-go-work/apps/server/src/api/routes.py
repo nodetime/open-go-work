@@ -107,7 +107,7 @@ from application.rewind_service import RewindError, rewind_session
 from application.schedule_service import ScheduleService
 from application.session_issuer import issue_for_turn
 from domain.message_router import MessageRouter, split_workflow
-from domain.model_router import ModelEntry, resolve_model
+from domain.model_router import ModelEntry, session_model_alias
 from domain.permission_mode import cc_arg, normalize
 from domain.session import ChatSession
 from domain.skill_router import SkillPack, SkillRouter
@@ -150,14 +150,16 @@ def _chat_context(
         packs = (*packs, m.group(1))
     models: ModelStore = request.app.state.models
     settings = request.app.state.settings
-    choice = resolve_model(
+    # 附件安全网:图片附件切视觉模型(与微信链同语义);解析单点
+    # session_model_alias(ADR-014 D1,compact/plan 等次级调用同款)
+    model = session_model_alias(
         models.list_all(),
         session_alias=None,  # 会话级覆盖由调用方先行套用(见 chat 端点)
-        has_attachments=has_attachments,  # 附件安全网:图片附件切视觉模型(与微信链同语义)
+        has_attachments=has_attachments,
         env_default=settings.claude_model,
         env_vision=settings.vision_model,
     )
-    return selection.prompt, packs, choice.alias
+    return selection.prompt, packs, model
 
 
 def _admin(request: Request) -> None:
@@ -410,9 +412,17 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         if not session.cc_session_id:
             return ChatOut(reply="这条线还没开过轮,上下文是空的,无需压缩。")
         claude = request.app.state.claude
+        # 模型与该会话普通轮同款解析(ADR-014 D1 解析单点)
+        compact_model = session_model_alias(
+            request.app.state.models.list_all(),
+            session_alias=session.model_alias,
+            env_default=request.app.state.settings.claude_model,
+            env_vision=request.app.state.settings.vision_model,
+        )
         start = time.monotonic()
         try:
-            await claude.compact(session.cc_session_id, cwd=project.cwd)
+            await claude.compact(
+                session.cc_session_id, cwd=project.cwd, model=compact_model)
         except Exception as e:
             raise HTTPException(502, f"压缩失败:{e}") from e
         return ChatOut(

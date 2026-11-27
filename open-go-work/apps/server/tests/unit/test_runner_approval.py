@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import pytest
-from test_claude_cli_runner import OK_STREAM, FakeProc
+from test_claude_cli_runner import OK_STREAM, FakeGateway, FakeProc
 
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
@@ -18,8 +18,9 @@ BRIDGE_ARGS = ("--strict-mcp-config", "--permission-prompt-tool")
 def _runner(tmp_path, monkeypatch) -> tuple[ClaudeCliRunner, list]:
     monkeypatch.setenv("OGW_CC_PERSISTENT", "0")
     s = Settings(_env_file=None, admin_key="k",
-                 approval_mcp_config=tmp_path / "approve-mcp.json")
-    r = ClaudeCliRunner(s)
+                 approval_mcp_config=tmp_path / "approve-mcp.json",
+                 db_path=tmp_path / "t.db")
+    r = ClaudeCliRunner(s, gateway=FakeGateway())
     seen: list[dict] = []
 
     async def spawn(args, cwd, env):

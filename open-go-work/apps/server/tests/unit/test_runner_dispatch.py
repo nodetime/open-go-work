@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import pytest
-from test_claude_cli_runner import OK_STREAM, FakeProc
+from test_claude_cli_runner import OK_STREAM, FakeGateway, FakeProc
 
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
@@ -19,7 +19,9 @@ def _one_shot(monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_调度快照_含argv与prompt(tmp_path, monkeypatch):
-    r = ClaudeCliRunner(Settings(_env_file=None, admin_key="k"))
+    r = ClaudeCliRunner(Settings(_env_file=None, admin_key="k",
+                             db_path=tmp_path / "t.db"),
+                         gateway=FakeGateway())
 
     async def spawn(args, cwd, env):
         return FakeProc(stdout=OK_STREAM)
@@ -39,7 +41,9 @@ async def test_调度快照_含argv与prompt(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_调度快照_env脱敏(tmp_path, monkeypatch):
-    r = ClaudeCliRunner(Settings(_env_file=None, admin_key="k"))
+    r = ClaudeCliRunner(Settings(_env_file=None, admin_key="k",
+                             db_path=tmp_path / "t.db"),
+                         gateway=FakeGateway())
 
     async def spawn(args, cwd, env):
         return FakeProc(stdout=OK_STREAM)
