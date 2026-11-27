@@ -1,7 +1,11 @@
-"""LiteLLM 网关:server 托管子进程,CC 经 127.0.0.1 端口访问任意 provider。
+"""LiteLLM 网关:CC 经它访问任意 provider,两种形态(ADR-014 D1)。
 
-设计稿 §6:无启用条目不启动(升级零变化);CRUD 后 restart;
-随 server 生命周期退出;master key 随 yaml 落盘(0600,同文件本就含 provider key)。
+local(默认):server 托管子进程,CC 经 127.0.0.1 端口访问。设计稿 §6:
+无启用条目不启动(升级零变化);CRUD 后 restart;随 server 生命周期退出;
+master key 随 yaml 落盘(0600,同文件本就含 provider key)。
+external:外部 LiteLLM 端点(OGW_GATEWAY_URL/KEY)——不 spawn 子进程、
+不写 yaml,启动只做 /health/liveliness probe(3 次指数退避),别名路由
+在外部 LiteLLM 侧配置;local 即回滚开关,两路径互不侵扰。
 """
 from __future__ import annotations
 
@@ -32,16 +36,25 @@ class LitellmGateway:
         self._state = "off"  # off | starting | running | failed
         self._master_key = ""
 
+    def _is_external(self) -> bool:
+        return self._s.gateway_mode == "external"
+
     def state(self) -> str:
         return self._state
 
     def is_running(self) -> bool:
+        if self._is_external():  # 无子进程可依,状态即真相
+            return self._state == "running"
         return self._state == "running" and self._proc is not None
 
     def base_url(self) -> str:
+        if self._is_external():
+            return self._s.gateway_url.rstrip("/")
         return f"http://127.0.0.1:{self._s.gateway_port}"
 
     def api_key(self) -> str:
+        if self._is_external():
+            return self._s.gateway_key
         return self._master_key
 
     def enabled_entries(self) -> list:
@@ -66,6 +79,9 @@ class LitellmGateway:
         )
 
     async def start(self) -> None:
+        if self._is_external():  # ADR-014:外部端点只 probe,不托管子进程
+            await self._start_external()
+            return
         if not self.enabled_entries():
             self._state = "off"
             return
@@ -96,6 +112,49 @@ class LitellmGateway:
         self._state = "running"
         logger.info("LiteLLM 网关就绪 %s(%d 个模型)", self.base_url(),
                     len(self.enabled_entries()))
+
+    async def _start_external(self) -> None:
+        """external 形态启动:URL 缺配即 failed;probe 通过才 running。
+
+        无子进程、无 yaml、无本地模型配置——别名映射在外部 LiteLLM 侧,
+        model_config 目录仅作前端可选集。probe 失败标记 failed 并 ERROR,
+        CC 链路将由 runner 抛 GatewayUnavailableError 快速失败(UI 红灯)。
+        """
+        if not self._s.gateway_url.strip():
+            self._state = "failed"
+            logger.error(
+                "gateway_mode=external 但 OGW_GATEWAY_URL 为空:网关标记 failed,"
+                "请在 .env 配置外部 LiteLLM 地址或改回 OGW_GATEWAY_MODE=local")
+            return
+        self._state = "starting"
+        if await self._probe_external():
+            self._state = "running"
+            logger.info("外部 LiteLLM 网关就绪 %s", self.base_url())
+        else:
+            self._state = "failed"
+            logger.error(
+                "外部 LiteLLM 网关探测失败(3 次指数退避):%s;网关标记 failed,"
+                "CC 会话将不可用直至恢复", self.base_url())
+
+    async def _probe_external(self) -> bool:
+        """外部端点健康探测:GET /health/liveliness,3 次指数退避共 <10s。
+
+        与 local 的 _wait_healthy(30s 轮询等子进程就绪)语义不同:外部
+        服务要么通要么尽快报 failed,启动序列不等慢网关。
+        """
+        url = self._s.gateway_url.rstrip("/") + "/health/liveliness"
+        delays = (0.0, 1.0, 2.0)  # 首次立即,败后 1s/2s 退避
+        for delay in delays:
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                async with httpx.AsyncClient() as c:
+                    r = await c.get(url, timeout=1.5)
+                if r.status_code < 500:
+                    return True
+            except httpx.HTTPError:
+                continue
+        return False
 
     async def restart(self) -> None:
         await self.stop()

@@ -44,6 +44,14 @@ class ClaudeFatalError(ClaudeExecutionError):
     """
 
 
+class GatewayUnavailableError(ClaudeFatalError):
+    """模型网关不可用(ADR-014 D2):单通道强制下不降级直连,快速失败。
+
+    消息中文且含网关 state 与 mode;继承 Fatal 分支——重跑必然再撞,
+    修复入口在网关侧(启动网关或切回 OGW_GATEWAY_MODE=local),不在负载。
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class ClaudeResult:
     """一次 claude 执行的产出:回复文本 + 会话 id(用于后续 --resume 接续)。"""
@@ -154,7 +162,8 @@ class ClaudeRunner(Protocol):
     - 会话接续:传 session_id 则 --resume 续同一上下文,回复里带新 id 滚动前移;
     - 技能包:packs 按 --plugin-dir 挂载,包名白名单校验,防路径穿越;
     - 工作区:cwd 锚定项目目录,不传落到全局默认工作区;
-    - 模型路由:direct_model(env 直连)> model(网关别名)> 全局默认,互斥;
+    - 模型路由:model(网关别名)> 全局默认(claude_model),一律绑网关
+      (ADR-014 单通道:网关不可用抛 GatewayUnavailableError,不降级直连);
     - 权限:permission_mode 控制 CC 的工具审批面,通常 plan/acceptEdits;
     - 热审批:supports_approval=True 的实现接受 approval=True,把 CC 的权限/
       计划/提问经审批桥递给宿主裁决(specs/2026-10-12-hot-approval-design);
@@ -180,7 +189,6 @@ class ClaudeRunner(Protocol):
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         recorder: TurnRecorder | None = None,
         approval: bool = False,
         new_session_id: str | None = None,
@@ -191,9 +199,8 @@ class ClaudeRunner(Protocol):
         - session_id:None=新会话;带 id 失败(过期/被清理)实现方自动降级
           新会话重跑一次,语义对调用方透明;
         - packs:技能包名(非路径),非法名抛 ClaudeExecutionError;
-        - model:网关别名,网关未运行时实现方记 ERROR 并降级默认模型;
-        - direct_model:env 直连模型值,只传 --model 不绑网关(存量零变化
-          路径),与 model 同传时以 direct_model 为准;
+        - model:网关别名(单次路由优先于全局默认 claude_model);网关不可用
+          抛 GatewayUnavailableError 快速失败,不降级直连(ADR-014 D2);
         - permission_mode:透传 CC --permission-mode(plan/bypassPermissions);
     - new_session_id:首建时平台派生的出生证 id(ADR-007),与 session_id 互斥;
         - approval:挂审批桥(仅 supports_approval=True 的实现认此参);
@@ -203,8 +210,13 @@ class ClaudeRunner(Protocol):
 
 
 class ModelGateway(Protocol):
-    """LLM 网关:CC 经它访问任意 provider;未运行时 runner 降级直连。"""
+    """LLM 网关:CC 经它访问任意 provider(ADR-014 单通道);
 
+    未运行时 runner 抛 GatewayUnavailableError 快速失败,不降级直连。
+    state():off | starting | running | failed,报告给 UI 系统状态。
+    """
+
+    def state(self) -> str: ...
     def is_running(self) -> bool: ...
     def base_url(self) -> str: ...
     def api_key(self) -> str: ...

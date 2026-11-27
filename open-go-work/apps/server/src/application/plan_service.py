@@ -56,13 +56,12 @@ class PlanService:
         packs: Sequence[str] = (),
         cwd: str | None = None,
         model: str | None = None,
-        direct_model: str | None = None,
         session_id: str | None = None,
         recorder=None,
     ) -> PlanRequest:
         result = await self._claude.run(
             prompt, session_id=session_id, packs=tuple(packs), cwd=cwd,
-            model=model, direct_model=direct_model, permission_mode="plan",
+            model=model, permission_mode="plan",
             recorder=recorder,
         )
         pid = self._plans.create_pending(sender, result.text, result.session_id, cwd)
@@ -78,7 +77,6 @@ class PlanService:
         packs: Sequence[str] = (),
         cwd: str | None = None,
         model: str | None = None,
-        direct_model: str | None = None,
         recorder=None,
     ) -> PlanRequest:
         """热审批:独立新会话 + 后台跑,前端轮询终态。
@@ -99,7 +97,7 @@ class PlanService:
         self._plans.update_status(pid, "running")
         t = asyncio.create_task(self._run_hot(
             pid, prompt, packs=tuple(packs), cwd=cwd, model=model,
-            direct_model=direct_model, recorder=recorder,
+            recorder=recorder,
             new_session_id=new_sid))
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
@@ -108,12 +106,12 @@ class PlanService:
         return plan
 
     async def _run_hot(self, pid: int, prompt: str, *, packs, cwd, model,
-                       direct_model, recorder,
+                       recorder,
                        new_session_id: str | None = None) -> None:
         try:
             result = await self._claude.run(
                 prompt + HOT_TAIL, session_id=None, packs=packs, cwd=cwd,
-                model=model, direct_model=direct_model, permission_mode="plan",
+                model=model, permission_mode="plan",
                 recorder=recorder, approval=True,
                 **({"new_session_id": new_session_id} if new_session_id else {}),
             )

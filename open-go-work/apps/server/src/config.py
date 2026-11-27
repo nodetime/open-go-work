@@ -97,6 +97,13 @@ class Settings(BaseSettings):
     # (2026-10-27 实测:升级后无 db 时 /health 与 master 路径全 no_db 400)
     gateway_db_url: str = ""
 
+    # ADR-014 模型通道收敛:external = 外部 LiteLLM 单通道——网关不托管
+    # 子进程,启动只做 /health/liveliness probe,base_url/api_key 直返
+    # OGW_GATEWAY_URL/KEY;local(默认)= 本地子进程现状零变化,兼回滚开关
+    gateway_mode: str = "local"  # local | external
+    gateway_url: str = ""
+    gateway_key: str = ""
+
     # 回复超过该长度时,走 oss-share 生成链接
     max_reply_chars: int = 1800
 

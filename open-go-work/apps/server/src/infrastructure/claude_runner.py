@@ -3,11 +3,11 @@
 会话接续:--output-format json 从 stdout 拿 session_id,再次调用带 --resume。
 可靠性:带 session 的执行失败(会话过期/不存在)自动降级为新会话重跑一次;
 首次执行失败与超时不重试——重跑只会双倍耗时,不解决任何问题。
-模型路由分两通道,最终只产出一个 --model,优先级 direct_model > model >
-全局默认:网关别名(model)传 --model 时 env 注入网关
-(ANTHROPIC_BASE_URL/API_KEY)指向 LiteLLM,网关未运行则记 ERROR 并降级为默认
-模型直连——CC 不认识别名,硬传必失败;env 直连模型(direct_model)只传
---model 不绑网关,与网关状态无关(存量零变化路径)。
+模型路由单通道(ADR-014 D2),最终只产出一个 --model,优先级 model >
+全局默认(claude_model),一律按网关别名处理:传 --model 时 env 注入网关
+(ANTHROPIC_BASE_URL/API_KEY)指向 LiteLLM 且显式覆盖子进程继承的同名变量
+(项目 settings.json / os.environ 里的全局直连配置不再漏注回落);
+网关不可用抛 GatewayUnavailableError 快速失败,绝不静默降级直连。
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from application.ports import (
     ClaudeFatalError,
     ClaudeResult,
     ClaudeTimeoutError,
+    GatewayUnavailableError,
     ModelGateway,
 )
 from config import Settings
@@ -46,8 +47,6 @@ ERR_BUF_CAP = 256 * 1024
 # 超限截断保头并加标记,防 turn_event 表无界膨胀(result 终态例外——
 # 它是超长回复全文的唯一载体)
 PAYLOAD_CAP = 256 * 1024
-# 网关降级 ERROR 的节流窗口:off 期间每条消息都打一条只会告警疲劳
-DEGRADE_LOG_WINDOW = 300.0
 
 
 def _cap_payload(s: str) -> str:
@@ -310,9 +309,6 @@ class ClaudeCliRunner:
         self._s = settings
         self._gateway = gateway
         self._active: dict[int, asyncio.subprocess.Process] = {}  # abort 一键全杀
-        # 节流锚点:monotonic 自开机起算,0 起点会让新开机机器(CI 临时 VM)
-        # 落进 300s 窗口吞掉首条降级 ERROR——初始化为窗口外,首条必打
-        self._last_degrade_log = time.monotonic() - DEGRADE_LOG_WINDOW
         # 长驻池(ADR-004):sid → _PooledSession;单写者,防 session 文件竞争
         self._pool: dict[str, _PooledSession] = {}
         self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段
@@ -440,7 +436,6 @@ class ClaudeCliRunner:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         recorder=None,
         approval: bool = False,
         new_session_id: str | None = None,
@@ -451,11 +446,13 @@ class ClaudeCliRunner:
         - 超时:直接抛——同样的负载重跑只会再等一次 4h,不解决任何问题;
         - 带会话失败:会话可能过期/被清理,与本次负载无关 → 降级新会话重跑
           一次(丢失的是上下文连续性,保住的是这轮任务);
-        - 新会话失败:负载本身的问题,重试无意义,抛给上游走用户可见报错。
+        - 新会话失败:负载本身的问题,重试无意义,抛给上游走用户可见报错;
+        - 网关不可用:GatewayUnavailableError 属确定性失败,直抛不重跑
+          (ADR-014 D2:修复入口在网关侧,重跑必然再撞)。
         """
         kw = dict(packs=packs, cwd=cwd, model=model,
                   permission_mode=permission_mode,
-                  direct_model=direct_model, recorder=recorder,
+                  recorder=recorder,
                   approval=approval, new_session_id=new_session_id)
         try:
             return await self._dispatch(prompt, session_id, **kw)
@@ -496,13 +493,17 @@ class ClaudeCliRunner:
         return approval_args(self._s.approval_mcp_config)
 
     def _assemble(
-        self, *, packs: Sequence[str], model: str | None, direct_model: str | None,
+        self, *, packs: Sequence[str], model: str | None,
         approval: bool = False,
     ) -> tuple[list[str], dict[str, str] | None, list[str]]:
-        """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。"""
+        """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。
+
+        网关不可用时 _model_args 抛 GatewayUnavailableError——发生在 spawn
+        之前,快速失败不起进程。
+        """
         from modules.mcp.domain.wiring import passthrough_env
 
-        model_argv, env = self._model_args(model, direct_model)
+        model_argv, env = self._model_args(model)
         # 连接器凭证随行(机制在 MCP 域 wiring):厂商 key 名单是装配数据
         # (settings),注入机制不认识具体厂商
         credentials = (
@@ -569,7 +570,6 @@ class ClaudeCliRunner:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         recorder=None,
         approval: bool = False,
     ) -> ClaudeResult:
@@ -584,8 +584,7 @@ class ClaudeCliRunner:
         if not (prompt or "").strip():
             raise ClaudeFatalError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
         model_argv, env, pack_dirs = self._assemble(
-            packs=packs, model=model, direct_model=direct_model,
-            approval=approval)
+            packs=packs, model=model, approval=approval)
         workdir = cwd or str(self._s.claude_cwd)
         fingerprint = (workdir, tuple(model_argv), permission_mode or "",
                        tuple(pack_dirs), approval, resuming)
@@ -726,31 +725,31 @@ class ClaudeCliRunner:
         return {k: _redact(v) for k, v in env.items()}
 
     def _model_args(
-        self, model: str | None, direct_model: str | None
+        self, model: str | None
     ) -> tuple[list[str], dict[str, str] | None]:
-        """模型路由:优先级 direct_model(env 直连)> 别名(网关)> 全局默认。
+        """模型路由(ADR-014 单通道):model(网关别名)> 全局默认,一律绑网关。
 
-        别名(单次路由或全局默认)只有网关认识:网关运行才放行,env 指向
-        网关让 CC 经它访问任意 provider;否则降级默认直连(全局默认同样
-        走网关——10-05 事故:此前只传 --model 不注 env,CLI 报
-        unrecognized_model)。
+        别名只有网关认识:网关运行才放行,env 指向网关让 CC 经它访问任意
+        provider(全局默认同规——10-05 事故:只传 --model 不注 env,CLI 报
+        unrecognized_model)。网关不可用抛 GatewayUnavailableError,不降级
+        直连(此前降级路径是静默绕网,违背"必须走网关"语义,已砍)。
+        网关 env 在 _spawn 里显式覆盖项目 settings.json 与 os.environ 的
+        同名变量(全局直连配置只留给人工 CLI,不进项目 spawn 链路)。
         """
-        if direct_model:  # env 直连(存量零变化路径):不绑网关
-            return ["--model", direct_model], None
         final_model = model or self._s.claude_model  # 单次路由优先于全局默认
         if not final_model:
             return [], None
-        if self._gateway is not None and self._gateway.is_running():
-            return ["--model", final_model], {
-                "ANTHROPIC_BASE_URL": self._gateway.base_url(),
-                "ANTHROPIC_API_KEY": self._gateway.api_key(),
-            }
-        now = time.monotonic()
-        if now - self._last_degrade_log > DEGRADE_LOG_WINDOW:
-            self._last_degrade_log = now
-            logger.error(
-                "模型 %s 需走网关但网关未运行,本次降级为默认模型直连", final_model)
-        return [], None
+        if self._gateway is None or not self._gateway.is_running():
+            state = (self._gateway.state() if self._gateway is not None
+                     else "absent")
+            raise GatewayUnavailableError(
+                f"模型网关不可用(state={state},mode={self._s.gateway_mode}):"
+                f"模型 {final_model} 须走 LiteLLM 网关,不降级直连;"
+                "请启动网关或检查 OGW_GATEWAY_* 配置")
+        return ["--model", final_model], {
+            "ANTHROPIC_BASE_URL": self._gateway.base_url(),
+            "ANTHROPIC_API_KEY": self._gateway.api_key(),
+        }
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
         """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。"""
@@ -771,7 +770,6 @@ class ClaudeCliRunner:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         recorder=None,
         approval: bool = False,
         new_session_id: str | None = None,
@@ -779,8 +777,8 @@ class ClaudeCliRunner:
         """单次 subprocess 执行(无重试),干三件事:拼 argv、备 env、收结果。
 
         argv:基础 -p+json,按需追加 --resume/--permission-mode/--model/--plugin-dir;
-        模型最终只有一个 --model,优先级 direct_model > model(网关别名)>
-        全局默认(claude_model),网关别名只在网关运行时放行,否则降级默认;
+        模型最终只有一个 --model,优先级 model(网关别名)> 全局默认
+        (claude_model),一律绑网关;网关不可用抛 GatewayUnavailableError;
         env:网关通道注 ANTHROPIC_BASE_URL/API_KEY(CC 经网关访问任意 provider),
         ZHIPU_API_KEY 全通道随行(插件 .mcp.json 的 ${ZHIPU_API_KEY} 在子进程展开);
         结果:退出码非零抛 ClaudeExecutionError,超时 kill 后抛 ClaudeTimeoutError,
@@ -796,8 +794,7 @@ class ClaudeCliRunner:
         if permission_mode:
             args += ["--permission-mode", permission_mode]
         model_argv, env, pack_dirs = self._assemble(
-            packs=packs, model=model, direct_model=direct_model,
-            approval=approval)
+            packs=packs, model=model, approval=approval)
         args += model_argv
         for d in pack_dirs:
             args += ["--plugin-dir", d]

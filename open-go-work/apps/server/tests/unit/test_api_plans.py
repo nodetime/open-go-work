@@ -31,7 +31,7 @@ class FakeClaude:
         self.calls: list[dict] = []
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None,
-                  model=None, permission_mode=None, direct_model=None,
+                  model=None, permission_mode=None,
                   recorder=None):
         self.calls.append({"prompt": prompt, "packs": tuple(packs), "cwd": cwd,
                            "mode": permission_mode, "model": model,

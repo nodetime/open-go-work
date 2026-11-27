@@ -45,8 +45,7 @@ async def test_调度快照_env脱敏(tmp_path, monkeypatch):
         return FakeProc(stdout=OK_STREAM)
 
     r._spawn = spawn
-    await r.run("x", model=None,
-                direct_model=None)
+    await r.run("x", model=None)
     # 手动打一次带密钥的 env(模拟网关注入路径)
     r._last_dispatch["env"] = r._redact_env({
         "ANTHROPIC_API_KEY": "sk-secret-abcdef123456",

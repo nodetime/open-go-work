@@ -344,7 +344,11 @@ async def lifespan(app: FastAPI):
             await aggregator.feed(msg)
 
     task = asyncio.create_task(worker())
-    await gateway.start()  # 无启用模型条目则零变化直落 off;bridge 起来前网关先就位
+    # ADR-014:网关按 gateway_mode 启动——external 只做 /health/liveliness
+    # probe(3 次退避,不起子进程),失败置 failed 由 CC 链路快速失败;
+    # local(默认)无启用模型条目则零变化直落 off;bridge 起来前网关先就位。
+    # 状态口:/api/models 与 /api/gateway/* 的 GatewayStatus.state 字段。
+    await gateway.start()
     bridge.boot()
     app.state.site_service.start_probe_timer()  # ADR-013:站点探活 60s 循环
     schedule.start()  # 定时任务随服务常驻

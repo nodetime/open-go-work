@@ -223,9 +223,9 @@ class ProcessMessage:
             env_default=self._env_default_model,
             env_vision=self._env_vision_model,
         )
-        # 通道拆分:目录别名走网关(model),env 值直连(direct_model)
-        model = choice.alias if choice.via_gateway else None
-        direct = None if choice.via_gateway else choice.alias
+        # ADR-014 单通道:解析产出一律按网关别名传(runner 绑网关 env,
+        # 不可用即 GatewayUnavailableError,无直连旁路)
+        model = choice.alias
         self._ledger.annotate_inbound(in_id, project_id=project.id, session_id=session.id)
         recorder = (
             self._turn_events.recorder_for(session.id) if self._turn_events else None
@@ -247,7 +247,7 @@ class ProcessMessage:
             self._transcript_exists)
         result = await self._run_with_heartbeat(
             msg, session.cc_session_id, prompt, selection.packs, project.cwd,
-            model=model, direct_model=direct, recorder=recorder,
+            model=model, recorder=recorder,
             permission_mode=cc_arg(session.permission_mode),
             new_session_id=new_sid,
         )
@@ -915,16 +915,15 @@ class ProcessMessage:
         cwd: str | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         recorder=None,
         new_session_id: str | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
         超时兜底在 ClaudeRunner(wait_for 4h);此处只负责体验,不负责终止。
-        prompt/packs/cwd/model/direct_model 来自项目与技能路由:井号指令已剥离,
+        prompt/packs/cwd/model 来自项目与技能路由:井号指令已剥离,
         选中的包随本次执行挂载,工作区锚定项目,带附件时切多模态模型;
-        model=网关别名 / direct_model=env 直连值,两通道互斥;
+        model=网关别名(ADR-014 单通道,env 值同按别名处理);
         permission_mode 为 plan(只读调研)/bypassPermissions(批准后执行,全放行)。
         """
         interval = self._policy.heartbeat_interval_sec
@@ -942,7 +941,6 @@ class ProcessMessage:
                     cwd=cwd,
                     model=model,
                     permission_mode=permission_mode,
-                    direct_model=direct_model,
                     recorder=recorder,
                     new_session_id=new_session_id or None,
                 )

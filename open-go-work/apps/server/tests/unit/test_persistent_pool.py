@@ -178,11 +178,27 @@ class _SpawnLog:
         return p
 
 
+class _FakeGateway:
+    """池测试的网关桩:恒 running(claude_model 全局默认走网关,ADR-014)。"""
+
+    def state(self) -> str:
+        return "running"
+
+    def is_running(self) -> bool:
+        return True
+
+    def base_url(self) -> str:
+        return "http://127.0.0.1:4600"
+
+    def api_key(self) -> str:
+        return "sk-master"
+
+
 def _make_runner(spawner, **over):
     from config import Settings
     from infrastructure.claude_runner import ClaudeCliRunner
     s = Settings(_env_file=None, claude_model="m-default", **over)
-    r = ClaudeCliRunner(s)
+    r = ClaudeCliRunner(s, gateway=_FakeGateway())
     r._spawn = spawner  # 测试注入(工厂签名 (args, cwd, env) → proc)
     return r
 
@@ -226,14 +242,14 @@ def test_指纹不同_空闲即换进程():
             return log.make(argv)
         r = _make_runner(spawn)
 
-        async def call(text, direct_model=None):
-            return await r.run(text, "sid-x", cwd="/tmp", direct_model=direct_model)
+        async def call(text, model=None):
+            return await r.run(text, "sid-x", cwd="/tmp", model=model)
         t1 = asyncio.create_task(call("问一"))
         await asyncio.sleep(0.01)
         log.pool_procs[0]._line(_result("答一"))
         await t1
-        # 换模型=换指纹(direct_model 直连通道,--model 真进 argv,不经网关判定)
-        t2 = asyncio.create_task(call("问二", direct_model="glm"))
+        # 换模型=换指纹(单次 model 优先于全局默认,--model 真进 argv)
+        t2 = asyncio.create_task(call("问二", model="glm"))
         await asyncio.sleep(0.01)
         assert len(log.calls) == 2
         assert "--model" in log.calls[1]  # 新进程带新参数
@@ -253,11 +269,11 @@ def test_指纹不同_忙时打断_被打断轮降级one_shot自愈():
             return log.make(argv)
         r = _make_runner(spawn)
 
-        async def call(text, direct_model=None):
-            return await r.run(text, "sid-x", cwd="/tmp", direct_model=direct_model)
+        async def call(text, model=None):
+            return await r.run(text, "sid-x", cwd="/tmp", model=model)
         t1 = asyncio.create_task(call("长任务A"))  # 无 result 在途
         await asyncio.sleep(0.01)
-        t2 = asyncio.create_task(call("换模型的B", direct_model="glm"))
+        t2 = asyncio.create_task(call("换模型的B", model="glm"))
         ra = await t1  # A 被打断 → 顶层降级 one-shot → 喂了 result
         assert ra.text == "答好了" and ra.session_id == "sid-new"
         assert log.pool_procs[0].signals == [signal.SIGTERM]

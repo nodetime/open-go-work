@@ -4,7 +4,8 @@
   1) 带附件且有启用的视觉条目,且(未选会话模型 或 所选非视觉)→ 视觉条目
   2) 会话覆盖(存在且启用)
   3) 全局默认条目
-无任何启用条目时沿用 env 直连(存量行为零变化)。
+无任何启用条目时沿用 env 值(ADR-014:一律按网关别名处理——env 值须在
+网关侧有同名 model,直连通道已砍)。
 """
 from __future__ import annotations
 
@@ -29,15 +30,10 @@ class ModelEntry:
 
 @dataclass(frozen=True, slots=True)
 class ModelChoice:
-    """一次模型解析的产出:alias 即 --model 值;via_gateway 标记走哪条通道。
-
-    via_gateway=True → alias 是网关别名,runner 须绑网关 env(网关 off 才降级);
-    via_gateway=False → alias 是 env 直连模型,runner 传 --model 但不绑网关
-    (存量零变化路径)。两通道分开,env 视觉路由不会误入网关降级链而静默失效。
-    """
+    """一次模型解析的产出:alias 即 --model 值,一律按网关别名处理(ADR-014
+    D2:direct_model 直连通道已删,单通道强制,网关不可用由 runner 快速失败)。"""
 
     alias: str | None
-    via_gateway: bool
 
 
 def resolve_model(
@@ -49,15 +45,13 @@ def resolve_model(
     env_vision: str = "",
 ) -> ModelChoice:
     enabled = [e for e in entries if e.enabled]
-    if not enabled:  # 网关体系未启用:env 直连(存量路径)
+    if not enabled:  # 网关体系未启用:沿用 env 值(同样按网关别名传)
         if has_attachments and env_vision:
-            return ModelChoice(env_vision, via_gateway=False)
-        return ModelChoice(env_default or None, via_gateway=False)
+            return ModelChoice(env_vision)
+        return ModelChoice(env_default or None)
     vision = next((e for e in enabled if e.is_vision), None)  # 目录顺序首个,免哈希序
     default = next((e for e in enabled if e.is_default), None)
     chosen = session_alias if session_alias in {e.alias for e in enabled} else None
     if has_attachments and vision is not None and chosen != vision.alias:
-        return ModelChoice(vision.alias, via_gateway=True)  # 附件安全网
-    return ModelChoice(
-        chosen or (default.alias if default else None), via_gateway=True
-    )
+        return ModelChoice(vision.alias)  # 附件安全网
+    return ModelChoice(chosen or (default.alias if default else None))

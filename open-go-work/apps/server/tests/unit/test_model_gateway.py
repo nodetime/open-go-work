@@ -1,4 +1,5 @@
 """网关生命周期:yaml 渲染 + 子进程托管 + 就绪轮询(全 mock,零真进程)。"""
+import logging
 import sys
 from types import ModuleType
 
@@ -103,3 +104,141 @@ async def test_stop时进程已死_terminate异常不炸穿(tmp_path):
     g._state = "running"
     await g.stop()  # 秒退进程 terminate 抛 ProcessLookupError,不得炸穿调用方
     assert g._proc is None and g.state() == "off" and g.is_running() is False
+
+
+# --------------------------------------------------------- external 模式(ADR-014)
+def ext_gw(tmp_path, *, url="https://litellm.example/", key="sk-ext",
+           entries=()) -> LitellmGateway:
+    s = Settings(db_path=tmp_path / "db.sqlite", gateway_mode="external",
+                 gateway_url=url, gateway_key=key)
+    return LitellmGateway(s, FakeModelStore(*entries))
+
+
+def test_external模式_base_url去尾斜杠_api_key直返(tmp_path):
+    g = ext_gw(tmp_path)
+    assert g.base_url() == "https://litellm.example"  # 尾斜杠剥掉
+    assert g.api_key() == "sk-ext"
+
+
+def test_external模式_is_running只看state(tmp_path):
+    g = ext_gw(tmp_path)
+    assert g.is_running() is False  # 无子进程可依,off 即不 running
+    g._state = "running"
+    assert g.is_running() is True and g._proc is None
+
+
+async def test_external模式_start成功_probe通过_不spawn不落yaml(tmp_path, monkeypatch):
+    g = ext_gw(tmp_path, entries=[ModelEntry(alias="on", litellm_model="x")])
+    probed: list[str] = []
+
+    async def fake_probe(gw_self) -> bool:
+        probed.append("ok")
+        return True
+
+    async def fail_spawn(gw_self, args):
+        raise AssertionError("external 模式不得 spawn 本地子进程")
+
+    def fail_render(gw_self):
+        raise AssertionError("external 模式不得渲染/落盘 yaml")
+
+    monkeypatch.setattr(LitellmGateway, "_probe_external", fake_probe)
+    monkeypatch.setattr(LitellmGateway, "_spawn", fail_spawn)
+    monkeypatch.setattr(LitellmGateway, "_render_yaml", fail_render)
+    await g.start()
+    assert g.state() == "running" and g.is_running() is True
+    assert probed == ["ok"]
+    assert not (tmp_path / "litellm.yaml").exists()
+    await g.stop()  # external 收口:running → off,无子进程可杀
+    assert g.state() == "off"
+
+
+def _revive_module_logger(caplog) -> None:
+    """让模块 logger 的 ERROR 可被 caplog 断言(全量跑时的两处污染自愈):
+    1) migrations/env.py 的 fileConfig 默认 disable_existing_loggers=True,
+       收集期已创建的 infrastructure.model_gateway logger 会被置 disabled;
+    2) import main 的测试触发 setup_logging 清根,caplog 装在 root 的
+       捕获 handler 被移除。两处都在此复位。"""
+    logging.getLogger("infrastructure.model_gateway").disabled = False
+    logging.getLogger().addHandler(caplog.handler)
+
+
+async def test_external模式_probe失败_failed带ERROR(tmp_path, monkeypatch, caplog):
+    g = ext_gw(tmp_path)
+
+    async def fake_probe(gw_self) -> bool:
+        return False
+
+    monkeypatch.setattr(LitellmGateway, "_probe_external", fake_probe)
+    _revive_module_logger(caplog)
+    with caplog.at_level("ERROR"):
+        await g.start()
+    assert g.state() == "failed" and g.is_running() is False
+    assert any("探测失败" in rec.getMessage() for rec in caplog.records)
+
+
+async def test_external模式_url为空_启动即failed带ERROR(tmp_path, caplog):
+    g = ext_gw(tmp_path, url="  ")
+    _revive_module_logger(caplog)
+    with caplog.at_level("ERROR"):
+        await g.start()
+    assert g.state() == "failed" and g.is_running() is False
+    assert any("GATEWAY_URL" in rec.getMessage() for rec in caplog.records)
+
+
+async def test_probe外部端点_3次指数退避_URL拼接(tmp_path, monkeypatch):
+    """探测行为:GET {url}/health/liveliness;败后 1s/2s 退避共 3 次。"""
+    import httpx
+
+    import infrastructure.model_gateway as mg
+
+    class _Client:
+        """AsyncClient 替身:handler(url) → Response 或抛 httpx 错。"""
+
+        def __init__(self, handler) -> None:
+            self._h = handler
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, timeout=None):
+            return self._h(url)
+
+    g = ext_gw(tmp_path)
+    urls: list[str] = []
+
+    def ok(url):
+        urls.append(url)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(mg.httpx, "AsyncClient", lambda: _Client(ok))
+    sleeps: list[float] = []
+
+    async def fake_sleep(sec):
+        sleeps.append(sec)
+
+    monkeypatch.setattr(mg.asyncio, "sleep", fake_sleep)
+    assert await g._probe_external() is True
+    assert urls == ["https://litellm.example/health/liveliness"]
+    assert sleeps == []  # 首次尝试即成功,零退避
+
+    urls.clear()
+
+    def refuse(url):
+        urls.append(url)
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(mg.httpx, "AsyncClient", lambda: _Client(refuse))
+    assert await g._probe_external() is False
+    assert len(urls) == 3  # 恰好 3 次尝试
+    assert sleeps == [1.0, 2.0]  # 指数退避,总等待 3s(<10s)
+
+
+async def test_local默认_无env零变化_start按本地路径走off(tmp_path):
+    """回滚开关:不配 gateway_mode(默认 local)时 external 分支完全不介入。"""
+    g = gw(tmp_path, [])  # Settings 无 gateway_mode → local
+    assert g._is_external() is False
+    await g.start()
+    assert g.state() == "off"  # 无启用条目:与旧版一致的本地语义

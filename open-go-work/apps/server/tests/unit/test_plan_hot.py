@@ -27,7 +27,7 @@ class HotClaude:
         self.approvals: ApprovalService | None = None
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None,
-                  model=None, permission_mode=None, direct_model=None,
+                  model=None, permission_mode=None,
                   recorder=None, approval=False):
         self.calls.append({"mode": permission_mode, "approval": approval,
                            "session_id": session_id})

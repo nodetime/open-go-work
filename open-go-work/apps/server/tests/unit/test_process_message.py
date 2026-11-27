@@ -168,7 +168,6 @@ class FakeClaude:
         self.packs: list[tuple[str, ...]] = []
         self.cwds: list[str | None] = []
         self.models: list[str | None] = []
-        self.direct_models: list[str | None] = []
         self.modes: list[str | None] = []
         self.compacts: list[tuple[str, str | None]] = []
         self.compact_error: Exception | None = None
@@ -199,7 +198,6 @@ class FakeClaude:
         recorder=None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         new_session_id: str | None = None,
     ) -> ClaudeResult:
         self.prompts.append(prompt)
@@ -207,7 +205,6 @@ class FakeClaude:
         self.packs.append(packs)
         self.cwds.append(cwd)
         self.models.append(model)
-        self.direct_models.append(direct_model)
         self.modes.append(permission_mode)
         return ClaudeResult(text=self.answer, session_id=f"sess-{len(self.prompts)}")
 
@@ -256,7 +253,6 @@ class FailingClaude:
         recorder=None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         new_session_id: str | None = None,
     ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
@@ -508,7 +504,6 @@ class SlowClaude:
         recorder=None,
         model: str | None = None,
         permission_mode: str | None = None,
-        direct_model: str | None = None,
         new_session_id: str | None = None,
     ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
@@ -561,7 +556,7 @@ async def test_图文混发时用户文字保留():
 
 
 async def test_带附件走视觉模型_纯文本走默认模型():
-    """模型路由:消息带图片/文件 → env 视觉直连;纯文本 → 双通道皆空(默认旗舰)。"""
+    """模型路由:消息带图片/文件 → env 视觉值;纯文本 → 不传模型(默认旗舰)。"""
     uc, _r, claude, _s, _l, _p = make_use_case()
     uc2 = ProcessMessage(
         policy=uc._policy,
@@ -575,15 +570,13 @@ async def test_带附件走视觉模型_纯文本走默认模型():
     )
     await uc2.execute(make_msg("纯文本问题"))
     assert claude.models[-1] is None  # 默认模型
-    assert claude.direct_models[-1] is None
     await uc2.execute(
         InboundMessage(
             sender="wxid_test", text="看看这张图", context_token="c",
             attachments=("/up/a.png",),
         )
     )
-    assert claude.direct_models[-1] == "glm-5.3-flash"  # 带附件 → env 视觉直连
-    assert claude.models[-1] is None  # 不走网关通道(网关 off 也照传,存量零变化)
+    assert claude.models[-1] == "glm-5.3-flash"  # 带附件 → env 视觉值(ADR-014:同按网关别名)
 
 
 async def test_未配置视觉模型时不路由():
@@ -604,7 +597,6 @@ async def test_未配置视觉模型时不路由():
         )
     )
     assert claude.models[-1] is None  # 未配置,不路由
-    assert claude.direct_models[-1] is None
 
 
 async def test_同项目第二次执行_resume的是会话cc锚点():
@@ -625,14 +617,13 @@ async def test_会话模型覆盖透传runner():
     sessions.set_model(cur.id, "m-fast")  # 会话级覆盖
     await uc.execute(make_msg("快点回"))
     assert claude.models == ["m-fast"]  # 覆盖透传 runner,不落默认
-    assert claude.direct_models == [None]  # 目录条目走网关通道,不占 env 直连
 
 
-async def test_无条目env视觉路由_存量零变化():
+async def test_无条目env视觉路由_单通道透传():
     sessions = FakeSessions()
     uc, _r, claude, _s, _l, _p = make_use_case(
         sessions=sessions,
-        models=FakeModels(),  # 目录空:网关体系未启用,走 env 直连
+        models=FakeModels(),  # 目录空:沿用 env 值(ADR-014:同样按网关别名)
         env_vision_model="glm-5.3-flash",
     )
     await uc.execute(
@@ -641,11 +632,9 @@ async def test_无条目env视觉路由_存量零变化():
             attachments=("/up/a.png",),
         )
     )
-    assert claude.direct_models == ["glm-5.3-flash"]  # 带附件 → env 视觉直连通道
-    assert claude.models == [None]  # 网关通道为空:不绑网关,与网关状态无关
+    assert claude.models == ["glm-5.3-flash"]  # 带附件 → env 视觉值走 model 槽
     await uc.execute(make_msg("纯文本问题"))
     assert claude.models[-1] is None  # 不带附件且无 env 默认 → None,存量零变化
-    assert claude.direct_models[-1] is None
 
 
 async def test_升级零变化_无条目无env():
@@ -661,7 +650,6 @@ async def test_升级零变化_无条目无env():
     )  # env_default_model / env_vision_model 均为默认 ""
     await uc.execute(make_msg("第一问"))
     assert claude.models == [None]  # 无条目无 env → 不传 --model,旧版行为
-    assert claude.direct_models == [None]  # env 直连通道同样为空
     assert replier.replies == ["🤔 思考中…", "答案"]  # 回复正常
     anchor = sessions.current_of(1)  # 首条自动建线
     assert anchor is not None and anchor.cc_session_id == "sess-1"
@@ -670,7 +658,6 @@ async def test_升级零变化_无条目无env():
     await uc.execute(make_msg("第二问"))
     assert claude.session_ids == [None, "sess-1"]  # resume 同线锚点 = 单槽位等价
     assert claude.models == [None, None]
-    assert claude.direct_models == [None, None]
     assert sessions.current_of(1).id == anchor.id  # 未另开新线,始终一条
 
 

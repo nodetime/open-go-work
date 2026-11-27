@@ -5,21 +5,26 @@
   - 首次执行(无 session)失败 → 不重试,直接抛
   - 超时 → 不重试(重跑只会双倍耗时)
 
-模型-网关绑定契约:
+模型-网关绑定契约(ADR-014 单通道):
   - 有 model 且网关运行 → env 注入 ANTHROPIC_BASE_URL/API_KEY + --model
-  - 有 model 但网关没跑 → 记 ERROR,降级直连不传 model
-  - 无 model → 不注入 env,现状不变
-env 直连契约(direct_model,C1):
-  - direct_model 传入 → 照传 --model、不绑网关 env、不记 ERROR(与网关状态无关)
+  - 有 model 但网关不可用 → 抛 GatewayUnavailableError(不降级直连,不起进程)
+  - 无 model(且无全局默认)→ 不注入 env,现状不变
+  - direct_model 直连通道已删除:签名与端口契约均无此参数
 """
 import asyncio
+import inspect
 import logging
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-from application.ports import ClaudeExecutionError, ClaudeFatalError
+from application.ports import (
+    ClaudeExecutionError,
+    ClaudeFatalError,
+    ClaudeRunner,
+    GatewayUnavailableError,
+)
 from config import Settings
 from infrastructure.claude_runner import ClaudeCliRunner
 
@@ -39,8 +44,12 @@ OK_JSON = OK_STREAM  # 旧名兼容:既有用例的 stdout 出参
 
 
 class FakeGateway:
-    def __init__(self, running: bool = True) -> None:
+    def __init__(self, running: bool = True, state: str = "running") -> None:
         self.running = running
+        self._state = state
+
+    def state(self) -> str:
+        return self._state
 
     def is_running(self) -> bool:
         return self.running
@@ -263,14 +272,38 @@ async def test_有模型且网关运行_注入env且传model(monkeypatch):
     assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
 
 
-async def test_有模型但网关没跑_降级直连不传model(monkeypatch, caplog):
-    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False))
-    with caplog.at_level(logging.ERROR):
+async def test_网关不可用_抛GatewayUnavailableError不起进程(monkeypatch, caplog):
+    """ADR-014 D2:单通道强制——网关 off/failed 不再降级直连。
+
+    异常在 spawn 之前抛出(快速失败),消息含网关 state 与 mode;
+    继承 ClaudeFatalError:带 session 也不降级重跑。
+    """
+    calls, _envs = make_runner(monkeypatch, [])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False, state="failed"))
+    with caplog.at_level(logging.ERROR), pytest.raises(
+            GatewayUnavailableError, match=r"state=failed.*mode=local"):
+        await r.run("问题", model="glm", session_id="s-1")
+    assert calls == []  # 未起任何进程
+    with pytest.raises(GatewayUnavailableError, match="网关"):
         await r.run("问题", model="glm")
-    assert "--model" not in calls[0]
-    assert envs[0] is None  # 降级直连:不注入网关 env
-    assert any("网关" in rec.getMessage() for rec in caplog.records)
+
+
+def test_GatewayUnavailableError属Fatal族_既有错误处理兼容():
+    """继承链:GatewayUnavailableError → ClaudeFatalError → ClaudeExecutionError,
+    run() 的重试分层与上层 except ClaudeExecutionError 均按既有语义接住。"""
+    assert issubclass(GatewayUnavailableError, ClaudeFatalError)
+    assert issubclass(GatewayUnavailableError, ClaudeExecutionError)
+
+
+async def test_网关未注入_有模型同样快速失败(monkeypatch):
+    """无 gateway(测试/精简装配)与网关 off 同语义:不静默直连。"""
+    calls, _envs = make_runner(monkeypatch, [])
+    r = ClaudeCliRunner(
+        Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
+                 claude_timeout=5, claude_model="glm-5.3"))
+    with pytest.raises(GatewayUnavailableError, match=r"state=absent"):
+        await r.run("问题")
+    assert calls == []
 
 
 async def test_无模型_不注入env_现状不变(monkeypatch):
@@ -280,19 +313,11 @@ async def test_无模型_不注入env_现状不变(monkeypatch):
     assert envs[0] is None and "--model" not in calls[0]
 
 
-async def test_env直连_网关off_照传model无env无ERROR(monkeypatch, caplog):
-    """C1 forever:env 直连通道与网关状态无关——网关 off 也照传 --model。
-
-    存量视觉路由走 direct_model:不因网关未运行被误判为别名而降级,
-    --model 原样传、无网关 env、无 ERROR 假警报。
-    """
-    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False))
-    with caplog.at_level(logging.ERROR):
-        await r.run("看图", direct_model="glm-5.3-flash")
-    assert calls[0][calls[0].index("--model") + 1] == "glm-5.3-flash"
-    assert envs[0] is None  # env 直连:不绑网关
-    assert caplog.records == []  # 无 ERROR 假警报
+def test_direct_model通道已删除_新旧契约签名均无此参数():
+    """ADR-014 D2:direct_model 参数从实现与端口契约同步移除,
+    旧调用传此参将直接 TypeError(不再有静默直连语义)。"""
+    for fn in (ClaudeCliRunner.run, ClaudeRunner.run):
+        assert "direct_model" not in inspect.signature(fn).parameters
 
 
 async def test_配了zhipu_key_所有通道都注入子进程env(monkeypatch):
@@ -321,7 +346,8 @@ async def test_zhipu_key与网关env并存(monkeypatch):
 async def test_全局默认模型_网关运行_同样注入env(monkeypatch):
     """回归(10-05 定时任务事故):全局默认 claude_model 此前只传 --model
     不注网关 env,CLI 直连对网关别名报 unrecognized_model、退出码 1。
-    全局默认与单次别名同规:网关运行即注入 BASE_URL/API_KEY。"""
+    全局默认与单次别名同规:网关运行即注入 BASE_URL/API_KEY。
+    ADR-014 后 claude_model 语义=网关别名,值无需改。"""
     calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
     r = ClaudeCliRunner(
         Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
@@ -334,18 +360,17 @@ async def test_全局默认模型_网关运行_同样注入env(monkeypatch):
     assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
 
 
-async def test_全局默认模型_网关没跑_降级不传model(monkeypatch, caplog):
-    """全局默认与单次别名同规:网关未运行时降级默认直连,不硬传别名。"""
-    calls, _envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+async def test_全局默认模型_网关没跑_同样快速失败(monkeypatch):
+    """全局默认与单次别名同规:网关不可用抛 GatewayUnavailableError。"""
+    calls, _envs = make_runner(monkeypatch, [])
     r = ClaudeCliRunner(
         Settings(_env_file=None, zhipu_api_key="", claude_cwd=Path("."),
                  claude_timeout=5, claude_model="glm-5.3"),
-        gateway=FakeGateway(running=False),
+        gateway=FakeGateway(running=False, state="off"),
     )
-    with caplog.at_level(logging.ERROR):
+    with pytest.raises(GatewayUnavailableError, match=r"state=off"):
         await r.run("问题")
-    assert "--model" not in calls[0]
-    assert any("网关" in rec.getMessage() for rec in caplog.records)
+    assert calls == []
 
 
 class _Rec:
@@ -516,15 +541,22 @@ async def test_tool_result超大payload截断落账(monkeypatch):
     assert tr["text"] == big[:4000]  # 摘要列照旧
 
 
-async def test_网关降级ERROR节流_窗口内只打一条(monkeypatch, caplog):
-    """网关 off 期间不能每条消息刷一条 ERROR(告警疲劳)。"""
-    make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON), FakeProc(0, stdout=OK_JSON)])
-    r = ClaudeCliRunner(settings(), gateway=FakeGateway(running=False))
-    with caplog.at_level(logging.ERROR):
-        await r.run("一", model="glm")
-        await r.run("二", model="glm")
-    errs = [rec for rec in caplog.records if "网关" in rec.getMessage()]
-    assert len(errs) == 1
+async def test_网关env显式覆盖项目settings与继承变量(monkeypatch, tmp_path):
+    """ADR-014 D2:子进程 env 里网关 ANTHROPIC_* 显式覆盖项目
+    .claude/settings.json 的 env 段同名变量——漏注回落=静默直连,必须杜绝。"""
+    proj = tmp_path / "proj"
+    (proj / ".claude").mkdir(parents=True)
+    (proj / ".claude" / "settings.json").write_text(
+        '{"env": {"ANTHROPIC_BASE_URL": "http://legacy-direct",'
+        ' "ANTHROPIC_API_KEY": "sk-legacy"}}', encoding="utf-8")
+    _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings(), gateway=FakeGateway())
+    await r.run("问题", model="glm", cwd=str(proj))
+    merged = envs[0]
+    assert merged is not None
+    assert merged["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"  # 网关赢
+    assert merged["ANTHROPIC_API_KEY"] == "sk-master"
+    assert "legacy-direct" not in str(merged) and "sk-legacy" not in str(merged)
 
 
 async def test_密钥模式落账前脱敏(monkeypatch):

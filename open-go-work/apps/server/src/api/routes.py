@@ -134,9 +134,10 @@ _WEB_GUIDED_SLASH: dict[str, str] = {
 
 def _chat_context(
     request: Request, project, text: str, *, has_attachments: bool = False
-) -> tuple[str, tuple[str, ...], str | None, str | None]:
+) -> tuple[str, tuple[str, ...], str | None]:
     """Web 链路共享前置:井号 tags 解析(剔除项目名,项目由左侧树选)+
-    技能点名 + 斜杠指令点名 + 会话模型解析。返回 (prompt, packs, model, direct_model)。"""
+    技能点名 + 斜杠指令点名 + 会话模型解析。返回 (prompt, packs, model);
+    model 一律按网关别名处理(ADR-014 单通道)。"""
     parsed = _message_router.parse(text.strip())
     owned = request.app.state.skill_packs.packs_of(project.id)
     tags = tuple(t for t in parsed.tags if t != project.name)
@@ -156,9 +157,7 @@ def _chat_context(
         env_default=settings.claude_model,
         env_vision=settings.vision_model,
     )
-    model = choice.alias if choice.via_gateway else None
-    direct = None if choice.via_gateway else choice.alias
-    return selection.prompt, packs, model, direct
+    return selection.prompt, packs, choice.alias
 
 
 def _admin(request: Request) -> None:
@@ -427,7 +426,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     if guided.slash in _WEB_GUIDED_SLASH:
         return ChatOut(reply=_WEB_GUIDED_SLASH[guided.slash])
     task_text, wants_workflow = split_workflow(body.text)
-    prompt, packs, model, direct = _chat_context(
+    prompt, packs, model = _chat_context(
         request, project, task_text, has_attachments=bool(body.attachments))
     if wants_workflow:
         # /workflow 前缀(ADR-003 D7):与微信链同款提示增强
@@ -460,7 +459,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     if session.model_alias:
         enabled = {e.alias for e in models.list_all() if e.enabled}
         if session.model_alias in enabled:
-            model, direct = session.model_alias, None
+            model = session.model_alias
     claude = request.app.state.claude
     # 幂等播种(ADR-002 D4):web 链与 IM 链同款,每消息一次(几趟 stat,
     # 幂等)——存量项目靠它补齐三流与项目级 hooks(ADR-003 二期)
@@ -496,7 +495,6 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
                 packs=packs,
                 cwd=project.cwd,
                 model=model,
-                direct_model=direct,
                 permission_mode=cc_arg(session.permission_mode),
                 recorder=recorder,
                 **({"new_session_id": new_sid} if new_sid else {}),
@@ -569,7 +567,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
             raise HTTPException(404, f"会话 {body.session_id} 不存在或不属于该项目")
     else:
         session = sessions_store.ensure_current(project.id, text[:20])
-    prompt, packs, model, direct = _chat_context(request, project, text)
+    prompt, packs, model = _chat_context(request, project, text)
     # 事件流与 chat 同构:plan 轮也落 turn_event——否则混合会话里 plan 问答
     # 在 /turns 时间线上消失(前端 turns 非空即不再回退转录)
     turn_events = getattr(request.app.state, "turn_events", None)
@@ -587,7 +585,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
             # 自动降级回两段式 pending(approve 按钮老路)
             plan = await svc.create_hot(
                 sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
-                model=model, direct_model=direct, recorder=recorder,
+                model=model, recorder=recorder,
             )
             # 热线独立:plan 新 CC 会话不锚聊天会话(chat 轮 resume 到
             # plan 会话会被粘滞成只读);时间线仍落本 db session(recorder)。
@@ -595,7 +593,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
             return _plan_item(plan, session.id)
         plan = await svc.create(
             sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
-            model=model, direct_model=direct, session_id=session.cc_session_id,
+            model=model, session_id=session.cc_session_id,
             recorder=recorder,
         )
     except asyncio.CancelledError:
@@ -2071,7 +2069,8 @@ async def gateway_start(request: Request) -> GatewayStatus:
 
 @router.post("/api/gateway/stop", response_model=GatewayStatus)
 async def gateway_stop(request: Request) -> GatewayStatus:
-    """手动停止网关:CC 消息链路将降级直连,解读类功能走直连通道。"""
+    """手动停止网关:CC 消息链路将抛 GatewayUnavailableError(不降级直连,
+    ADR-014 D2);解读类功能走 model_config 直连通道。"""
     _admin(request)
     await request.app.state.gateway.stop()
     return _gateway_status(request)
