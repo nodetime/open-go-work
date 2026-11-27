@@ -54,6 +54,10 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
 
   const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
 
+  // 「执行中」同一时刻只画一处:列表里有进行中的轮,就把执行行(计时+任务提示)
+  // 画进那个气泡;没有(老式转录会话)才退回列表末尾的独立执行行
+  const liveSlot = busy ? <ExecIndicator busySec={busySec} imTask={imTask} /> : undefined
+  const executing = turns.some((t) => t.executing)
   return (
     <div className="flex h-[calc(100dvh-4.5rem)]">
 
@@ -179,10 +183,11 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               onPlanAction={planAction}
               onRewind={rewindTo}
               onFollowUp={(p) => void send(p)}
+              live={t.executing ? liveSlot : undefined}
             />
           </div>
         ))}
-        {busy && <ExecIndicator busySec={busySec} imTask={imTask} />}
+        {busy && !executing && <ExecIndicator busySec={busySec} imTask={imTask} />}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
             它本就是对话的一环——AI 问→你答;空队列不出场 */}
         <ApprovalCard />

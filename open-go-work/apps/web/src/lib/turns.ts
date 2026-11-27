@@ -6,7 +6,7 @@
  * 未回显前乐观段不被轮询顶掉)+ plan 重挂(卡片对象不因接管消失)。
  */
 import type { PlanItem } from "./plansApi"
-import type { TurnStep } from "./sessionsApi"
+import type { TurnBlock, TurnStep } from "./sessionsApi"
 
 export interface Turn {
   role: "user" | "assistant"
@@ -118,5 +118,46 @@ export function adoptServerTurns(prev: Turn[], next: Turn[]): Turn[] {
       (t) => t.role === "assistant" && !t.plan && t.text === pt.plan!.plan_text)
     if (idx >= 0) out[idx] = { ...out[idx], plan: pt.plan }
   }
+  return out
+}
+
+/** 服务端一问一答的块 → 渲染轮(turns 历史)。
+ *
+ *  只有**最后一轮**且没有回复才算执行中。更早的空回复是残轮——首跑失败后
+ *  重试、被中断、轮中并入的重复消息都会留下这种块——一律不算执行中,也不画
+ *  空气泡:此前「没有回复 = 执行中」让残轮永远显示一个假的打字点(2026-11-27
+ *  实案:用户看到两个「执行中」,其中一个任务结束后也不消失)。
+ *  首跑失败后同一条消息重试的残轮整轮不画,否则同一条提问出现两次。
+ *  live=false 用于翻页加载的更早消息:页尾那轮没有回复也不是在执行。 */
+export function turnsFromBlocks(
+  blocks: TurnBlock[],
+  { live = true }: { live?: boolean } = {},
+): Turn[] {
+  const out: Turn[] = []
+  const last = blocks.length - 1
+  blocks.forEach((b, i) => {
+    const running = live && !b.reply && i === last
+    const abandoned = !b.reply && !running
+    const retried = abandoned && !!b.prompt && blocks[i + 1]?.prompt === b.prompt
+    if (b.prompt && !retried) {
+      out.push({
+        role: "user",
+        text: b.prompt,
+        turnNo: b.turn_no,
+        attachments: b.attachments?.length ? b.attachments : undefined,
+      })
+    }
+    if (abandoned) return // 残轮没有正文:不画空气泡,更不画「执行中」
+    out.push({
+      role: "assistant",
+      text: b.reply,
+      at: b.reply_at ?? undefined,
+      deliveries: !running && b.deliveries.length ? b.deliveries : undefined,
+      steps: b.steps.length ? b.steps : undefined,
+      duration: b.duration_sec || undefined,
+      turnNo: b.turn_no,
+      executing: running,
+    })
+  })
   return out
 }

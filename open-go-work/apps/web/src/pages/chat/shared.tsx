@@ -198,12 +198,16 @@ function TurnBubble({
   onPlanAction,
   onRewind,
   onFollowUp,
+  live,
 }: {
   turn: Turn
   projectId?: number
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
   onRewind: (turnNo: number, text: string) => Promise<void>
   onFollowUp?: (prompt: string) => void
+  /** 进行中且尚无正文时,画在气泡里的活性指示(带计时与任务提示的执行行);
+   *  不传则退回单纯的 typing 点。调用方保证全站同一时刻只有一处「执行中」。 */
+  live?: ReactNode
 }) {
   const user = turn.role === "user"
   const at = turn.at ? new Date(turn.at) : null
@@ -384,12 +388,15 @@ function TurnBubble({
           onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
         />
       ) : turn.executing && !turn.text ? (
-        /* 进行中:typing 点(步骤在上方实时展开,这里只做活性指示) */
+        /* 进行中(步骤在上方实时展开,这里只做活性指示)。调用方传了 live 就画它;
+           没传(比如只读旁观的页面)退回 typing 点 */
+        live ?? (
         <div className="flex items-center gap-1 py-1" aria-label="执行中">
           <span className="size-1.5 animate-pulse rounded-full bg-primary/70" />
           <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:150ms]" />
           <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:300ms]" />
         </div>
+        )
       ) : (
         <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
           <Markdown components={mdNoRemoteImages}>{turn.text}</Markdown>

@@ -2,7 +2,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { adoptServerTurns, mergeTurns, type Turn } from "../src/lib/turns.ts"
+import {
+  adoptServerTurns,
+  mergeTurns,
+  turnsFromBlocks,
+  type Turn,
+} from "../src/lib/turns.ts"
 
 const u = (text: string, extra: Partial<Turn> = {}): Turn => ({ role: "user", text, ...extra })
 const a = (text: string, extra: Partial<Turn> = {}): Turn => ({ role: "assistant", text, ...extra })
@@ -62,4 +67,64 @@ test("竞态孤儿 assistant 在服务端终态后吸收不双份", () => {
   const out = adoptServerTurns(prev, next)
   assert.deepEqual(out.map((t) => t.text), ["问", "答"])
   assert.equal(out.filter((t) => t.text === "答").length, 1)
+})
+
+// ---------- 服务端块 → 渲染轮:哪些算「执行中」 ----------
+const blk = (turn_no: number, prompt: string, reply: string) => ({
+  turn_no,
+  prompt,
+  reply,
+  reply_at: reply ? "2026-11-27T19:09:28+08:00" : null,
+  duration_sec: 3,
+  steps: [],
+  attachments: [],
+  deliveries: [],
+})
+const shape = (t: Turn[]) => t.map((x) => [x.role, x.text, x.executing ?? false])
+
+test("完整的一问一答照常拆成两条", () => {
+  assert.deepEqual(shape(turnsFromBlocks([blk(1, "问", "答")])), [
+    ["user", "问", false],
+    ["assistant", "答", false],
+  ])
+})
+
+test("最后一轮没有回复才算执行中", () => {
+  const t = turnsFromBlocks([blk(1, "问", "答"), blk(2, "再问", "")])
+  assert.equal(t.at(-1)?.executing, true)
+})
+
+test("更早的空回复是残轮:不算执行中,也不画空气泡", () => {
+  const t = turnsFromBlocks([blk(1, "问", ""), blk(2, "再问", "答")])
+  assert.equal(t.some((x) => x.executing), false)
+  assert.deepEqual(
+    t.map((x) => [x.role, x.text]),
+    [
+      ["user", "问"],
+      ["user", "再问"],
+      ["assistant", "答"],
+    ],
+  )
+})
+
+test("首跑失败后同一条消息重试:残轮整轮不画,提问只出现一次", () => {
+  const t = turnsFromBlocks([blk(3, "只回复两个字", ""), blk(4, "只回复两个字", "收到")])
+  assert.deepEqual(
+    t.map((x) => [x.role, x.text, x.turnNo]),
+    [
+      ["user", "只回复两个字", 4],
+      ["assistant", "收到", 4],
+    ],
+  )
+})
+
+test("翻页加载的更早消息:页尾那轮没有回复也不算执行中", () => {
+  assert.equal(turnsFromBlocks([blk(1, "问", "")], { live: false }).some((x) => x.executing), false)
+})
+
+test("没有提问的轮只有一条 assistant", () => {
+  assert.deepEqual(
+    turnsFromBlocks([blk(1, "", "答")]).map((x) => [x.role, x.text]),
+    [["assistant", "答"]],
+  )
 })

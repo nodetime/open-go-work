@@ -22,7 +22,6 @@ import {
   rewindSession,
   type CcLink,
   type ChatSession,
-  type TurnBlock,
 } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import {
@@ -42,7 +41,7 @@ import {
   getPlan,
   type PlanItem,
 } from "@/lib/plansApi"
-import { adoptServerTurns, type Turn } from "@/lib/turns"
+import { adoptServerTurns, turnsFromBlocks, type Turn } from "@/lib/turns"
 import { clipboardFiles } from "@/lib/clipboard"
 
 export function useChat({
@@ -506,7 +505,7 @@ export function useChat({
       const res = await fetchSessionTurns(sid, 200, turnsMore.oldest)
       if (sessionIdRef.current !== sid) return // 切会话竞态:旧响应不落新视图
       if (res.blocks.length > 0) {
-        setTurns((prev) => [...turnsFromBlocks(res.blocks), ...prev])
+        setTurns((prev) => [...turnsFromBlocks(res.blocks, { live: false }), ...prev])
         setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
         // 视口锚定:前插后把 scrollTop 补上插入的高度——用户看到的内容
         // 不动,继续上滑才露出更早(否则视口跳到新页顶部)
@@ -1139,24 +1138,6 @@ function numberOrNull(v: string | null): number | null {
 }
 
 /** 轮次块 → 渲染 Turn[](纯函数,可单测)。 */
-function turnsFromBlocks(blocks: TurnBlock[]): Turn[] {
-  const out: Turn[] = []
-  for (const b of blocks) {
-    if (b.prompt)
-      out.push({ role: "user", text: b.prompt, turnNo: b.turn_no,
-                 attachments: b.attachments?.length ? b.attachments : undefined })
-    const executing = !b.reply
-    out.push({
-      role: "assistant", text: b.reply, at: b.reply_at ?? undefined,
-      deliveries: !executing && b.deliveries.length ? b.deliveries : undefined,
-      steps: b.steps.length ? b.steps : undefined,
-      duration: b.duration_sec || undefined,
-      turnNo: b.turn_no,
-      executing,
-    })
-  }
-  return out
-}
 
 /** legacy 转录 → 渲染 Turn[](无步骤/无外键回执,时间对齐注入)。 */
 function legacyTurns(h: Awaited<ReturnType<typeof fetchSessionHistory>>): Turn[] {

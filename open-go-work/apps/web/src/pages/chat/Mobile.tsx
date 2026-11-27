@@ -96,6 +96,9 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     setSesOpen(false)
   }
 
+  // 「执行中」同一时刻只画一处(与 Desktop 同款):进行中的轮把执行行画进气泡
+  const liveSlot = busy ? <ExecIndicator busySec={busySec} imTask={imTask} /> : undefined
+  const executing = turns.some((t) => t.executing)
   return (
     <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] flex-col">
       {/* 顶栏:会话入口 + 面包屑 + 文件面板;CC 长链接状态点随行 */}
@@ -190,9 +193,10 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             onPlanAction={planAction}
             onRewind={rewindTo}
             onFollowUp={(p) => void send(p)}
+            live={t.executing ? liveSlot : undefined}
           />
         ))}
-        {busy && <ExecIndicator busySec={busySec} imTask={imTask} />}
+        {busy && !executing && <ExecIndicator busySec={busySec} imTask={imTask} />}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里,全宽出场 */}
         <ApprovalCard />
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
