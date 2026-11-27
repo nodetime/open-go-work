@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
+from pathlib import Path
 
 import pytest
 
@@ -195,9 +196,15 @@ class _FakeGateway:
 
 
 def _make_runner(spawner, **over):
+    import tempfile
+
     from config import Settings
     from infrastructure.claude_runner import ClaudeCliRunner
-    s = Settings(_env_file=None, claude_model="m-default", **over)
+    # db_path 必须隔离:claude_model 有默认值且网关恒 running,网关通道会
+    # 写 cc-gateway-settings.json 到 db 同级——落生产 data 目录就是污染
+    s = Settings(_env_file=None, claude_model="m-default",
+                 db_path=Path(tempfile.mkdtemp(prefix="ogw-pool-test-")) / "t.db",
+                 **over)
     r = ClaudeCliRunner(s, gateway=_FakeGateway())
     r._spawn = spawner  # 测试注入(工厂签名 (args, cwd, env) → proc)
     return r
@@ -229,6 +236,34 @@ def test_池命中_同sid二次run零spawn():
         proc[0]._line(_result("答二"))
         assert (await t2).text == "答二"
         assert len(proc[0].stdin.written) == 2  # 两行都走了 stdin
+        await r.close_pool()
+
+    asyncio.run(scenario())
+
+
+def test_compact池中有进程_零新spawn走stdin():
+    """compact 行为不变款:池中已有该会话进程(本身已带网关配置)时,
+    压缩请求走 stdin 提交,不起第二个进程。"""
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+
+        async def call(text):
+            return await r.run(text, "sid-x", cwd="/tmp")
+        t1 = asyncio.create_task(call("问一"))
+        await asyncio.sleep(0.01)
+        log.pool_procs[0]._line(_result("答一"))
+        await t1
+        t2 = asyncio.create_task(r.compact("sid-x", cwd="/tmp"))
+        await asyncio.sleep(0.01)
+        assert len(log.calls) == 1  # 池命中:compact 零新 spawn
+        last = json.loads(log.pool_procs[0].stdin.written[-1])
+        assert last["message"]["content"] == "/compact"  # 走 stdin
+        log.pool_procs[0]._line(_result("压缩完", sid="sid-x"))
+        assert (await t2).text == "压缩完"
         await r.close_pool()
 
     asyncio.run(scenario())

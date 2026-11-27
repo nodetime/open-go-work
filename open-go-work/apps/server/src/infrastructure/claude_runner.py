@@ -682,7 +682,8 @@ class ClaudeCliRunner:
         实测 2.1.289:stream-json stdin 喂 "/compact" 即真压缩(compact_boundary
         事件 + isCompactSummary 摘要行落转录),session_id 不变。复用池中该
         sid 的进程(指纹宽松:compact 不改 model/权限/包,借现有进程提交
-        即可);池空则按裸指纹重起(--resume 保连续),下次正常轮按指纹切换
+        即可;进程本身已带网关配置);池空则按裸指纹重起(--resume 保连续,
+        argv 同样经 _model_args 绑网关),下次正常轮按指纹切换
         自然换回。不走 run():降级重试会在新会话里发 "/compact" 文本,毫无
         意义;忙线直接拒绝——排在长任务后面的压缩,用户等到的只是超时。
         """
@@ -691,6 +692,11 @@ class ClaudeCliRunner:
         if not self._s.cc_persistent:
             return await self._exec("/compact", session_id, cwd=cwd)
         workdir = cwd or str(self._s.claude_cwd)
+        # 模型路由与非常驻分支 _exec("/compact") 同语义(_model_args(None)
+        # → 全局默认别名):池空重起的进程同样绑网关(env + --settings 覆盖
+        # user settings 的直连 env,ADR-014 D1 无第二条路);网关不可用在
+        # spawn 之前抛 GatewayUnavailableError,绝不起直连裸进程
+        model_argv, gw_env = self._model_args(None)
         async with self._pool_lock:
             session = self._pool.get(session_id)
             if session is not None and session.closed:
@@ -702,8 +708,9 @@ class ClaudeCliRunner:
                     "--output-format", "stream-json",
                     "--verbose",
                     "--resume", session_id,
+                    *model_argv,
                 ]
-                proc = await self._spawn(args, workdir, None)
+                proc = await self._spawn(args, workdir, gw_env)
                 session = _PooledSession(session_id, ("compact",), proc)
                 await session.start()
                 self._pool[session_id] = session

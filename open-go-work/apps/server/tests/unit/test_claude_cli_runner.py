@@ -77,11 +77,22 @@ class _FakeReader:
         return out
 
 
+class _FakeStdin:
+    """stdin 桩:池路径 submit 写行用;one-shot 不读,无害。"""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        return None
+
+
 class FakeProc:
     def __init__(self, returncode: int = 0, stdout: str = "", stderr: str = "") -> None:
         self.returncode = returncode
         self.stdout = _FakeReader(stdout.encode())
         self.stderr = _FakeReader(stderr.encode())
+        self.stdin = _FakeStdin()
         self.killed = False
 
     async def wait(self) -> int:
@@ -435,6 +446,38 @@ async def test_全局默认模型_网关没跑_同样快速失败(monkeypatch):
     with pytest.raises(GatewayUnavailableError, match=r"state=off"):
         await r.run("问题")
     assert calls == []
+
+
+async def test_池空compact_绑网关argv与env(monkeypatch, tmp_path):
+    """ADR-014 D1 补:compact 池空重起不再是直连裸进程——argv 带全局默认
+    --model 与 --settings 覆盖文件,env 注网关值(user settings 直连失效)。"""
+    monkeypatch.setenv("OGW_CC_PERSISTENT", "1")  # 池路径(本文件默认关)
+    calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(
+        settings(db_path=tmp_path / "t.db", claude_model="glm-5.3"),
+        gateway=FakeGateway())
+    result = await r.compact("sid-compact", cwd=str(tmp_path))
+    assert result.text == "答案"
+    argv = calls[0]
+    assert "--resume" in argv and "sid-compact" in argv
+    assert argv[argv.index("--model") + 1] == "glm-5.3"  # 全局默认别名
+    p = Path(argv[argv.index("--settings") + 1])
+    assert p == tmp_path / "cc-gateway-settings.json"
+    assert envs[0] and envs[0]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4600"
+    assert envs[0]["ANTHROPIC_API_KEY"] == "sk-master"
+    await r.close_pool()
+
+
+async def test_网关不可用compact_抛错不起进程(monkeypatch, tmp_path):
+    """compact 与主链同规:网关 failed 时 spawn 前抛 GatewayUnavailableError。"""
+    monkeypatch.setenv("OGW_CC_PERSISTENT", "1")
+    calls, _envs = make_runner(monkeypatch, [])
+    r = ClaudeCliRunner(
+        settings(db_path=tmp_path / "t.db", claude_model="glm-5.3"),
+        gateway=FakeGateway(running=False, state="failed"))
+    with pytest.raises(GatewayUnavailableError, match=r"state=failed.*mode=local"):
+        await r.compact("sid-compact", cwd=str(tmp_path))
+    assert calls == []  # 未起任何进程(含裸进程)
 
 
 class _Rec:
