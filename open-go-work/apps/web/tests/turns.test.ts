@@ -5,6 +5,7 @@ import { test } from "node:test"
 import {
   adoptServerTurns,
   mergeTurns,
+  needsWiderWindow,
   turnsFromBlocks,
   type Turn,
 } from "../src/lib/turns.ts"
@@ -126,5 +127,31 @@ test("没有提问的轮只有一条 assistant", () => {
   assert.deepEqual(
     turnsFromBlocks([blk(1, "", "答")]).map((x) => [x.role, x.text]),
     [["assistant", "答"]],
+  )
+})
+
+test("超长轮占满默认窗口(0 块但 has_more):不是 legacy,要放宽重取", () => {
+  const cut = { blocks: [], has_more: true, oldest_seq: 27601, fingerprint: 27800 }
+  // 首载(无已知指纹)与「超长轮有新事件」(指纹变了)都要重取
+  assert.equal(needsWiderWindow(cut, null), true)
+  assert.equal(needsWiderWindow({ ...cut, fingerprint: 27801 }, 27800), true)
+})
+
+test("指纹未变 / 窗口有块 / 真 legacy(无更早事件):都不重取", () => {
+  const fp = 27800
+  assert.equal(
+    needsWiderWindow({ blocks: [], has_more: true, oldest_seq: 27601, fingerprint: fp }, fp),
+    false,
+  )
+  assert.equal(
+    needsWiderWindow(
+      { blocks: [blk(1, "问", "答")], has_more: true, oldest_seq: 27601, fingerprint: fp },
+      null,
+    ),
+    false,
+  )
+  assert.equal(
+    needsWiderWindow({ blocks: [], has_more: false, oldest_seq: null, fingerprint: 0 }, null),
+    false,
   )
 })

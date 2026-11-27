@@ -6,7 +6,7 @@
  * 未回显前乐观段不被轮询顶掉)+ plan 重挂(卡片对象不因接管消失)。
  */
 import type { PlanItem } from "./plansApi"
-import type { TurnBlock, TurnStep } from "./sessionsApi"
+import type { TurnBlock, TurnStep, TurnsResponse } from "./sessionsApi"
 
 export interface Turn {
   role: "user" | "assistant"
@@ -160,4 +160,23 @@ export function turnsFromBlocks(
     })
   })
   return out
+}
+
+/** 最新事件窗口(默认 200 条)是否要放宽到上限重取。
+ *
+ *  默认窗口整段落在同一个超长轮体内时,窗口里没有该轮的 prompt,服务端把这条
+ *  残首轮整轮裁掉 → 返回 0 块。但 has_more 为真说明会话有事件流,不是 legacy
+ *  会话——直接当空回退转录视图,时间线就只剩转录里的内容(2026-11-27 实案:
+ *  一轮 300+ 事件占满窗口,降级重跑换了 CC 会话号,刷新后整条历史看着没了)。
+ *  knownFp 等于当前指纹 = 没有新事件,不必重取(否则空转时每拍都拉大窗口)。 */
+export function needsWiderWindow(
+  res: Pick<TurnsResponse, "blocks" | "has_more" | "oldest_seq" | "fingerprint">,
+  knownFp: number | null,
+): boolean {
+  return (
+    res.blocks.length === 0 &&
+    !!res.has_more &&
+    res.oldest_seq != null &&
+    res.fingerprint !== knownFp
+  )
 }

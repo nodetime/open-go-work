@@ -41,7 +41,7 @@ import {
   getPlan,
   type PlanItem,
 } from "@/lib/plansApi"
-import { adoptServerTurns, turnsFromBlocks, type Turn } from "@/lib/turns"
+import { adoptServerTurns, needsWiderWindow, turnsFromBlocks, type Turn } from "@/lib/turns"
 import { clipboardFiles } from "@/lib/clipboard"
 
 export function useChat({
@@ -354,7 +354,7 @@ export function useChat({
     }
     // 分流(ADR-001 刀二):轮次视图(事件流+回执外键)优先;
     // 空则回退 CC 转录(legacy 会话),转录路径支持 histLimit 翻页。
-    fetchSessionTurns(sessionId)
+    fetchTurnsWindow(sessionId, null)
       .then(async (res) => {
         if (!alive) return
         if (res.blocks.length > 0) {
@@ -398,7 +398,7 @@ export function useChat({
     let alive = true
     const tick = () => {
       if (document.visibilityState !== "visible") return
-      fetchSessionTurns(sessionId)
+      fetchTurnsWindow(sessionId, fpRef.current)
         .then((res) => {
           // 切会话瞬间的在途响应不许落新视图(串台 + 指纹污染)
           if (!alive || sessionIdRef.current !== sessionId) return
@@ -1135,6 +1135,14 @@ export function cmdPrefix(c: { kind?: string }): string {
 function numberOrNull(v: string | null): number | null {
   const n = Number(v)
   return v != null && v !== "" && Number.isInteger(n) ? n : null
+}
+
+/** 最新事件窗口(首载与 5s 轮询共用):默认窗口被一个超长轮占满(0 块但
+ *  has_more)时放宽到上限 500 条重取——拿回完整的最后一轮,不误回退转录视图
+ *  (判据与缘由见 needsWiderWindow)。 */
+async function fetchTurnsWindow(sid: number, knownFp: number | null) {
+  const res = await fetchSessionTurns(sid)
+  return needsWiderWindow(res, knownFp) ? fetchSessionTurns(sid, 500) : res
 }
 
 /** 轮次块 → 渲染 Turn[](纯函数,可单测)。 */
