@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 import { fmtTokens } from "@/lib/usageApi"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
+import { MessageRail } from "./MessageRail"
 import {
   CmdPanel,
   CtxPopup,
@@ -145,10 +146,12 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         </div>
       </header>
 
+      {/* 相对定位外壳:滚动容器铺满,消息目录轨浮在它右缘(不随内容滚动) */}
+      <div className="relative min-h-0 min-w-0 flex-1">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto py-5"
+        className="h-full overflow-y-auto py-5"
       >
         {/* 消息列限宽居中:长文档最佳行宽 */}
         <div className="mx-auto w-full max-w-3xl space-y-6 px-2 pb-1">
@@ -162,14 +165,20 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           <EmptyHero projectName={project?.name} onSample={typeCommand} />
         )}
         {turns.map((t, i) => (
-          <MTurnBubble
+          // 外层挂序号锚点:目录轨按 data-turn-idx 找到气泡并滚到顶沿
+          <div
             key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
-            turn={t}
-            projectId={project?.id}
-            onPlanAction={planAction}
-            onRewind={rewindTo}
-            onFollowUp={(p) => void send(p)}
-          />
+            data-turn-idx={i}
+            className="scroll-mt-5"
+          >
+            <MTurnBubble
+              turn={t}
+              projectId={project?.id}
+              onPlanAction={planAction}
+              onRewind={rewindTo}
+              onFollowUp={(p) => void send(p)}
+            />
+          </div>
         ))}
         {busy && <ExecIndicator busySec={busySec} imTask={imTask} />}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
@@ -180,6 +189,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         <div ref={endRef} />
         {hasNew && <NewMsgsPill onClick={jumpToBottom} />}
         </div>
+      </div>
+      <MessageRail turns={turns} scrollRef={scrollRef} />
       </div>
 
       <div className="min-w-0 pt-3">
