@@ -66,34 +66,68 @@ def find_chain_starts(rows: list[sqlite3.Row]) -> list[int]:
 
 def build_plan(rows: list[sqlite3.Row], start: int,
                quiet: bool = False) -> dict[int, int]:
-    """链内映射:{row_id: new_turn}。起点 prompt → S-1;其后纯段 M-1 → M。"""
+    """链内映射:{row_id: new_turn}。状态机(覆盖链尾轮中重复形态):
+
+    - active = 当前产出归属的提问轮(被截走的等待位对应的真实提问)。
+    - 空段(prompt 轮中重复,被并入当前 CC 轮,自己无产出):prompt →
+      active(如 933/934 → 932)。
+    - 非空段(P_m):第一个 result(含)之前的行 → active(产出延续,
+      跨过空段);result 之后的行 → m(新一轮由 P_m 发起)。
+    - 段内出现标 m 的行 = 正常独立轮,链断停止。
+    - 段含 result 后 active ← 下一个非空段的 prompt 轮。
+    不变量:每个轮号 = 自己的 prompt(可多条,轮中重复)+ 产出 + 恰一个
+    result;rewind 按 turn_no >= N 截断恰含整轮。
+    """
     prompts = {p["turn_no"]: p for p in rows if r_kind_is_prompt(p)}
     plan: dict[int, int] = {}
     if start not in prompts:
         return plan
-    p_start = prompts[start]
-    plan[p_start["id"]] = start - 1  # 链起点 prompt 并入前一轮
-    max_turn = max(prompts)
-    for m in range(start + 1, max_turn + 1):
-        pm = prompts.get(m)
-        if pm is None:
-            continue  # 轮号可能不连续(他链/异常),跳过
-        pn = prompts.get(m + 1)
+    plan[prompts[start]["id"]] = start - 1  # 链起点 prompt 并入前一轮
+    turns_seq = sorted(t for t in prompts if t > start)
+    segs: list[tuple[int, list[sqlite3.Row]]] = []
+    for i, m in enumerate(turns_seq):
+        pm = prompts[m]
+        nxt = prompts[turns_seq[i + 1]] if i + 1 < len(turns_seq) else None
         seg = [r for r in rows if pm["id"] < r["id"] < (
-            pn["id"] if pn is not None else float("inf"))]
+            nxt["id"] if nxt is not None else float("inf"))]
+        segs.append((m, seg))
+
+    active = start + 1 if start + 1 in prompts else (
+        turns_seq[0] if turns_seq else start)
+    warned_tail = False
+    for m, seg in segs:
+        pm = prompts[m]
+        if not seg:
+            plan[pm["id"]] = active  # 轮中重复:并入当前 CC 轮
+            continue
         turns = {r["turn_no"] for r in seg}
-        if m in turns or not seg:
-            # 段内有标 M 的行 = 链已断(该轮是正常独立轮);空段同停
-            break
-        if turns != {m - 1}:
-            if not quiet:
-                print(f"  [警告] 轮 {m} 段轮号混合 {sorted(turns)},链在此中断,"
-                      "其后未映射,请人工核对(链尾仍在产生新数据时属预期,"
-                      "重跑本脚本即可覆盖)", file=sys.stderr)
-            break
-        for r in seg:
+        if m in turns:
+            break  # 正常独立轮:链已断
+        # 第一个 result 为界:之前(含)→ active(当前轮产出/延续);
+        # 之后 → m(P_m 发起的新一轮;链尾仍在生长时属进行中产出)
+        cut = next((i for i, r in enumerate(seg) if r["kind"] == "result"),
+                   None)
+        head = seg if cut is None else seg[: cut + 1]
+        tail = [] if cut is None else seg[cut + 1:]
+        for r in head:
+            plan[r["id"]] = active
+        for r in tail:
             plan[r["id"]] = m
-    return plan
+        if tail:
+            pass  # prompt 留在 m:本段 result 后的新一轮由 P_m 发起
+        else:
+            # 无新一轮跟进:P_m 是轮中重复(被并入 active 轮的输入)
+            plan[pm["id"]] = active
+        if cut is not None:
+            if tail and not warned_tail and not quiet:
+                print(f"  [提示] 轮 {m}:result 后仍有 "
+                      f"{len(tail)} 行(新一轮产出,含进行中)映射 → {m}",
+                      file=sys.stderr)
+                warned_tail = True
+            nxt_m = next((mm for mm, s in segs if mm > m and s), None)
+            active = nxt_m if nxt_m is not None else m
+    by_turn = {r["id"]: r["turn_no"] for r in rows}
+    return {rid: new for rid, new in plan.items() if by_turn[rid] != new}
 
 
 def r_kind_is_prompt(r: sqlite3.Row) -> bool:
