@@ -43,9 +43,11 @@ import {
 } from "@/lib/plansApi"
 import {
   CHAT_POST_MAX_WAIT_MS,
+  TRANSPORT_TIMEOUT_STATUSES,
   adoptServerTurns,
   classifySendFailure,
   hasServerEcho,
+  maxUserTurnNo,
   needsWiderWindow,
   turnsFromBlocks,
   type Turn,
@@ -801,13 +803,16 @@ export function useChat({
     const ctrl = new AbortController()
     abortsRef.current.add(ctrl)
     let handedOff = false
+    let transportTimeout = false // 反代/隧道到点超时(Cloudflare 524、nginx 504)
     let handoffTimer = 0
+    // 回显基线:发送前已有的最大提问轮号——只认这一次新回显的轮,历史里的旧轮不算
+    const baseline = maxUserTurnNo(turnsRef.current)
     // 到点放手(CHAT_POST_MAX_WAIT_MS):只放服务端已回显的——没回显说明可能没送达,
     // 这时断开等于把消息悄悄弄丢,宁可继续等 fetch 自己成功或失败
     const armHandoff = () => {
       window.clearTimeout(handoffTimer)
       handoffTimer = window.setTimeout(() => {
-        if (!hasServerEcho(turnsRef.current, text)) return armHandoff()
+        if (!hasServerEcho(turnsRef.current, text, baseline)) return armHandoff()
         handedOff = true
         ctrl.abort()
       }, CHAT_POST_MAX_WAIT_MS)
@@ -831,7 +836,11 @@ export function useChat({
       const res = await resPromise
       window.clearTimeout(handoffTimer)
       if (res.status === 401) throw new NeedKeyError()
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      if (!res.ok) {
+        // 链路到点超时:服务端已回显 = 这一轮已经在它手里,按放手处理(见 classifySendFailure)
+        transportTimeout = TRANSPORT_TIMEOUT_STATUSES.has(res.status)
+        throw new Error(`HTTP ${res.status}`)
+      }
       const data = (await res.json()) as {
         reply: string
         duration_sec: number
@@ -865,7 +874,10 @@ export function useChat({
       // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
       void loadSessions(project.id)
     } catch (e) {
-      const failure = classifySendFailure(handedOff, e)
+      const failure = classifySendFailure(e, {
+        handedOff, transportTimeout,
+        echoed: hasServerEcho(turnsRef.current, text, baseline),
+      })
       if (failure !== "handoff") {
         // 急停/真失败都还原输入:长指令不许丢
         setInput(text)
@@ -882,7 +894,8 @@ export function useChat({
           flashMsg(errText(e, "发送失败"))
         }
       }
-      // handoff:已送达、后台继续——输入不还原、不报错,回复由 5s 轮询带回
+      // handoff:已送达、后台继续(到点放手 / 链路超时 / 回显后的网络失败)——
+      // 输入不还原、不报错,回复由 5s 轮询带回
     } finally {
       window.clearTimeout(handoffTimer)
       abortsRef.current.delete(ctrl)

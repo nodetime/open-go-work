@@ -188,19 +188,37 @@ export function needsWiderWindow(
  *  消息被执行两遍。到点主动放手:我们自己断开,那个环节就没有机会重发。 */
 export const CHAT_POST_MAX_WAIT_MS = 300_000
 
-/** 服务端是否已回显这条提问(轮询带回了带轮号的同文 user 轮)——放手的前提:
- *  没回显就断开,等于把可能没送达的消息悄悄弄丢。本地乐观份没有轮号,不算。 */
-export function hasServerEcho(turns: Turn[], text: string): boolean {
-  return turns.some((t) => t.role === "user" && t.turnNo != null && t.text === text)
+/** 发送前已有的最大提问轮号(回显判定的基线)。 */
+export function maxUserTurnNo(turns: Turn[]): number {
+  return turns.reduce(
+    (m, t) => (t.role === "user" && t.turnNo != null && t.turnNo > m ? t.turnNo : m), 0)
 }
 
+/** 服务端是否已回显「这一次」的提问:轮询带回了带轮号、轮号大于基线(after)的同文
+ *  user 轮。——放手的前提:没回显就断开,等于把可能没送达的消息悄悄弄丢。
+ *  本地乐观份没有轮号,不算;历史里以前发过的同一句(轮号不大于基线)也不算,否则
+ *  重发一句发过的话时会把「没送达」误判成已送达。 */
+export function hasServerEcho(turns: Turn[], text: string, after: number): boolean {
+  return turns.some(
+    (t) => t.role === "user" && t.turnNo != null && t.turnNo > after && t.text === text)
+}
+
+/** 反代/隧道「等源站等到点」的状态码:Cloudflare 524、nginx 504、408。 */
+export const TRANSPORT_TIMEOUT_STATUSES: ReadonlySet<number> = new Set([408, 504, 524])
+
 /** 发送请求没拿到正常响应时的处置:
- *  - handoff:到点放手(服务端已回显、仍在后台跑)——不还原输入、不报错,回复由轮询带回;
+ *  - handoff:已放手(服务端已回显这一轮,仍在后台跑)——不还原输入、不报错,回复由
+ *    轮询带回。三种情形:到点主动断开;反代/隧道到点超时;网络层失败(没拿到响应);
  *  - stopped:用户点了停止(急停掐断了本地请求);
- *  - error:真失败——还原输入让用户可以重发。 */
+ *  - error:真失败——应用自己报的错,或没回显时的网络失败;还原输入让用户可以重发。 */
 export type SendFailure = "handoff" | "stopped" | "error"
 
-export function classifySendFailure(handedOff: boolean, e: unknown): SendFailure {
-  if (handedOff) return "handoff"
-  return e instanceof Error && e.name === "AbortError" ? "stopped" : "error"
+export function classifySendFailure(
+  e: unknown,
+  ctx: { handedOff?: boolean; transportTimeout?: boolean; echoed: boolean },
+): SendFailure {
+  if (ctx.handedOff || ctx.transportTimeout) return ctx.echoed ? "handoff" : "error"
+  if (e instanceof Error && e.name === "AbortError") return "stopped"
+  if (e instanceof TypeError && ctx.echoed) return "handoff"
+  return "error"
 }
