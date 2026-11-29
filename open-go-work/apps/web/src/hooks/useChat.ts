@@ -49,6 +49,7 @@ import {
   hasServerEcho,
   maxUserTurnNo,
   needsWiderWindow,
+  ownTurnNo,
   turnsFromBlocks,
   type Turn,
 } from "@/lib/turns"
@@ -117,12 +118,12 @@ export function useChat({
   useEffect(() => {
     turnsRef.current = turns
   }, [turns])
-  // busy = 本地请求在途 / 微信链路任务 / 方案执行中 / CC 池忙 / 最后一轮在跑
+  // busy = 本地请求在途 / 微信链路任务 / 方案执行中 / CC 池忙 / 有轮在跑或有轮排队
   const busy =
     inflight > 0 ||
     imBusy ||
     !!ccLink?.busy ||
-    turns.some((t) => t.executing) ||
+    turns.some((t) => t.executing || t.queued) ||
     turns.some((t) => t.plan?.status === "running")
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
@@ -426,8 +427,14 @@ export function useChat({
           // 切会话瞬间的在途响应不许落新视图(串台 + 指纹污染)
           if (!alive || sessionIdRef.current !== sessionId) return
           if (res.blocks.length === 0) return
-          if (fpRef.current !== null && res.fingerprint === fpRef.current) return
-          fpRef.current = res.fingerprint
+          if (fpRef.current !== null && res.fingerprint === fpRef.current) {
+            // 指纹没变,但列表里还有「执行中/排队中」:照样采纳。服务端有些改判不产生
+            // 新事件(冷启动宽限到期、180 秒死轮甄别),只按指纹过滤的话界面会一直
+            // 停在转圈+停止钮——2026-11-30 用户实报「已经没在工作了还显示工作中」
+            if (!turnsRef.current.some((t) => t.executing || t.queued)) return
+          } else {
+            fpRef.current = res.fingerprint
+          }
           setTurns((prev) => adoptServerTurns(prev, turnsFromBlocks(res.blocks)))
           void ccTickRef.current?.() // 新事件落屏(多为回复到达):池状态同步刷一拍,busy 不拖到下一拍
           if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
@@ -856,9 +863,25 @@ export function useChat({
           plan = undefined
         }
       }
+      // 这次发送回显到的轮号:后面可能已经排着后来发的轮,回复要落回自己那一轮
+      // (只认尾巴的话,回复会被追加到排队轮下面——2026-11-30 实测错位)
+      const own = ownTurnNo(turnsRef.current, text, baseline)
       setTurns((t) => {
-        // 竞态守卫:轮询可能已把本轮接回(executing 半轮)——回复落进
-        // 该轮,不再叠一条(叠了就是孤儿段,时间线双份)
+        // 竞态守卫:轮询可能已把本轮接回(未结束的半轮)——回复落进该轮,
+        // 不再叠一条(叠了就是孤儿段,时间线双份)
+        const i = own == null
+          ? -1
+          : t.findIndex((x) => x.role === "assistant" && x.turnNo === own)
+        if (i >= 0 && (t[i].executing || t[i].queued)) {
+          return t.map((x, j) => (j === i
+            ? {
+                ...x, text: plan ? "" : data.reply, duration: data.duration_sec,
+                executing: false, queued: false,
+                at: x.at ?? new Date().toISOString(),
+                ...(plan ? { plan } : {}),
+              }
+            : x))
+        }
         const last = t[t.length - 1]
         if (last?.role === "assistant" && last.turnNo != null && last.executing) {
           return t.map((x) => (x === last

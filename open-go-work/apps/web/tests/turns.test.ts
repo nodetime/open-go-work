@@ -11,6 +11,7 @@ import {
   maxUserTurnNo,
   mergeTurns,
   needsWiderWindow,
+  ownTurnNo,
   turnsFromBlocks,
   type Turn,
 } from "../src/lib/turns.ts"
@@ -196,4 +197,96 @@ test("处置分类:应用自己报的错与用户急停,照旧", () => {
 test("放手时限要远早于链路重发同一个请求的时刻(实测 591~599 秒)", () => {
   assert.ok(CHAT_POST_MAX_WAIT_MS >= 60_000, "太短:短任务也会被放手")
   assert.ok(CHAT_POST_MAX_WAIT_MS <= 540_000, "太晚:还没放手就已被重发")
+})
+
+// ---------- 排队中 / 执行中 / 已结束:状态要如实 ----------
+// 2026-11-30 实案:同一会话一次只跑一轮,后发的消息排队。排队的那条只有提问、没有回复,
+// 被当成了「执行中」并挂计时;真正在跑的那轮(已有阶段性文字)反而没有任何标记——
+// 用户看到的就是「显示在工作中,却没有任何进展」。
+const err = (text: string) => ({ seq: 1, kind: "error", tool: "", text, payload: "", at: null })
+const flag = (t: Turn[]) => t.map((x) => [x.role, x.text, x.executing ?? false, x.queued ?? false])
+
+test("连发两条排队:最早没结束的一轮才是执行中,其后都是排队中", () => {
+  assert.deepEqual(flag(turnsFromBlocks([blk(1, "问", "答"), blk(2, "A", ""), blk(3, "B", "")])), [
+    ["user", "问", false, false], ["assistant", "答", false, false],
+    ["user", "A", false, false], ["assistant", "", true, false],
+    ["user", "B", false, false], ["assistant", "", false, true],
+  ])
+})
+
+test("服务端标了 state 就照它:有阶段性文字的那轮是执行中,后面几条是排队中", () => {
+  const t = turnsFromBlocks([
+    blk(1, "旧", "答"),
+    { ...blk(2, "A", "写到一半的阶段性文字"), state: "running" },
+    { ...blk(3, "B", ""), state: "queued" },
+    { ...blk(4, "C", ""), state: "queued" },
+  ])
+  assert.deepEqual(flag(t), [
+    ["user", "旧", false, false], ["assistant", "答", false, false],
+    ["user", "A", false, false], ["assistant", "写到一半的阶段性文字", true, false],
+    ["user", "B", false, false], ["assistant", "", false, true],
+    ["user", "C", false, false], ["assistant", "", false, true],
+  ])
+})
+
+test("服务端标了 done 且没有回复(没下文的空壳):只留提问,不标执行中也不标排队中", () => {
+  assert.deepEqual(flag(turnsFromBlocks([{ ...blk(5, "空壳", ""), state: "done" }])), [
+    ["user", "空壳", false, false],
+  ])
+})
+
+test("翻页加载的更早消息:服务端标了 running/queued 也不算在跑", () => {
+  const t = turnsFromBlocks(
+    [{ ...blk(9, "问", ""), state: "running" }, { ...blk(10, "再问", ""), state: "queued" }],
+    { live: false })
+  assert.equal(t.some((x) => x.executing || x.queued), false)
+})
+
+test("被停止的一轮(留了 error 步骤、没有回复):不算执行中,错误原文显示在回复位", () => {
+  // 今天:最后一块没回复 = 执行中 → 停止钮与转圈要等服务端 180 秒死轮甄别才消失
+  const e = err("⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,重发任务即可继续")
+  const t = turnsFromBlocks([{ ...blk(8, "长任务", ""), steps: [e] }])
+  assert.equal(t.some((x) => x.executing || x.queued), false)
+  const reply = t.at(-1)
+  assert.equal(reply?.role, "assistant")
+  assert.equal(reply?.text, e.text)
+  assert.deepEqual(reply?.steps ?? [], [], "结局已在回复位,步骤条里不再重复一行")
+})
+
+test("出错的残轮后面跟着同文重试:照旧整轮不画,提问只出现一次", () => {
+  const t = turnsFromBlocks([
+    { ...blk(6, "只回复两个字", ""), steps: [err("⏹ 本轮被中断")] },
+    blk(7, "只回复两个字", "收到"),
+  ])
+  assert.deepEqual(flag(t), [["user", "只回复两个字", false, false], ["assistant", "收到", false, false]])
+})
+
+test("连发两条排队:两条乐观提问都被服务端回显吸收,不出现重复气泡", () => {
+  const prev = [u("旧", { turnNo: 1 }), a("答", { turnNo: 1, at: "T1" }), u("A"), u("B")]
+  // 服务端形态:A 的提问与 B 的提问连着,后面只跟一个未完成的 assistant
+  const next = [u("旧", { turnNo: 1 }), a("答", { turnNo: 1, at: "T1" }), u("A", { turnNo: 2 }),
+                u("B", { turnNo: 3 }), a("", { turnNo: 3, executing: true })]
+  const out = adoptServerTurns(prev, next)
+  const users = out.filter((t) => t.role === "user")
+  assert.deepEqual(users.map((t) => t.text), ["旧", "A", "B"])
+  assert.ok(users.every((t) => t.turnNo != null), "留下的提问都应是服务端份")
+})
+
+test("同一句话连发两次,服务端只回显了第一条:第一条乐观份吸收,第二条保留", () => {
+  const prev = [u("继续"), u("继续")]
+  const next = [u("继续", { turnNo: 5 }), a("", { turnNo: 5, executing: true })]
+  const out = adoptServerTurns(prev, next)
+  assert.deepEqual(out.map((t) => [t.role, t.text, t.turnNo ?? null]), [
+    ["user", "继续", 5], ["assistant", "", 5], ["user", "继续", null],
+  ])
+})
+
+test("回复落回自己那一轮:按这次回显的提问轮号定位,不被后面的排队轮顶替", () => {
+  const turns = [u("旧", { turnNo: 1 }), a("答", { turnNo: 1 }),
+                 u("A", { turnNo: 2 }), a("", { turnNo: 2, executing: true }),
+                 u("B", { turnNo: 3 }), a("", { turnNo: 3, queued: true })]
+  assert.equal(ownTurnNo(turns, "A", 1), 2)
+  assert.equal(ownTurnNo(turns, "B", 1), 3)
+  assert.equal(ownTurnNo(turns, "没发过", 1), null)
+  assert.equal(ownTurnNo(turns, "旧", 1), null, "轮号不大于基线:是历史旧轮,不是这次的回显")
 })

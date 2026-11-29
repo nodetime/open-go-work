@@ -205,8 +205,9 @@ function TurnBubble({
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
   onRewind: (turnNo: number, text: string) => Promise<void>
   onFollowUp?: (prompt: string) => void
-  /** 进行中且尚无正文时,画在气泡里的活性指示(带计时与任务提示的执行行);
-   *  不传则退回单纯的 typing 点。调用方保证全站同一时刻只有一处「执行中」。 */
+  /** 画在未结束轮气泡里的状态行(由 statusSlotFor 给):执行中的轮 = 执行行
+   *  (带计时与任务提示);排队中的轮 = 合并的排队提示。执行中的轮不传则退回单纯的
+   *  typing 点;排队中的轮不传则整个气泡不画(提问气泡照常,它后面没有可看的东西)。 */
   live?: ReactNode
 }) {
   const user = turn.role === "user"
@@ -328,6 +329,15 @@ function TurnBubble({
       </div>
     )
   }
+  if (turn.queued && !live) return null // 排队中且不是最后一条:状态行合并画在最后一条后面
+  // 没传状态行的未结束轮(只读旁观的页面):退回单纯的 typing 点
+  const dots = (
+    <div className="flex items-center gap-1 py-1" aria-label="执行中">
+      <span className="size-1.5 animate-pulse rounded-full bg-primary/70" />
+      <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:150ms]" />
+      <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:300ms]" />
+    </div>
+  )
   return (
     <div className="group/msg min-w-0">
       {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名;右侧复制交付物 */}
@@ -355,7 +365,7 @@ function TurnBubble({
           </span>
         )}
         {turn.duration != null && <span>{turn.duration}s</span>}
-        {!turn.plan && !turn.executing && (
+        {!turn.plan && !turn.executing && !turn.queued && (
           <button
             title="复制全文"
             onClick={() => void copyText(turn.text, setCopied)}
@@ -387,20 +397,21 @@ function TurnBubble({
           onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
           onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
         />
+      ) : turn.queued ? (
+        /* 排队中:还没开始,不计时、不转圈(状态行由调用方传,只挂在最后一条排队轮上) */
+        live
       ) : turn.executing && !turn.text ? (
-        /* 进行中(步骤在上方实时展开,这里只做活性指示)。调用方传了 live 就画它;
-           没传(比如只读旁观的页面)退回 typing 点 */
-        live ?? (
-        <div className="flex items-center gap-1 py-1" aria-label="执行中">
-          <span className="size-1.5 animate-pulse rounded-full bg-primary/70" />
-          <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:150ms]" />
-          <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:300ms]" />
-        </div>
-        )
+        /* 执行中且尚无正文(步骤在上方实时展开,这里只做活性指示) */
+        live ?? dots
       ) : (
-        <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
-          <Markdown components={mdNoRemoteImages}>{turn.text}</Markdown>
-        </div>
+        <>
+          <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
+            <Markdown components={mdNoRemoteImages}>{turn.text}</Markdown>
+          </div>
+          {/* 有阶段性文字、但这一轮还没跑完:正文照常显示,下面补执行行——
+              否则正在跑的那轮看上去像已经答完了,全页找不到一处「执行中」 */}
+          {turn.executing && (live ?? dots)}
+        </>
       )}
     </div>
   )
@@ -717,6 +728,44 @@ export function DispatchCopy() {
       </button>
       {msg && <span>{msg}</span>}
     </div>
+  )
+}
+
+/** 排队中提示行:同一会话一次只跑一轮,后到的消息要等。不计时——它还没开始,
+ *  挂个「执行中 Ns」只会让人以为卡住了(2026-11-30 用户实报)。 */
+export function QueuedIndicator({ count }: { count: number }) {
+  return (
+    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground" aria-label="排队中">
+      <span className="inline-flex shrink-0 gap-1" aria-hidden>
+        <span className="size-1.5 rounded-full bg-muted-foreground/45" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45" />
+      </span>
+      <span className="shrink-0">排队中</span>
+      <span className="min-w-0 truncate text-muted-foreground/60">
+        {count > 1 ? `${count} 条消息` : "这条消息"}等前面的任务跑完再依次执行
+      </span>
+    </div>
+  )
+}
+
+/** 未结束轮的状态行挂在哪一轮上(两版共用):
+ *  - 执行中的轮 → 执行行(计时 + 任务提示);
+ *  - 排队中的轮 → 只在最后一条上画一条合并的排队提示。此刻在跑的那轮不在列表里时
+ *    (被事件窗口裁掉了),执行行画在排队提示上面——顺序才是「先执行、后排队」。
+ *  调用方保证 live 在不忙时为空。 */
+export function statusSlotFor(
+  t: Turn,
+  i: number,
+  ctx: { live?: ReactNode; queuedIdx: number[]; executing: boolean },
+): ReactNode {
+  if (t.executing) return ctx.live
+  if (!t.queued || i !== ctx.queuedIdx[ctx.queuedIdx.length - 1]) return undefined
+  return (
+    <>
+      {!ctx.executing && ctx.live}
+      <QueuedIndicator count={ctx.queuedIdx.length} />
+    </>
   )
 }
 

@@ -17,7 +17,8 @@ export interface Turn {
   deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
   steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
   turnNo?: number // 轮号(事件流会话):增量合并的对齐键
-  executing?: boolean // 进行中轮(事件流已有步骤、回复未落):渲染执行区
+  executing?: boolean // 执行中轮(此刻正被 CC 跑):渲染执行行
+  queued?: boolean // 排队中轮(已收到,等前面的轮跑完才执行):不计时,渲染排队提示
   attachments?: string[] // 轮附件路径(结构化,ADR-009):时间线缩略图数据源
 }
 
@@ -49,7 +50,10 @@ function _sameSeg(a: _Seg, b: _Seg): boolean {
     aa.text === ab.text &&
     aa.at === ab.at &&
     (aa.steps?.length ?? 0) === (ab.steps?.length ?? 0) &&
-    (aa.deliveries?.length ?? 0) === (ab.deliveries?.length ?? 0)
+    (aa.deliveries?.length ?? 0) === (ab.deliveries?.length ?? 0) &&
+    // 排队中 → 执行中:正文一步没变,状态位变了(留着旧引用 = 界面停在「排队中」)
+    aa.executing === ab.executing &&
+    aa.queued === ab.queued
   )
 }
 
@@ -74,7 +78,16 @@ export function mergeTurns(prev: Turn[], next: Turn[]): Turn[] {
   const prefix = pSegs
     .filter((ps) => ps.turnNo >= 0 && ps.turnNo < minNext)
     .flatMap((ps) => ps.turns)
-  const shownByServer = (t: Turn) => nSegs.some((ns) => ns.turns[0]?.text === t.text)
+  // 服务端这一拍里已出现的提问,按文本计数(带轮号的才算:乐观份不算)。只看每段
+  // 的第一条会漏——连发两条时服务端形态是「A 的提问、B 的提问、一个未完成的
+  // assistant」,B 的回显不在段首,乐观份就吸收不掉,时间线里 B 出现两次
+  const echoed = new Map<string, number>()
+  for (const ns of nSegs) {
+    for (const t of ns.turns) {
+      if (t.role === "user") echoed.set(t.text, (echoed.get(t.text) ?? 0) + 1)
+    }
+  }
+  const shownByServer = (t: Turn) => (echoed.get(t.text) ?? 0) > 0
   const tail: Turn[] = []
   for (const ps of pSegs) {
     if (ps.turnNo >= 0) continue // 窗口内的段由服务端接管,无需兜底
@@ -90,8 +103,13 @@ export function mergeTurns(prev: Turn[], next: Turn[]): Turn[] {
   }
   let i = prev.length
   while (i > 0 && prev[i - 1].role === "user") i--
+  const seen = new Map<string, number>()
   for (const t of prev.slice(i)) {
-    if (!shownByServer(t)) tail.push(t)
+    // 同一句话第 k 次出现:服务端回显了 ≥ k 次才算已被接住(连发两次同一句,
+    // 只回显第一条时,第二条的乐观份要留着——否则气泡闪一下又冒出来)
+    const k = (seen.get(t.text) ?? 0) + 1
+    seen.set(t.text, k)
+    if ((echoed.get(t.text) ?? 0) < k) tail.push(t)
   }
   return [...prefix, ...out, ...tail]
 }
@@ -123,10 +141,16 @@ export function adoptServerTurns(prev: Turn[], next: Turn[]): Turn[] {
 
 /** 服务端一问一答的块 → 渲染轮(turns 历史)。
  *
- *  只有**最后一轮**且没有回复才算执行中。更早的空回复是残轮——首跑失败后
- *  重试、被中断、轮中并入的重复消息都会留下这种块——一律不算执行中,也不画
- *  空气泡:此前「没有回复 = 执行中」让残轮永远显示一个假的打字点(2026-11-27
- *  实案:用户看到两个「执行中」,其中一个任务结束后也不消失)。
+ *  每块只有三种状态:**执行中**(此刻正被 CC 跑的那一轮,全列表至多一个)、
+ *  **排队中**(已收到,等前面的轮跑完)、**已结束**。同一会话一次只跑一轮、
+ *  后到的消息排队(池是 FIFO)——2026-11-30 实案:排队的那条只有提问没有回复,
+ *  被当成「执行中」还挂上了计时,真正在跑的那轮(已有阶段性文字)反而没有任何
+ *  标记,用户看到的就是「显示在工作,却毫无进展」。
+ *  服务端标了 state 就照它;没标(旧服务端)按事件推断:有回复、或留了 error 步骤
+ *  (失败/被停止)即已结束,没结束的块里最早的一条才是执行中,其后都是排队中。
+ *  更早的空回复是残轮——首跑失败后重试、被中断、轮中并入的重复消息都会留下这种
+ *  块——一律不算执行中,也不画空气泡(此前「没有回复 = 执行中」让残轮永远显示一个
+ *  假的打字点,2026-11-27 实案:两个「执行中」,其中一个任务结束后也不消失)。
  *  首跑失败后同一条消息重试的残轮整轮不画,否则同一条提问出现两次。
  *  live=false 用于翻页加载的更早消息:页尾那轮没有回复也不是在执行。 */
 export function turnsFromBlocks(
@@ -134,11 +158,30 @@ export function turnsFromBlocks(
   { live = true }: { live?: boolean } = {},
 ): Turn[] {
   const out: Turn[] = []
-  const last = blocks.length - 1
+  const failed = (b: TurnBlock) => b.steps.some((s) => s.kind === "error")
+  const settled = (b: TurnBlock) =>
+    b.state ? b.state === "done" : !!b.reply || failed(b)
+  // 没结束的只可能是末尾连着的一串:后面已经有轮跑完的,再往前的空块只能是残轮
+  let lastSettled = -1
+  blocks.forEach((b, i) => { if (settled(b)) lastSettled = i })
+  const firstOpen = lastSettled + 1
   blocks.forEach((b, i) => {
-    const running = live && !b.reply && i === last
-    const abandoned = !b.reply && !running
-    const retried = abandoned && !!b.prompt && blocks[i + 1]?.prompt === b.prompt
+    const open = live && i > lastSettled
+    const running = open && (b.state ? b.state === "running" : i === firstOpen)
+    const queued = open && !running
+    // 结局文本:有回复用回复;没有回复但留了 error(旧服务端不会把 error 顶上来)
+    // 就把错误原文放到回复位——否则被停止/失败的轮只剩一个提问气泡,原因埋在
+    // 折叠步骤里,要点开才看得见
+    let errText = ""
+    for (let j = b.steps.length - 1; j >= 0 && !errText; j--) {
+      if (b.steps[j].kind === "error") errText = b.steps[j].text
+    }
+    const text = b.reply || errText
+    // 结局已是 error 的轮:步骤条里不再重复那一行
+    const steps = errText ? b.steps.filter((s) => s.kind !== "error") : b.steps
+    // 没跑出结果(空回复,或以失败/被停止收场)且下一条是同一句提问 = 重试,残轮整轮不画
+    const retried = !open && (!b.reply || failed(b)) &&
+      !!b.prompt && blocks[i + 1]?.prompt === b.prompt
     if (b.prompt && !retried) {
       out.push({
         role: "user",
@@ -147,16 +190,17 @@ export function turnsFromBlocks(
         attachments: b.attachments?.length ? b.attachments : undefined,
       })
     }
-    if (abandoned) return // 残轮没有正文:不画空气泡,更不画「执行中」
+    if (!open && (retried || !text)) return // 残轮没有正文:不画空气泡,更不画「执行中」
     out.push({
       role: "assistant",
-      text: b.reply,
+      text,
       at: b.reply_at ?? undefined,
-      deliveries: !running && b.deliveries.length ? b.deliveries : undefined,
-      steps: b.steps.length ? b.steps : undefined,
+      deliveries: !open && b.deliveries.length ? b.deliveries : undefined,
+      steps: steps.length ? steps : undefined,
       duration: b.duration_sec || undefined,
       turnNo: b.turn_no,
       executing: running,
+      queued,
     })
   })
   return out
@@ -199,8 +243,17 @@ export function maxUserTurnNo(turns: Turn[]): number {
  *  本地乐观份没有轮号,不算;历史里以前发过的同一句(轮号不大于基线)也不算,否则
  *  重发一句发过的话时会把「没送达」误判成已送达。 */
 export function hasServerEcho(turns: Turn[], text: string, after: number): boolean {
-  return turns.some(
-    (t) => t.role === "user" && t.turnNo != null && t.turnNo > after && t.text === text)
+  return ownTurnNo(turns, text, after) != null
+}
+
+/** 这次发送回显到的轮号:带轮号、轮号大于基线(after)的同文 user 轮。
+ *  发送请求收场时,回复要落进与它配对的 assistant——那时列表尾巴上可能已经排着
+ *  后来发的轮,不能再默认「最后一条就是本轮」(2026-11-30:回复被追加到排队轮
+ *  下面,成了错位的孤儿)。没回显返回 null。 */
+export function ownTurnNo(turns: Turn[], text: string, after: number): number | null {
+  return turns.find(
+    (t) => t.role === "user" && t.turnNo != null && t.turnNo > after && t.text === text,
+  )?.turnNo ?? null
 }
 
 /** 反代/隧道「等源站等到点」的状态码:Cloudflare 524、nginx 504、408。 */

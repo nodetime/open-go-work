@@ -141,6 +141,10 @@ export interface TurnBlock {
   reply_at: string | null
   duration_sec: number
   deliveries: { channel: string; status: string; delivered_at?: string | null }[]
+  /** 轮状态(服务端如实标注):running=此刻正被 CC 跑(全列表至多一块);
+   *  queued=已收到、排队等前面的轮;done=其余(成功/失败/被停止/历史旧轮)。
+   *  旧服务端不带回这个字段——调用方按事件推断。 */
+  state?: "running" | "queued" | "done"
 }
 
 export interface TurnsResponse {

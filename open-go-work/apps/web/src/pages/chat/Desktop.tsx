@@ -20,6 +20,7 @@ import {
   EmptyHero,
   ResPanel,
   ExecIndicator,
+  statusSlotFor,
   ModelMenuList,
   MTurnBubble,
   NewMsgsPill,
@@ -55,9 +56,15 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
   const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
 
   // 「执行中」同一时刻只画一处:列表里有进行中的轮,就把执行行(计时+任务提示)
-  // 画进那个气泡;没有(老式转录会话)才退回列表末尾的独立执行行
+  // 画进那个气泡;没有(老式转录会话)才退回列表末尾的独立执行行。
+  // 排队中的轮不挂执行行:合并成一条排队提示,画在最后一条排队消息后面
   const liveSlot = busy ? <ExecIndicator busySec={busySec} imTask={imTask} /> : undefined
   const executing = turns.some((t) => t.executing)
+  const statusCtx = {
+    live: liveSlot,
+    queuedIdx: turns.flatMap((t, i) => (t.queued ? [i] : [])),
+    executing,
+  }
   return (
     <div className="flex h-[calc(100dvh-4.5rem)]">
 
@@ -183,11 +190,13 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               onPlanAction={planAction}
               onRewind={rewindTo}
               onFollowUp={(p) => void send(p)}
-              live={t.executing ? liveSlot : undefined}
+              live={statusSlotFor(t, i, statusCtx)}
             />
           </div>
         ))}
-        {busy && !executing && <ExecIndicator busySec={busySec} imTask={imTask} />}
+        {busy && !executing && statusCtx.queuedIdx.length === 0 && (
+          <ExecIndicator busySec={busySec} imTask={imTask} />
+        )}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
             它本就是对话的一环——AI 问→你答;空队列不出场 */}
         <ApprovalCard />
