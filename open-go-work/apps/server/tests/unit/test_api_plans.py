@@ -17,6 +17,7 @@ from application.ports import ClaudeResult
 from config import Settings
 from infrastructure.db import make_engine
 from infrastructure.repositories import (
+    SqliteMessageLedger,
     SqliteModelStore,
     SqlitePlanStore,
     SqliteProjectStore,
@@ -55,6 +56,8 @@ def env(tmp_path: Path):
     app.state.sessions = SqliteSessionStore(engine)
     app.state.models = SqliteModelStore(engine)
     app.state.skill_packs = SqliteSkillPackStore(engine)
+    app.state.ledger = SqliteMessageLedger(engine)  # /turns 取回执要它
+    app.state.claude = fake  # /turns 死轮甄别要问池忙闲
     app.state.turn_events = SqliteTurnEventStore(engine)
     app.state.plan_service = PlanService(claude=fake, plans=SqlitePlanStore(engine))
     client = TestClient(app, headers={"x-admin-key": "k"})
@@ -139,3 +142,24 @@ def test_项目不存在422或404(env):
     client, _st, _fake, _project = env
     assert client.post("/api/plans", json={"project_id": 999, "text": "x"}).status_code == 404
     assert client.post("/api/plans", json={"project_id": 1, "text": "  "}).status_code == 422
+
+
+def test_建方案半途被取消_落text与error终态(env):
+    """与 chat 同款:发送方中断是这一轮的结局——只落 text 不算终态,
+    界面要等 180 秒死轮甄别才停转圈;补一条同文本 error 立刻终态。"""
+    import asyncio
+
+    client, st, fake, project = env
+
+    async def cancelled_run(*a, **kw):
+        raise asyncio.CancelledError()
+
+    fake.run = cancelled_run
+    with pytest.raises(Exception):  # noqa: B017  # 取消链路的异常形态由 TestClient 包裹
+        client.post("/api/plans", json={"project_id": project.id, "text": "重构登录"})
+    cur = st.sessions.ensure_current(project.id)
+    kinds = [(e.kind, e.text) for e in st.turn_events.events_of(cur.id)]
+    assert ("text", "⏹ 发送方中断,本轮已取消") in kinds
+    assert ("error", "⏹ 发送方中断,本轮已取消") in kinds, kinds
+    b = client.get(f"/api/sessions/{cur.id}/turns").json()["blocks"][0]
+    assert b["reply"] == "⏹ 发送方中断,本轮已取消" and b["state"] == "done"

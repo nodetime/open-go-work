@@ -102,11 +102,12 @@ def test_FIFO配对_各轮事件落各recorder():
         ra, rb = await fA, await fB
         assert ra["result"] == "终A" and rb["result"] == "终B"
         # recorder 轮路由:A 轮事件落 recA,B 轮落 recB;result 行同样
-        # 经 _consume 落账(payload 全文是 turns 视图超长回复的唯一载体)
+        # 经 _consume 落账(payload 全文是 turns 视图超长回复的唯一载体);
+        # start 是写入 stdin 成功的留痕(B 的 start 在 A 结算、_advance 喂入后才落)
         assert [(e["kind"], e["text"]) for e in recA.events] == [
-            ("text", "先答A"), ("result", "终A")]
+            ("start", ""), ("text", "先答A"), ("result", "终A")]
         assert [(e["kind"], e["text"]) for e in recB.events] == [
-            ("text", "再答B"), ("result", "终B")]
+            ("start", ""), ("text", "再答B"), ("result", "终B")]
         assert s.idle and not s.busy
         await s.close()
 
@@ -162,12 +163,12 @@ def test_轮中插话串行化_忙时不写stdin不错位():
         assert json.loads(proc.stdin.written[2])["message"]["content"] == "问C"
         proc._line(_result("终C"))
         assert (await fC)["result"] == "终C"
-        # 事件归属:发起者的 recorder,不错一格
+        # 事件归属:发起者的 recorder,不错一格(start 同样归发起者)
         assert [(e["kind"], e["text"]) for e in recA.events] == [
-            ("text", "答A(并入了轮中的问B)"), ("result", "终A")]
+            ("start", ""), ("text", "答A(并入了轮中的问B)"), ("result", "终A")]
         assert [(e["kind"], e["text"]) for e in recB.events] == [
-            ("text", "答B"), ("result", "终B")]
-        assert [e["kind"] for e in recC.events] == ["result"]
+            ("start", ""), ("text", "答B"), ("result", "终B")]
+        assert [e["kind"] for e in recC.events] == ["start", "result"]
         assert s.idle  # 无永久挂起的 waiter
         await s.close()
 
@@ -228,6 +229,81 @@ def test_stdin断管_submit抛错且进程回收():
         with pytest.raises(ClaudeExecutionError):
             await s.submit("问", _Rec())
         assert s.closed  # 断管即回收,不留僵尸
+
+    asyncio.run(scenario())
+
+
+def test_start事件_确认写入stdin之后落账_排队期间不落():
+    """「排队中 / 执行中」的区分依据:prompt 只说明已收到;start 只在
+    轮真正写进 CC 输入(drain 成功)之后落——排队中的轮在 _advance 喂入
+    之前不许有 start,否则界面又把排队当执行中(2026-11-30 用户实报)。"""
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        recA, recB = _Rec(), _Rec()
+        fA = await s.submit("问A", recA)
+        fB = await s.submit("问B", recB)  # A 在途:B 只排队,不写 stdin
+        assert [e["kind"] for e in recA.events] == ["start"], "写入即落 start"
+        assert recB.events == [], "排队中不落 start"
+        proc._line(_result("终A"))
+        await fA
+        await asyncio.sleep(0.01)  # 结算后 _advance 才把 B 喂进去
+        assert [e["kind"] for e in recB.events][:1] == ["start"], "喂入后才落 start"
+        proc._line(_result("终B"))
+        await fB
+        fC = await s.submit("/compact", None)  # compact 一类不带 recorder 的提交
+        proc._line(_result("终C"))
+        await fC  # 不带 recorder 不许因落 start 炸
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_stdin断管_未确认写入不落start():
+    """start 的语义是「已交给 CC」:断管=没交到,不许留 start 假象。"""
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        rec = _Rec()
+        proc.stdin.broken = True
+        with pytest.raises(ClaudeExecutionError):
+            await s.submit("问", rec)
+        assert rec.events == []
+
+    asyncio.run(scenario())
+
+
+class _ExplodingOnStartRec(_Rec):
+    """遇 start 抛错的 recorder 替身:落账失败不许炸主流程。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tried_start = False
+
+    def append(self, *, kind: str, **kw) -> None:
+        if kind == "start":
+            self.tried_start = True
+            raise RuntimeError("账本写不进")
+        super().append(kind=kind, **kw)
+
+
+def test_start落账失败不影响主流程():
+    """recorder.append 自身已失败安全,外面再兜一层:替身/异常实现抛错时,
+    轮照常执行、result 照常结算——状态留痕是增强字段,不是主链。"""
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        rec = _ExplodingOnStartRec()
+        fA = await s.submit("问A", rec)
+        assert rec.tried_start, "确实尝试过落 start(替身替真实 recorder 挨这一下)"
+        proc._line(_result("终A"))
+        assert (await fA)["result"] == "终A"
+        assert [e["kind"] for e in rec.events] == ["result"]  # 流事件照常落账
+        assert not s.closed  # 没被误判成断管
+        await s.close()
 
     asyncio.run(scenario())
 

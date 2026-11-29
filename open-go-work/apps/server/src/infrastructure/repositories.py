@@ -1086,6 +1086,33 @@ class SqliteTurnEventStore:
                 for r in reversed(rows)
             ]
 
+    def events_before(
+        self, session_id: int, before_seq: int, *, from_turn_no: int, kinds: Sequence[str]
+    ) -> list[TurnEvent]:
+        """取 before_seq 之前、轮号不低于 from_turn_no 的指定种类事件(seq 升序)。
+
+        /turns 窗口按 seq 硬切,起点可能落在在跑的轮中间:靠它把该轮与排在
+        其后的排队消息的 prompt/start 取回来。只取状态依据 kinds,不取过程
+        事件——窗口大小与翻页游标都不因此改变。
+        """
+        with Session(self._engine) as s:
+            rows = s.scalars(
+                select(TurnEventRow)
+                .where(TurnEventRow.session_id == session_id,
+                       TurnEventRow.seq < before_seq,
+                       TurnEventRow.turn_no >= from_turn_no,
+                       TurnEventRow.kind.in_(tuple(kinds)))
+                .order_by(TurnEventRow.seq.asc())
+            ).all()
+            return [
+                TurnEvent(
+                    id=r.id, session_id=r.session_id, turn_no=r.turn_no, seq=r.seq,
+                    kind=r.kind, tool=r.tool, text=r.text, payload=r.payload,
+                    outbound_id=r.outbound_id, created_at=r.created_at,
+                )
+                for r in rows
+            ]
+
 
 class _BoundRecorder:
     """TurnRecorder 协议实现:有状态,一次 run 一个;失败安全(落账不炸主流程)。
@@ -1096,10 +1123,12 @@ class _BoundRecorder:
     """
 
     _FLUSH_AT = 20
-    # 叙述类即时落(prompt/result/error 关键;text/thinking 低频高可见);
+    # 叙述类即时落(prompt/start/result/error 关键;text/thinking 低频高可见);
     # 即时落会清空整个缓冲(顺带带走累积的工具事件)。
     # 工具类(tool_use/tool_result)高频且 payload 重,只走批量。
-    _KINDS_NOW = frozenset({"prompt", "result", "error", "text", "thinking"})
+    # start 即时落:它是界面「排队中 → 执行中」的翻转依据,进缓冲就要多等
+    # 一整批(最多 20 条事件)才翻,排队又会被当成执行中。
+    _KINDS_NOW = frozenset({"prompt", "start", "result", "error", "text", "thinking"})
 
     def __init__(self, store: SqliteTurnEventStore, session_id: int) -> None:
         self._store, self._session = store, session_id

@@ -56,3 +56,14 @@ def test_多轮seq跨轮递增不重号(recorder):
     recorder.append(kind="result")
     seqs = [s for s, _ in _rows(recorder)]
     assert seqs == sorted(set(seqs)), "跨轮 seq 不得重号"
+
+
+def test_start即时落_界面立刻从排队中翻成执行中(recorder):
+    """start 是「排队中 → 执行中」的唯一依据:若跟着工具事件进缓冲,
+    界面要多等一整批(最多 20 条事件)才翻状态,排队被当成执行中。"""
+    recorder.append(kind="prompt", text="问")
+    recorder.append(kind="start")
+    assert [k for _, k in _rows(recorder)] == ["prompt", "start"], "start 必须即时可见"
+    # 领域种类表要认它:events_of 构造 TurnEvent 时会校验 kind
+    store = recorder._store
+    assert [e.kind for e in store.events_of(1)] == ["prompt", "start"]

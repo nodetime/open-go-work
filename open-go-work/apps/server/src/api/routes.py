@@ -513,7 +513,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         # 客户端断开/服务关停:半途轮诚实标记,不留"发了没下文"的僵尸轮;
         # 池路径若已喂入 stdin,CC 跑完的真实 result 会按事件顺序覆盖此标记
         if recorder:
-            recorder.append(kind="text", text="⏹ 发送方中断,本轮已取消")
+            _mark_sender_cancelled(recorder)
         getattr(recorder, "flush", lambda: None)()  # P1-7:失败标记即时可见
         raise
     except ClaudeExecutionError as e:
@@ -609,7 +609,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
     except asyncio.CancelledError:
         # 与 chat 同款:半途 plan 轮诚实标记(发送方中断)
         if recorder:
-            recorder.append(kind="text", text="⏹ 发送方中断,本轮已取消")
+            _mark_sender_cancelled(recorder)
         getattr(recorder, "flush", lambda: None)()  # P1-7:失败标记即时可见
         raise
     if session.cc_session_id is None and plan.session_id:
@@ -1705,6 +1705,8 @@ async def session_turns(
 
     会话尚无事件(legacy)返回 []——前端回退 /history 转录路径。
     before_seq 取更早一页(长会话向上翻);has_more 标识还有更早。
+    每块带 state(running/queued/done,只标最新页):界面不再靠「哪一块
+    没有回复」猜状态——排队被当成执行中、停止后还转圈都源于此。
     """
     _admin(request)
     store = request.app.state.turn_events
@@ -1719,6 +1721,8 @@ async def session_turns(
     turns: dict[int, list] = {}
     for e in evs:
         turns.setdefault(e.turn_no, []).append(e)
+    if before_seq is None:
+        turns = _pull_back_running(store, session_id, evs, turns)
     blocks: list[TurnBlockItem] = []
     for turn_no, group in turns.items():
         if all(e.kind == "rewind" for e in group):
@@ -1726,9 +1730,13 @@ async def session_turns(
         b = TurnBlockItem(turn_no=turn_no)
         t0 = group[0].created_at
         seen_ob: set[int] = set()  # 轮内多条 text 共用同一 outbound:回执只展一份
+        has_result = False
+        last_error = None  # 结局候选:轮内没有 result 时它进回复位
         for e in group:
             if e.kind == "rewind":
                 continue  # 回滚留痕只落账不渲染:被裁轮的空壳块会成假消息
+            if e.kind == "start":
+                continue  # 只是状态依据,不进步骤:步骤条里不该多出一行
             if e.kind == "prompt":
                 b.prompt = e.text
                 # 附件是增强字段:任何脏 payload 都不许打断时间线(P0 实报:
@@ -1748,6 +1756,7 @@ async def session_turns(
             elif e.kind == "result":
                 # 终态全文:payload 是原始 result 行(text 列只有 4000 截断摘要),
                 # 超长回复刷新后以它为准,不吃截尾
+                has_result = True
                 try:
                     b.reply = str((json.loads(e.payload) or {}).get("result") or "")
                 except (json.JSONDecodeError, AttributeError, TypeError):
@@ -1759,6 +1768,14 @@ async def session_turns(
                     at=to_display(e.created_at, "%m-%d %H:%M"),
                     payload=_step_detail(e),
                 ))
+                if e.kind == "error":
+                    last_error = e
+        if last_error is not None and not has_result:
+            # error 是这一轮的结局:没有 result 时它就是回复(即使之前有过
+            # 阶段性 text 也以结局为准)——被打断/失败的轮立刻可见,不必等
+            # 180 秒死轮甄别补一句不贴切的「服务重启或进程回收」
+            b.reply = last_error.text
+            b.reply_at = to_display(last_error.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
         if t0 and group[-1].created_at:
             b.duration_sec = round(
                 max(0.0, (group[-1].created_at - t0).total_seconds()), 1
@@ -1768,6 +1785,7 @@ async def session_turns(
     # prompt → 时间线出现"空消息"假象(用户实报:消息显示两次/附件
     # 看似丢失,实为残轮+重发)。残首轮整轮不出块;oldest_seq 仍是
     # 窗口真实起点,触顶翻页(before_seq)会拉回它的完整形态
+    # (在跑的轮已在上面取回提问,不会走到被裁这里)
     if blocks and turns:
         first = blocks[0].turn_no
         group0 = turns.get(first, [])
@@ -1785,6 +1803,7 @@ async def session_turns(
     )
     now_naive = datetime.now(UTC).replace(tzinfo=None)
     kept: list[TurnBlockItem] = []
+    interrupted: set[int] = set()  # 被补了「已中断」回复的轮:对 state 而言也是终态
     for b in blocks:
         group = turns.get(b.turn_no, [])
         last_at = group[-1].created_at if group else None
@@ -1795,9 +1814,12 @@ async def session_turns(
             if not b.steps and not b.reply:
                 continue  # 空壳死轮:不出块
             if not b.reply:
-                b.reply = "⏹ 本轮已中断(服务重启或进程回收),过程步骤保留可查"
+                b.reply = _INTERRUPTED_REPLY
+                interrupted.add(b.turn_no)
         kept.append(b)
     blocks = kept
+    if before_seq is None:
+        _mark_turn_states(blocks, turns, interrupted, now_naive, pool_busy)
     return TurnsResponse(
         fingerprint=evs[-1].seq, blocks=blocks,
         oldest_seq=evs[0].seq, has_more=len(evs) >= limit,
@@ -1863,6 +1885,101 @@ def _step_detail(e) -> str:
         except (json.JSONDecodeError, AttributeError):
             pass
     return body[:6000]
+
+
+# ---- 轮次状态(/turns 的 state 字段)------------------------------------------
+_SENDER_CANCELLED = "⏹ 发送方中断,本轮已取消"
+_INTERRUPTED_REPLY = "⏹ 本轮已中断(服务重启或进程回收),过程步骤保留可查"
+_TERMINAL_KINDS = ("result", "error")  # 有其一即终态,不论 reply 文本是什么
+_COLD_START_SEC = 60  # 冷启动余量:CC 进程在起、尚未写入 start 的最长时间
+
+
+def _mark_sender_cancelled(recorder) -> None:
+    """发送方中断留痕:text 照旧给旧视图/旧前端显示;再落一条同文本 error——
+    只有 error 才算终态,否则这一轮要等 180 秒死轮甄别才停止转圈。"""
+    recorder.append(kind="text", text=_SENDER_CANCELLED)
+    recorder.append(kind="error", text=_SENDER_CANCELLED)
+
+
+def _pull_back_running(
+    store, session_id: int, evs: list, turns: dict[int, list],
+) -> dict[int, list]:
+    """最新页专属:窗口起点落在在跑的轮中间时,把它和排在其后的排队消息的
+    prompt/start 从窗口之前取回来并入分组——窗口本身(oldest_seq/has_more/
+    fingerprint)不变,只有分组变。
+
+    判据:起点所在的那一轮在窗口里没有 prompt、没有终态(result/error),
+    且(窗口里+取回的)它的事件里有 start——有 start 才是在跑的轮;没有
+    start 的是改动前靠 text 收尾的历史轮,保持整块不出(它的提问在更早
+    一页,翻页会带回来,出了就是重复气泡)。
+    """
+    first = evs[0].turn_no
+    group0 = turns[first]
+    if any(e.kind == "prompt" for e in group0):
+        return turns
+    if any(e.kind in _TERMINAL_KINDS for e in group0):
+        return turns
+    extra = store.events_before(
+        session_id, evs[0].seq, from_turn_no=first, kinds=("prompt", "start"))
+    if not any(e.kind == "start" for e in group0 + extra if e.turn_no == first):
+        return turns
+    merged: dict[int, list] = {}
+    for e in sorted(extra + evs, key=lambda e: e.seq):
+        merged.setdefault(e.turn_no, []).append(e)
+    return merged
+
+
+def _mark_turn_states(
+    blocks: list[TurnBlockItem], turns: dict[int, list], interrupted: set[int],
+    now_naive: datetime, pool_busy: bool = False,
+) -> None:
+    """给最新页各块标 state(契约见 TurnBlockItem;翻页不标,一律 done)。
+
+    终态 = 轮内有 result/error,或被死轮甄别补了「已中断」回复。非终态块:
+    1. 有 start:轮号最大的是 running——池是 FIFO,更早的同类块是没留终态
+       的残局(重启打断),不是在跑;
+    2. 只有 prompt:排在 running 之后 → queued;没有 running 且(最后一条事件
+       距今不足 60 秒,或池正忙)→ running(在等:冷启动时 CC 进程还在起、尚未
+       写入 start;/compact 这类占着池却不在账本留事件的活排在它前面);
+       其余 → done(没下文的空壳,180 秒规则会在池空闲时把它收走);
+    3. 有步骤或文字但没有 start(改动前的历史轮、残局)→ done。
+    整个会话至多一块 running:冷启动窗口内多条只有 prompt 时,轮号最小的
+    那条先跑(FIFO),其后的都是排队。
+    """
+    live: list[tuple[TurnBlockItem, list]] = []
+    for b in blocks:
+        group = turns.get(b.turn_no, [])
+        if b.turn_no in interrupted or any(e.kind in _TERMINAL_KINDS for e in group):
+            b.state = "done"
+            continue
+        live.append((b, group))
+    started = [b.turn_no for b, g in live if any(e.kind == "start" for e in g)]
+    if started:
+        running_no: int | None = max(started)
+    else:
+        cold = [
+            b.turn_no for b, g in live
+            if all(e.kind == "prompt" for e in g)
+            and (_age_sec(g, now_naive) < _COLD_START_SEC or pool_busy)
+        ]
+        running_no = min(cold) if cold else None
+    for b, g in live:
+        has_start = any(e.kind == "start" for e in g)
+        prompt_only = all(e.kind == "prompt" for e in g)
+        if has_start:
+            b.state = "running" if b.turn_no == running_no else "done"
+        elif prompt_only and running_no is not None and b.turn_no >= running_no:
+            # 排在 running(含冷启动那条)之后 → 排队;正是那条 → 在跑
+            b.state = "queued" if b.turn_no > running_no else "running"
+        else:
+            # 有步骤/文字但没有 start 的历史轮、残局;或 running 之前的空壳
+            b.state = "done"
+
+
+def _age_sec(group: list, now_naive: datetime) -> float:
+    """该轮最后一条事件距今多少秒(账本 naive UTC);没有事件视为无穷老。"""
+    last_at = group[-1].created_at if group else None
+    return (now_naive - last_at).total_seconds() if last_at else float("inf")
 
 
 def _attach_im_deliveries(

@@ -147,6 +147,9 @@ class TurnEventStore(Protocol):
     def events_of(
         self, session_id: int, *, before_seq: int | None = None, limit: int = 200
     ) -> list: ...
+    def events_before(
+        self, session_id: int, before_seq: int, *, from_turn_no: int, kinds: Sequence[str]
+    ) -> list: ...
     def begin_turn(self, session_id: int) -> int: ...
     def append(
         self, session_id: int, turn_no: int, *, kind: str, tool: str = "",

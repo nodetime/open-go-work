@@ -577,10 +577,11 @@ async def test_事件流_逐块拆分落账_recorder收到工具与文本(monkey
     assert result.text == "答案" and result.session_id == "s-new"
     kinds = [(e["kind"], e["tool"]) for e in rec.events]
     assert kinds == [
+        ("start", ""),  # 进程登记即落(已交给 CC),先于任何流事件
         ("thinking", ""), ("text", ""), ("tool_use", "Read"),
         ("tool_result", ""), ("text", ""), ("result", ""),
     ]
-    tu = rec.events[2]
+    tu = rec.events[3]
     assert "b.py" in tu["text"]  # tool_use 摘要取首个入参值
 
 
@@ -589,6 +590,42 @@ async def test_无recorder_事件流照常解析零影响(monkeypatch):
     r = ClaudeCliRunner(settings())
     result = await r.run("问题")
     assert result.text == "答案"
+
+
+async def test_one_shot进程登记后落start_先于任何流事件(monkeypatch):
+    """one-shot 路径 prompt 走命令行参数、没有 stdin:start 是「已交给 CC」
+    的唯一留痕,须在进程登记(_active)之后、读流之前落——排在全部流事件前。"""
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=STREAM_FULL)])
+    r = ClaudeCliRunner(settings())
+    await r.run("问题", recorder=rec)
+    assert rec.events[0]["kind"] == "start"
+
+
+class _ExplodingOnStartRec(_Rec):
+    """append 遇 start 抛错:落账失败不许影响执行主流程。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tried_start = False
+
+    def append(self, *, kind: str, **kw) -> None:
+        if kind == "start":
+            self.tried_start = True
+            raise RuntimeError("账本写不进")
+        super().append(kind=kind, **kw)
+
+
+async def test_start落账失败_one_shot照常执行到终态(monkeypatch):
+    rec = _ExplodingOnStartRec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=STREAM_FULL)])
+    r = ClaudeCliRunner(settings())
+    result = await r.run("问题", recorder=rec)
+    assert result.text == "答案"
+    assert rec.tried_start, "确实尝试过落 start"
+    assert [e["kind"] for e in rec.events][-1] == "result"  # 流事件照常落账
 
 
 async def test_坏行静默跳过_不影响终态(monkeypatch, caplog):

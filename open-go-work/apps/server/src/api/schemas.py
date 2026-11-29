@@ -1,6 +1,8 @@
 """接口层 DTO(Pydantic 仅在此层出现,domain 保持纯 Python)。"""
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -442,16 +444,24 @@ class TurnStepItem(BaseModel):
 
 
 class TurnBlockItem(BaseModel):
-    """一轮 = user 气泡(prompt)+ 折叠步骤 + 最终回复(带 IM 回执)。"""
+    """一轮 = user 气泡(prompt)+ 折叠步骤 + 最终回复(带 IM 回执)。
+
+    state 是这一轮此刻的真实状态(前端据此决定转圈/排队/收起,不再靠
+    「哪一块没有回复」猜——那是排队被当成执行中的根源):
+    running=此刻正被 CC 执行(整个会话至多一块,有 start 或冷启动 60 秒内);
+    queued=已收到、排在前面任务后面(只有 prompt);done=其余全部(成功、
+    失败、被停止、历史轮、翻页取回的更早轮、没下文的空壳)。
+    """
 
     turn_no: int
     prompt: str = ""
     attachments: list[str] = []  # 轮附件路径(结构化,ADR-009 时间线缩略图数据源)
     steps: list[TurnStepItem] = []  # 中间过程(thinking/工具往返;首末 text 除外)
-    reply: str = ""  # 最终 assistant 文本(轮末 text)
+    reply: str = ""  # 最终 assistant 文本(轮末 text;无 result 时取 error 文本)
     reply_at: str | None = None
     duration_sec: float = 0.0  # 轮耗时:首末事件时刻差(进行中=到目前)
     deliveries: list[DeliveryItem] = []  # 外键闭环的 IM 回执
+    state: Literal["running", "queued", "done"] = "done"
 
 
 class DeliveryItem(BaseModel):

@@ -89,6 +89,22 @@ class _PendingTurn:
     prompt: str
 
 
+def _mark_started(recorder) -> None:
+    """轮真正交给 CC 之后落一笔 start(界面区分「排队中 / 执行中」的唯一依据)。
+
+    只许在确认送达之后调(池路径 stdin drain 成功、one-shot 进程已登记):
+    断管/起不来进程却留 start,界面就把一条没发出去的消息当成执行中。
+    recorder.append 自身已失败安全;这里再兜一层,测试替身/异常实现抛错
+    也不许炸主流程——状态留痕是增强字段,不是执行链的一环。
+    """
+    if recorder is None:
+        return
+    try:
+        recorder.append(kind="start")
+    except Exception:
+        logger.warning("start 事件落账失败(不影响执行)", exc_info=True)
+
+
 class _PooledSession:
     """长驻 CC 进程包装(ADR-004 D2):stdin 喂消息,FIFO 等 result。
 
@@ -155,7 +171,11 @@ class _PooledSession:
             return turn.future
 
     async def _write_turn(self, turn: _PendingTurn) -> None:
-        """把一轮 user 行写进 stdin(须持锁调用;断管即封门回收)。"""
+        """把一轮 user 行写进 stdin(须持锁调用;断管即封门回收)。
+
+        写入成功才落 start:排队的轮要到 _advance 走到这里才有 start,
+        排队期间账本里只有 prompt——界面据此区分排队中与执行中。
+        """
         line = json.dumps(
             {"type": "user", "message": {"role": "user", "content": turn.prompt}},
             ensure_ascii=False) + "\n"
@@ -170,6 +190,7 @@ class _PooledSession:
             await self.close()
             raise ClaudeExecutionError(
                 f"stdin 写入失败(进程已回收): {e}") from e
+        _mark_started(turn.recorder)
 
     async def close(self, *, grace: float = 15.0, fatal: bool = False) -> None:
         """SIGTERM → wait(grace) → kill 兜底;未完成轮全部报错。幂等。
@@ -889,6 +910,7 @@ class ClaudeCliRunner:
         self._remember_dispatch(args, cwd or str(self._s.claude_cwd), env, prompt)
         proc = await self._spawn(args, cwd or str(self._s.claude_cwd), env)
         self._active[id(proc)] = proc
+        _mark_started(recorder)  # 进程已起=已交给 CC(此路径 prompt 走命令行,无 stdin)
 
         # stream-json:逐行事件流(ADR-001)。整体 deadline 保持原超时语义;
         # 每行即刻消费——recorder 在手时逐事件落库,写入时刻上下文最全。

@@ -18,6 +18,7 @@ from api.routes import router
 from application.ports import ClaudeExecutionError, ClaudeResult
 from config import Settings
 from domain.model_router import ModelEntry
+from domain.timeutil import to_display
 from infrastructure.db import make_engine
 from infrastructure.repositories import (
     MessageRecordRow,
@@ -92,6 +93,18 @@ def _make_read_history(seen: list[str]):
         return []
 
     return read
+
+
+def _seed_turns(rec, *turns: list[tuple[str, str]]) -> None:
+    """按轮落账:每个参数是一轮的 (kind, text) 序列;逐轮 begin/append/flush。
+
+    工具事件走批量缓冲(P1-7),视图断言前必须清盘,否则账本里根本没有它。
+    """
+    for events in turns:
+        rec.begin()
+        for kind, text in events:
+            rec.append(kind=kind, text=text, payload="{}")
+        rec.flush()
 
 
 @pytest.fixture()
@@ -992,3 +1005,275 @@ def test_chat方案模式轮_建待审并回plan_id(env):
     assert "批准" in body["reply"]  # 引导尾巴
     plan = state.plans.get(body["plan_id"])
     assert plan.status == "pending" and plan.plan_text.startswith("好的:")
+
+
+# ---------------------------------------------------------------- 轮次状态如实标注
+# 契约:state ∈ {running, queued, done}(2026-11-30 用户实报:发送按钮已停,
+# 界面仍转圈)。start = 轮交给 CC 的留痕;error 落回复位;窗口不裁在跑/排队的轮。
+
+_STOP_MSG = "⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,重发任务即可继续"
+
+
+def _states(client, sid: int, **params) -> list[str]:
+    return [b["state"] for b in client.get(
+        f"/api/sessions/{sid}/turns", params=params).json()["blocks"]]
+
+
+def _backdate(engine, delta: str, text: str | None = None) -> None:
+    """把事件的 created_at 回拨(SQLite UTC naive,与账本同口径);text 为空回拨全部。"""
+    from sqlalchemy import text as sql
+    with engine.begin() as conn:
+        conn.execute(sql(
+            "UPDATE turn_event SET created_at = datetime('now', :d)"
+            + (" WHERE text = :t" if text is not None else "")),
+            {"d": delta, "t": text})
+
+
+def test_turns_state_终态轮一律done_有result或有error或历史轮(env):
+    """成功(result)、失败/被停(error)、改动前没有 start 的历史轮(只有 text)
+    都是 done——界面不许再对它们转圈。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问1"), ("start", ""), ("text", "答1"), ("result", "答1")],
+                [("prompt", "问2"), ("start", ""), ("error", _STOP_MSG)],
+                [("prompt", "问3"), ("thinking", "想"), ("text", "答3")])
+    assert _states(client, s.id) == ["done", "done", "done"]
+
+
+def test_turns_error落到回复位_仍留steps_无result以结局为准(env):
+    """被打断/失败的轮只有 error 没有回复:此前要等 180 秒死轮甄别才标
+    「已中断」,且文案不贴切。现在 error 立刻进回复位;steps 照旧留 error
+    (前端靠它认失败/被停止的结局)。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问"), ("start", ""), ("text", "写到一半的话"), ("error", _STOP_MSG)])
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    b = blocks[0]
+    assert b["reply"] == _STOP_MSG, "即使之前有过阶段性 text,也以结局为准"
+    err = next(e for e in st.turn_events.events_of(s.id) if e.kind == "error")
+    assert b["reply_at"] == to_display(err.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
+    assert ("error", _STOP_MSG) in [(s_["kind"], s_["text"]) for s_ in b["steps"]]
+    assert b["state"] == "done"
+
+
+def test_turns_error之后又有result_回复以result为准(env):
+    """发送方中断后池里 CC 仍可能跑完:result 才是真回复,error 只留 steps。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="问")
+    rec.append(kind="start")
+    rec.append(kind="text", text="⏹ 发送方中断,本轮已取消")
+    rec.append(kind="error", text="⏹ 发送方中断,本轮已取消")
+    rec.append(kind="result", text="真实回复",
+               payload=json.dumps({"type": "result", "result": "真实回复"}))
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert b["reply"] == "真实回复"
+    assert "error" in [s_["kind"] for s_ in b["steps"]]
+    assert b["state"] == "done"
+
+
+def test_turns_error之后result之前又有阶段性text_回复位仍是结局(env):
+    """发送方中断后池里 CC 还在跑、还会吐字:没到 result 之前回复位仍是
+    结局(error),不能被后来的阶段性 text 顶掉——否则界面又像在正常回复。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问"), ("start", ""), ("error", _STOP_MSG), ("text", "CC 还在吐的字")])
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert b["reply"] == _STOP_MSG and b["state"] == "done"
+
+
+def test_turns_start只是状态依据_不进步骤(env):
+    """start 不进 steps:步骤条里不该多出一行。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问"), ("start", ""), ("thinking", "想"),
+                 ("tool_use", "a.py"), ("text", "答"), ("result", "答")])
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert [s_["kind"] for s_ in b["steps"]] == ["thinking", "tool_use"]
+
+
+def test_turns_有start的轮在执行_只有prompt排在其后是排队中(env):
+    """用户实报的纠正版:真正在跑的轮往往已有阶段性文字(像「已回复」),
+    排队的那条只有 prompt——此前被反过来当成了执行中。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问1"), ("start", ""), ("text", "答1"), ("result", "答1")],
+                [("prompt", "问2"), ("start", ""), ("tool_use", "a.py")],
+                [("prompt", "问3")],
+                [("prompt", "问4")])
+    assert _states(client, s.id) == ["done", "running", "queued", "queued"]
+
+
+def test_turns_多个有start的非终态块_只有轮号最大的是running(env):
+    """池是 FIFO:更早的有 start 却没留终态的块是残局(重启打断),不是在跑。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问1"), ("start", ""), ("tool_use", "a.py")],
+                [("prompt", "问2"), ("start", ""), ("tool_use", "b.py")])
+    assert _states(client, s.id) == ["done", "running"]
+
+
+def test_turns_冷启动_只有prompt但刚到_算running(env):
+    """CC 进程还在起、尚未写入 start:这条只有 prompt 的轮就是在跑的那一轮。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id), [("prompt", "问")])
+    assert _states(client, s.id) == ["running"]
+
+
+def test_turns_冷启动_多条只有prompt_轮号最小running其后queued(env):
+    """冷启动期间又来一条:整个会话至多一块 running,FIFO 先到先跑。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id), [("prompt", "问1")], [("prompt", "问2")])
+    assert _states(client, s.id) == ["running", "queued"]
+
+
+def test_turns_冷启动超过60秒_只有prompt的算done_不到180秒仍出块(env):
+    client, st, _fake, project, engine = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id), [("prompt", "没人管的话")])
+    _backdate(engine, "-2 minutes", "没人管的话")
+    assert _states(client, s.id) == ["done"]  # 60s 外不是在跑;180s 内还不出块
+
+
+def test_turns_排队中的轮排在running之后_超过60秒仍是queued(env):
+    """60 秒规则只用于「没有 running 块」的冷启动;有在跑的轮时,其后的
+    只有 prompt 的块是排队,等再久也是排队。"""
+    client, st, _fake, project, engine = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "长活"), ("start", ""), ("tool_use", "a.py")],
+                [("prompt", "排队的话")])
+    _backdate(engine, "-2 minutes", "排队的话")
+    assert _states(client, s.id) == ["running", "queued"]
+
+
+def test_turns_池被占住_只有prompt的轮不论多久都是等待中(env):
+    """/compact 这类占着池、却不在账本里留事件的活,会让排在后面的消息只有
+    prompt、又没有 running 块可依附——池忙就是它在等的证据,60 秒规则不该把它
+    判成没下文。"""
+    client, st, fake, project, engine = env
+    s = st.sessions.ensure_current(project.id, "线")
+    st.sessions.save_cc_session(s.id, "cc-busy", "t")
+    fake.busy_sids.add("cc-busy")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "等压缩的话")], [("prompt", "再排一条")])
+    _backdate(engine, "-2 minutes")
+    assert _states(client, s.id) == ["running", "queued"]
+
+
+def test_turns_被死轮甄别补了已中断的轮是done(env):
+    """有 start 没终态、停摆且池空闲:补了「已中断」回复就算终态,不装执行中。"""
+    client, st, _fake, project, engine = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "干活到一半被重启"), ("start", ""), ("tool_use", "a.py")])
+    _backdate(engine, "-1 hour")
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    assert "⏹" in blocks[0]["reply"] and blocks[0]["state"] == "done"
+
+
+def test_turns_翻页取回的轮一律done(env):
+    """翻页窗口里只有 prompt+start(后续事件在更新一页)的轮不是在跑。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问1"), ("start", ""), ("tool_use", "a.py")],   # seq 1-3
+                [("prompt", "问2"), ("start", ""), ("text", "答2"), ("result", "答2")])  # 4-7
+    r1 = client.get(f"/api/sessions/{s.id}/turns", params={"limit": 4}).json()
+    assert [b["prompt"] for b in r1["blocks"]] == ["问2"]  # 最新页只含轮2
+    r2 = client.get(f"/api/sessions/{s.id}/turns",
+                    params={"limit": 4, "before_seq": r1["oldest_seq"]}).json()
+    assert [b["prompt"] for b in r2["blocks"]] == ["问1"]
+    assert all(b["state"] == "done" for b in r2["blocks"])
+
+
+def test_turns窗口切在跑的轮中间_取回提问_在跑与排队都不被裁(env):
+    """长任务整轮消失的纠正版:窗口起点落在在跑的轮中间,取回它的
+    prompt/start 完整出块;窗口里其后只有 prompt 的块就是排队消息。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问1"), ("text", "答1")],                       # seq 1-2
+                [("prompt", "长活"), ("start", "")]                          # seq 3-4
+                + [("tool_use", f"t{i}") for i in range(5)],                # seq 5-9
+                [("prompt", "排队的话")])                                   # seq 10
+    r = client.get(f"/api/sessions/{s.id}/turns", params={"limit": 4}).json()
+    # 窗口 = seq 7-10:长活的尾部 3 条工具 + 排队的话
+    by = {b["prompt"]: b for b in r["blocks"]}
+    assert set(by) == {"长活", "排队的话"}, by.keys()
+    assert by["长活"]["state"] == "running" and len(by["长活"]["steps"]) == 3
+    assert by["排队的话"]["state"] == "queued"
+    # 游标/指纹/还有更多仍按原窗口算,不因并入的事件而变
+    assert r["oldest_seq"] == 7 and r["has_more"] is True and r["fingerprint"] == 10
+
+
+def test_turns窗口切在跑的轮中间_窗口之前的排队提问一并取回(env):
+    """排队消息的 prompt 排在窗口起点之前(seq 小于长活的后半段)也一并回来,
+    否则用户看到的就是「空列表 + 转圈」。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    # 三条消息各用自己的 recorder(各自绑定轮号):长活先开跑,其后两条排队
+    long_rec, q1, q2 = (st.turn_events.recorder_for(s.id) for _ in range(3))
+    _seed_turns(long_rec, [("prompt", "长活"), ("start", "")])          # seq 1-2
+    _seed_turns(q1, [("prompt", "排队甲")])                            # seq 3
+    _seed_turns(q2, [("prompt", "排队乙")])                            # seq 4
+    for i in range(5):                                                 # 仍属轮 1
+        long_rec.append(kind="tool_use", tool="Bash", text=f"t{i}", payload="{}")
+    long_rec.flush()                                                   # seq 5-9
+    r = client.get(f"/api/sessions/{s.id}/turns", params={"limit": 4}).json()
+    # 窗口 = seq 6-9(全是长活的工具事件):三块的提问都在窗口之前
+    by = {b["prompt"]: b for b in r["blocks"]}
+    assert set(by) == {"长活", "排队甲", "排队乙"}, by.keys()
+    assert by["长活"]["state"] == "running"
+    assert by["排队甲"]["state"] == "queued" and by["排队乙"]["state"] == "queued"
+    assert r["oldest_seq"] == 6 and r["has_more"] is True
+
+
+def test_turns窗口切半轮_有终态的照旧不出_不取回(env):
+    """有 result 的半轮:提问在更早一页,翻页会带回来,出了就是重复气泡。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问1"), ("start", ""), ("tool_use", "a.py"), ("result", "答1")],
+                [("prompt", "问2"), ("start", ""), ("text", "答2"), ("result", "答2")])
+    r = client.get(f"/api/sessions/{s.id}/turns", params={"limit": 2}).json()
+    assert r["blocks"] == [] and r["oldest_seq"] == 7 and r["has_more"] is True
+
+
+def test_turns窗口起点是rewind留痕_不出块不取回(env):
+    """起点落在只剩回滚留痕的轮上:它没有 prompt 也没有终态,但不是在跑——
+    留痕之前的事件已被 trim_from 删光,取回为空,整轮照旧不出块。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问1"), ("start", ""), ("tool_use", "a.py")],   # seq 1-3
+                [("rewind", "已回滚到第 2 条消息之前")],                      # seq 4
+                [("prompt", "问3"), ("text", "答3")])                        # seq 5-6
+    r = client.get(f"/api/sessions/{s.id}/turns", params={"limit": 3}).json()
+    assert [b["prompt"] for b in r["blocks"]] == ["问3"]
+    assert r["oldest_seq"] == 4 and r["fingerprint"] == 6
+
+
+def test_客户端断开_中断标记同时落error_轮立刻算终态(env):
+    """只落 text 时这一轮永远不是终态(要等 180 秒死轮甄别);补一条同文本
+    的 error,界面立刻看到结局且不再转圈。text 留痕照旧(前端兼容)。"""
+    client, st, fake, project, _engine = env
+    fake.error = asyncio.CancelledError()
+    with pytest.raises(Exception):  # noqa: B017
+        client.post("/api/chat", json={"project_id": project.id, "text": "将被中断"})
+    cur = st.sessions.current_of(project.id)
+    kinds = [(e.kind, e.text) for e in st.turn_events.events_of(cur.id)]
+    assert ("text", "⏹ 发送方中断,本轮已取消") in kinds
+    assert ("error", "⏹ 发送方中断,本轮已取消") in kinds, kinds
+    b = client.get(f"/api/sessions/{cur.id}/turns").json()["blocks"][0]
+    assert b["reply"] == "⏹ 发送方中断,本轮已取消" and b["state"] == "done"

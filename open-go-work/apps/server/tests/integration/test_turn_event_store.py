@@ -78,6 +78,24 @@ def test_before_seq倒序分页():
     assert [e.seq for e in page2] == [1, 2]
 
 
+def test_events_before按种类取窗口之前的锚点():
+    """/turns 窗口切在跑的轮中间时靠它取回 prompt/start:只认指定种类、
+    轮号不低于起点轮、seq 在窗口之前、且只在本会话;seq 升序。"""
+    st = make_store()
+    st.append(1, 1, kind="prompt", text="问1", payload="{}")      # seq 1
+    st.append(1, 1, kind="start", payload="{}")                    # seq 2
+    st.append(1, 1, kind="tool_use", tool="Read", payload="{}")    # seq 3
+    st.append(1, 2, kind="prompt", text="问2", payload="{}")       # seq 4
+    st.append(1, 2, kind="tool_use", tool="Read", payload="{}")    # seq 5
+    st.append(2, 1, kind="prompt", text="别的会话", payload="{}")  # 会话 2 自己的 seq 1
+    got = st.events_before(1, 5, from_turn_no=1, kinds=("prompt", "start"))
+    assert [(e.seq, e.kind, e.text) for e in got] == [
+        (1, "prompt", "问1"), (2, "start", ""), (4, "prompt", "问2")]
+    got = st.events_before(1, 5, from_turn_no=2, kinds=("prompt", "start"))
+    assert [(e.seq, e.kind) for e in got] == [(4, "prompt")]  # 轮号下限生效
+    assert st.events_before(1, 1, from_turn_no=1, kinds=("prompt",)) == []  # 窗口最前
+
+
 def test_记录器落账失败不炸主流程():
     st = make_store()
     bad = st.recorder_for(9)
