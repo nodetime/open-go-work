@@ -1,8 +1,11 @@
 /** 设置页共享逻辑(desktop/mobile 同源,只分皮):
- *  页面 Props 契约、解绑/退出动作、微信通道文案、构建指纹数据口与页脚时间戳;
- *  两版 UI 只做渲染,禁止复制逻辑。 */
+ *  页面 Props 契约、二级页面外壳契约、解绑/退出动作、微信通道文案、
+ *  首页实时状态数据口、构建指纹数据口与页脚时间戳;两版 UI 只做渲染,禁止复制逻辑。 */
 import { useEffect, useState } from "react"
 import { fetchBuildInfo, logout, type BuildInfo, type StatusResponse } from "@/lib/api"
+import { fetchModels, type ModelsResponse } from "@/lib/modelsApi"
+import { accountHubStatus, modelHubStatus, type HubDot } from "@/lib/hubStatus"
+import type { ModelsTab, SettingsLeaf, SettingsRoute, SettingsSection } from "@/lib/navViews"
 
 declare const __BUILD_TIME__: string
 
@@ -10,7 +13,27 @@ declare const __BUILD_TIME__: string
 export interface SettingsProps {
   status: StatusResponse | null
   onChanged: () => void
+  /** App 从路径解析出的落位。不认识的子路径 App 已 replace 回 /settings,这里恒有值 */
+  route: SettingsRoute
+  /** 设置视图是否在台前(App 的 view === "settings")。首页据此决定何时重拉模型状态:
+   *  从二级页切回来、从别的视图切回来,都算「重新露面」 */
+  active: boolean
 }
+
+/** 单个叶子(首页或某个分区)的渲染契约:index.tsx 的保活循环按叶子逐个喂给桌面/手机皮。 */
+export interface SettingsSkinProps {
+  leaf: SettingsLeaf
+  /** 该叶子当前是否在台前(设置视图激活 且 落位于此) */
+  visible: boolean
+  status: StatusResponse | null
+  onChanged: () => void
+  /** 受控标签,仅模型分区读;由网址单向驱动 */
+  tab: ModelsTab
+  onTabChange: (tab: ModelsTab) => void
+}
+
+/** 首页副标题。分区页头用的是各自分区的一句说明(SETTINGS_SECTIONS.blurb)。 */
+export const HUB_BLURB = "账号、模型和运行环境,都在这里改。"
 
 /** 页脚构建时间戳(vite define 注入,单份出口)。 */
 export const buildTime: string = __BUILD_TIME__
@@ -38,6 +61,40 @@ export function signOut() {
 /** 微信通道状态文案:两版共用。 */
 export function wechatCaption(running: boolean): string {
   return running ? "已绑定,机器人在线接单中" : "未绑定或已掉线,需要扫码重新登录"
+}
+
+/** 首页实时状态数据口。模型行:每次露面(visible 翻真)重拉一次目录——本地库很快,
+ *  刚在模型页停掉网关、回到首页看到的就是新状态;拉回来之前 model 为 null,首页留空。
+ *  账号行直接从 App 的 5s 轮询 status 派生,不另起请求。 */
+export function useHubStatus(visible: boolean, status: StatusResponse | null): {
+  model: HubDot | null
+  account: HubDot | null
+} {
+  const [data, setData] = useState<ModelsResponse | null>(null)
+  useEffect(() => {
+    if (!visible) return
+    let alive = true // 露面期间连切两次,只认最后一次的结果
+    fetchModels()
+      .then((d) => {
+        if (alive) setData(d)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [visible])
+  return { model: modelHubStatus(data), account: accountHubStatus(status) }
+}
+
+/** 首页哪几行有实时状态:只有模型行与账号行,其余三行恒为 null(留空)。 */
+export function hubDotFor(
+  key: SettingsSection,
+  model: HubDot | null,
+  account: HubDot | null,
+): HubDot | null {
+  if (key === "models") return model
+  if (key === "account") return account
+  return null
 }
 
 /** 构建指纹数据口:首拉一次(报障定位「跑的是哪一版」)。 */

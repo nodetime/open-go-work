@@ -1,5 +1,10 @@
-/** 设置页移动版(<768px):纵向堆叠、动作按钮全宽且触控目标≥40px、
- *  密度收紧;MCP 板块直接用 mobile 版组件;hover 语义→点按反馈。逻辑同源 ./shared。 */
+/** 设置页移动版(<768px),按叶子渲染一个分区:
+ *  首页 = 目录(每行两行:标题 …… 状态 › / 整行说明,行高≥56px 触控目标);
+ *  模型分区 = 现有模型页(只多一行返回入口);
+ *  其余四分区 = 「‹ 设置 + 标题 + 说明 + 现有卡片」(纵向堆叠、按钮全宽≥40px)。
+ *  保活与路由接线在 ./index,契约与首页状态在 ./shared;桌面皮在 ./Desktop,逻辑不分家。 */
+import { Link } from "react-router-dom"
+import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
@@ -8,77 +13,160 @@ import { CredsCard } from "@/components/CredsCard"
 import { McpCard } from "@/features/mcp/McpCard.mobile"
 import { PwCard } from "@/components/PwCard"
 import { SkillBackupCard } from "@/components/SkillBackupCard"
+import { ModelsMobile } from "@/pages/models/Mobile"
+import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/navViews"
 import { cn } from "@/lib/utils"
+import { HubDotBadge } from "./HubDotBadge"
 import {
+  HUB_BLURB,
   buildTime,
+  hubDotFor,
   rebind,
   signOut,
   useBuildInfo,
+  useHubStatus,
   wechatCaption,
-  type SettingsProps,
+  type SettingsSkinProps,
 } from "./shared"
 
-/** 设置移动版:文案与动作纵向堆叠,按钮不再挤在标题右侧。 */
-export function SettingsMobile({ status, onChanged }: SettingsProps) {
-  const running = status?.state === "running"
+/** 分发:首页 / 模型 / 其余四分区。本函数不挂 hook,提前返回是安全的。 */
+export function SettingsMobile(props: SettingsSkinProps) {
+  const { leaf } = props
+  if (leaf === "hub") return <HubMobile {...props} />
+  if (leaf === "models") {
+    return (
+      <ModelsMobile
+        onChanged={props.onChanged}
+        breadcrumb={<BackLink />}
+        tab={props.tab}
+        onTabChange={props.onTabChange}
+      />
+    )
+  }
+  return <SectionMobile {...props} leaf={leaf} />
+}
 
+/** 首页目录:页头 + 五行链接 + 页脚(页脚只在首页出现)。 */
+function HubMobile({ visible, status }: SettingsSkinProps) {
+  const { model, account } = useHubStatus(visible, status)
   return (
-    <div className="space-y-5">
+    <>
       <header className="border-b border-border pb-3.5">
         <h1 className="text-lg font-semibold tracking-tight">设置</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">控制台账号与微信通道</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{HUB_BLURB}</p>
       </header>
-
-      <CredsCard />
-
-      <McpCard />
-
-      {/* 微信通道:说明在上、按钮全宽在下;掉线时扫码区随其后 */}
-      <section className="rounded-lg border border-border bg-card p-3.5">
-        <div className="text-sm font-medium">微信通道</div>
-        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-          {wechatCaption(running)}
-        </p>
-        <Button
-          variant="outline"
-          className="mt-3 min-h-[40px] w-full"
-          onClick={() => rebind(onChanged)}
-          disabled={!status}
-        >
-          解绑重登
-        </Button>
-        {status && !running && (
-          <div className="mt-3.5 border-t border-dashed border-border pt-3.5">
-            <BindCard state={status.state} onChange={onChanged} />
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-lg border border-border bg-card p-3.5">
-        <div className="text-sm font-medium">控制台会话</div>
-        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-          退出后需重新输入账号密码
-        </p>
-        <Button variant="outline" className="mt-3 min-h-[40px] w-full" onClick={signOut}>
-          退出登录
-        </Button>
-      </section>
-
-      <CCVersionCard />
-
-      <OssCard />
-
-      <SkillBackupCard />
-
-      <PwCard />
-
-      <BuildCard />
-
-      <p className="text-center text-[11px] leading-relaxed text-muted-foreground/60">
+      <nav aria-label="设置分区" className="mt-6">
+        <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+          {SETTINGS_SECTIONS.map((s) => {
+            const dot = hubDotFor(s.key, model, account)
+            return (
+              <Link
+                key={s.key}
+                to={s.path}
+                // flex-wrap:说明独占第二行(basis-full);min-h-14 = 56px 触控目标
+                className="flex min-h-14 flex-wrap items-center gap-x-3 px-4 py-3 transition-colors hover:bg-muted/50 active:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                <span className="text-sm font-medium">{s.title}</span>
+                <span className="ml-auto flex items-center gap-1.5">
+                  <HubDotBadge dot={dot} />
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground/50" strokeWidth={1.75} />
+                </span>
+                <span className="mt-0.5 basis-full text-xs text-muted-foreground">{s.blurb}</span>
+              </Link>
+            )
+          })}
+        </div>
+      </nav>
+      <p className="mt-6 text-center text-[11px] leading-relaxed text-muted-foreground/60">
         open-go-work · 开放的工作 · 数字员工 · iLink 官方通道
         <br />build {buildTime}
       </p>
+    </>
+  )
+}
+
+/** 二级页外壳(模型分区除外,它用自己的页头):返回入口 + 标题 + 说明,再一列现有卡片。 */
+function SectionMobile({ leaf, status, onChanged }: SettingsSkinProps & { leaf: SettingsSection }) {
+  const meta = SETTINGS_SECTIONS.find((s) => s.key === leaf)!
+  const running = status?.state === "running"
+  return (
+    <div>
+      <BackLink />
+      <header className="border-b border-border pb-3.5">
+        <h1 className="text-lg font-semibold tracking-tight">{meta.title}</h1>
+        <p className="mt-0.5 text-xs text-muted-foreground">{meta.blurb}</p>
+      </header>
+      <div className="mt-5 space-y-5">
+        {leaf === "account" && (
+          <>
+            {/* 微信通道:说明在上、按钮全宽在下;掉线时扫码区随其后 */}
+            <section className="rounded-lg border border-border bg-card p-3.5">
+              <div className="text-sm font-medium">微信通道</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {wechatCaption(running)}
+              </p>
+              <Button
+                variant="outline"
+                className="mt-3 min-h-[40px] w-full"
+                onClick={() => rebind(onChanged)}
+                disabled={!status}
+              >
+                解绑重登
+              </Button>
+              {status && !running && (
+                <div className="mt-3.5 border-t border-dashed border-border pt-3.5">
+                  <BindCard state={status.state} onChange={onChanged} />
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-lg border border-border bg-card p-3.5">
+              <div className="text-sm font-medium">控制台会话</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                退出后需重新输入账号密码
+              </p>
+              <Button variant="outline" className="mt-3 min-h-[40px] w-full" onClick={signOut}>
+                退出登录
+              </Button>
+            </section>
+
+            <CredsCard />
+          </>
+        )}
+
+        {leaf === "runtime" && (
+          <>
+            <CCVersionCard />
+            <PwCard />
+            <BuildCard />
+          </>
+        )}
+
+        {leaf === "mcp" && <McpCard />}
+
+        {leaf === "storage" && (
+          <>
+            <OssCard />
+            <SkillBackupCard />
+          </>
+        )}
+      </div>
     </div>
+  )
+}
+
+/** 手机返回入口「‹ 设置」:点按区域 44px 高(min-h-11),视觉上仍是 12px 灰小字。
+ *  负 margin 把多出的高度让给上下留白,不把标题往下顶。 */
+function BackLink() {
+  return (
+    <Link
+      to="/settings"
+      aria-label="返回设置"
+      className="-mt-2 -mb-1 inline-flex min-h-11 items-center gap-0.5 px-2 text-xs text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <ChevronLeft className="size-[18px]" strokeWidth={1.75} />
+      设置
+    </Link>
   )
 }
 

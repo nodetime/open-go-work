@@ -1,6 +1,6 @@
 /** 模型页共享逻辑(desktop/mobile 同源,只分皮):
  *  目录 CRUD、探测、上游同步、用量聚合与表单提交;两版 UI 只做渲染,禁止复制逻辑。 */
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   createModel,
   deleteModel,
@@ -18,6 +18,19 @@ import {
   type UpstreamResponse,
 } from "@/lib/modelsApi"
 import { fetchUsage, type UsageResponse } from "@/lib/usageApi"
+import type { ModelsTab } from "@/lib/navViews"
+
+/** 页面 Props 契约(desktop/mobile 共用)。IA 七起可作为设置二级页嵌入:
+ *  面包屑由外壳注入、标签由 URL 受控;三个都可选,不传时行为与独立页时完全一样。 */
+export interface ModelsPageProps {
+  onChanged?: () => void
+  /** 顶部要渲染的面包屑(设置二级页的「设置 ›」/「‹ 设置」);间距由面包屑自己带 */
+  breadcrumb?: ReactNode
+  /** 受控标签:由网址单向驱动(/settings/models ↔ /settings/models/usage);不传=页面自管 */
+  tab?: ModelsTab
+  /** 标签被点时的回调;受控模式下页面自己不改状态,只上报 */
+  onTabChange?: (tab: ModelsTab) => void
+}
 
 /** 探测状态:loading 或结果(按模型 id 存)。 */
 export type ProbeState = "loading" | ProbeResult
@@ -60,9 +73,21 @@ export function gatewayInfo(gateway: ModelsResponse["gateway"] | undefined): {
   }
 }
 
-/** 模型页主逻辑:tab 切换、目录加载、增删改、探测、上游同步。 */
-export function useModelsCatalog(onChanged?: () => void) {
-  const [tab, setTab] = useState<"models" | "usage">("models")
+/** 模型页主逻辑:tab 切换、目录加载、增删改、探测、上游同步。
+ *  tab 受控(设置二级页传 tab + onTabChange)时读入参、点击只上报;
+ *  不传则页面自管——两种用法都走同一个 setTab,渲染层不感知。 */
+export function useModelsCatalog(
+  onChanged?: () => void,
+  controlledTab?: ModelsTab,
+  onTabChange?: (tab: ModelsTab) => void,
+) {
+  const [ownTab, setOwnTab] = useState<ModelsTab>("models")
+  // 受控时 URL 是唯一真相;ownTab 照常跟着点,但不读,免得切回自管时对不上
+  const tab = controlledTab ?? ownTab
+  const setTab = (t: ModelsTab) => {
+    setOwnTab(t)
+    onTabChange?.(t)
+  }
   const [data, setData] = useState<ModelsResponse | null>(null)
   const [editing, setEditing] = useState<ModelEntryItem | null>(null)
   const [creating, setCreating] = useState<ModelCreatePreset | null>(null)

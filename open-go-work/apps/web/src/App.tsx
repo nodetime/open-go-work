@@ -1,10 +1,9 @@
-import { memo, useCallback, useEffect, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
 import { ProjectTree } from "@/components/ProjectTree"
 import { NewProjectDialog } from "@/components/NewProjectCard"
 import { MessagesPage } from "@/pages/MessagesPage"
-import { ModelsPage } from "@/pages/ModelsPage"
 import { PacksPage } from "@/pages/PacksPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
 import { SchedulesPage } from "@/pages/SchedulesPage"
@@ -24,8 +23,13 @@ import {
   MORE_VIEWS,
   VIEW_PATHS,
   PATH_VIEWS,
+  SETTINGS_HUB_ROUTE,
+  legacyViewRedirect,
   savedView,
+  savedViewPath,
+  settingsRouteFromPath,
   viewFromPath,
+  type SettingsRoute,
   type View,
 } from "@/lib/navViews"
 import { useVitals } from "@/hooks/useVitals"
@@ -45,7 +49,6 @@ declare const __BUILD_TIME__: string
 const MProjectsPage = memo(ProjectsPage)
 const MMessagesPage = memo(MessagesPage)
 const MPacksPage = memo(PacksPage)
-const MModelsPage = memo(ModelsPage)
 const MSchedulesPage = memo(SchedulesPage)
 const MSitesPage = memo(SitesPage)
 const MSettingsPage = memo(SettingsPage)
@@ -67,6 +70,8 @@ function sameStatus(a: StatusResponse | null, b: StatusResponse): boolean {
  *
  * / 与未知路径兜底读 localStorage 的上次视图(老用户与 device_matrix 无感);
  * chat 三层路径 /chat/:pid/s/:sid 透传 ChatPage,选中项变化 replace 回写。
+ * 设置二级页面(/settings/<分区>)首段仍是 settings,分区解析结果作为 prop 传给 SettingsPage,
+ * 设置内部的保活由该页自管(IA 七 2026-11-30:模型并入设置)。
  * 视图表/兜底映射在 lib/navViews.ts(纯源,tests 直测;IA 六定稿:概览退役)。 */
 const VIEW_KEY = "open-go-work.view"
 
@@ -96,8 +101,15 @@ export default function App() {
   const location = useLocation()
   const navigate = useNavigate()
   // 视图不再是 state:URL 首段派生,刷新/分享/前进后退天然一致;
-  // 未知路径(含退役的 /overview)以 localStorage 存量收口
+  // 未知路径(含退役的 /overview)以 localStorage 存量收口;/models 这一帧也先这么落,
+  // 随即被下方 effect 的旧链规则接去 /settings/models
   const view = viewFromPath(location.pathname) ?? savedView(localStorage.getItem(VIEW_KEY))
+  // 设置分区从路径派生。引用随 pathname 稳定——memo 过的 SettingsPage 不被 5s 轮询打穿;
+  // 不认识的子路径当帧先按首页渲染,下方 effect 随即 replace 回 /settings
+  const settingsRoute = useMemo<SettingsRoute>(
+    () => settingsRouteFromPath(location.pathname) ?? SETTINGS_HUB_ROUTE,
+    [location.pathname],
+  )
   const [status, setStatus] = useState<StatusResponse | null>(null)
   const [records, setRecords] = useState<MessageRecord[]>([])
   const [projects, setProjects] = useState<Project[]>([])
@@ -130,14 +142,22 @@ export default function App() {
 
   // 路由落位:累加保活集合;/ 与未知路径 replace 到上次视图(写透的 open-go-work.view)
   useEffect(() => {
-    const legacy = chatLegacyRedirect(location.pathname)
+    // 旧深链 replace 到新家:不 push,免得后退又弹回死链
+    const legacy = chatLegacyRedirect(location.pathname) ?? legacyViewRedirect(location.pathname)
     if (legacy) {
       navigate(legacy, { replace: true })
       return
     }
     setVisited((prev) => (prev.has(view) ? prev : new Set(prev).add(view)))
     const seg = location.pathname.split("/")[1] ?? ""
-    if (!(seg in PATH_VIEWS)) navigate(VIEW_PATHS[view], { replace: true })
+    if (!(seg in PATH_VIEWS)) {
+      navigate(savedViewPath(localStorage.getItem(VIEW_KEY)), { replace: true })
+      return
+    }
+    // /settings/<不认识>:首段合法所以上面的兜底管不到,这里单独收口
+    if (seg === "settings" && settingsRouteFromPath(location.pathname) == null) {
+      navigate("/settings", { replace: true })
+    }
   }, [view, location.pathname, navigate])
 
   // tab 切换 = push 导航(浏览器前进/后退可用);visited 照旧在落位 effect 累加
@@ -311,8 +331,14 @@ export default function App() {
               <MMessagesPage status={status} records={records} onChanged={load} />
             )}
             {n.key === "packs" && <MPacksPage projects={projects} onChanged={load} />}
-            {n.key === "models" && <MModelsPage onChanged={load} />}
-            {n.key === "settings" && <MSettingsPage status={status} onChanged={load} />}
+            {n.key === "settings" && (
+              <MSettingsPage
+                status={status}
+                onChanged={load}
+                route={settingsRoute}
+                active={view === "settings"}
+              />
+            )}
             {n.key === "schedules" && <MSchedulesPage />}
             {n.key === "sites" && <MSitesPage />}
           </div>
@@ -326,7 +352,7 @@ export default function App() {
         senders={[...new Set(projects.map((p) => p.sender))]}
       />
 
-      {/* 移动端「更多」弹层:低频视图(模型/定时/站点/设置)从底栏唤起 */}
+      {/* 移动端「更多」弹层:低频视图(定时/站点/设置)从底栏唤起;模型已并入设置 */}
       {moreOpen && (
         <>
           <div

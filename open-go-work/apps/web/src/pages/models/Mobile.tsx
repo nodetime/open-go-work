@@ -14,13 +14,15 @@ import {
   useModelForm,
   useUsageData,
   type ModelCreatePreset,
+  type ModelsPageProps,
   type ProbeState,
 } from "./shared"
 
 /** 模型页·移动版:表格改卡片纵排、操作改图标点按(active 替代 hover),
- *  触控目标≥40px、长文本 break-all、密度收紧;逻辑全在 shared。 */
-export function ModelsMobile({ onChanged }: { onChanged?: () => void }) {
-  const ctl = useModelsCatalog(onChanged)
+ *  触控目标≥40px、长文本 break-all、密度收紧;逻辑全在 shared。
+ *  作为设置二级页嵌入时(IA 七):顶部多一行返回入口,标签受 URL 控;不传则与独立页无异。 */
+export function ModelsMobile({ onChanged, breadcrumb, tab, onTabChange }: ModelsPageProps) {
+  const ctl = useModelsCatalog(onChanged, tab, onTabChange)
   const [revealed, setRevealed] = useState<{ id: number; key: string } | null>(null)
   const [copied, setCopied] = useState(false)
   const reveal = (id: number) => {
@@ -41,213 +43,218 @@ export function ModelsMobile({ onChanged }: { onChanged?: () => void }) {
   }
 
   return (
-    <div className="space-y-4">
-      <header className="space-y-3 border-b border-border pb-3">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-semibold tracking-tight">模型</h1>
-          {!ctl.formOpen && (
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="lg"
-                className="px-3"
-                aria-label="同步上游"
-                onClick={() => void ctl.syncUpstream()}
-              >
-                <CloudDownload className="size-4" />
-              </Button>
-              <Button size="lg" onClick={() => ctl.startCreate()}>
-                <Plus className="size-4" /> 添加
-              </Button>
-            </div>
-          )}
-        </div>
-        {/* tab:整条 h-10 触控条 */}
-        <div className="flex items-center gap-1 text-[13px]">
-          <button
-            className={cn(
-              "flex h-10 items-center rounded-lg px-3 transition-colors",
-              ctl.tab === "models"
-                ? "bg-primary/10 font-medium text-primary"
-                : "text-muted-foreground active:bg-muted",
-            )}
-            onClick={() => ctl.setTab("models")}
-          >
-            模型
-          </button>
-          <button
-            className={cn(
-              "flex h-10 items-center rounded-lg px-3 transition-colors",
-              ctl.tab === "usage"
-                ? "bg-primary/10 font-medium text-primary"
-                : "text-muted-foreground active:bg-muted",
-            )}
-            onClick={() => ctl.setTab("usage")}
-          >
-            用量
-          </button>
-        </div>
-      </header>
-
-      {ctl.tab === "usage" ? (
-        <UsageView />
-      ) : (
-        <>
-          <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled}
-                      busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower} />
-
-          {ctl.formOpen && (
-            <ModelForm
-              key={ctl.editing?.id ?? ctl.creating?.alias ?? "new"}
-              editing={ctl.editing}
-              preset={ctl.creating ?? undefined}
-              onDone={() => {
-                ctl.closeForm()
-                ctl.reload()
-                onChanged?.()
-              }}
-              onCancel={ctl.closeForm}
-            />
-          )}
-
-          {ctl.upstream && !ctl.formOpen && (
-            <section className="rounded-lg border border-border bg-card p-3.5">
-              <div className="mb-2.5 flex items-start justify-between gap-2">
-                <h2 className="min-w-0 text-sm font-medium">
-                  上游模型({ctl.upstream.models.length})
-                  <span className="mt-0.5 block break-all font-mono text-[10px] font-normal text-muted-foreground">
-                    {ctl.upstream.base_url}
-                  </span>
-                </h2>
-                <button
-                  className="-mr-1 -mt-1 flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground active:bg-muted"
-                  aria-label="关闭上游面板"
-                  onClick={ctl.closeUpstream}
+    <>
+      {/* 面包屑(返回入口)放在 space-y 容器外面:它与页头的间距由面包屑自己带 */}
+      {breadcrumb}
+      <div className="space-y-4">
+        <header className="space-y-3 border-b border-border pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-lg font-semibold tracking-tight">模型</h1>
+            {!ctl.formOpen && (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="px-3"
+                  aria-label="同步上游"
+                  onClick={() => void ctl.syncUpstream()}
                 >
-                  <X className="size-5" />
-                </button>
+                  <CloudDownload className="size-4" />
+                </Button>
+                <Button size="lg" onClick={() => ctl.startCreate()}>
+                  <Plus className="size-4" /> 添加
+                </Button>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ctl.upstream.models.map((u) => (
-                  <span
-                    key={u.id}
+            )}
+          </div>
+          {/* tab:整条 h-10 触控条 */}
+          <div className="flex items-center gap-1 text-[13px]">
+            {/* 页标题已经叫「模型」,标签叫「目录」才不重复(IA 七) */}
+            <button
+              className={cn(
+                "flex h-10 items-center rounded-lg px-3 transition-colors",
+                ctl.tab === "models"
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-muted-foreground active:bg-muted",
+              )}
+              onClick={() => ctl.setTab("models")}
+            >
+              目录
+            </button>
+            <button
+              className={cn(
+                "flex h-10 items-center rounded-lg px-3 transition-colors",
+                ctl.tab === "usage"
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-muted-foreground active:bg-muted",
+              )}
+              onClick={() => ctl.setTab("usage")}
+            >
+              用量
+            </button>
+          </div>
+        </header>
+
+        {ctl.tab === "usage" ? (
+          <UsageView />
+        ) : (
+          <>
+            <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled}
+                        busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower} />
+
+            {ctl.formOpen && (
+              <ModelForm
+                key={ctl.editing?.id ?? ctl.creating?.alias ?? "new"}
+                editing={ctl.editing}
+                preset={ctl.creating ?? undefined}
+                onDone={() => {
+                  ctl.closeForm()
+                  ctl.reload()
+                  onChanged?.()
+                }}
+                onCancel={ctl.closeForm}
+              />
+            )}
+
+            {ctl.upstream && !ctl.formOpen && (
+              <section className="rounded-lg border border-border bg-card p-3.5">
+                <div className="mb-2.5 flex items-start justify-between gap-2">
+                  <h2 className="min-w-0 text-sm font-medium">
+                    上游模型({ctl.upstream.models.length})
+                    <span className="mt-0.5 block break-all font-mono text-[10px] font-normal text-muted-foreground">
+                      {ctl.upstream.base_url}
+                    </span>
+                  </h2>
+                  <button
+                    className="-mr-1 -mt-1 flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground active:bg-muted"
+                    aria-label="关闭上游面板"
+                    onClick={ctl.closeUpstream}
+                  >
+                    <X className="size-5" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ctl.upstream.models.map((u) => (
+                    <span
+                      key={u.id}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-sm px-2 py-1.5 font-mono text-[11px]",
+                        u.in_catalog ? "bg-muted text-muted-foreground" : "border border-border",
+                      )}
+                    >
+                      <span className="break-all">{u.id}</span>
+                      {u.in_catalog ? (
+                        <span className="not-italic">已入库</span>
+                      ) : (
+                        <button
+                          className="shrink-0 text-primary"
+                          onClick={() => ctl.importFromUpstream(u.id)}
+                        >
+                          + 入库
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                  入库会预填同款凭据端点;密钥不回传,需在表单里贴一次
+                </p>
+              </section>
+            )}
+            {ctl.syncMsg && !ctl.upstream && (
+              <p className="break-all text-[12px] text-muted-foreground">{ctl.syncMsg}</p>
+            )}
+
+            {!ctl.data || ctl.data.models.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border px-4 py-12 text-center text-[13px] text-muted-foreground">
+                还没有模型条目;添加一条兼容 OpenAI 的端点,CC 即可经网关调用
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {ctl.data.models.map((m) => (
+                  <article
+                    key={m.id}
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-sm px-2 py-1.5 font-mono text-[11px]",
-                      u.in_catalog ? "bg-muted text-muted-foreground" : "border border-border",
+                      "rounded-lg border border-border bg-card p-3",
+                      !m.enabled && "opacity-60",
                     )}
                   >
-                    <span className="break-all">{u.id}</span>
-                    {u.in_catalog ? (
-                      <span className="not-italic">已入库</span>
-                    ) : (
+                    {/* 首行:别名 + 徽标 */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="min-w-0 flex-1 break-all text-sm font-medium">{m.alias}</span>
+                      {m.is_default && <Tag tone="primary">默认</Tag>}
+                      {m.is_vision && <Tag>视觉</Tag>}
+                      <Tag tone={m.enabled ? "primary" : undefined}>
+                        {m.enabled ? "启用" : "停用"}
+                      </Tag>
+                    </div>
+                    <p className="mt-1.5 break-all font-mono text-[11px] text-foreground/80">
+                      {m.litellm_model}
+                    </p>
+                    <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+                      <p className="break-all font-mono">{m.base_url || "—"}</p>
+                      <p className="flex flex-wrap items-center gap-1.5">
+                        {m.has_key
+                          ? revealed?.id === m.id
+                            ? <>
+                                <code
+                                  onClick={() => copyKey(revealed.key)}
+                                  className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground/85"
+                                >
+                                  {copied ? "已复制 ✓" : revealed.key}
+                                </code>
+                                <button aria-label="复制密钥" onClick={() => copyKey(revealed.key)} className={copied ? "text-emerald-500" : "text-muted-foreground/60 active:text-primary"}>
+                                  {copied
+                                    ? <CheckIcon className="size-3.5" strokeWidth={2} />
+                                    : <Copy className="size-3.5" strokeWidth={1.75} />}
+                                </button>
+                                <button aria-label="隐藏密钥" onClick={() => setRevealed(null)} className="text-muted-foreground/60 active:text-foreground">
+                                  <EyeOff className="size-3.5" strokeWidth={1.75} />
+                                </button>
+                              </>
+                            : <>
+                                密钥已配置
+                                <button aria-label="查看密钥" onClick={() => reveal(m.id)} className="text-muted-foreground/60 active:text-primary">
+                                  <Eye className="size-3.5" strokeWidth={1.75} />
+                                </button>
+                              </>
+                          : "密钥未配置"}
+                      </p>
+                      {m.remark && <p className="break-all">{m.remark}</p>}
+                    </div>
+                    <ProbeBadge state={ctl.probing[m.id]} />
+                    {/* 操作行:图标点按,h-10 触控目标 */}
+                    <div className="mt-2.5 flex items-center gap-2 border-t border-dashed border-border pt-2.5">
                       <button
-                        className="shrink-0 text-primary"
-                        onClick={() => ctl.importFromUpstream(u.id)}
+                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] text-muted-foreground active:bg-muted"
+                        onClick={() => void ctl.probe(m)}
                       >
-                        + 入库
+                        <Activity className="size-4" strokeWidth={1.75} />
+                        测
                       </button>
-                    )}
-                  </span>
+                      <button
+                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] text-muted-foreground active:bg-muted"
+                        onClick={() => ctl.startEdit(m)}
+                      >
+                        <Pencil className="size-4" strokeWidth={1.75} />
+                        编辑
+                      </button>
+                      <button
+                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] text-muted-foreground active:bg-muted active:text-destructive"
+                        onClick={() => void ctl.remove(m)}
+                      >
+                        <Trash2 className="size-4" strokeWidth={1.75} />
+                        删除
+                      </button>
+                    </div>
+                  </article>
                 ))}
               </div>
-              <p className="mt-2.5 text-[11px] leading-relaxed text-muted-foreground">
-                入库会预填同款凭据端点;密钥不回传,需在表单里贴一次
-              </p>
-            </section>
-          )}
-          {ctl.syncMsg && !ctl.upstream && (
-            <p className="break-all text-[12px] text-muted-foreground">{ctl.syncMsg}</p>
-          )}
-
-          {!ctl.data || ctl.data.models.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-4 py-12 text-center text-[13px] text-muted-foreground">
-              还没有模型条目;添加一条兼容 OpenAI 的端点,CC 即可经网关调用
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {ctl.data.models.map((m) => (
-                <article
-                  key={m.id}
-                  className={cn(
-                    "rounded-lg border border-border bg-card p-3",
-                    !m.enabled && "opacity-60",
-                  )}
-                >
-                  {/* 首行:别名 + 徽标 */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="min-w-0 flex-1 break-all text-sm font-medium">{m.alias}</span>
-                    {m.is_default && <Tag tone="primary">默认</Tag>}
-                    {m.is_vision && <Tag>视觉</Tag>}
-                    <Tag tone={m.enabled ? "primary" : undefined}>
-                      {m.enabled ? "启用" : "停用"}
-                    </Tag>
-                  </div>
-                  <p className="mt-1.5 break-all font-mono text-[11px] text-foreground/80">
-                    {m.litellm_model}
-                  </p>
-                  <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
-                    <p className="break-all font-mono">{m.base_url || "—"}</p>
-                    <p className="flex flex-wrap items-center gap-1.5">
-                      {m.has_key
-                        ? revealed?.id === m.id
-                          ? <>
-                              <code
-                                onClick={() => copyKey(revealed.key)}
-                                className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground/85"
-                              >
-                                {copied ? "已复制 ✓" : revealed.key}
-                              </code>
-                              <button aria-label="复制密钥" onClick={() => copyKey(revealed.key)} className={copied ? "text-emerald-500" : "text-muted-foreground/60 active:text-primary"}>
-                                {copied
-                                  ? <CheckIcon className="size-3.5" strokeWidth={2} />
-                                  : <Copy className="size-3.5" strokeWidth={1.75} />}
-                              </button>
-                              <button aria-label="隐藏密钥" onClick={() => setRevealed(null)} className="text-muted-foreground/60 active:text-foreground">
-                                <EyeOff className="size-3.5" strokeWidth={1.75} />
-                              </button>
-                            </>
-                          : <>
-                              密钥已配置
-                              <button aria-label="查看密钥" onClick={() => reveal(m.id)} className="text-muted-foreground/60 active:text-primary">
-                                <Eye className="size-3.5" strokeWidth={1.75} />
-                              </button>
-                            </>
-                        : "密钥未配置"}
-                    </p>
-                    {m.remark && <p className="break-all">{m.remark}</p>}
-                  </div>
-                  <ProbeBadge state={ctl.probing[m.id]} />
-                  {/* 操作行:图标点按,h-10 触控目标 */}
-                  <div className="mt-2.5 flex items-center gap-2 border-t border-dashed border-border pt-2.5">
-                    <button
-                      className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] text-muted-foreground active:bg-muted"
-                      onClick={() => void ctl.probe(m)}
-                    >
-                      <Activity className="size-4" strokeWidth={1.75} />
-                      测
-                    </button>
-                    <button
-                      className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] text-muted-foreground active:bg-muted"
-                      onClick={() => ctl.startEdit(m)}
-                    >
-                      <Pencil className="size-4" strokeWidth={1.75} />
-                      编辑
-                    </button>
-                    <button
-                      className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md text-[12px] text-muted-foreground active:bg-muted active:text-destructive"
-                      onClick={() => void ctl.remove(m)}
-                    >
-                      <Trash2 className="size-4" strokeWidth={1.75} />
-                      删除
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </>
-      )}
-    </div>
+            )}
+          </>
+        )}
+      </div>
+    </>
   )
 }
 

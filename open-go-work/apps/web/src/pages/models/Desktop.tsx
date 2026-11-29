@@ -14,13 +14,15 @@ import {
   useModelForm,
   useUsageData,
   type ModelCreatePreset,
+  type ModelsPageProps,
   type ProbeState,
 } from "./shared"
 
 /** 模型页·桌面版:现有布局收编——目录表格(全列)+ 网关状态 + 上游面板 + 用量图表;
- *  逻辑全在 shared,此处只做渲染。 */
-export function ModelsDesktop({ onChanged }: { onChanged?: () => void }) {
-  const ctl = useModelsCatalog(onChanged)
+ *  逻辑全在 shared,此处只做渲染。
+ *  作为设置二级页嵌入时(IA 七):顶部多一行面包屑,标签受 URL 控;不传则与独立页无异。 */
+export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: ModelsPageProps) {
+  const ctl = useModelsCatalog(onChanged, tab, onTabChange)
   // 小眼睛:按需查看密钥明文(单条展开;再点收起);明文可一键复制
   const [revealed, setRevealed] = useState<{ id: number; key: string } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -42,240 +44,245 @@ export function ModelsDesktop({ onChanged }: { onChanged?: () => void }) {
   }
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-        <div className="flex items-center gap-4">
-          <h1 className="text-xl font-semibold tracking-tight">模型</h1>
-          <div className="flex items-center gap-1 text-[13px]">
-            <button
-              className={cn(
-                "rounded-lg px-2.5 py-1 transition-colors",
-                ctl.tab === "models"
-                  ? "bg-primary/10 font-medium text-primary"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              onClick={() => ctl.setTab("models")}
-            >
-              模型
-            </button>
-            <button
-              className={cn(
-                "rounded-lg px-2.5 py-1 transition-colors",
-                ctl.tab === "usage"
-                  ? "bg-primary/10 font-medium text-primary"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              onClick={() => ctl.setTab("usage")}
-            >
-              用量
-            </button>
+    <>
+      {/* 面包屑放在 space-y 容器外面:它与页头的间距由面包屑自己带,不被 24px 的纵向节奏撑开 */}
+      {breadcrumb}
+      <div className="space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div className="flex items-center gap-4">
+            <h1 className="text-xl font-semibold tracking-tight">模型</h1>
+            <div className="flex items-center gap-1 text-[13px]">
+              {/* 页标题已经叫「模型」,标签叫「目录」才不重复(IA 七) */}
+              <button
+                className={cn(
+                  "rounded-lg px-2.5 py-1 transition-colors",
+                  ctl.tab === "models"
+                    ? "bg-primary/10 font-medium text-primary"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() => ctl.setTab("models")}
+              >
+                目录
+              </button>
+              <button
+                className={cn(
+                  "rounded-lg px-2.5 py-1 transition-colors",
+                  ctl.tab === "usage"
+                    ? "bg-primary/10 font-medium text-primary"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() => ctl.setTab("usage")}
+              >
+                用量
+              </button>
+            </div>
           </div>
-        </div>
-        {!ctl.formOpen && (
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void ctl.syncUpstream()}>
-              <CloudDownload className="size-3.5" /> 同步上游
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => ctl.startCreate()}>
-              <Plus className="size-3.5" /> 添加模型
-            </Button>
-          </div>
-        )}
-      </header>
-
-      {ctl.tab === "usage" ? (
-        <UsageView />
-      ) : (
-        <>
-          <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled}
-                      busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower} />
-
-          {ctl.formOpen && (
-            <ModelForm
-              key={ctl.editing?.id ?? ctl.creating?.alias ?? "new"}
-              editing={ctl.editing}
-              preset={ctl.creating ?? undefined}
-              onDone={() => {
-                ctl.closeForm()
-                ctl.reload()
-                onChanged?.()
-              }}
-              onCancel={ctl.closeForm}
-            />
+          {!ctl.formOpen && (
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => void ctl.syncUpstream()}>
+                <CloudDownload className="size-3.5" /> 同步上游
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => ctl.startCreate()}>
+                <Plus className="size-3.5" /> 添加模型
+              </Button>
+            </div>
           )}
+        </header>
 
-          {ctl.upstream && !ctl.formOpen && (
-            <section className="rounded-lg border border-border bg-card p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-sm font-medium">
-                  上游模型({ctl.upstream.models.length})
-                  <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">
-                    {ctl.upstream.base_url}
-                  </span>
-                </h2>
-                <button
-                  className="text-muted-foreground transition-colors hover:text-foreground"
-                  onClick={ctl.closeUpstream}
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ctl.upstream.models.map((u) => (
-                  <span
-                    key={u.id}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-sm px-2 py-1 font-mono text-[11px]",
-                      u.in_catalog ? "bg-muted text-muted-foreground" : "border border-border",
-                    )}
+        {ctl.tab === "usage" ? (
+          <UsageView />
+        ) : (
+          <>
+            <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled}
+                        busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower} />
+
+            {ctl.formOpen && (
+              <ModelForm
+                key={ctl.editing?.id ?? ctl.creating?.alias ?? "new"}
+                editing={ctl.editing}
+                preset={ctl.creating ?? undefined}
+                onDone={() => {
+                  ctl.closeForm()
+                  ctl.reload()
+                  onChanged?.()
+                }}
+                onCancel={ctl.closeForm}
+              />
+            )}
+
+            {ctl.upstream && !ctl.formOpen && (
+              <section className="rounded-lg border border-border bg-card p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-medium">
+                    上游模型({ctl.upstream.models.length})
+                    <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">
+                      {ctl.upstream.base_url}
+                    </span>
+                  </h2>
+                  <button
+                    className="text-muted-foreground transition-colors hover:text-foreground"
+                    onClick={ctl.closeUpstream}
                   >
-                    {u.id}
-                    {u.in_catalog ? (
-                      <span className="not-italic">已入库</span>
-                    ) : (
-                      <button
-                        className="text-primary transition-colors hover:underline"
-                        onClick={() => ctl.importFromUpstream(u.id)}
-                      >
-                        + 入库
-                      </button>
-                    )}
-                  </span>
-                ))}
-              </div>
-              <p className="mt-3 text-[11px] text-muted-foreground">
-                入库会预填同款凭据端点;密钥不回传,需在表单里贴一次
-              </p>
-            </section>
-          )}
-          {ctl.syncMsg && !ctl.upstream && (
-            <p className="text-[13px] text-muted-foreground">{ctl.syncMsg}</p>
-          )}
-
-          {!ctl.data || ctl.data.models.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
-              还没有模型条目;添加一条兼容 OpenAI 的端点,CC 即可经网关调用
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-border bg-card">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="px-4 py-2.5 font-medium">别名</th>
-                    <th className="px-4 py-2.5 font-medium">litellm_model</th>
-                    <th className="px-4 py-2.5 font-medium">Base URL</th>
-                    <th className="px-4 py-2.5 font-medium">密钥</th>
-                    <th className="px-4 py-2.5 font-medium">状态</th>
-                    <th className="px-4 py-2.5 font-medium">备注</th>
-                    <th className="px-4 py-2.5 text-right font-medium">操作</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {ctl.data.models.map((m) => (
-                    <tr
-                      key={m.id}
-                      className={cn("transition-colors hover:bg-muted/50", !m.enabled && "opacity-60")}
+                    <X className="size-4" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ctl.upstream.models.map((u) => (
+                    <span
+                      key={u.id}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-sm px-2 py-1 font-mono text-[11px]",
+                        u.in_catalog ? "bg-muted text-muted-foreground" : "border border-border",
+                      )}
                     >
-                      <td className="px-4 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium">{m.alias}</span>
-                          {m.is_default && <Tag tone="primary">默认</Tag>}
-                          {m.is_vision && <Tag>视觉</Tag>}
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-[11px]">{m.litellm_model}</td>
-                      <td className="max-w-52 truncate px-4 py-2.5 font-mono text-[11px] text-muted-foreground">
-                        {m.base_url || "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-[12px]">
-                        {m.has_key ? (
-                          revealed?.id === m.id ? (
-                            <span className="flex items-center gap-1.5">
-                              <code
-                                title="点击复制"
-                                onClick={() => copyKey(revealed.key)}
-                                className="max-w-40 cursor-copy truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/85"
-                              >
-                                {revealed.key}
-                              </code>
-                              <button
-                                title="复制密钥"
-                                aria-label="复制密钥"
-                                onClick={() => copyKey(revealed.key)}
-                                className={
-                                  "shrink-0 transition-colors " +
-                                  (copied
-                                    ? "text-emerald-500"
-                                    : "text-muted-foreground/60 hover:text-primary")
-                                }
-                              >
-                                {copied
-                                  ? <CheckIcon className="size-3.5" strokeWidth={2} />
-                                  : <Copy className="size-3.5" strokeWidth={1.75} />}
-                              </button>
-                              <button
-                                title="隐藏密钥"
-                                onClick={() => setRevealed(null)}
-                                className="text-muted-foreground/60 transition-colors hover:text-foreground"
-                              >
-                                <EyeOff className="size-3.5" strokeWidth={1.75} />
-                              </button>
-                            </span>
-                          ) : (
-                            <span className="flex items-center gap-1.5">
-                              已配置
-                              <button
-                                title="查看密钥"
-                                onClick={() => reveal(m.id)}
-                                className="text-muted-foreground/60 transition-colors hover:text-primary"
-                              >
-                                <Eye className="size-3.5" strokeWidth={1.75} />
-                              </button>
-                            </span>
-                          )
-                        ) : (
-                          <span className="text-muted-foreground">未配置</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <Tag tone={m.enabled ? "primary" : undefined}>
-                          {m.enabled ? "启用" : "停用"}
-                        </Tag>
-                        <ProbeBadge state={ctl.probing[m.id]} />
-                      </td>
-                      <td className="max-w-40 truncate px-4 py-2.5 text-[12px] text-muted-foreground">
-                        {m.remark || "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      {u.id}
+                      {u.in_catalog ? (
+                        <span className="not-italic">已入库</span>
+                      ) : (
                         <button
-                          className="text-[12px] text-muted-foreground transition-colors hover:text-primary"
-                          onClick={() => void ctl.probe(m)}
+                          className="text-primary transition-colors hover:underline"
+                          onClick={() => ctl.importFromUpstream(u.id)}
                         >
-                          测
+                          + 入库
                         </button>
-                        <button
-                          className="ml-3 text-[12px] text-muted-foreground transition-colors hover:text-primary"
-                          onClick={() => ctl.startEdit(m)}
-                        >
-                          编辑
-                        </button>
-                        <button
-                          className="ml-3 text-[12px] text-muted-foreground transition-colors hover:text-destructive"
-                          onClick={() => void ctl.remove(m)}
-                        >
-                          <X className="mr-0.5 inline size-3" />
-                          删除
-                        </button>
-                      </td>
-                    </tr>
+                      )}
+                    </span>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+                </div>
+                <p className="mt-3 text-[11px] text-muted-foreground">
+                  入库会预填同款凭据端点;密钥不回传,需在表单里贴一次
+                </p>
+              </section>
+            )}
+            {ctl.syncMsg && !ctl.upstream && (
+              <p className="text-[13px] text-muted-foreground">{ctl.syncMsg}</p>
+            )}
+
+            {!ctl.data || ctl.data.models.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
+                还没有模型条目;添加一条兼容 OpenAI 的端点,CC 即可经网关调用
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-[11px] text-muted-foreground">
+                      <th className="px-4 py-2.5 font-medium">别名</th>
+                      <th className="px-4 py-2.5 font-medium">litellm_model</th>
+                      <th className="px-4 py-2.5 font-medium">Base URL</th>
+                      <th className="px-4 py-2.5 font-medium">密钥</th>
+                      <th className="px-4 py-2.5 font-medium">状态</th>
+                      <th className="px-4 py-2.5 font-medium">备注</th>
+                      <th className="px-4 py-2.5 text-right font-medium">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {ctl.data.models.map((m) => (
+                      <tr
+                        key={m.id}
+                        className={cn("transition-colors hover:bg-muted/50", !m.enabled && "opacity-60")}
+                      >
+                        <td className="px-4 py-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium">{m.alias}</span>
+                            {m.is_default && <Tag tone="primary">默认</Tag>}
+                            {m.is_vision && <Tag>视觉</Tag>}
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[11px]">{m.litellm_model}</td>
+                        <td className="max-w-52 truncate px-4 py-2.5 font-mono text-[11px] text-muted-foreground">
+                          {m.base_url || "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-[12px]">
+                          {m.has_key ? (
+                            revealed?.id === m.id ? (
+                              <span className="flex items-center gap-1.5">
+                                <code
+                                  title="点击复制"
+                                  onClick={() => copyKey(revealed.key)}
+                                  className="max-w-40 cursor-copy truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground/85"
+                                >
+                                  {revealed.key}
+                                </code>
+                                <button
+                                  title="复制密钥"
+                                  aria-label="复制密钥"
+                                  onClick={() => copyKey(revealed.key)}
+                                  className={
+                                    "shrink-0 transition-colors " +
+                                    (copied
+                                      ? "text-emerald-500"
+                                      : "text-muted-foreground/60 hover:text-primary")
+                                  }
+                                >
+                                  {copied
+                                    ? <CheckIcon className="size-3.5" strokeWidth={2} />
+                                    : <Copy className="size-3.5" strokeWidth={1.75} />}
+                                </button>
+                                <button
+                                  title="隐藏密钥"
+                                  onClick={() => setRevealed(null)}
+                                  className="text-muted-foreground/60 transition-colors hover:text-foreground"
+                                >
+                                  <EyeOff className="size-3.5" strokeWidth={1.75} />
+                                </button>
+                              </span>
+                            ) : (
+                              <span className="flex items-center gap-1.5">
+                                已配置
+                                <button
+                                  title="查看密钥"
+                                  onClick={() => reveal(m.id)}
+                                  className="text-muted-foreground/60 transition-colors hover:text-primary"
+                                >
+                                  <Eye className="size-3.5" strokeWidth={1.75} />
+                                </button>
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-muted-foreground">未配置</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Tag tone={m.enabled ? "primary" : undefined}>
+                            {m.enabled ? "启用" : "停用"}
+                          </Tag>
+                          <ProbeBadge state={ctl.probing[m.id]} />
+                        </td>
+                        <td className="max-w-40 truncate px-4 py-2.5 text-[12px] text-muted-foreground">
+                          {m.remark || "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          <button
+                            className="text-[12px] text-muted-foreground transition-colors hover:text-primary"
+                            onClick={() => void ctl.probe(m)}
+                          >
+                            测
+                          </button>
+                          <button
+                            className="ml-3 text-[12px] text-muted-foreground transition-colors hover:text-primary"
+                            onClick={() => ctl.startEdit(m)}
+                          >
+                            编辑
+                          </button>
+                          <button
+                            className="ml-3 text-[12px] text-muted-foreground transition-colors hover:text-destructive"
+                            onClick={() => void ctl.remove(m)}
+                          >
+                            <X className="mr-0.5 inline size-3" />
+                            删除
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </>
   )
 }
 
