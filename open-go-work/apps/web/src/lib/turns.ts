@@ -139,6 +139,18 @@ export function adoptServerTurns(prev: Turn[], next: Turn[]): Turn[] {
   return out
 }
 
+/** 「加载更早」取回的旧轮前插:与现有轮同轮号的块不插。
+ *
+ *  事件窗口按 seq 硬切,一轮可能横跨两页。在跑的轮在最新页是完整块(服务端把它的
+ *  提问取回来了),翻到更早一页时它的前半段又会作为一个块出现——不去重就是同一条
+ *  提问两个气泡,还是一对重复的 React key。以最新页为准(它更新、也更完整)。 */
+export function prependEarlier(prev: Turn[], older: Turn[]): Turn[] {
+  const have = new Set<number>()
+  for (const t of prev) if (t.turnNo != null) have.add(t.turnNo)
+  const fresh = older.filter((t) => t.turnNo == null || !have.has(t.turnNo))
+  return [...fresh, ...prev]
+}
+
 /** 服务端一问一答的块 → 渲染轮(turns 历史)。
  *
  *  每块只有三种状态:**执行中**(此刻正被 CC 跑的那一轮,全列表至多一个)、

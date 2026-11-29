@@ -50,6 +50,7 @@ import {
   maxUserTurnNo,
   needsWiderWindow,
   ownTurnNo,
+  prependEarlier,
   turnsFromBlocks,
   type Turn,
 } from "@/lib/turns"
@@ -541,7 +542,8 @@ export function useChat({
       const res = await fetchSessionTurns(sid, 200, turnsMore.oldest)
       if (sessionIdRef.current !== sid) return // 切会话竞态:旧响应不落新视图
       if (res.blocks.length > 0) {
-        setTurns((prev) => [...turnsFromBlocks(res.blocks, { live: false }), ...prev])
+        // 与现有轮同轮号的块不插:横跨两页的轮在上一页还会出现一次
+        setTurns((prev) => prependEarlier(prev, turnsFromBlocks(res.blocks, { live: false })))
         setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
         // 视口锚定:前插后把 scrollTop 补上插入的高度——用户看到的内容
         // 不动,继续上滑才露出更早(否则视口跳到新页顶部)

@@ -12,6 +12,7 @@ import {
   mergeTurns,
   needsWiderWindow,
   ownTurnNo,
+  prependEarlier,
   turnsFromBlocks,
   type Turn,
 } from "../src/lib/turns.ts"
@@ -289,4 +290,19 @@ test("回复落回自己那一轮:按这次回显的提问轮号定位,不被后
   assert.equal(ownTurnNo(turns, "B", 1), 3)
   assert.equal(ownTurnNo(turns, "没发过", 1), null)
   assert.equal(ownTurnNo(turns, "旧", 1), null, "轮号不大于基线:是历史旧轮,不是这次的回显")
+})
+
+test("加载更早:与最新页同轮号的块不前插(横跨两页的轮不再出现第二个提问气泡)", () => {
+  // 在跑的长轮(9)在最新页是完整块;更早一页里它的前半段又是一个块——同轮号只留最新页那份
+  const latest = [u("长活", { turnNo: 9 }), a("写到一半", { turnNo: 9, executing: true }),
+                  u("排队", { turnNo: 10 }), a("", { turnNo: 10, queued: true })]
+  const older = [u("旧问", { turnNo: 8 }), a("旧答", { turnNo: 8 }),
+                 u("长活", { turnNo: 9 }), a("", { turnNo: 9 }), u("排队", { turnNo: 10 })]
+  assert.deepEqual(prependEarlier(latest, older).map((t) => [t.text, t.turnNo]), [
+    ["旧问", 8], ["旧答", 8], ["长活", 9], ["写到一半", 9], ["排队", 10], ["", 10],
+  ])
+  // 没有重复时照常前插,原有对象的引用不变
+  const p2 = [u("新", { turnNo: 3 })], o2 = [u("旧", { turnNo: 2 })]
+  const out2 = prependEarlier(p2, o2)
+  assert.ok(out2[0] === o2[0] && out2[1] === p2[0])
 })
