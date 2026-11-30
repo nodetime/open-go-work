@@ -88,6 +88,23 @@ _CONTENT_HEAD = re.compile(r'^\s*\{\s*"type"\s*:\s*"(?:assistant|user)"')
 _EMPTY_RESULT_GRACE_SEC = 180.0
 
 
+def _has_content(raw: str) -> bool:
+    """内容行里有没有非空的 text/thinking/tool_use 块(空 assistant 行不算)。"""
+    try:
+        ev = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    blocks = (ev.get("message") or {}).get("content") or []
+    if isinstance(blocks, str):
+        return bool(blocks.strip())
+    for b in blocks:
+        if not isinstance(b, dict):
+            continue
+        if str(b.get("text") or "").strip() or b.get("type") in ("tool_use", "tool_result"):
+            return True
+    return False
+
+
 def _is_empty_shell(raw: str) -> bool:
     """空壳结果的长相:0 轮次、正文为空。有正文的 0 轮次结果(本地指令的即时
     回复之类)照常结算——扣住它的代价是让正常回复白等一个宽限期。"""
@@ -260,7 +277,7 @@ class _PooledSession:
                 cur = self._current
                 if cur is not None and not cur.future.done():
                     if _CONTENT_HEAD.match(raw):
-                        self._note_output(cur)
+                        self._note_output(cur, raw)
                     elif (_RESULT_HEAD.match(raw) and cur.recorder is not None
                           and not cur.saw_output and _is_empty_shell(raw)):
                         self._hold_empty_result(cur, raw)
@@ -301,9 +318,12 @@ class _PooledSession:
         logger.warning(
             "池会话 %s 这一轮还没出过内容就来了 result,先扣住等后续输出", self.sid[:8])
 
-    def _note_output(self, turn: _PendingTurn) -> None:
-        turn.saw_output = True
-        self._drop_held(turn)
+    def _note_output(self, turn: _PendingTurn, raw: str) -> None:
+        # 空文本的内容行不算「出过内容」:CC 冷启动后会先吐一行空 assistant
+        # (961 轮实案),只看行数会把 0 轮次空结果放过去
+        if _has_content(raw):
+            turn.saw_output = True
+            self._drop_held(turn)
 
     def _drop_held(self, turn: _PendingTurn) -> None:
         if turn.held_timer is not None:

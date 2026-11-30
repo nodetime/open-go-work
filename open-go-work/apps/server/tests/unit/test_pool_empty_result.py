@@ -79,9 +79,10 @@ def test_出过内容的轮_空结果照常立刻结算(short_grace):
         await s.start()
         rec = _Rec()
         f = await s.submit("问", rec)
-        proc._line(_assistant(""))
+        proc._line({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "content": "ok"}]}})
         proc._line(_empty_result())
-        got = await asyncio.wait_for(f, 0.05)  # 宽限期是 0.2 秒:立刻结算才等得到
+        got = await asyncio.wait_for(f, 0.1)  # tool_result 已算内容:空结果照常立刻结算
         assert got["num_turns"] == 0
 
     asyncio.run(scenario())
@@ -117,5 +118,28 @@ def test_扣住期间来了第二条消息_结算后照常喂入(short_grace):
         assert json.loads(proc.stdin.written[1])["message"]["content"] == "B"
         proc._line(_result("答B"))
         assert (await asyncio.wait_for(f_b, 1))["result"] == "答B"
+
+    asyncio.run(scenario())
+
+
+def test_先来一行空的assistant再空结果_照样扣住(short_grace):
+    """961 轮实案(2026-11-30 23:40):CC 冷启动后先吐一行空 assistant(text 为空),
+    再吐 0 轮次空 result——「出过内容行」的判定被空文本骗过,2 秒落账空回复。
+    判定要看内容行的文本,不看行数。"""
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        rec = _Rec()
+        f = await s.submit("问", rec)
+        proc._line(_assistant(""))  # 空 text 的 assistant 行:不是真输出
+        proc._line(_empty_result())
+        await asyncio.sleep(0.05)
+        assert not f.done(), "空 assistant 行不算「出过内容」,空结果仍要扣住"
+        assert s.busy
+        proc._line(_assistant("真正的回复"))
+        proc._line(_result("真正的回复"))
+        got = await asyncio.wait_for(f, 1)
+        assert got["result"] == "真正的回复"
 
     asyncio.run(scenario())
