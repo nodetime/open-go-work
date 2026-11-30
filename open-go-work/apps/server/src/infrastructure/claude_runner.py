@@ -80,6 +80,24 @@ def _redact(s: str) -> str:
 _SENSITIVE_KEY_MARKS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 
+# 结果行 / 内容行只认行首几十个字符:工具结果一行可达 16MB,不为识别再多解析一遍
+_RESULT_HEAD = re.compile(r'^\s*\{\s*"type"\s*:\s*"result"')
+_CONTENT_HEAD = re.compile(r'^\s*\{\s*"type"\s*:\s*"(?:assistant|user)"')
+# 空壳结果的宽限期:CC 吐完空结果后,要等模型的首个回复块才有下一行(思考长的
+# 时候几十秒),给足余量。真·空结果极少见,晚 3 分钟结算可以接受;不许挂死
+_EMPTY_RESULT_GRACE_SEC = 180.0
+
+
+def _is_empty_shell(raw: str) -> bool:
+    """空壳结果的长相:0 轮次、正文为空。有正文的 0 轮次结果(本地指令的即时
+    回复之类)照常结算——扣住它的代价是让正常回复白等一个宽限期。"""
+    try:
+        d = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    return d.get("num_turns") == 0 and not str(d.get("result") or "").strip()
+
+
 @dataclass
 class _PendingTurn:
     """一次待结算的轮:future 收 result 事件,recorder 是本轮账本。"""
@@ -87,6 +105,9 @@ class _PendingTurn:
     future: asyncio.Future
     recorder: object | None
     prompt: str
+    saw_output: bool = False  # 这一轮收到过 CC 的内容行(assistant / user)
+    held_raw: str | None = None  # 被扣住的空壳结果原文(结算时才落账)
+    held_timer: asyncio.TimerHandle | None = None  # 宽限计时器
 
 
 def _mark_started(recorder) -> None:
@@ -125,6 +146,7 @@ class _PooledSession:
         self._reader_task: asyncio.Task | None = None
         self._err_task: asyncio.Task | None = None
         self._err_buf = bytearray()
+        self._settle_tasks: set[asyncio.Task] = set()  # 宽限期结算任务(持引用防 GC)
 
     # ---- 生命周期 ------------------------------------------------------
     @property
@@ -234,10 +256,17 @@ class _PooledSession:
                 line = await self._proc.stdout.readline()
                 if not line:
                     break  # EOF:进程退出/被杀
+                raw = line.decode(errors="replace")
                 cur = self._current
+                if cur is not None and not cur.future.done():
+                    if _CONTENT_HEAD.match(raw):
+                        self._note_output(cur)
+                    elif (_RESULT_HEAD.match(raw) and cur.recorder is not None
+                          and not cur.saw_output and _is_empty_shell(raw)):
+                        self._hold_empty_result(cur, raw)
+                        continue
                 got = ClaudeCliRunner._consume(
-                    line.decode(errors="replace"),
-                    cur.recorder if cur is not None else None)
+                    raw, cur.recorder if cur is not None else None)
                 if isinstance(got, dict):  # result:本轮终态
                     self.touch()
                     if cur is None or cur.future.done():
@@ -247,14 +276,60 @@ class _PooledSession:
                             "池会话 %s 收到无等待轮的 result,已忽略: %s",
                             self.sid[:8], str(got.get("result") or "")[:80])
                     else:
-                        self._current = None  # 先清位(锁内由 _advance 重新占)
-                        cur.future.set_result(got)
-                        await self._advance()
+                        await self._settle(cur, got)
         finally:
             self.closed = True  # 进程已死:会话报废,池须清除
             detail = self._err_tail()
             self._fail_all(
                 f"池会话 {self.sid[:8]} 进程退出:{detail or 'stdout 断流'}")
+
+    # ---- 空壳结果防御 ----------------------------------------------------
+    # 2026-11-30 实案:上一轮留有后台子 Agent 时,下一条消息喂进去后 CC 先吐一个
+    # 0 轮次的空 result(237 毫秒),真正的工作接着在跑。把它当终态结算的后果:
+    # 调用方 2 秒拿到空回复,其后的事件没人记账,直到再下一条消息才被算到那一
+    # 条头上(账本里 17 次这种结果)。所以:这一轮还没出过任何内容就来了 result,
+    # 先扣住不结算——后续有输出就当没发生,宽限期内确实没有输出才按空结果结算。
+    # 只对记账的普通轮生效:/compact 走同一个池,本来就没有内容行。
+
+    def _hold_empty_result(self, turn: _PendingTurn, raw: str) -> None:
+        self.touch()
+        turn.held_raw = raw
+        if turn.held_timer is not None:
+            turn.held_timer.cancel()
+        turn.held_timer = asyncio.get_running_loop().call_later(
+            _EMPTY_RESULT_GRACE_SEC, self._release_held, turn)
+        logger.warning(
+            "池会话 %s 这一轮还没出过内容就来了 result,先扣住等后续输出", self.sid[:8])
+
+    def _note_output(self, turn: _PendingTurn) -> None:
+        turn.saw_output = True
+        self._drop_held(turn)
+
+    def _drop_held(self, turn: _PendingTurn) -> None:
+        if turn.held_timer is not None:
+            turn.held_timer.cancel()
+            turn.held_timer = None
+        turn.held_raw = None
+
+    def _release_held(self, turn: _PendingTurn) -> None:
+        """宽限期到(定时器回调):确实没有后续输出,按空结果结算。"""
+        turn.held_timer = None
+        if (self.closed or self._current is not turn or turn.future.done()
+                or turn.held_raw is None):
+            return
+        task = asyncio.create_task(self._settle_held(turn))
+        self._settle_tasks.add(task)
+        task.add_done_callback(self._settle_tasks.discard)
+
+    async def _settle_held(self, turn: _PendingTurn) -> None:
+        raw, turn.held_raw = turn.held_raw, None
+        await self._settle(turn, ClaudeCliRunner._consume(raw, turn.recorder))
+
+    async def _settle(self, turn: _PendingTurn, got: dict) -> None:
+        self._drop_held(turn)
+        self._current = None  # 先清位(锁内由 _advance 重新占)
+        turn.future.set_result(got)
+        await self._advance()
 
     async def _advance(self) -> None:
         """一轮结算后推进:取下一个排队轮,喂给 CC 开自己的新一轮。
@@ -290,6 +365,7 @@ class _PooledSession:
         turns = ([self._current] if self._current else []) + list(self._pending)
         self._current, self._pending = None, deque()
         for t in turns:
+            self._drop_held(t)
             if not t.future.done():
                 t.future.set_exception(fatal(msg))
 
