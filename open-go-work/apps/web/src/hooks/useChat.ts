@@ -46,6 +46,7 @@ import {
   TRANSPORT_TIMEOUT_STATUSES,
   adoptServerTurns,
   classifySendFailure,
+  freshEarlier,
   hasServerEcho,
   maxUserTurnNo,
   needsWiderWindow,
@@ -529,7 +530,13 @@ export function useChat({
     }
   }, [cc])
 
-  /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插,锚定视口。 */
+  /** 轮次路径的「加载更早」:按 oldest_seq 游标取上一页前插,锚定视口。
+   *
+   *  一页可能什么都带不回来:事件窗口按 seq 硬切,整段落在超长轮体内时服务端把残轮
+   *  整块裁掉(返回 0 块),或者回来的块全是列表里已有的轮(横跨两页)。这两种都不是
+   *  「没有更早的了」(has_more 仍为真)——此前把它们当终点 more:false、游标也不动,
+   *  第一页空就永远翻不动(2026-11-30 实测主会话从游标起连续 8 页空,第 9 页才碰到
+   *  1926 事件的 955 轮的提问)。现在游标前进接着翻,一次最多 EARLIER_MAX_EMPTY_PAGES 页。 */
   async function loadEarlierTurns() {
     if (sessionId == null || loadingRef.current || turnsMore.oldest == null) return
     const sid = sessionId // 发起时刻的会话:响应回来时已切走则丢弃
@@ -538,20 +545,37 @@ export function useChat({
     const prevTop = el?.scrollTop ?? 0
     loadingRef.current = true
     setLoadingEarlier(true)
+    // 本次翻页里见过的轮(含列表里已有的):setTurns 是异步的,循环里不能靠 state 判重
+    const seen: Turn[] = [...turns]
+    let cursor: number | null = turnsMore.oldest
+    let landed = false
+    let settled = false
     try {
-      const res = await fetchSessionTurns(sid, 200, turnsMore.oldest)
-      if (sessionIdRef.current !== sid) return // 切会话竞态:旧响应不落新视图
-      if (res.blocks.length > 0) {
+      for (let page = 0; page < EARLIER_MAX_EMPTY_PAGES; page++) {
+        const res = await fetchSessionTurns(sid, 200, cursor)
+        if (sessionIdRef.current !== sid) return // 切会话竞态:旧响应不落新视图
         // 与现有轮同轮号的块不插:横跨两页的轮在上一页还会出现一次
-        setTurns((prev) => prependEarlier(prev, turnsFromBlocks(res.blocks, { live: false })))
-        setTurnsMore({ oldest: res.oldest_seq ?? null, more: !!res.has_more })
+        const fresh = freshEarlier(seen, turnsFromBlocks(res.blocks, { live: false }))
+        seen.unshift(...fresh)
+        cursor = res.oldest_seq ?? null
+        if (fresh.length > 0) {
+          landed = true
+          setTurns((prev) => prependEarlier(prev, fresh))
+        }
+        if (fresh.length > 0 || !res.has_more || cursor == null) {
+          setTurnsMore({ oldest: cursor, more: !!res.has_more })
+          settled = true
+          break
+        }
+        // 空页但还有更早:游标前进,接着翻
+      }
+      if (!settled) setTurnsMore({ oldest: cursor, more: true }) // 到达单次上限:下次触顶再续
+      if (landed) {
         // 视口锚定:前插后把 scrollTop 补上插入的高度——用户看到的内容
         // 不动,继续上滑才露出更早(否则视口跳到新页顶部)
         requestAnimationFrame(() => {
           if (el) el.scrollTop = el.scrollHeight - prevHeight + prevTop
         })
-      } else {
-        setTurnsMore({ oldest: turnsMore.oldest, more: false })
       }
     } catch {
       flashMsg("加载更早失败,再上滑重试")
@@ -560,6 +584,19 @@ export function useChat({
       setLoadingEarlier(false)
     }
   }
+
+  // 最新页装不满一屏:没有滚动条就发不出 scroll 事件,「触顶自动加载」永远不触发
+  // (2026-11-30 实测主会话首屏只剩 3 个气泡、555px = 视口高,桌面端怎么滚都翻不出
+  // 更早的)。装不满且有更早就主动翻一页;翻出来还装不满会再触发,直到溢出或没有更早。
+  // 不看 busy:这是补首屏,视口有锚定,不与流式内容抢滚动
+  useEffect(() => {
+    if (sessionId == null || histMode !== "turns" || !turnsMore.more) return
+    const el = scrollRef.current
+    if (!el || el.scrollHeight > el.clientHeight + 60) return
+    void loadEarlierTurns()
+    // loadEarlierTurns 随渲染更新;真正决定要不要重跑的只有这几项
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [turns, turnsMore, sessionId, histMode])
 
   /** 回滚后重拉当前会话轮次:整份替换,不走 mergeTurns——被裁掉的更早
    *  轮必须从视图消失(前缀保留逻辑恰恰会把它留下来)。指纹回填,
@@ -930,6 +967,16 @@ export function useChat({
     }
   }
 
+  // GenUI 卡片「跟进」入口:引用恒定。气泡组件是 memo 的,但 send 每次渲染都是新函数,
+  // 调用点写 onFollowUp={(p) => send(p)} 等于给每个气泡每次都换一个 prop → memo 全部
+  // 失效 → 计时器每秒 + 四路轮询每次落地都把全部气泡重渲染、markdown 重新解析
+  // (2026-11-30 实测 122 个气泡每拍 ~90ms)。这里用 ref 转发到最新的 send
+  const sendRef = useRef(send)
+  useEffect(() => {
+    sendRef.current = send
+  })
+  const followUp = useCallback((prompt: string) => void sendRef.current(prompt), [])
+
   /** /plan 出方案:assistant turn 换成方案卡片(按钮审批 + 轮询)。 */
   async function sendPlan(projectId: number, sessionId: number | undefined, task: string) {
     setInput("")
@@ -1165,6 +1212,7 @@ export function useChat({
     handleInputPaste,
     handleInputKeyDown,
     send,
+    followUp,
     sessionMode,
     cycleMode,
     planActive,
@@ -1229,6 +1277,9 @@ function numberOrNull(v: string | null): number | null {
 /** 最新事件窗口(首载与 5s 轮询共用):默认窗口被一个超长轮占满(0 块但
  *  has_more)时放宽到上限 500 条重取——拿回完整的最后一轮,不误回退转录视图
  *  (判据与缘由见 needsWiderWindow)。 */
+/** 「加载更早」单次最多连翻多少页:一页 200 条事件,12 页 = 2400 条,够跨过目前最长的轮(1926)。 */
+const EARLIER_MAX_EMPTY_PAGES = 12
+
 async function fetchTurnsWindow(sid: number, knownFp: number | null) {
   const res = await fetchSessionTurns(sid)
   return needsWiderWindow(res, knownFp) ? fetchSessionTurns(sid, 500) : res

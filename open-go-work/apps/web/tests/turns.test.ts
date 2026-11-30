@@ -7,6 +7,7 @@ import {
   TRANSPORT_TIMEOUT_STATUSES,
   adoptServerTurns,
   classifySendFailure,
+  freshEarlier,
   hasServerEcho,
   maxUserTurnNo,
   mergeTurns,
@@ -305,4 +306,40 @@ test("加载更早:与最新页同轮号的块不前插(横跨两页的轮不再
   const p2 = [u("新", { turnNo: 3 })], o2 = [u("旧", { turnNo: 2 })]
   const out2 = prependEarlier(p2, o2)
   assert.ok(out2[0] === o2[0] && out2[1] === p2[0])
+})
+
+test("轮询采纳但一个轮都没变:返回原数组本身(不再触发整表重渲染/目录轨重算/自动滚动)", () => {
+  // 2026-11-30 实测:有执行中轮时每 5s 采纳一次,mergeTurns 即使内容没变也返回新数组 →
+  // MessageRail 的 items 重算 + readActive() N 次强制布局、useChat 的 scrollIntoView 每拍触发
+  const prev = [u("问1", { turnNo: 1 }), a("答1", { turnNo: 1, at: "T1" }),
+                u("问2", { turnNo: 2 }), a("跑到一半", { turnNo: 2, at: "T2", executing: true })]
+  const same = [u("问1", { turnNo: 1 }), a("答1", { turnNo: 1, at: "T1" }),
+                u("问2", { turnNo: 2 }), a("跑到一半", { turnNo: 2, at: "T2", executing: true })]
+  assert.ok(mergeTurns(prev, same) === prev, "内容一字不差必须是同一个引用")
+  // 内容变了照旧返回新数组(未变轮保留旧引用)
+  const changed = [u("问1", { turnNo: 1 }), a("答1", { turnNo: 1, at: "T1" }),
+                   u("问2", { turnNo: 2 }), a("写完了", { turnNo: 2, at: "T2", executing: true })]
+  const out = mergeTurns(prev, changed)
+  assert.ok(out !== prev && out[0] === prev[0] && out[3] !== prev[3] && out[3].text === "写完了")
+  // 前插的旧轮 + 没变的新轮:同样是原数组
+  const withPrefix = [u("旧问", { turnNo: 0 }), a("旧答", { turnNo: 0 }), ...prev]
+  assert.ok(mergeTurns(withPrefix, same) === withPrefix)
+})
+
+test("加载更早:freshEarlier 只认这一页里真正新的轮——翻页循环靠它判断「这页有没有带来东西」", () => {
+  // 窗口整段落在超长轮体内时服务端回 0 块;或回的块全是最新页已有的轮(横跨两页)。
+  // 两种都不是「没有更早的了」:要继续往前翻,而不是 more:false
+  const have = [u("长活", { turnNo: 9 }), a("写到一半", { turnNo: 9, executing: true })]
+  assert.deepEqual(freshEarlier(have, []), [], "空页:没有新东西")
+  assert.deepEqual(freshEarlier(have, [u("长活", { turnNo: 9 }), a("", { turnNo: 9 })]), [],
+    "全是已有轮:没有新东西")
+  const older = [u("旧问", { turnNo: 8 }), a("旧答", { turnNo: 8 }), u("长活", { turnNo: 9 })]
+  const fresh = freshEarlier(have, older)
+  assert.deepEqual(fresh.map((t) => t.text), ["旧问", "旧答"])
+  // 没有轮号的(乐观份)永远算新;返回的是 older 里的原对象
+  const opt = u("发送中")
+  assert.ok(freshEarlier(have, [opt])[0] === opt)
+  // prependEarlier 就是 [...freshEarlier, ...prev]
+  const p = prependEarlier(have, older)
+  assert.ok(p.length === 4 && p[0] === older[0] && p[2] === have[0])
 })

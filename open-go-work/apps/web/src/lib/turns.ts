@@ -111,7 +111,12 @@ export function mergeTurns(prev: Turn[], next: Turn[]): Turn[] {
     seen.set(t.text, k)
     if ((echoed.get(t.text) ?? 0) < k) tail.push(t)
   }
-  return [...prefix, ...out, ...tail]
+  const result = [...prefix, ...out, ...tail]
+  // 一个轮都没变就还回原数组:调用方拿它当依赖(useEffect/useMemo),新数组会让
+  // 目录轨重算 + 逐条强制布局、自动滚动、整表重渲染每拍都来一遍——有执行中轮时
+  // 每 5s 采纳一次,内容常常一字不差(2026-11-30 实测)
+  if (result.length === prev.length && result.every((t, k) => t === prev[k])) return prev
+  return result
 }
 
 /** 服务端接管:相邻同文本 user 只留服务端份;plan 卡片重挂。
@@ -136,19 +141,27 @@ export function adoptServerTurns(prev: Turn[], next: Turn[]): Turn[] {
       (t) => t.role === "assistant" && !t.plan && t.text === pt.plan!.plan_text)
     if (idx >= 0) out[idx] = { ...out[idx], plan: pt.plan }
   }
+  // 同 mergeTurns:一字不差就还回原数组(调用方以引用判「有没有变」)
+  if (out.length === prev.length && out.every((t, k) => t === prev[k])) return prev
   return out
 }
 
-/** 「加载更早」取回的旧轮前插:与现有轮同轮号的块不插。
+/** 「加载更早」一页里真正是新的轮:与现有轮同轮号的块不算(没有轮号的乐观份永远算新)。
  *
  *  事件窗口按 seq 硬切,一轮可能横跨两页。在跑的轮在最新页是完整块(服务端把它的
  *  提问取回来了),翻到更早一页时它的前半段又会作为一个块出现——不去重就是同一条
- *  提问两个气泡,还是一对重复的 React key。以最新页为准(它更新、也更完整)。 */
-export function prependEarlier(prev: Turn[], older: Turn[]): Turn[] {
+ *  提问两个气泡,还是一对重复的 React key。以最新页为准(它更新、也更完整)。
+ *  单独导出:翻页循环靠「这一页 fresh 为空」判断要不要继续往前翻——空页(窗口整段
+ *  落在超长轮体内,服务端把残轮整块裁掉)和全是已有轮的页都不是「没有更早的了」。 */
+export function freshEarlier(prev: readonly Turn[], older: readonly Turn[]): Turn[] {
   const have = new Set<number>()
   for (const t of prev) if (t.turnNo != null) have.add(t.turnNo)
-  const fresh = older.filter((t) => t.turnNo == null || !have.has(t.turnNo))
-  return [...fresh, ...prev]
+  return older.filter((t) => t.turnNo == null || !have.has(t.turnNo))
+}
+
+/** 「加载更早」取回的旧轮前插 = 新轮在前,原列表原样在后。 */
+export function prependEarlier(prev: Turn[], older: Turn[]): Turn[] {
+  return [...freshEarlier(prev, older), ...prev]
 }
 
 /** 服务端一问一答的块 → 渲染轮(turns 历史)。

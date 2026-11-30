@@ -47,7 +47,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     sessionMode, cycleMode, planActive,
     refreshModels, changeModel, enabledModels,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
-    fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send,
+    fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send, followUp,
     openCmdPanel, typeCommand, projectFileSource,
   } = chat
 
@@ -199,7 +199,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             projectId={project?.id}
             onPlanAction={planAction}
             onRewind={rewindTo}
-            onFollowUp={(p) => void send(p)}
+            onFollowUp={followUp}
             live={statusSlotFor(t, i, statusCtx)}
           />
         ))}
