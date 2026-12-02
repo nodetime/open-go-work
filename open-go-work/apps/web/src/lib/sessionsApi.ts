@@ -130,6 +130,10 @@ export interface TurnStep {
   text: string
   payload: string
   at: string | null
+  /** 条目类型(词汇表 v1,六类,服务端纯函数派生):file_change /
+   *  command_execution / subagent / approval / search / other。
+   *  P3 才消费(分级渲染),旧服务端不带回此字段。 */
+  item_class?: string
 }
 
 export interface TurnBlock {
@@ -140,6 +144,9 @@ export interface TurnBlock {
   reply: string
   reply_at: string | null
   duration_sec: number
+  /** 消息级对账:该轮 result 回显的 user_message_uuids(吸收顺序);
+   *  旧轮/未回显为空数组。P3 插队对账才消费。 */
+  absorbed_uuids?: string[]
   deliveries: { channel: string; status: string; delivered_at?: string | null }[]
   /** 轮状态(服务端如实标注):running=此刻正被 CC 跑(全列表至多一块);
    *  queued=已收到、排队等前面的轮;done=其余(成功/失败/被停止/历史旧轮)。

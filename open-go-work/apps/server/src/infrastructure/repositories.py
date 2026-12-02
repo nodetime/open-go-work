@@ -981,6 +981,10 @@ class TurnEventRow(Base):
     tool: Mapped[str] = mapped_column(String(64), default="")
     text: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[str] = mapped_column(Text, default="")
+    # P0 uuid 对账(2026-12-02):msg_uuid 只进 prompt 行、absorbed_uuids 只进
+    # result 行——均可空不回填,旧数据语义不变;详情见 domain/turn_event.py
+    msg_uuid: Mapped[str | None] = mapped_column(Text, default=None)
+    absorbed_uuids: Mapped[str | None] = mapped_column(Text, default=None)
     outbound_id: Mapped[int | None] = mapped_column(default=None, index=True)
     trace_id: Mapped[str] = mapped_column(Text, default="")  # T2:轮 trace,时间线可查
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
@@ -1019,14 +1023,20 @@ class SqliteTurnEventStore:
     def append(
         self, session_id: int, turn_no: int, *, kind: str, tool: str = "",
         text: str = "", payload: str = "",
+        msg_uuid: str | None = None, absorbed_uuids: str | None = None,
     ) -> None:
         self.append_many(session_id, turn_no,
-                         [dict(kind=kind, tool=tool, text=text, payload=payload)])
+                         [dict(kind=kind, tool=tool, text=text, payload=payload,
+                               msg_uuid=msg_uuid, absorbed_uuids=absorbed_uuids)])
 
     def append_many(
         self, session_id: int, turn_no: int, rows: list[dict],
     ) -> None:
-        """批量落账(P1-7):一批一个事务、一次 max(seq),替代逐事件 fsync。"""
+        """批量落账(P1-7):一批一个事务、一次 max(seq),替代逐事件 fsync。
+
+        对账两列(P0)走 r.get:缓冲行由 _BoundRecorder 拼装,中间事件
+        不带这两个键,缺键即 NULL。
+        """
         if not rows:
             return
         with Session(self._engine) as s:
@@ -1036,6 +1046,7 @@ class SqliteTurnEventStore:
                     session_id=session_id, turn_no=turn_no, seq=seq,
                     kind=r["kind"], tool=r["tool"][:64], text=r["text"][:4000],
                     payload=r["payload"], trace_id=r.get("trace", ""),
+                    msg_uuid=r.get("msg_uuid"), absorbed_uuids=r.get("absorbed_uuids"),
                 ))
                 seq += 1
             s.commit()
@@ -1081,6 +1092,7 @@ class SqliteTurnEventStore:
                 TurnEvent(
                     id=r.id, session_id=r.session_id, turn_no=r.turn_no, seq=r.seq,
                     kind=r.kind, tool=r.tool, text=r.text, payload=r.payload,
+                    msg_uuid=r.msg_uuid, absorbed_uuids=r.absorbed_uuids,
                     outbound_id=r.outbound_id, created_at=r.created_at,
                 )
                 for r in reversed(rows)
@@ -1108,6 +1120,7 @@ class SqliteTurnEventStore:
                 TurnEvent(
                     id=r.id, session_id=r.session_id, turn_no=r.turn_no, seq=r.seq,
                     kind=r.kind, tool=r.tool, text=r.text, payload=r.payload,
+                    msg_uuid=r.msg_uuid, absorbed_uuids=r.absorbed_uuids,
                     outbound_id=r.outbound_id, created_at=r.created_at,
                 )
                 for r in rows
@@ -1150,11 +1163,15 @@ class _BoundRecorder:
             self._turn = 0
         return self._turn
 
-    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
+    def append(
+        self, *, kind: str, tool: str = "", text: str = "", payload: str = "",
+        msg_uuid: str | None = None, absorbed_uuids: str | None = None,
+    ) -> None:
         if not self._turn:
             return  # 未 begin(异常路径):宁缺毋假
         self._buf.append(dict(kind=kind, tool=tool, text=text, payload=payload,
-                               trace=cur_trace()))
+                              msg_uuid=msg_uuid, absorbed_uuids=absorbed_uuids,
+                              trace=cur_trace()))
         if kind in self._KINDS_NOW or len(self._buf) >= self._FLUSH_AT:
             self.flush()
 

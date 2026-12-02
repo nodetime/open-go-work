@@ -66,6 +66,7 @@ class FakeClaude:
         permission_mode: str | None = None,
         new_session_id: str | None = None,
         recorder=None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         self.calls.append(
             {
@@ -76,6 +77,7 @@ class FakeClaude:
                 "model": model,
                 "permission_mode": permission_mode,
                 "recorder": recorder,
+                "msg_uuid": msg_uuid,
             }
         )
         if self.error is not None:
@@ -931,6 +933,54 @@ def test_turns脏payload不打断时间线(env):
     r = client.get(f"/api/sessions/{s.id}/turns")
     assert r.status_code == 200
     assert all(b["attachments"] == [] for b in r.json()["blocks"])
+
+
+def test_chat生成msg_uuid_prompt事件与runner同值(env):
+    """P0 S1:web 链在锚 prompt 事件时生成 uuid4,并同值传给 runner——
+    stdin 随行进 CC,result 的 user_message_uuids 回显才有对账基准。"""
+    from uuid import UUID
+
+    client, st, fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    r = client.post("/api/chat",
+                    json={"project_id": project.id, "session_id": s.id, "text": "对账"})
+    assert r.status_code == 200
+    mu = fake.calls[-1]["msg_uuid"]
+    assert mu and UUID(mu).version == 4  # 合法 uuid4(不是写死的哨兵值)
+    # prompt 事件行存的正是它:对账 = 事件列 ↔ result 回显数组
+    prompts = [e for e in st.turn_events.events_of(s.id) if e.kind == "prompt"]
+    assert prompts[-1].msg_uuid == mu
+
+
+def test_turns透出absorbed_uuids与item_class(env):
+    """P0 S2:块级 absorbed_uuids(result 事件的回显数组,没有则空列表)、
+    步骤级 item_class(纯函数按工具名派生,不落库)。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "对账线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="跑任务", msg_uuid="u-1")
+    for tool in ("Bash", "Edit", "Agent", "ExitPlanMode", "WebSearch", "TodoWrite"):
+        rec.append(kind="tool_use", tool=tool, text="x")
+    rec.append(kind="thinking", text="想")  # 无 tool:thinking 步骤天然 other
+    rec.append(kind="result", text="完", absorbed_uuids='["u-1", "u-2"]')
+    rec.flush()
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert b["absorbed_uuids"] == ["u-1", "u-2"]
+    got = [(stp["tool"], stp["item_class"]) for stp in b["steps"]]
+    assert got == [("Bash", "command_execution"), ("Edit", "file_change"),
+                   ("Agent", "subagent"), ("ExitPlanMode", "approval"),
+                   ("WebSearch", "search"), ("TodoWrite", "other"),
+                   ("", "other")]
+
+    # 旧会话(无 uuid 数据):空列表 / other,而不是缺键或 500
+    p2 = st.projects.create("wxid_t", "旧项目")
+    s2 = st.sessions.ensure_current(p2.id, "旧线")
+    rec2 = st.turn_events.recorder_for(s2.id)
+    _seed_turns(rec2, [("prompt", "旧问"), ("thinking", "旧想"), ("result", "旧答")])
+    b2 = client.get(f"/api/sessions/{s2.id}/turns").json()["blocks"][0]
+    assert b2["absorbed_uuids"] == []
+    assert b2["steps"][0]["item_class"] == "other"
 
 
 def test_会话资源端点_活动采样空闲给最近值(env, monkeypatch):

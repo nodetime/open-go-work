@@ -14,7 +14,7 @@ from infrastructure.claude_runner import _PooledSession
 
 
 class _Rec:
-    """recorder 桩:记录 append。"""
+    """recorder 桩:记录 append(含 P0 对账字段 msg_uuid/absorbed_uuids)。"""
 
     def __init__(self) -> None:
         self.events: list[dict] = []
@@ -22,8 +22,11 @@ class _Rec:
     def begin(self) -> int:
         return 1
 
-    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
-        self.events.append(dict(kind=kind, tool=tool, text=text, payload=payload))
+    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "",
+               msg_uuid: str | None = None,
+               absorbed_uuids: str | None = None) -> None:
+        self.events.append(dict(kind=kind, tool=tool, text=text, payload=payload,
+                                msg_uuid=msg_uuid, absorbed_uuids=absorbed_uuids))
 
 
 class _FakeStdin:
@@ -216,6 +219,67 @@ def test_close幂等_SIGTERM优雅_未完成轮报错():
             await fA
         await s.close()  # 幂等:不炸不重复发信号
         assert proc.signals == [signal.SIGTERM]
+
+    asyncio.run(scenario())
+
+
+# ---- P0 地基 S1:uuid 随行对账 -------------------------------------------
+# wire 事实(2026-12-02 实测,CC 2.1.332):stdin 的 user 行 uuid 唯一生效
+# 位置是顶层字段(放 message 内会被忽略);result 行顶层回显
+# user_message_uuids(按吸收顺序)。详见 tmp/ogw-verify/brief-p0-foundation.md。
+
+def test_stdin的user行带顶层uuid_不传则省略():
+    """对账 ID 随消息进 CC:msg_uuid 传入 → user 行带顶层 uuid;未传 → 不写
+    该键(空串/None 写进去是脏 wire 格式,CC 端行为未定义)。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        mu = "11111111-2222-4333-8444-555555555555"
+        fA = await s.submit("问A", _Rec(), msg_uuid=mu)
+        line = json.loads(proc.stdin.written[0])
+        assert line["uuid"] == mu  # 顶层字段(message 内会被 CC 忽略,实验钉死)
+        assert line["type"] == "user"
+        assert line["message"]["content"] == "问A"  # 其余 wire 格式不受影响
+        proc._line(_result("终A"))
+        await fA
+        await asyncio.sleep(0.01)
+        fB = await s.submit("问B", _Rec())  # 未传 msg_uuid(如 /compact)
+        assert "uuid" not in json.loads(proc.stdin.written[1])
+        proc._line(_result("终B"))
+        await fB
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_result落账带absorbed_uuids_无回显则不传():
+    """result 行的 user_message_uuids(按吸收顺序)落进对账列;旧版 CC/异常
+    行没有该字段时不传 absorbed_uuids(库列为 NULL,视图给空列表)。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        rec = _Rec()
+        fA = await s.submit("问A", rec, msg_uuid="uuid-a")
+        proc._line({"type": "result", "result": "终A", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-a", "uuid-b"]})
+        await fA
+        res = [e for e in rec.events if e["kind"] == "result"]
+        assert len(res) == 1
+        assert json.loads(res[0]["absorbed_uuids"]) == ["uuid-a", "uuid-b"]
+        # 其余 result 落账字段照旧(全文进 payload 是 turns 视图的依据)
+        assert res[0]["text"] == "终A" and "终A" in res[0]["payload"]
+
+        rec2 = _Rec()
+        fB = await s.submit("问B", rec2)
+        proc._line(_result("终B"))  # 旧版 CC:无 user_message_uuids 字段
+        await fB
+        res2 = [e for e in rec2.events if e["kind"] == "result"]
+        assert res2[0]["absorbed_uuids"] is None  # 不传 → 列为 NULL
+        await s.close()
 
     asyncio.run(scenario())
 

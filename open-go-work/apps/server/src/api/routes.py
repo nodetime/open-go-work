@@ -15,6 +15,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
+from uuid import uuid4
 
 import qrcode
 import qrcode.image.svg
@@ -106,6 +107,7 @@ from application.ports import (
 from application.rewind_service import RewindError, rewind_session
 from application.schedule_service import ScheduleService
 from application.session_issuer import issue_for_turn
+from domain.item_class import item_class
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, session_model_alias
 from domain.permission_mode import cc_arg, normalize
@@ -481,11 +483,15 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     # web 回复不走 IM:outbound_id 恒空,徽标语义天然正确(无=没走 IM)。
     turn_events = request.app.state.turn_events
     recorder = turn_events.recorder_for(session.id) if turn_events else None
+    # P0 对账:锚 prompt 事件时生成消息 uuid,同值随 stdin 进 CC——
+    # result 的 user_message_uuids 回显据此对账(无 recorder 则无处可对,留空)
+    msg_uuid = str(uuid4()) if recorder else None
     if recorder:
         recorder.begin()
         # 附件结构化入 payload(ADR-009):时间线缩略图不靠文本提取
         recorder.append(kind="prompt", text=body.text,
-                        payload=json.dumps({"attachments": paths}))
+                        payload=json.dumps({"attachments": paths}),
+                        msg_uuid=msg_uuid)
     # ADR-007 首轮平台派 id(与微信链同款公共编排,锚点先行)
     new_sid = issue_for_turn(
         claude, sessions_store, session, project.cwd,
@@ -507,6 +513,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
                 model=model,
                 permission_mode=cc_arg(session.permission_mode),
                 recorder=recorder,
+                msg_uuid=msg_uuid,
                 **({"new_session_id": new_sid} if new_sid else {}),
             )
     except asyncio.CancelledError:
@@ -1762,11 +1769,13 @@ async def session_turns(
                 except (json.JSONDecodeError, AttributeError, TypeError):
                     b.reply = e.text
                 b.reply_at = to_display(e.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
+                b.absorbed_uuids = _absorbed_uuids(e)
             else:
                 b.steps.append(TurnStepItem(
                     seq=e.seq, kind=e.kind, tool=e.tool, text=e.text,
                     at=to_display(e.created_at, "%m-%d %H:%M"),
                     payload=_step_detail(e),
+                    item_class=item_class(e.tool),
                 ))
                 if e.kind == "error":
                     last_error = e
@@ -1885,6 +1894,21 @@ def _step_detail(e) -> str:
         except (json.JSONDecodeError, AttributeError):
             pass
     return body[:6000]
+
+
+def _absorbed_uuids(e) -> list[str]:
+    """result 事件的对账数组(列存 JSON 字符串)→ list。
+
+    脏值/缺列(旧轮、降级轮)一律空列表:增强字段不许打断时间线——
+    与附件解析同一条纪律(turns 500 实报教训)。
+    """
+    if not e.absorbed_uuids:
+        return []
+    with contextlib.suppress(Exception):
+        vals = json.loads(e.absorbed_uuids)
+        if isinstance(vals, list):
+            return [str(x) for x in vals]
+    return []
 
 
 # ---- 轮次状态(/turns 的 state 字段)------------------------------------------

@@ -125,6 +125,8 @@ class _PendingTurn:
     saw_output: bool = False  # 这一轮收到过 CC 的内容行(assistant / user)
     held_raw: str | None = None  # 被扣住的空壳结果原文(结算时才落账)
     held_timer: asyncio.TimerHandle | None = None  # 宽限计时器
+    # P0 对账:随 stdin user 行顶层进 CC 的消息 uuid(None=不带,如 /compact)
+    msg_uuid: str | None = None
 
 
 def _mark_started(recorder) -> None:
@@ -183,7 +185,9 @@ class _PooledSession:
         if self._proc.stderr is not None:
             self._err_task = asyncio.create_task(self._drain_err())
 
-    async def submit(self, prompt: str, recorder) -> asyncio.Future:
+    async def submit(
+        self, prompt: str, recorder, msg_uuid: str | None = None
+    ) -> asyncio.Future:
         """喂一轮:返回收 result 的 future。
 
         空闲则占 current 并立即写 stdin;忙则只入队**不写**——当前 CC
@@ -191,6 +195,7 @@ class _PooledSession:
         已是行为漂移,生产实查曾致事件错位一格且不自愈),串行化到结算后
         由 _advance 喂入,保证一次 begin = 一轮 CC = 一个 result。
         断管 = 进程已死:取消本轮并回收。
+        msg_uuid:消息级对账 id(P0),随 user 行顶层进 CC。
         """
         async with self._lock:
             if self.closed:
@@ -198,7 +203,7 @@ class _PooledSession:
                     f"会话 {self.sid[:8]} 进程已回收,本次未送达(下次将重起)")
             turn = _PendingTurn(
                 future=asyncio.get_running_loop().create_future(),
-                recorder=recorder, prompt=prompt)
+                recorder=recorder, prompt=prompt, msg_uuid=msg_uuid)
             # 占位须同时看队列:结算间隙(当前轮清位、_advance 未及喂)新到
             # 消息若只看 _current 会插队于已排队者之前——FIFO 由队列先行
             if self._current is None and not self._pending:
@@ -214,10 +219,13 @@ class _PooledSession:
 
         写入成功才落 start:排队的轮要到 _advance 走到这里才有 start,
         排队期间账本里只有 prompt——界面据此区分排队中与执行中。
+        uuid 是顶层字段才生效(放 message 对象内会被 CC 忽略,实验钉死,
+        2026-12-02);未生成(None=脚本类调用)则不写该键,不发脏值。
         """
-        line = json.dumps(
-            {"type": "user", "message": {"role": "user", "content": turn.prompt}},
-            ensure_ascii=False) + "\n"
+        obj = {"type": "user", "message": {"role": "user", "content": turn.prompt}}
+        if turn.msg_uuid:
+            obj["uuid"] = turn.msg_uuid
+        line = json.dumps(obj, ensure_ascii=False) + "\n"
         try:
             self._proc.stdin.write(line.encode())
             await self._proc.stdin.drain()
@@ -593,6 +601,7 @@ class ClaudeCliRunner:
         recorder=None,
         approval: bool = False,
         new_session_id: str | None = None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         """执行入口,唯一带重试语义的一层(参数契约见 ports.ClaudeRunner)。
 
@@ -607,7 +616,8 @@ class ClaudeCliRunner:
         kw = dict(packs=packs, cwd=cwd, model=model,
                   permission_mode=permission_mode,
                   recorder=recorder,
-                  approval=approval, new_session_id=new_session_id)
+                  approval=approval, new_session_id=new_session_id,
+                  msg_uuid=msg_uuid)
         try:
             return await self._dispatch(prompt, session_id, **kw)
         except ClaudeTimeoutError:
@@ -620,10 +630,12 @@ class ClaudeCliRunner:
             # 会话可能已过期/被清理:降级为新会话重跑一次。
             # recorder 重开一轮:旧轮留作失败尝试的过程账,不与新流混叠;
             # 新轮重锚 prompt——调用方只在首轮锚一次,降级轮的提问气泡
-            # 由这里补(记录的是实际重发的完整 prompt)。
+            # 由这里补(记录的是实际重发的完整 prompt);对账锚的是
+            # 「这条消息」不是「第几次尝试」,msg_uuid 一并带上。
             if recorder is not None:
                 recorder.begin()
-                recorder.append(kind="prompt", text=prompt[:4000], payload=prompt)
+                recorder.append(kind="prompt", text=prompt[:4000], payload=prompt,
+                                msg_uuid=msg_uuid)
             return await self._exec(prompt, None, **kw)
 
     async def _dispatch(self, prompt: str, session_id: str | None, *,
@@ -726,6 +738,7 @@ class ClaudeCliRunner:
         permission_mode: str | None = None,
         recorder=None,
         approval: bool = False,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         """池路径(ADR-004):复用长驻进程,写 stdin + FIFO 等 result。
 
@@ -778,7 +791,7 @@ class ClaudeCliRunner:
             self._bg_closes.add(_t)
             _t.add_done_callback(self._bg_closes.discard)
         try:
-            fut = await session.submit(prompt, recorder)  # 出锁:管道拥塞不串行化他人
+            fut = await session.submit(prompt, recorder, msg_uuid)  # 出锁:管道拥塞不串行化他人
         except ClaudeExecutionError:
             # 首喂即败(CC 升级改输入协议的最可能表现):出池交顶层降级
             async with self._pool_lock:
@@ -978,9 +991,13 @@ class ClaudeCliRunner:
         recorder=None,
         approval: bool = False,
         new_session_id: str | None = None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         """单次 subprocess 执行(无重试),干三件事:拼 argv、备 env、收结果。
 
+        msg_uuid 在此路径无法随行(prompt 走命令行参数,stream-json 的
+        stdin 通道不用)——收下但忽略,对账退回旧行为;参数仍在是为了
+        run() 的重试 kw 透传不挑路径。
         argv:基础 -p+json,按需追加 --resume/--permission-mode/--model/--plugin-dir;
         模型最终只有一个 --model,优先级 model(网关别名)> 全局默认
         (claude_model),一律绑网关;网关不可用抛 GatewayUnavailableError;
@@ -1107,10 +1124,20 @@ class ClaudeCliRunner:
             # 终态也落账:text 列是 4000 截断摘要,payload 全量保真——
             # 轮次视图以它取全文回复,超长回复刷新后不再永久截尾
             if recorder is not None:
+                # P0 对账:顶层 user_message_uuids 是 CC 回显的吸收清单
+                # (按并入顺序,含被并进在跑轮的排队消息)。只在真有
+                # 非空数组时传——旧版 CC 无此字段/空数组都落 NULL,
+                # 视图侧统一给空列表,读端零分支。
+                extra: dict[str, str] = {}
+                echoed = ev.get("user_message_uuids")
+                if isinstance(echoed, list) and echoed:
+                    extra["absorbed_uuids"] = json.dumps(
+                        [str(u) for u in echoed], ensure_ascii=False)
                 recorder.append(
                     kind="result",
                     text=_redact(str(ev.get("result") or ""))[:4000],
                     payload=_redact(json.dumps(ev, ensure_ascii=False)),
+                    **extra,
                 )
             return ev
         if etype not in ("assistant", "user") or recorder is None:

@@ -441,6 +441,9 @@ class TurnStepItem(BaseModel):
     text: str = ""
     payload: str = ""  # 原始事件详情(截断):点击步骤展开看全文
     at: str | None = None
+    # 条目类型(P0 词汇表 v1,六类):组装时按工具名纯函数派生,不落库——
+    # 词汇表升级即全量生效;P3 前端按此分级渲染(命令卡/文件改动卡/…)
+    item_class: str = "other"
 
 
 class TurnBlockItem(BaseModel):
@@ -456,6 +459,9 @@ class TurnBlockItem(BaseModel):
     turn_no: int
     prompt: str = ""
     attachments: list[str] = []  # 轮附件路径(结构化,ADR-009 时间线缩略图数据源)
+    # 消息级对账(P0):该轮 result 事件回显的 user_message_uuids(吸收顺序,
+    # 含被并进在跑轮的排队消息);无 uuid 数据(旧轮/未回显)给空列表
+    absorbed_uuids: list[str] = []
     steps: list[TurnStepItem] = []  # 中间过程(thinking/工具往返;首末 text 除外)
     reply: str = ""  # 最终 assistant 文本(轮末 text;无 result 时取 error 文本)
     reply_at: str | None = None

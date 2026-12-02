@@ -28,6 +28,11 @@ class TurnEvent:
     tool: str = ""  # 工具名(tool_use 时)
     text: str = ""  # 显示正文(摘要/截断)
     payload: str = ""  # 原始事件 JSON
+    # P0 uuid 对账:prompt 行存调用方生成的消息 uuid(随 stdin 顶层进 CC),
+    # result 行存 CC 回显的 user_message_uuids(JSON 数组字符串,按吸收顺序)。
+    # 两列均可空:旧数据/无对账场景(None)语义不变。
+    msg_uuid: str | None = None
+    absorbed_uuids: str | None = None
     outbound_id: int | None = None
     id: int | None = None
     created_at: datetime | None = None

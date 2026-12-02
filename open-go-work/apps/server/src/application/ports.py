@@ -136,7 +136,10 @@ class TurnRecorder(Protocol):
     """
 
     def begin(self) -> int: ...
-    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None: ...
+    def append(
+        self, *, kind: str, tool: str = "", text: str = "", payload: str = "",
+        msg_uuid: str | None = None, absorbed_uuids: str | None = None,
+    ) -> None: ...
     def bind_outbound(self, outbound_id: int) -> None: ...
 
 
@@ -154,6 +157,7 @@ class TurnEventStore(Protocol):
     def append(
         self, session_id: int, turn_no: int, *, kind: str, tool: str = "",
         text: str = "", payload: str = "",
+        msg_uuid: str | None = None, absorbed_uuids: str | None = None,
     ) -> None: ...
     def bind_outbound(self, session_id: int, turn_no: int, outbound_id: int) -> None: ...
 
@@ -200,6 +204,7 @@ class ClaudeRunner(Protocol):
         recorder: TurnRecorder | None = None,
         approval: bool = False,
         new_session_id: str | None = None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         """执行并等待完成;失败语义由实现兜底,调用方不重试。
 
@@ -211,6 +216,9 @@ class ClaudeRunner(Protocol):
           抛 GatewayUnavailableError 快速失败,不降级直连(ADR-014 D2);
         - permission_mode:透传 CC --permission-mode(plan/bypassPermissions);
     - new_session_id:首建时平台派生的出生证 id(ADR-007),与 session_id 互斥;
+        - msg_uuid:消息级对账 id(P0):池路径随 stdin user 行顶层进 CC,
+          result 的 user_message_uuids 回显由实现落 recorder;one-shot 路径
+          prompt 走 argv 无法随行,留空即可(对账退回旧行为);
         - approval:挂审批桥(仅 supports_approval=True 的实现认此参);
         - 超时抛 ClaudeTimeoutError(等待即惩罚,不重试)。
         """

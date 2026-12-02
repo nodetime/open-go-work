@@ -552,8 +552,11 @@ class _Rec:
         self.begins.append(n)
         return n
 
-    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "") -> None:
-        self.events.append(dict(kind=kind, tool=tool, text=text, payload=payload))
+    def append(self, *, kind: str, tool: str = "", text: str = "", payload: str = "",
+               msg_uuid: str | None = None,
+               absorbed_uuids: str | None = None) -> None:
+        self.events.append(dict(kind=kind, tool=tool, text=text, payload=payload,
+                                msg_uuid=msg_uuid, absorbed_uuids=absorbed_uuids))
 
     def bind_outbound(self, outbound_id: int) -> None:
         pass
@@ -672,6 +675,50 @@ async def test_result终态落账_全文进payload不受4000截断(monkeypatch):
     assert len(finals) == 1
     assert finals[0]["text"] == long_reply[:4000]  # 摘要列截断
     assert long_reply in finals[0]["payload"]  # payload 全文
+
+
+async def test_one_shot带msg_uuid_留空不炸(monkeypatch):
+    """P0 S1:one-shot 的 prompt 走命令行参数,uuid 无法随行——msg_uuid
+    收下但忽略(对账退回旧行为),绝不因多传一个参数炸掉执行。"""
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings())
+    result = await r.run("问题", recorder=rec, msg_uuid="u-oneshot")
+    assert result.text == "答案"  # 执行照常到终态
+    # one-shot 无 stdin 喂 user 行:对账字段全空(prompt 由调用方落,不在此链)
+    assert all(e["msg_uuid"] is None and e["absorbed_uuids"] is None
+               for e in rec.events)
+
+
+async def test_result带user_message_uuids_落账absorbed(monkeypatch):
+    """P0 S1:result 顶层的 user_message_uuids 回显(吸收顺序)落对账列。"""
+    stream = (
+        '{"type":"result","result":"答","session_id":"s-new",'
+        '"user_message_uuids":["u-1","u-2"]}\n'
+    )
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=stream)])
+    r = ClaudeCliRunner(settings())
+    await r.run("问题", recorder=rec)
+    res = [e for e in rec.events if e["kind"] == "result"]
+    assert json.loads(res[0]["absorbed_uuids"]) == ["u-1", "u-2"]
+
+
+async def test_降级重跑_prompt重锚带上msg_uuid(monkeypatch):
+    """P0 S1:降级重跑分支重开一轮补 prompt 时,msg_uuid 一并带上——
+    对账锚的是「这条消息」,不是「第几次尝试」。"""
+    calls, _ = make_runner(
+        monkeypatch, [FakeProc(1, stderr="No conversation found"), FakeProc(0, stdout=OK_JSON)]
+    )
+    r = ClaudeCliRunner(settings())
+    rec = _Rec()
+    rec.begin()  # 模拟调用方首轮锚定(routes/process_message 的职责)
+    await r.run("问题", session_id="s-expired", recorder=rec, msg_uuid="u-retry")
+    assert len(calls) == 2
+    prompts = [e for e in rec.events if e["kind"] == "prompt"]
+    assert len(prompts) == 1 and prompts[0]["msg_uuid"] == "u-retry"
 
 
 async def test_信号杀死不降级重跑_急停即停(monkeypatch):

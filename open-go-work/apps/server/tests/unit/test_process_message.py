@@ -169,6 +169,7 @@ class FakeClaude:
         self.cwds: list[str | None] = []
         self.models: list[str | None] = []
         self.modes: list[str | None] = []
+        self.msg_uuids: list[str | None] = []  # P0 S1:对账 uuid 透传记录
         self.compacts: list[tuple[str, str | None, str | None]] = []
         self.compact_error: Exception | None = None
         self.busy = False  # rewind 防忙线
@@ -199,6 +200,7 @@ class FakeClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         new_session_id: str | None = None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         self.prompts.append(prompt)
         self.session_ids.append(session_id)
@@ -206,6 +208,7 @@ class FakeClaude:
         self.cwds.append(cwd)
         self.models.append(model)
         self.modes.append(permission_mode)
+        self.msg_uuids.append(msg_uuid)
         return ClaudeResult(text=self.answer, session_id=f"sess-{len(self.prompts)}")
 
 
@@ -254,6 +257,7 @@ class FailingClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         new_session_id: str | None = None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
 
@@ -505,6 +509,7 @@ class SlowClaude:
         model: str | None = None,
         permission_mode: str | None = None,
         new_session_id: str | None = None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
         return ClaudeResult(text="慢工出细活", session_id="s1")
@@ -890,6 +895,41 @@ async def test_无session锚点不带标签():
         session_tag=True, claude=NoSessionClaude())
     await uc.execute(make_msg())
     assert replier.replies[-1] == "答案"
+
+
+async def test_微信链锚prompt生成msg_uuid_runner同值():
+    """P0 S1:主路径落 prompt 事件时生成 uuid4 并传给 runner——
+    事件列与 stdin 随行的是同一个值,result 回显才能对上账。"""
+    from uuid import UUID
+
+    class _Events:
+        """最小事件仓:只录 append 明细(主路径只消费 recorder_for)。"""
+
+        def __init__(self) -> None:
+            self.appends: list[dict] = []
+
+        def recorder_for(self, session_id: int):
+            store = self
+
+            class _R:
+                def begin(self) -> int:
+                    return 1
+
+                def append(self, *, kind: str, **kw) -> None:
+                    store.appends.append(dict(kind=kind, **kw))
+
+                def bind_outbound(self, outbound_id: int) -> None:
+                    pass
+
+            return _R()
+
+    te = _Events()
+    uc, _replier, claude, _sh, _l, _p = make_use_case(turn_events=te)
+    assert await uc.execute(make_msg("对账用")) == "replied"
+    mu = claude.msg_uuids[-1]
+    assert mu and UUID(mu).version == 4  # 每条消息现生成,不是常量哨兵
+    prompts = [a for a in te.appends if a["kind"] == "prompt"]
+    assert len(prompts) == 1 and prompts[0]["msg_uuid"] == mu
 
 
 async def test_标签开关关_回复保持原样():

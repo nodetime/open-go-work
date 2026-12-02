@@ -18,6 +18,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
+from uuid import uuid4
 
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
@@ -230,6 +231,9 @@ class ProcessMessage:
         recorder = (
             self._turn_events.recorder_for(session.id) if self._turn_events else None
         )
+        # P0 对账:锚 prompt 事件时生成消息 uuid,同值随 stdin 进 CC——
+        # result 的 user_message_uuids 回显据此对账(无 recorder 则无处可对,留空)
+        msg_uuid = str(uuid4()) if recorder else None
         if recorder:
             recorder.begin()  # 开轮:事件流与外键链的锚点(recorder 已绑定会话)
             # 附件结构化入 payload(ADR-009):text 保持注入全文(历史行为),
@@ -239,6 +243,7 @@ class ProcessMessage:
                 payload=json.dumps(
                     {"attachments": list(msg.attachments)}
                     if msg.attachments else {}),
+                msg_uuid=msg_uuid,
             )
         # ADR-007 首轮平台派 id:锚点先行(spawn 前落库),败退 CC 自产
         # (公共编排,web 链 routes 同款——语义单点)
@@ -249,7 +254,7 @@ class ProcessMessage:
             msg, session.cc_session_id, prompt, selection.packs, project.cwd,
             model=model, recorder=recorder,
             permission_mode=cc_arg(session.permission_mode),
-            new_session_id=new_sid,
+            new_session_id=new_sid, msg_uuid=msg_uuid,
         )
         if result.session_id:
             self._sessions.save_cc_session(
@@ -932,6 +937,7 @@ class ProcessMessage:
         permission_mode: str | None = None,
         recorder=None,
         new_session_id: str | None = None,
+        msg_uuid: str | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
@@ -958,6 +964,7 @@ class ProcessMessage:
                     permission_mode=permission_mode,
                     recorder=recorder,
                     new_session_id=new_session_id or None,
+                    msg_uuid=msg_uuid,
                 )
             )
             if interval <= 0:

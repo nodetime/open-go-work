@@ -67,3 +67,20 @@ def test_start即时落_界面立刻从排队中翻成执行中(recorder):
     # 领域种类表要认它:events_of 构造 TurnEvent 时会校验 kind
     store = recorder._store
     assert [e.kind for e in store.events_of(1)] == ["prompt", "start"]
+
+
+def test_对账字段随行落账_prompt与result各归各列(recorder):
+    """P0 S1:msg_uuid 只进 prompt 行、absorbed_uuids 只进 result 行——
+    两列可空,不传即 NULL(旧数据/无对账场景零迁移成本)。"""
+    recorder.append(kind="prompt", text="问", msg_uuid="u-1")
+    recorder.append(kind="result", text="终", absorbed_uuids='["u-1"]')
+    with Session(recorder._engine) as s:
+        rows = {r.kind: r for r in s.scalars(select(TurnEventRow))}
+    assert rows["prompt"].msg_uuid == "u-1"
+    assert rows["prompt"].absorbed_uuids is None
+    assert rows["result"].absorbed_uuids == '["u-1"]'
+    assert rows["result"].msg_uuid is None
+    # 读回路径(events_of)同样带出:turns 视图的块级对账靠它
+    evs = recorder._store.events_of(1)
+    assert evs[0].msg_uuid == "u-1" and evs[0].absorbed_uuids is None
+    assert evs[1].absorbed_uuids == '["u-1"]' and evs[1].msg_uuid is None

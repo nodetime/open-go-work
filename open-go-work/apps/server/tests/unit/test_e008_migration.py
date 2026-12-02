@@ -110,4 +110,46 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
-    assert version == "e014"  # head: …e012(观测两列) → e013(模式列) → e014(端口登记)
+    # head: …e012(观测两列) → e013(模式列) → e014(端口登记) → e015(uuid 对账)
+    assert version == "e015"
+
+
+def test_e015_uuid对账两列_升级补列_降级删列_存量不回填(tmp_path, monkeypatch):
+    """P0 S1 迁移:msg_uuid/absorbed_uuids 可空加入,存量行保持 NULL;
+    downgrade 对称删列(仿 e011 trace_id 的写法)。"""
+    import sqlite3
+    db = tmp_path / "old.db"
+    c = sqlite3.connect(db)
+    # 真实 e014 库的 turn_event 已带 trace_id(e011 补的)
+    c.execute("CREATE TABLE turn_event (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+              "session_id INTEGER, turn_no INTEGER, seq INTEGER, kind VARCHAR(16),"
+              "tool VARCHAR(64), text TEXT, payload TEXT, outbound_id INTEGER,"
+              "trace_id TEXT, created_at DATETIME)")
+    c.execute("INSERT INTO turn_event (session_id, turn_no, seq, kind, trace_id)"
+              " VALUES (1, 1, 1, 'prompt', 't-1')")
+    c.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+    c.execute("INSERT INTO alembic_version VALUES ('e014')")
+    c.commit()
+    c.close()
+
+    def _cols() -> list[str]:
+        conn = sqlite3.connect(db)
+        out = [r[1] for r in conn.execute("PRAGMA table_info(turn_event)")]
+        conn.close()
+        return out
+
+    monkeypatch.setenv("OGW_DB_PATH", str(db))
+    run(db, "e015", monkeypatch)  # 升级:补两列
+    assert {"msg_uuid", "absorbed_uuids"} <= set(_cols())
+    conn = sqlite3.connect(db)
+    row = conn.execute(
+        "SELECT msg_uuid, absorbed_uuids FROM turn_event WHERE seq=1").fetchone()
+    ver = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    conn.close()
+    assert row == (None, None)  # 存量不回填:旧数据无对账语义
+    assert ver == "e015"
+
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
+    command.downgrade(cfg, "e014")  # 降级:对称删列
+    assert not ({"msg_uuid", "absorbed_uuids"} & set(_cols()))
