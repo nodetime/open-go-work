@@ -198,6 +198,7 @@ function TurnBubble({
   onPlanAction,
   onRewind,
   onFollowUp,
+  onJumpTurn,
   live,
 }: {
   turn: Turn
@@ -205,6 +206,8 @@ function TurnBubble({
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
   onRewind: (turnNo: number, text: string) => Promise<void>
   onFollowUp?: (prompt: string) => void
+  /** P1 已并入标注:点「已并入第 N 轮」跳到目标轮(滚动定位);未传退纯文本 */
+  onJumpTurn?: (turnNo: number) => void
   /** 画在未结束轮气泡里的状态行(由 statusSlotFor 给):执行中的轮 = 执行行
    *  (带计时与任务提示);排队中的轮 = 合并的排队提示。执行中的轮不传则退回单纯的
    *  typing 点;排队中的轮不传则整个气泡不画(提问气泡照常,它后面没有可看的东西)。 */
@@ -397,6 +400,21 @@ function TurnBubble({
           onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
           onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
         />
+      ) : turn.mergedInto != null ? (
+        /* P1 已并入:忙时插队的消息被 CC 并进在跑的轮一起回答——回复不复制
+           (挂在吸收轮,复制会双份),只指路;点按跳到目标轮看全文 */
+        <p className="text-xs text-muted-foreground">
+          {onJumpTurn ? (
+            <button
+              className="rounded px-0.5 py-0.5 underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground active:text-foreground"
+              onClick={() => onJumpTurn(turn.mergedInto!)}
+            >
+              ↩ 已并入第 {turn.mergedInto} 轮一起回答
+            </button>
+          ) : (
+            <span>↩ 已并入第 {turn.mergedInto} 轮一起回答</span>
+          )}
+        </p>
       ) : turn.queued ? (
         /* 排队中:还没开始,不计时、不转圈(状态行由调用方传,只挂在最后一条排队轮上) */
         live
@@ -731,10 +749,35 @@ export function DispatchCopy() {
   )
 }
 
+/** P1 失败闸门黄条:上一轮失败,排队消息已暂停自动喂入(Orca 式闸门——
+ *  失败后不再自动重试喂消息,人工确认才继续);「恢复」清闸门并按序补喂。 */
+export function QueuePausedBar({
+  onResume,
+  busyResume,
+}: {
+  onResume: () => void
+  busyResume?: boolean
+}) {
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-400"
+    >
+      <span className="shrink-0">⚠ 上一轮失败,排队消息已暂停</span>
+      <button
+        disabled={busyResume}
+        onClick={onResume}
+        className="ml-auto shrink-0 rounded-md border border-amber-500/60 px-2 py-0.5 font-medium transition-colors hover:bg-amber-500/20 active:bg-amber-500/20 disabled:opacity-50"
+      >
+        {busyResume ? "恢复中…" : "恢复"}
+      </button>
+    </div>
+  )
+}
+
 /** 排队中提示行:同一会话一次只跑一轮,后到的消息要等。不计时——它还没开始,
  *  挂个「执行中 Ns」只会让人以为卡住了(2026-11-30 用户实报)。 */
-export function QueuedIndicator({ count }: { count: number }) {
-  return (
+export function QueuedIndicator({ count }: { count: number }) {  return (
     <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground" aria-label="排队中">
       <span className="inline-flex shrink-0 gap-1" aria-hidden>
         <span className="size-1.5 rounded-full bg-muted-foreground/45" />

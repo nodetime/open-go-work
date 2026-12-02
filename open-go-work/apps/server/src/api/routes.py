@@ -1731,6 +1731,8 @@ async def session_turns(
     if before_seq is None:
         turns = _pull_back_running(store, session_id, evs, turns)
     blocks: list[TurnBlockItem] = []
+    prompt_uuid: dict[int, str | None] = {}  # P1:轮 → 提问的 msg_uuid(已并入判定)
+    absorbed_of: dict[int, list[str]] = {}  # P1:轮 → result 回显的吸收清单
     for turn_no, group in turns.items():
         if all(e.kind == "rewind" for e in group):
             continue  # 被裁轮只剩回滚留痕:整轮不出块(空壳会被当成执行中)
@@ -1744,8 +1746,11 @@ async def session_turns(
                 continue  # 回滚留痕只落账不渲染:被裁轮的空壳块会成假消息
             if e.kind == "start":
                 continue  # 只是状态依据,不进步骤:步骤条里不该多出一行
+            if e.kind in ("queue_paused", "queue_resumed"):
+                continue  # P1 闸门状态标记:不是过程事件,不进步骤条
             if e.kind == "prompt":
                 b.prompt = e.text
+                prompt_uuid[turn_no] = e.msg_uuid
                 # 附件是增强字段:任何脏 payload 都不许打断时间线(P0 实报:
                 # payload 为 JSON 数组/数字时 .get 抛 AttributeError → 500)
                 with contextlib.suppress(Exception):
@@ -1770,6 +1775,7 @@ async def session_turns(
                     b.reply = e.text
                 b.reply_at = to_display(e.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
                 b.absorbed_uuids = _absorbed_uuids(e)
+                absorbed_of[turn_no] = b.absorbed_uuids
             else:
                 b.steps.append(TurnStepItem(
                     seq=e.seq, kind=e.kind, tool=e.tool, text=e.text,
@@ -1790,6 +1796,18 @@ async def session_turns(
                 max(0.0, (group[-1].created_at - t0).total_seconds()), 1
             )
         blocks.append(b)
+    # P1 已并入标注:uuid → 吸收它的轮号;提问的 msg_uuid 命中时,该轮的
+    # 回复挂在吸收轮(result 的 absorbed_uuids),本块标 merged_into。
+    # 窗口内判定(轻量起步):吸收轮不在窗口时算不出,前端按普通轮渲染
+    absorber: dict[str, int] = {}
+    for tn, uuids in absorbed_of.items():
+        for u in uuids:
+            absorber.setdefault(u, tn)
+    for b in blocks:
+        pu = prompt_uuid.get(b.turn_no)
+        target = absorber.get(pu or "")
+        if target is not None and target != b.turn_no:
+            b.merged_into = target
     # 轮边界裁剪:事件窗口按 seq 硬切,起点若落在某轮中间,该轮缺
     # prompt → 时间线出现"空消息"假象(用户实报:消息显示两次/附件
     # 看似丢失,实为残轮+重发)。残首轮整轮不出块;oldest_seq 仍是
@@ -1832,7 +1850,39 @@ async def session_turns(
     return TurnsResponse(
         fingerprint=evs[-1].seq, blocks=blocks,
         oldest_seq=evs[0].seq, has_more=len(evs) >= limit,
+        # P1 S2:闸门开着(池内该会话 error 终态后暂停喂入)→ 前端画黄条
+        queue_paused=bool(
+            cc_anchor and getattr(claude, "queue_paused", None)
+            and claude.queue_paused(cc_anchor)
+        ),
     )
+
+
+@router.post("/api/sessions/{session_id}/queue/resume")
+async def session_queue_resume(request: Request, session_id: int) -> dict:
+    """P1 S2 恢复失败闸门:error 终态后该会话的排队消息暂停自动喂入
+    (Orca 式闸门);这里清暂停标记并把暂停期间积累的排队消息按序喂回。
+    恢复事实落一笔 queue_resumed 到该会话最近一轮(账本即状态,不加表)。"""
+    _admin(request)
+    sessions: SessionStore = request.app.state.sessions
+    session = sessions.get(session_id)
+    if session is None:
+        raise HTTPException(404, f"会话 {session_id} 不存在")
+    claude = request.app.state.claude
+    resumed = False
+    if session.cc_session_id and getattr(claude, "resume_queue", None):
+        try:
+            resumed = await claude.resume_queue(session.cc_session_id)
+        except Exception as e:
+            raise HTTPException(502, f"恢复失败:{e}") from e
+    if not resumed:
+        raise HTTPException(409, "该会话没有暂停中的排队消息(可能已恢复或池已回收)")
+    store = request.app.state.turn_events
+    if store is not None:
+        latest = store.latest_turn_no(session_id)
+        if latest is not None:
+            store.append(session_id, latest, kind="queue_resumed", text="恢复")
+    return {"ok": True, "message": "已恢复:排队消息将按序继续执行"}
 
 
 @router.post("/api/sessions/{session_id}/rewind")
@@ -1973,6 +2023,11 @@ def _mark_turn_states(
     live: list[tuple[TurnBlockItem, list]] = []
     for b in blocks:
         group = turns.get(b.turn_no, [])
+        if b.merged_into is not None:
+            # P1 已并入:回复挂在吸收轮(absorbed_uuids),它有 start 无终态,
+            # 不豁免会被误标 running(轮号比吸收者大)——已终局,直接 done
+            b.state = "done"
+            continue
         if b.turn_no in interrupted or any(e.kind in _TERMINAL_KINDS for e in group):
             b.state = "done"
             continue

@@ -147,6 +147,9 @@ export interface TurnBlock {
   /** 消息级对账:该轮 result 回显的 user_message_uuids(吸收顺序);
    *  旧轮/未回显为空数组。P3 插队对账才消费。 */
   absorbed_uuids?: string[]
+  /** P1 已并入标注:该轮提问被并进第 N 轮一起回答(回复挂在 N 轮的
+   *  absorbed_uuids 上)——前端渲染「↩ 已并入第 N 轮」;未被并入为空。 */
+  merged_into?: number | null
   deliveries: { channel: string; status: string; delivered_at?: string | null }[]
   /** 轮状态(服务端如实标注):running=此刻正被 CC 跑(全列表至多一块);
    *  queued=已收到、排队等前面的轮;done=其余(成功/失败/被停止/历史旧轮)。
@@ -159,6 +162,9 @@ export interface TurnsResponse {
   blocks: TurnBlock[]
   oldest_seq?: number | null // 本页最旧事件 seq(「加载更早」的翻页游标)
   has_more?: boolean // 还有更早的轮
+  /** P1 失败闸门:error 终态后排队消息暂停自动喂入——前端画黄条+恢复入口;
+   *  旧服务端不带回,视为未暂停。 */
+  queue_paused?: boolean
 }
 
 export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: number) {
@@ -166,6 +172,14 @@ export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: nu
     ? `limit=${limit}&before_seq=${beforeSeq}`
     : `limit=${limit}`
   return getJson<TurnsResponse>(`/api/sessions/${sessionId}/turns?${q}`)
+}
+
+/** P1 失败闸门恢复:清暂停标记,暂停期间积累的排队消息按序继续执行。
+ *  409 = 该会话没有暂停中的排队消息(可能已恢复或池已回收)。 */
+export function resumeQueue(
+  sessionId: number,
+): Promise<{ ok: boolean; message: string }> {
+  return postJson(`/api/sessions/${sessionId}/queue/resume`, {})
 }
 
 /** 回滚:anchorText 优先按消息文本定位截断点(轮号与转录天然可能错位——

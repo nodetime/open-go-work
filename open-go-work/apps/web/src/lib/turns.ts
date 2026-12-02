@@ -20,6 +20,7 @@ export interface Turn {
   executing?: boolean // 执行中轮(此刻正被 CC 跑):渲染执行行
   queued?: boolean // 排队中轮(已收到,等前面的轮跑完才执行):不计时,渲染排队提示
   attachments?: string[] // 轮附件路径(结构化,ADR-009):时间线缩略图数据源
+  mergedInto?: number // P1 已并入:这轮提问被并进第 N 轮一起回答(回复挂在 N 轮)
 }
 
 interface _Seg {
@@ -214,6 +215,18 @@ export function turnsFromBlocks(
         turnNo: b.turn_no,
         attachments: b.attachments?.length ? b.attachments : undefined,
       })
+    }
+    if (b.merged_into != null) {
+      // P1 已并入:提问气泡照常,回复区只画「已并入第 N 轮」提示(不复制
+      // 回复正文——它挂在吸收轮,复制会双份);可点跳转到第 N 轮
+      out.push({
+        role: "assistant",
+        text: "",
+        turnNo: b.turn_no,
+        mergedInto: b.merged_into,
+        at: b.reply_at ?? undefined,
+      })
+      return
     }
     if (!open && (retried || !text)) return // 残轮没有正文:不画空气泡,更不画「执行中」
     out.push({

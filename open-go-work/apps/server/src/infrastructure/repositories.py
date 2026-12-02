@@ -1011,6 +1011,17 @@ class SqliteTurnEventStore:
             ).first()
             return (cur or 0) + 1
 
+    def latest_turn_no(self, session_id: int) -> int | None:
+        """该会话最近的轮号(无事件为 None)——P1 会话级状态事件
+        (queue_resumed)的落账锚点。"""
+        with Session(self._engine) as s:
+            return s.scalars(
+                select(TurnEventRow.turn_no)
+                .where(TurnEventRow.session_id == session_id)
+                .order_by(TurnEventRow.turn_no.desc())
+                .limit(1)
+            ).first()
+
     def _next_seq(self, s: Session, session_id: int) -> int:
         cur = s.scalars(
             select(TurnEventRow.seq)

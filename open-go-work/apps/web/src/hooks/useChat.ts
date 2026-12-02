@@ -19,6 +19,7 @@ import {
   fetchSessionTurns,
   fetchSessions,
   patchSession,
+  resumeQueue as resumeQueueApi,
   rewindSession,
   type CcLink,
   type ChatSession,
@@ -140,6 +141,9 @@ export function useChat({
   // 轮次路径一次取全量,before_seq 分页留待后续)
   const [histLimit, setHistLimit] = useState(60)
   const [histMode, setHistMode] = useState<"turns" | "legacy">("legacy")
+  // P1 失败闸门:error 终态后排队消息暂停自动喂入——会话头黄条 + 恢复按钮。
+  // 内存态不产生事件(指纹不变),轮询即使 fp 相同也要刷新这一位
+  const [queuePaused, setQueuePaused] = useState(false)
   // 轮次路径的「加载更早」翻页游标(legacy 走 histLimit 重拉,两套不混)
   const [turnsMore, setTurnsMore] = useState<{ oldest: number | null; more: boolean }>({
     oldest: null,
@@ -385,6 +389,7 @@ export function useChat({
         if (!alive) return
         if (res.blocks.length > 0) {
           setHistMode("turns")
+          setQueuePaused(!!res.queue_paused)
           const blocks = turnsFromBlocks(res.blocks)
           // plan 锚定新线:adopt 合并——整组替换会顶掉乐观 plan 卡(批准
           // 按钮的载体);普通切会话仍是干净替换
@@ -429,6 +434,8 @@ export function useChat({
           // 切会话瞬间的在途响应不许落新视图(串台 + 指纹污染)
           if (!alive || sessionIdRef.current !== sessionId) return
           if (res.blocks.length === 0) return
+          // 闸门是内存态不产生事件:指纹相同也得刷这一位(同值 setState 自动去重)
+          setQueuePaused(!!res.queue_paused)
           if (fpRef.current !== null && res.fingerprint === fpRef.current) {
             // 指纹没变,但列表里还有「执行中/排队中」:照样采纳。服务端有些改判不产生
             // 新事件(冷启动宽限到期、180 秒死轮甄别),只按指纹过滤的话界面会一直
@@ -632,6 +639,21 @@ export function useChat({
     },
     [reloadTurns],
   )
+
+  /** P1 失败闸门恢复:清暂停标记,排队的消息按序继续;成功后立即刷新
+   *  (闸门开合都是内存态,指纹可能没变,等下一拍轮询会慢半拍)。 */
+  const resumePausedQueue = useCallback(async () => {
+    const sid = sessionIdRef.current
+    if (sid == null) return
+    try {
+      await resumeQueueApi(sid)
+      setQueuePaused(false)
+      await reloadTurns()
+      void ccTickRef.current?.() // 队列重新喂入:池状态同步刷一拍
+    } catch (e) {
+      flashMsg(errText(e, "恢复失败"))
+    }
+  }, [reloadTurns])
 
   /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。 */
   async function newSession() {
@@ -1238,6 +1260,9 @@ export function useChat({
     imTask,
     error,
     killRunning,
+    // P1 失败闸门
+    queuePaused,
+    resumePausedQueue,
     // 会话管理
     newSession,
     pickSession,

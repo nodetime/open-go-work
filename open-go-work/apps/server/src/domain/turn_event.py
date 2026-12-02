@@ -14,6 +14,10 @@ from datetime import datetime
 
 TURN_KINDS = (
     "prompt", "start", "text", "thinking", "tool_use", "tool_result", "result", "error", "rewind",
+    # P1 失败闸门(S2)的会话级状态标记:error 终态后排队消息暂停自动喂入
+    # (queue_paused 落在结算轮)、resume 端点恢复(queue_resumed 落在最近轮)。
+    # 只作状态依据(黄条/已并入),不进步骤条渲染。
+    "queue_paused", "queue_resumed",
 )
 
 

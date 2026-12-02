@@ -421,6 +421,9 @@ class TurnsResponse(BaseModel):
     blocks: list[TurnBlockItem]
     oldest_seq: int | None = None
     has_more: bool = False
+    # P1 S2 失败闸门:error 终态后排队消息暂停喂入(前端画黄条+恢复入口);
+    # 无暂停/旧调用方恒 False
+    queue_paused: bool = False
 
 
 class CCInstallIn(BaseModel):
@@ -462,6 +465,10 @@ class TurnBlockItem(BaseModel):
     # 消息级对账(P0):该轮 result 事件回显的 user_message_uuids(吸收顺序,
     # 含被并进在跑轮的排队消息);无 uuid 数据(旧轮/未回显)给空列表
     absorbed_uuids: list[str] = []
+    # P1 S4 已并入标注:该轮提问被并进第 N 轮一起回答(本轮回显为空、回复
+    # 挂在第 N 轮的 absorbed_uuids 上)——服务端组装时算一次,前端据此渲染
+    # 「↩ 已并入第 N 轮」而不复制回复正文;未被并入为 None
+    merged_into: int | None = None
     steps: list[TurnStepItem] = []  # 中间过程(thinking/工具往返;首末 text 除外)
     reply: str = ""  # 最终 assistant 文本(轮末 text;无 result 时取 error 文本)
     reply_at: str | None = None

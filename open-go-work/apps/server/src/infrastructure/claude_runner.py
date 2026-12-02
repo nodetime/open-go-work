@@ -127,6 +127,27 @@ class _PendingTurn:
     held_timer: asyncio.TimerHandle | None = None  # 宽限计时器
     # P0 对账:随 stdin user 行顶层进 CC 的消息 uuid(None=不带,如 /compact)
     msg_uuid: str | None = None
+    # P1 真插队:这轮的 user 行已经写进 stdin(忙时直写/已被喂过)——
+    # _advance 再轮到它时不重写(CC 已收到,重写=同一条消息执行两遍)
+    stdin_sent: bool = False
+
+
+def _record_result(recorder, ev: dict) -> None:
+    """result 行落账(轮结算与 S3 自唤醒收口共用):text 列是 4000 截断
+    摘要,payload 全量保真——轮次视图以它取全文回复;P0 对账的吸收清单
+    (user_message_uuids,按吸收顺序)只在真有非空数组时传,旧版 CC 无此
+    字段/空数组都落 NULL,读端统一给空列表。"""
+    extra: dict[str, str] = {}
+    echoed = ev.get("user_message_uuids")
+    if isinstance(echoed, list) and echoed:
+        extra["absorbed_uuids"] = json.dumps(
+            [str(u) for u in echoed], ensure_ascii=False)
+    recorder.append(
+        kind="result",
+        text=_redact(str(ev.get("result") or ""))[:4000],
+        payload=_redact(json.dumps(ev, ensure_ascii=False)),
+        **extra,
+    )
 
 
 def _mark_started(recorder) -> None:
@@ -166,6 +187,14 @@ class _PooledSession:
         self._err_task: asyncio.Task | None = None
         self._err_buf = bytearray()
         self._settle_tasks: set[asyncio.Task] = set()  # 宽限期结算任务(持引用防 GC)
+        # P1 真插队:已被某条 result 的 user_message_uuids 回显吸收过的 uuid
+        # (_advance 据此跳过已吸收的队头,兜底 result 处理未及移除的窗口)
+        self._absorbed: set[str] = set()
+        # P1 S2 失败闸门:error 终态后置位——排队消息不再自动喂入,等 resume
+        self._paused = False
+        # P1 S3 自唤醒收口:最近一个带 recorder 结算的轮——无等待方的 result
+        # 记到它的账上(该会话最近一轮)
+        self._last_recorder: object | None = None
 
     # ---- 生命周期 ------------------------------------------------------
     @property
@@ -190,10 +219,12 @@ class _PooledSession:
     ) -> asyncio.Future:
         """喂一轮:返回收 result 的 future。
 
-        空闲则占 current 并立即写 stdin;忙则只入队**不写**——当前 CC
-        会把轮中到达的消息并进正在跑的那轮(ADR-004 T4 的"排队成下一轮"
-        已是行为漂移,生产实查曾致事件错位一格且不自愈),串行化到结算后
-        由 _advance 喂入,保证一次 begin = 一轮 CC = 一个 result。
+        空闲则占 current 并立即写 stdin;忙时**带 uuid 的消息也直写 stdin**
+        (P1 真插队,2026-12-01/02 沙盒实验钉死):CC 自己决定并进在跑的
+        轮(工具做完就看到)还是排成下一轮,归属由 result 的
+        user_message_uuids 回显对账(见 _reader)。无 uuid 的提交
+        (/compact、旧调用方)仍只入队不写——result 无法对账,直写会错
+        归属(ADR-004 D9 串行化的教训)。失败闸门内(_paused)一律只入队。
         断管 = 进程已死:取消本轮并回收。
         msg_uuid:消息级对账 id(P0),随 user 行顶层进 CC。
         """
@@ -206,11 +237,15 @@ class _PooledSession:
                 recorder=recorder, prompt=prompt, msg_uuid=msg_uuid)
             # 占位须同时看队列:结算间隙(当前轮清位、_advance 未及喂)新到
             # 消息若只看 _current 会插队于已排队者之前——FIFO 由队列先行
-            if self._current is None and not self._pending:
+            if self._current is None and not self._pending and not self._paused:
                 self._current = turn
                 await self._write_turn(turn)
             else:
                 self._pending.append(turn)
+                if turn.msg_uuid and not self._paused:
+                    # 真插队:忙时直写。锁内写与 _advance 的喂入互斥,
+                    # stdin 行序 = submit 序(CC 按 stdin 到达序处理)
+                    await self._write_turn(turn)
             self.touch()
             return turn.future
 
@@ -237,6 +272,7 @@ class _PooledSession:
             await self.close()
             raise ClaudeExecutionError(
                 f"stdin 写入失败(进程已回收): {e}") from e
+        turn.stdin_sent = True
         _mark_started(turn.recorder)
 
     async def close(self, *, grace: float = 15.0, fatal: bool = False) -> None:
@@ -294,14 +330,24 @@ class _PooledSession:
                     raw, cur.recorder if cur is not None else None)
                 if isinstance(got, dict):  # result:本轮终态
                     self.touch()
-                    if cur is None or cur.future.done():
-                        # 无等待轮的 result(CC 自发/已取消的轮):容错记日志,
-                        # 不炸 reader 也不误结算他人——result 永不挪用
-                        logger.warning(
-                            "池会话 %s 收到无等待轮的 result,已忽略: %s",
-                            self.sid[:8], str(got.get("result") or "")[:80])
-                    else:
+                    echoed = self._echoed_uuids(got)
+                    cur_live = cur is not None and not cur.future.done()
+                    if cur_live and echoed and cur.msg_uuid not in echoed \
+                            and self._match_pending(echoed):
+                        # CC 先为某个直写轮开了轮(它的 stdin 行早于 current
+                        # 的——老式轮被 _advance 喂晚于直写):结算被回显的
+                        # 排队轮,current 原地继续等自己的 result
+                        self._wake_absorbed(got, echoed)
+                    elif cur_live:
+                        # 现行规则:结算 current(回显含它/回显为空/陌生 uuid)
                         await self._settle(cur, got)
+                    elif self._match_pending(echoed):
+                        # 无 current:被 CC 排成独立轮的直写消息到了
+                        # (闸门/时序窗口里等着的)——按回显唤醒
+                        self._wake_absorbed(got, echoed)
+                        await self._advance()
+                    else:
+                        self._orphan_result(got, cur)
         finally:
             self.closed = True  # 进程已死:会话报废,池须清除
             detail = self._err_tail()
@@ -356,26 +402,107 @@ class _PooledSession:
     async def _settle(self, turn: _PendingTurn, got: dict) -> None:
         self._drop_held(turn)
         self._current = None  # 先清位(锁内由 _advance 重新占)
+        if turn.recorder is not None:
+            self._last_recorder = turn.recorder  # S3 自唤醒收口的落账口
+        echoed = self._echoed_uuids(got)
+        if echoed:
+            # 并入轮:回显里其余 uuid 对应的排队轮一并被这条 result 结算
+            self._wake_absorbed(got, echoed)
+        self._gate_on_error(turn, got)
         turn.future.set_result(got)
         await self._advance()
+
+    def _gate_on_error(self, turn: _PendingTurn, got: dict) -> None:
+        """S2 失败闸门(Orca 式):error 终态(is_error 且非「⏹ 人为停止」
+        类文案)后置位 _paused——该会话后续排队的消息不再自动喂入
+        (_advance 封口、submit 不直写),等 resume 端点;暂停事实落一笔
+        queue_paused(账本即状态,不加表)。人为停止(急停/⏹)不触发。"""
+        if self._paused or not got.get("is_error"):
+            return
+        if str(got.get("result") or "").lstrip().startswith("⏹"):
+            return
+        self._paused = True
+        if turn.recorder is not None:
+            try:
+                turn.recorder.append(
+                    kind="queue_paused",
+                    text=str(got.get("result") or "")[:200])
+            except Exception:
+                logger.warning("queue_paused 落账失败(不影响执行)", exc_info=True)
+        logger.warning(
+            "池会话 %s error 终态,排队消息暂停喂入(等 resume): %s",
+            self.sid[:8], str(got.get("result") or "")[:120])
+
+    async def resume_queue(self) -> bool:
+        """S2 恢复:清暂停标记并推进队列(暂停期间积累的排队消息按序喂入)。
+        未暂停/已闭返回 False(端点据此回 409)。"""
+        async with self._lock:
+            if self.closed or not self._paused:
+                return False
+            self._paused = False
+        await self._advance()
+        return True
+
+    def _echoed_uuids(self, got: dict) -> list[str]:
+        """result 顶层 user_message_uuids(按吸收顺序);脏值/缺失给空表。"""
+        echoed = got.get("user_message_uuids")
+        if isinstance(echoed, list) and echoed:
+            return [str(u) for u in echoed if u]
+        return []
+
+    def _match_pending(self, echoed: list[str]) -> bool:
+        """排队轮里有没有回显命中的(msg_uuid 匹配)。"""
+        return any(p.msg_uuid and p.msg_uuid in echoed for p in self._pending)
+
+    def _wake_absorbed(self, got: dict, echoed: list[str]) -> None:
+        """回显唤醒:result 的 user_message_uuids 里每个 uuid 对应的排队轮
+        都拿这一条 result(并入轮:一个 result 结算多个 future)。
+
+        无 await 点:与持锁 submit 对 _pending 的访问天然互斥(单线程事件
+        循环,协程不跨界)。已结算/取消的轮跳过;匹配的轮从队列移除。
+        """
+        self._absorbed.update(echoed)
+        for p in list(self._pending):
+            if p.msg_uuid and p.msg_uuid in echoed and not p.future.done():
+                self._pending.remove(p)
+                p.future.set_result(got)
+
+    def _orphan_result(self, got: dict, cur: _PendingTurn | None) -> None:
+        """S3 自唤醒收口:无等待方的 result(CC 自开的新轮,后台任务完成)
+        记到该会话最近一轮的账上——回复不再随 reader 忽略而丢失。没有可
+        落账的轮(该会话还没结算过带 recorder 的轮)照旧丢弃记日志。"""
+        rec = cur.recorder if cur is not None else self._last_recorder
+        if rec is None:
+            logger.warning(
+                "池会话 %s 收到无等待轮的 result,已丢弃: %s",
+                self.sid[:8], str(got.get("result") or "")[:80])
+            return
+        _record_result(rec, got)
 
     async def _advance(self) -> None:
         """一轮结算后推进:取下一个排队轮,喂给 CC 开自己的新一轮。
 
-        串行化(ADR-004 D9 原语义恢复):排队消息此刻才进 stdin,CC 为它
-        单独产 result——「一次 begin = 一轮 CC = 一个 result」的归属不变量
-        由此时序保证。锁内原子(与 submit 竞争占位,恰一个赢家)。
+        P1 真插队后两类队头:直写过的(stdin_sent)只置 current 不重写——
+        CC 已收到它的行,会自己为它开轮;没写过的(无 uuid 老式/闸门期间
+        积累的)此刻喂入。已被某次回显吸收的(uuid 命中 _absorbed)跳过
+        取下一个(result 处理未及移除的兜底)。闸门内(_paused)不推进。
+        锁内原子(与 submit 竞争占位,恰一个赢家)。
         """
         async with self._lock:
             if self.closed or self._current is not None:
                 return  # 会话已死 / 并发 submit 已占位
-            if not self._pending:
-                return
-            nxt = self._pending.popleft()
-            self._current = nxt
-            # 断管:close 已把在途/排队轮全部报错,reader 不外抛
-            with contextlib.suppress(ClaudeExecutionError):
-                await self._write_turn(nxt)
+            if self._paused:
+                return  # S2 失败闸门:排队消息等 resume 端点
+            while self._pending:
+                nxt = self._pending.popleft()
+                if nxt.msg_uuid and nxt.msg_uuid in self._absorbed:
+                    continue  # 已被并入轮吸收(future 已醒):不喂不占位
+                self._current = nxt
+                if not nxt.stdin_sent:
+                    # 断管:close 已把在途/排队轮全部报错,reader 不外抛
+                    with contextlib.suppress(ClaudeExecutionError):
+                        await self._write_turn(nxt)
+                break
 
     async def _drain_err(self) -> None:
         while True:
@@ -524,6 +651,20 @@ class ClaudeCliRunner:
         if s is None or s.closed:
             return None
         return s._proc.pid
+
+    def queue_paused(self, cc_session_id: str) -> bool:
+        """S2 闸门状态:该 CC 会话是否因 error 终态暂停了排队喂入
+        (/turns 透出给前端画黄条;不在池 = 没有排队的,恒 False)。"""
+        s = self._pool.get(cc_session_id)
+        return s is not None and not s.closed and s._paused
+
+    async def resume_queue(self, cc_session_id: str) -> bool:
+        """S2 恢复闸门:清暂停标记并按序喂入积累的排队消息。
+        会话不在池/未暂停返回 False(端点据此回 409)。"""
+        s = self._pool.get(cc_session_id)
+        if s is None or s.closed:
+            return False
+        return await s.resume_queue()
 
     async def close_pool(self, *, fatal: bool = False) -> None:
         """优雅停机:全池 SIGTERM 收口(lifespan finally 调;开关关时池恒空)。
@@ -1121,24 +1262,9 @@ class ClaudeCliRunner:
             return None
         etype = ev.get("type")
         if etype == "result":
-            # 终态也落账:text 列是 4000 截断摘要,payload 全量保真——
-            # 轮次视图以它取全文回复,超长回复刷新后不再永久截尾
+            # 终态也落账(text 摘要/payload 全量/吸收清单,见 _record_result)
             if recorder is not None:
-                # P0 对账:顶层 user_message_uuids 是 CC 回显的吸收清单
-                # (按并入顺序,含被并进在跑轮的排队消息)。只在真有
-                # 非空数组时传——旧版 CC 无此字段/空数组都落 NULL,
-                # 视图侧统一给空列表,读端零分支。
-                extra: dict[str, str] = {}
-                echoed = ev.get("user_message_uuids")
-                if isinstance(echoed, list) and echoed:
-                    extra["absorbed_uuids"] = json.dumps(
-                        [str(u) for u in echoed], ensure_ascii=False)
-                recorder.append(
-                    kind="result",
-                    text=_redact(str(ev.get("result") or ""))[:4000],
-                    payload=_redact(json.dumps(ev, ensure_ascii=False)),
-                    **extra,
-                )
+                _record_result(recorder, ev)
             return ev
         if etype not in ("assistant", "user") or recorder is None:
             return None

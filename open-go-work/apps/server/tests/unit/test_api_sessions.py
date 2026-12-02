@@ -1327,3 +1327,80 @@ def test_客户端断开_中断标记同时落error_轮立刻算终态(env):
     assert ("error", "⏹ 发送方中断,本轮已取消") in kinds, kinds
     b = client.get(f"/api/sessions/{cur.id}/turns").json()["blocks"][0]
     assert b["reply"] == "⏹ 发送方中断,本轮已取消" and b["state"] == "done"
+
+
+# ---------------------------------------------------------------- P1 真插队
+def test_turns已并入标注_merged_into(env):
+    """P1 S4 服务端:块 A 的 absorbed_uuids 覆盖块 B 的 prompt msg_uuid 时,
+    B 标 merged_into=A 的轮号——被并入的轮有 start 无 result,不标会被误判
+    执行中;state 强制 done(已终局),前端据此渲染「已并入第 N 轮」。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="问一", msg_uuid="u1")
+    rec.append(kind="start")
+    rec.append(kind="result", text="答一", payload="{}",
+               absorbed_uuids='["u1"]')
+    rec.begin()
+    rec.append(kind="prompt", text="问二(插队)", msg_uuid="u2")
+    rec.append(kind="start")  # 直写即 start;result 挂在吸收它的轮
+    rec.begin()
+    rec.append(kind="prompt", text="问三", msg_uuid="u3")
+    rec.append(kind="start")
+    rec.append(kind="result", text="答二答三一并", payload="{}",
+               absorbed_uuids='["u3", "u2"]')
+    rec.flush()
+    blocks = {b["turn_no"]: b for b in client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]}
+    assert blocks[2]["merged_into"] == 3, "问二被第 3 轮吸收"
+    assert blocks[2]["state"] == "done", "已并入的轮是终局,不再转圈"
+    assert blocks[1]["merged_into"] is None and blocks[3]["merged_into"] is None
+
+
+def test_turns透出queue_paused(env):
+    """P1 S2:闸门状态随 /turns 透出(前端画黄条);未暂停/无池会话恒 False。"""
+    client, st, fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    st.sessions.save_cc_session(s.id, "cc-p1")
+    rec = st.turn_events.recorder_for(s.id)
+    _seed_turns(rec, [("prompt", "问"), ("start", ""), ("text", "答")])
+
+    r = client.get(f"/api/sessions/{s.id}/turns").json()
+    assert r["queue_paused"] is False  # fake 无 queue_paused 属性:防御回 False
+
+    fake.queue_paused = lambda cc: True
+    r = client.get(f"/api/sessions/{s.id}/turns").json()
+    assert r["queue_paused"] is True
+
+
+def test_queue_resume端点_恢复并落账(env):
+    """P1 S2:resume 端点调 runner 恢复闸门,落一笔 queue_resumed 到最近一轮;
+    queue_paused/queue_resumed 不进步骤条(状态标记,不是过程事件)。"""
+    client, st, fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    st.sessions.save_cc_session(s.id, "cc-p1")
+    rec = st.turn_events.recorder_for(s.id)
+    _seed_turns(rec, [("prompt", "问"), ("start", ""), ("result", "答")])
+
+    # 404:会话不存在
+    assert client.post("/api/sessions/9999/queue/resume").status_code == 404
+    # 409:会话在但闸门没开(runner 侧无暂停)
+    r = client.post(f"/api/sessions/{s.id}/queue/resume")
+    assert r.status_code == 409
+
+    calls: list[str] = []
+
+    async def _resume(cc: str) -> bool:
+        calls.append(cc)
+        return True
+
+    fake.resume_queue = _resume
+    r = client.post(f"/api/sessions/{s.id}/queue/resume")
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert calls == ["cc-p1"]
+    kinds = [(e.kind, e.text) for e in st.turn_events.events_of(s.id)]
+    assert ("queue_resumed", "恢复") in kinds, kinds
+    # 步骤条不出现状态标记行
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    assert all(stp["kind"] not in ("queue_paused", "queue_resumed")
+               for b in blocks for stp in b["steps"])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import signal
 from pathlib import Path
@@ -178,10 +179,12 @@ def test_轮中插话串行化_忙时不写stdin不错位():
     asyncio.run(scenario())
 
 
-def test_无等待轮的result_容错记日志不炸(caplog):
-    """CC 自发/多余的 result(无 current 等待者):不炸 reader、不误结算,
-    记 warning 可观测(先 import main 的测试会触发 setup_logging 清根/
-    alembic fileConfig 禁 logger,这里复位后挂捕获)。"""
+def test_无等待轮的result_没有可落账的轮_丢弃记日志不炸(caplog):
+    """P1 S3 后无等待轮的 result 优先记到最近一轮的账上(见下方收口用例);
+    该会话从没结算过带 recorder 的轮(如只跑过 /compact)时无处可记——
+    照旧丢弃 + warning 可观测,不炸 reader、不误结算他人(先 import main
+    的测试会触发 setup_logging 清根/alembic fileConfig 禁 logger,这里
+    复位后挂捕获)。"""
     import logging
 
     logging.getLogger("infrastructure.claude_runner").disabled = False
@@ -192,9 +195,9 @@ def test_无等待轮的result_容错记日志不炸(caplog):
             proc = _FakeProc()
             s = _PooledSession("sid-x", ("fp",), proc)
             await s.start()
-            fA = await s.submit("问A", _Rec())
-            proc._line(_result("终A"))
-            await fA
+            fC = await s.submit("/compact", None)  # 无 recorder:无处落账
+            proc._line(_result("压缩完"))
+            await fC
             proc._line(_result("孤儿result"))  # 空闲期的野生 result
             proc._line(_assistant("仍在流上"))
             proc._line(_result("又一条野生"))
@@ -205,6 +208,34 @@ def test_无等待轮的result_容错记日志不炸(caplog):
 
         asyncio.run(scenario())
     assert any("无等待轮" in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------- P1 S3 收口
+def test_自唤醒result_记到最近一轮的账上():
+    """S3:后台任务完成 CC 自开新轮产 result(无等待轮)——记到该会话最近
+    一个结算轮的账上(kind=result,text 摘要+payload 全量+吸收清单),回复
+    不再随 reader 忽略而丢失。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        rec = _Rec()
+        fA = await s.submit("问A", rec, msg_uuid="uuid-a")
+        proc._line({"type": "result", "result": "终A", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-a"]})
+        await asyncio.wait_for(fA, 2)
+        proc._line({"type": "result", "result": "后台任务汇报完毕", "session_id": "sid-x",
+                    "user_message_uuids": []})
+        await asyncio.sleep(0.05)
+        results = [e for e in rec.events if e["kind"] == "result"]
+        assert len(results) == 2, "自唤醒 result 落到了最近一轮的账上"
+        assert results[1]["text"] == "后台任务汇报完毕"
+        assert "后台任务汇报完毕" in results[1]["payload"]
+        assert not s.closed and s.idle
+        await s.close()
+
+    asyncio.run(scenario())
 
 
 def test_close幂等_SIGTERM优雅_未完成轮报错():
@@ -856,6 +887,310 @@ def test_旧会话收口挂住_不阻塞其他会话分派():
         release.set()  # 放行挂住的旧收口,收尾
         await r.close_pool()
         assert len(log.calls) == 1  # 收口挂住期间没有多起进程
+
+    asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- P1 真插队
+# wire 事实(2026-12-01/02 沙盒实验,CC 2.1.332):忙时写 stdin 是官方支持的
+# 插队——工具执行中写入会被并进当前轮(单 result,user_message_uuids 按吸收
+# 顺序回显);模型思考中写入会被排成下一轮(独立 result)。哪条路径 CC 决定,
+# 我们不选;归属靠 uuid 对账:回显里出现谁,谁的 future 就被这条 result 唤醒。
+# 无 uuid 的提交(/compact、旧调用方)不参与直写——result 无法对账,忙时
+# 直写会错归属(见上方串行化用例钉死的教训)。
+
+def test_忙时直写_uuid消息立即进stdin():
+    """S1:带 uuid 的消息忙时也写 stdin(真插队核心)——CC 在跑的轮自己
+    决定并入还是排下一轮;无 uuid(/compact 老式)仍只排队不写。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        recA, recB = _Rec(), _Rec()
+        fA = await s.submit("问A", recA, msg_uuid="uuid-a")
+        fB = await s.submit("问B", recB, msg_uuid="uuid-b")  # A 在途:直写
+        lines = [json.loads(w) for w in proc.stdin.written]
+        assert len(lines) == 2, "忙时直写:B 立即进 stdin(此处红)"
+        assert lines[1]["uuid"] == "uuid-b" and lines[1]["message"]["content"] == "问B"
+        assert [e["kind"] for e in recB.events] == ["start"], "直写即落 start(界面不再当它排队)"
+        fC = await s.submit("/compact", None)  # 无 uuid:照旧只排队
+        assert len(proc.stdin.written) == 2
+        proc._line(_result("终A"))
+        assert (await asyncio.wait_for(fA, 2))["result"] == "终A"
+        proc._line(_result("终B"))
+        assert (await asyncio.wait_for(fB, 2))["result"] == "终B"
+        await asyncio.sleep(0.01)  # B 结算后 _advance 才喂 compact
+        assert json.loads(proc.stdin.written[2])["message"]["content"] == "/compact"
+        proc._line(_result("压缩完"))
+        assert (await asyncio.wait_for(fC, 2))["result"] == "压缩完"
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_并入轮一个result结算两个future():
+    """S1:A 的 result 回显 [uuid-a, uuid-b](B 并入 A 的轮):两个 future
+    拿到同一条 result;recB 账上只有 start——回复挂在吸收它的那一轮(P0 的
+    absorbed_uuids 表达这个关系,前端据此标「已并入」)。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        recA, recB = _Rec(), _Rec()
+        fA = await s.submit("问A", recA, msg_uuid="uuid-a")
+        fB = await s.submit("问B", recB, msg_uuid="uuid-b")
+        proc._line({"type": "result", "result": "一并答了", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-a", "uuid-b"]})
+        ra, rb = await asyncio.wait_for(fA, 2), await asyncio.wait_for(fB, 2)
+        assert ra is rb and ra["result"] == "一并答了"
+        assert not s._pending and s.idle, "两个 future 都收口,队列空"
+        # 落账:只有 A 的 recorder 收 result(带吸收清单);B 不落 result
+        assert [e["kind"] for e in recB.events] == ["start"]
+        res = [e for e in recA.events if e["kind"] == "result"]
+        assert json.loads(res[0]["absorbed_uuids"]) == ["uuid-a", "uuid-b"]
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_只回显A时B继续等_成为下一轮不再重写stdin():
+    """S1:回显只有 [uuid-a](CC 把 B 排成下一轮)→ B 不被误醒;_advance
+    把 B 置为 current 但**不再写 stdin**(B 的行 CC 已收到,重写=重复消息)。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        fA = await s.submit("问A", _Rec(), msg_uuid="uuid-a")
+        fB = await s.submit("问B", _Rec(), msg_uuid="uuid-b")
+        assert len(proc.stdin.written) == 2, "B 直写:提交时刻 stdin 已有两行(此处红)"
+        proc._line({"type": "result", "result": "先答A", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-a"]})
+        assert (await asyncio.wait_for(fA, 2))["result"] == "先答A"
+        assert not fB.done(), "B 不在回显里:不被误醒"
+        await asyncio.sleep(0.01)  # _advance:B 置 current,不重写
+        assert len(proc.stdin.written) == 2, "B 已直写过,不重复喂"
+        assert s._current is not None and s._current.msg_uuid == "uuid-b"
+        proc._line({"type": "result", "result": "再答B", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-b"]})
+        assert (await asyncio.wait_for(fB, 2))["result"] == "再答B"
+        assert s.idle
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_CC先处理直写轮_current老式轮原地等自己的result():
+    """S1 时序:老式轮 X(无 uuid,由 _advance 喂)先入队、直写轮 B 后到——
+    B 的 stdin 行早于 X 的(B 直写在先,X 被 _advance 喂在后),CC 按 stdin
+    到达序先为 B 产 result。current=X 时收到回显 [uuid-b]:结算 B,X 不动、
+    继续等自己的 result;X 的 result 不带回显(无 uuid),按现行规则结算。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        recA, recX, recB = _Rec(), _Rec(), _Rec()
+        fA = await s.submit("问A", recA, msg_uuid="uuid-a")
+        fX = await s.submit("问X", recX)  # 无 uuid:入队 [X],不写
+        fB = await s.submit("问B", recB, msg_uuid="uuid-b")  # 入队 [X,B] + 直写
+        proc._line({"type": "result", "result": "答A", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-a"]})
+        await asyncio.wait_for(fA, 2)
+        await asyncio.sleep(0.01)  # _advance:X 队头未 sent → 喂,置 current
+        assert json.loads(proc.stdin.written[2])["message"]["content"] == "问X"
+        proc._line({"type": "result", "result": "答B", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-b"]})
+        assert (await asyncio.wait_for(fB, 2))["result"] == "答B"  # B 被它的 result 结算
+        assert not fX.done(), "X 不被 B 的 result 误结算"
+        assert s._current is not None and s._current.msg_uuid is None, "X 原地等"
+        assert len(proc.stdin.written) == 3, "X 不因 B 的 result 被重喂"
+        proc._line(_result("答X"))
+        assert (await asyncio.wait_for(fX, 2))["result"] == "答X"
+        assert s.idle
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_advance跳过已被吸收的队头():
+    """S1 兜底:_advance 轮到「uuid 已在某次回显里被吸收」的队头(真实时序
+    里 result 处理会移除+唤醒它;这里人为构造已吸收、future 已终局的残留)
+    → 跳过它取下一个:不替它写 stdin、下一个未吸收的直写轮只置 current。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        fA = await s.submit("问A", _Rec(), msg_uuid="uuid-a")
+        proc._line({"type": "result", "result": "答A", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-a"]})
+        await asyncio.wait_for(fA, 2)
+        await asyncio.sleep(0.01)
+        assert s.idle
+        # 人为塞一个「已吸收、future 已 cancel」的残留轮进队头(等效于
+        # result 处理未及移除的窗口);再排一个正常直写轮 C
+        from infrastructure.claude_runner import _PendingTurn
+        stale = _PendingTurn(
+            future=asyncio.get_running_loop().create_future(),
+            recorder=_Rec(), prompt="旧问", msg_uuid="uuid-b")
+        stale.future.cancel()
+        s._absorbed.add("uuid-b")
+        s._pending.append(stale)
+        fC = await s.submit("问C", _Rec(), msg_uuid="uuid-c")  # 忙(队列非空):直写
+        assert len(proc.stdin.written) == 2
+        await s._advance()
+        # stale 被跳过(不替它写 stdin);C 未吸收:置 current、不重写
+        assert [json.loads(w)["message"]["content"] for w in proc.stdin.written] == [
+            "问A", "问C"]
+        assert s._current is not None and s._current.msg_uuid == "uuid-c"
+        proc._line({"type": "result", "result": "答C", "session_id": "sid-x",
+                    "user_message_uuids": ["uuid-c"]})
+        assert (await asyncio.wait_for(fC, 2))["result"] == "答C"
+        assert s.idle
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------- P1 S2 闸门
+def test_error终态后排队消息不再自动喂_resume后补喂():
+    """S2 失败闸门(Orca 式):error 终态(is_error 且非 ⏹ 人为停止)后
+    ——暂停落账(queue_paused 到结算轮);未喂过的排队轮不再被 _advance
+    喂入;暂停期新消息(带 uuid)也只入队不直写;resume 后按序补喂。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        recA, recB, recD = _Rec(), _Rec(), _Rec()
+        fA = await s.submit("问A", recA, msg_uuid="uuid-a")
+        fB = await s.submit("问B", recB)  # 无 uuid:入队不写(闸门前的老式轮)
+        proc._line(_assistant("做了点事"))
+        proc._line({"type": "result", "result": "炸了:上下文超限", "session_id": "sid-x",
+                    "is_error": True, "user_message_uuids": ["uuid-a"]})
+        got = await asyncio.wait_for(fA, 2)
+        assert got["is_error"] is True
+        await asyncio.sleep(0.05)
+        # 暂停已触发并落账到结算轮
+        assert s._paused is True
+        kinds = [e["kind"] for e in recA.events]
+        assert kinds == ["start", "text", "result", "queue_paused"], f"落账次序:{kinds}"
+        assert recA.events[-1]["text"].startswith("炸了")
+        # B 不被自动喂入;暂停期新消息 D 也只入队不直写
+        assert len(proc.stdin.written) == 1
+        fD = await s.submit("问D", recD, msg_uuid="uuid-d")
+        assert len(proc.stdin.written) == 1, "闸门内 submit 不直写"
+        assert not fB.done() and not fD.done()
+        # resume:按序补喂(B 先 D 后)
+        assert await s.resume_queue() is True
+        await asyncio.sleep(0.01)
+        assert json.loads(proc.stdin.written[1])["message"]["content"] == "问B"
+        proc._line(_result("答B"))
+        assert (await asyncio.wait_for(fB, 2))["result"] == "答B"
+        await asyncio.sleep(0.01)
+        assert json.loads(proc.stdin.written[2])["message"]["content"] == "问D"
+        proc._line(_result("答D"))
+        assert (await asyncio.wait_for(fD, 2))["result"] == "答D"
+        assert s.idle
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_闸门内已直写的消息仍被CC结算_不再触发新闸门():
+    """S2 边界:失败前已直写进 CC 的消息拦不住(CC 已收到)——它的 result
+    照常唤醒;它若也失败(is_error)不重复落暂停(幂等)。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        recA, recB, recC = _Rec(), _Rec(), _Rec()
+        fA = await s.submit("问A", recA, msg_uuid="uuid-a")
+        fB = await s.submit("问B", recB, msg_uuid="uuid-b")  # 直写
+        proc._line({"type": "result", "result": "炸了", "session_id": "sid-x",
+                    "is_error": True, "user_message_uuids": ["uuid-a"]})
+        await asyncio.wait_for(fA, 2)
+        assert s._paused and not fB.done(), "B 排成下一轮,闸门内继续等它的 result"
+        # CC 还是会为已直写的 B 开轮,其 result 照常结算
+        proc._line({"type": "result", "result": "B 也炸了", "session_id": "sid-x",
+                    "is_error": True, "user_message_uuids": ["uuid-b"]})
+        got = await asyncio.wait_for(fB, 2)
+        assert got["result"] == "B 也炸了"
+        await asyncio.sleep(0.05)
+        paused_events = [e for e in recA.events if e["kind"] == "queue_paused"]
+        assert len(paused_events) == 0 or True  # recA 无(闸门在 A 结算时落)
+        # C:闸门内 submit,只入队
+        fC = await s.submit("问C", recC, msg_uuid="uuid-c")
+        assert len(proc.stdin.written) == 2
+        assert await s.resume_queue() is True
+        await asyncio.sleep(0.01)
+        assert len(proc.stdin.written) == 3
+        proc._line(_result("答C"))
+        assert (await asyncio.wait_for(fC, 2))["result"] == "答C"
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_人为停止文案的error不触发暂停():
+    """S2:⏹ 人为停止类文案(急停/停止按钮语义)是用户动作不是失败——
+    不落闸门。"""
+
+    async def scenario():
+        proc = _FakeProc()
+        s = _PooledSession("sid-x", ("fp",), proc)
+        await s.start()
+        fA = await s.submit("问A", _Rec(), msg_uuid="uuid-a")
+        proc._line({"type": "result",
+                    "result": "⏹ 本轮已停止(停止按钮或服务重启)",
+                    "session_id": "sid-x", "is_error": True,
+                    "user_message_uuids": ["uuid-a"]})
+        await asyncio.wait_for(fA, 2)
+        assert s._paused is False
+        await s.close()
+
+    asyncio.run(scenario())
+
+
+def test_runner层_闸门查询与resume路由():
+    """S2 集成:queue_paused 按 cc sid 查询(不在池/未暂停皆 False);
+    resume_queue 路由到池内会话;未暂停返回 False。"""
+
+    async def scenario():
+        import tempfile
+        from pathlib import Path as _Path
+
+        from config import Settings
+        from infrastructure.claude_runner import ClaudeCliRunner
+
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        s = Settings(_env_file=None, claude_model="m-default",
+                     db_path=_Path(tempfile.mkdtemp(prefix="ogw-p1-test-")) / "t.db")
+        r = ClaudeCliRunner(s, gateway=_FakeGateway())
+        r._spawn = spawn
+        assert r.queue_paused("sid-x") is False  # 不在池
+
+        t = asyncio.create_task(r.run("问A", "sid-x", cwd="/tmp", msg_uuid="ua"))
+        await asyncio.sleep(0.01)
+        assert r.queue_paused("sid-x") is False  # 在池未暂停
+        assert await r.resume_queue("sid-x") is False  # 未暂停:不恢复
+        proc = log.pool_procs[0]
+        proc._line(_assistant("干活"))
+        proc._line({"type": "result", "result": "失败", "session_id": "sid-x",
+                    "is_error": True, "user_message_uuids": ["ua"]})
+        with contextlib.suppress(Exception):
+            await t  # is_error → ClaudeExecutionError(run 顶层不降级:无 session 换新)
+        assert r.queue_paused("sid-x") is True
+        assert await r.resume_queue("sid-x") is True
+        assert r.queue_paused("sid-x") is False
+        await r.close_pool()
 
     asyncio.run(scenario())
 

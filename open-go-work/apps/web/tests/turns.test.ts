@@ -343,3 +343,27 @@ test("加载更早:freshEarlier 只认这一页里真正新的轮——翻页循
   const p = prependEarlier(have, older)
   assert.ok(p.length === 4 && p[0] === older[0] && p[2] === have[0])
 })
+
+// ---------------------------------------------------------------- P1 真插队
+test("已并入的轮:提问照常,回复位是「已并入第 N 轮」提示(带目标轮号),不转圈不排队", () => {
+  const t = turnsFromBlocks([
+    blk(1, "问一", "答一"),
+    { ...blk(2, "插队的话", ""), state: "done", merged_into: 3 },
+    { ...blk(3, "后来的问", "一并答了"), state: "done" },
+  ])
+  assert.deepEqual(t.map((x) => [x.role, x.turnNo]), [
+    ["user", 1], ["assistant", 1],
+    ["user", 2], ["assistant", 2],
+    ["user", 3], ["assistant", 3],
+  ])
+  const merged = t[3]
+  assert.equal(merged.mergedInto, 3)
+  assert.ok(!merged.executing && !merged.queued, "已并入是终局,不转圈不排队")
+  assert.equal(merged.text, "", "不复制回复正文(点提示跳到第 3 轮看)")
+})
+
+test("merged_into 为空(null/缺字段)的轮照旧按普通轮渲染", () => {
+  const t = turnsFromBlocks([{ ...blk(2, "普通轮", "普通答"), state: "done" }])
+  assert.equal(t[1].mergedInto, undefined)
+  assert.equal(t[1].text, "普通答")
+})
