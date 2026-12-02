@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -110,15 +111,18 @@ from application.cc_version_service import CCVersionService
 from application.plan_service import PlanService
 from application.ports import (
     ClaudeExecutionError,
+    ClaudeRunner,
     ContactStore,
     FileBrowser,
     MessageLedger,
+    MessageSubmissionStore,
     ModelProber,
     ModelStore,
     PlanStore,
     ProjectStore,
     ScriptRunner,
     SessionStore,
+    TurnRecorder,
 )
 from application.rewind_service import RewindError, rewind_session
 from application.schedule_service import ScheduleService
@@ -127,6 +131,7 @@ from domain.item_class import item_class
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import ModelEntry, session_model_alias
 from domain.permission_mode import cc_arg, normalize
+from domain.project import Project
 from domain.session import ChatSession
 from domain.skill_router import SkillPack, SkillRouter
 from domain.timeutil import now_utc, to_display
@@ -403,10 +408,13 @@ async def send_file(request: Request, to: str, path: str,
 # ---------------------------------------------------------------- 项目(控制平面)
 @router.post("/api/chat", response_model=ChatOut)
 async def chat(request: Request, body: ChatIn) -> ChatOut:
-    """Web 对话:锚定项目工作区,显式携带 session_id 或走项目当前线;同步等完整回复。
+    """Web 对话:锚定项目工作区,显式携带 session_id 或走项目当前线;发送即返回。
 
     执行链路对齐微信:always_on 技能包随行 + 会话级模型解析(resolve_model,
     Web 暂无附件通道,has_attachments=False)——微信和网页聊的是同一个数字员工。
+    P4:校验/落账/msg_uuid 后整轮转后台,立即回受理句柄(turn_no/msg_uuid/
+    state);回复走事件账本,界面经 /turns + WS 拿回。/compact 与指令引导等
+    即时分支不受影响,仍是同步答复。
     """
     _admin(request)
     if not body.text.strip():
@@ -502,8 +510,9 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     # P0 对账:锚 prompt 事件时生成消息 uuid,同值随 stdin 进 CC——
     # result 的 user_message_uuids 回显据此对账(无 recorder 则无处可对,留空)
     msg_uuid = str(uuid4()) if recorder else None
+    turn_no = 0
     if recorder:
-        recorder.begin()
+        turn_no = recorder.begin()
         # 附件结构化入 payload(ADR-009):时间线缩略图不靠文本提取
         recorder.append(kind="prompt", text=body.text,
                         payload=json.dumps({"attachments": paths}),
@@ -512,13 +521,63 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     new_sid = issue_for_turn(
         claude, sessions_store, session, project.cwd,
         getattr(request.app.state, "transcript_exists", None))
-    start = time.monotonic()
     # Workflow 外化(ADR-003):编排事件实时落 turn_event;工厂由 main
-    # 注入(防腐层属 infra),缺失时 nullcontext 降级
+    # 注入(防腐层属 infra),缺失时 nullcontext 降级。构造在受理前、进出在
+    # 后台轮内(P4:上下文随整轮走,不再挂在 HTTP 请求上)
     wf_watch = getattr(request.app.state, "workflow_watch", None)
     wf_ctx = (wf_watch(recorder, project.cwd, session.cc_session_id,
                        sharer=getattr(request.app.state, "sharer", None))
               if wf_watch and recorder else contextlib.nullcontext())
+    # P5 提交落库:提交池之前写 queued——发送即返回后,这一行是「消息没被
+    # 静默丢掉」的真源(重启由 startup 清扫标 interrupted,不重投)
+    subs: MessageSubmissionStore | None = getattr(
+        request.app.state, "message_submissions", None)
+    sub_id = (subs.create(session.id, turn_no, msg_uuid, body.text)
+              if subs is not None else None)
+    # P4 发送即返回:整轮放后台,回复走事件账本(/turns + WS)——同步挂起
+    # 引发的 300s 到点放手、反代 524、链路重发整族问题失去存在前提。
+    # 客户端断开不再取消轮(这正是要修的);关停由 close_pool 语义兜底
+    task = asyncio.create_task(_chat_turn(
+        claude=claude, prompt=prompt, session=session, project=project,
+        packs=packs, model=model, permission_mode=cc_arg(session.permission_mode),
+        recorder=recorder, msg_uuid=msg_uuid, new_sid=new_sid,
+        body_text=body.text, sessions_store=sessions_store,
+        plans=request.app.state.plans, wf_ctx=wf_ctx,
+        subs=subs, sub_id=sub_id,
+    ))
+    # 后台任务必须持引用(RUF006):set 持有、done 自摘
+    bg: set[asyncio.Task] = getattr(request.app.state, "chat_turns", None)  # type: ignore[assignment]
+    if bg is None:
+        bg = set()
+        request.app.state.chat_turns = bg
+    bg.add(task)
+    task.add_done_callback(bg.discard)
+    return ChatOut(
+        reply="", session_id=session.cc_session_id,
+        async_=True, turn_no=turn_no or None, msg_uuid=msg_uuid,
+        state="queued",
+    )
+
+
+async def _chat_turn(
+    *, claude: ClaudeRunner, prompt: str, session: ChatSession, project: Project,
+    packs, model: str | None, permission_mode: str | None,
+    recorder: TurnRecorder | None, msg_uuid: str | None, new_sid: str | None,
+    body_text: str, sessions_store: SessionStore, plans: PlanStore,
+    wf_ctx: AbstractAsyncContextManager[None],
+    subs: MessageSubmissionStore | None, sub_id: int | None,
+) -> None:
+    """chat 端点的后台整轮(P4):跑完即弃——回复走事件账本,不回 HTTP。
+
+    异常不静默:Claude 系失败与意外异常都落 error 事件(轮询/WS 即时上屏,
+    断头轮可追因);提交行同步终态化(settled 带原因 / interrupted 留取消)。
+    """
+    def _mark(state: str, detail: str = "") -> None:
+        if subs is not None and sub_id is not None:
+            with contextlib.suppress(Exception):
+                subs.mark(sub_id, state, detail=detail)
+
+    _mark("running")  # 轻量联动:起跑即 running,不必精确到 stdin 写入
     try:
         async with wf_ctx:
             result = await claude.run(
@@ -527,48 +586,56 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
                 packs=packs,
                 cwd=project.cwd,
                 model=model,
-                permission_mode=cc_arg(session.permission_mode),
+                permission_mode=permission_mode,
                 recorder=recorder,
                 msg_uuid=msg_uuid,
                 **({"new_session_id": new_sid} if new_sid else {}),
             )
     except asyncio.CancelledError:
-        # 客户端断开/服务关停:半途轮诚实标记,不留"发了没下文"的僵尸轮;
+        # 服务关停/任务取消:半途轮诚实标记,不留"发了没下文"的僵尸轮;
         # 池路径若已喂入 stdin,CC 跑完的真实 result 会按事件顺序覆盖此标记
         if recorder:
             _mark_sender_cancelled(recorder)
         getattr(recorder, "flush", lambda: None)()  # P1-7:失败标记即时可见
+        _mark("interrupted", "cancelled")
         raise
     except ClaudeExecutionError as e:
-        # 与 IM 链同语义:失败对用户可读,web 不再裸 500 Internal Server Error
-        text = str(e)
-        if recorder:
-            recorder.append(kind="error", text=text[:4000])
-        getattr(recorder, "flush", lambda: None)()  # P1-7:失败标记即时可见
-        if text.startswith("⏹"):
-            # 急停是用户动作:正常返回说明,不按执行失败报 502 吓人
-            return ChatOut(
-                reply=text, session_id=session.cc_session_id,
-                duration_sec=round(time.monotonic() - start, 2),
-            )
-        raise HTTPException(502, f"claude 执行失败:{text}") from e
+        # 与 IM 链同语义:失败对用户可读。HTTP 已受理返回,不再 502——
+        # 失败改走账本上屏(⏹ 急停说明同样如此,与 IM 链拉平)
+        _record_turn_error(recorder, str(e))
+        _mark("settled", f"error:{str(e)[:200]}")
+        return
+    except Exception as e:
+        # 意外异常同样不静默:落账可见 + 提交行终态化(有始有终)
+        logging.getLogger(__name__).exception("chat 后台轮意外异常")
+        _record_turn_error(recorder, f"后台轮意外异常:{e}")
+        _mark("settled", f"exception:{type(e).__name__}")
+        return
     if result.session_id:
-        sessions_store.save_cc_session(session.id, result.session_id, body.text[:20])
-    # 方案会话模式:轮终态即方案 → 进待审,回复带审批引导(与 IM 链同构;
-    # 前端按 plan_id 渲染批准/取消按钮,走既有 plans 端点)
-    plan_id = None
-    reply_text = result.text
+        sessions_store.save_cc_session(session.id, result.session_id, body_text[:20])
     if (session.permission_mode or "auto") == "plan" and result.text:
-        plans: PlanStore = request.app.state.plans
-        plan_id = plans.create_pending(
-            "web", result.text, result.session_id, project.cwd)
-        reply_text = f"{result.text}\n\n---\n点「批准」开工,「取消」丢弃(24 小时内有效)"
-    return ChatOut(
-        reply=reply_text,
-        session_id=result.session_id,
-        duration_sec=round(time.monotonic() - start, 2),
-        plan_id=plan_id,
-    )
+        # 方案会话模式:轮终态即方案 → 进待审(与 IM 链同构)。plan_id 不再
+        # 经 HTTP 返回——前端经 /api/chat/pending-plan 轮询挂卡
+        plans.create_pending("web", result.text, result.session_id, project.cwd)
+    _mark("settled")
+
+
+def _record_turn_error(recorder: TurnRecorder | None, text: str) -> None:
+    """失败落账共用:error 终态事件 + 即时 flush(P1-7 可见性,不静默)。"""
+    if recorder:
+        recorder.append(kind="error", text=text[:4000])
+    getattr(recorder, "flush", lambda: None)()
+
+
+@router.get("/api/chat/pending-plan", response_model=PlanItem | None)
+async def chat_pending_plan(request: Request) -> PlanItem | None:
+    """方案会话模式轮的挂卡通道(P4):轮异步化后 plan_id 不再随 HTTP 返回,
+    前端在方案模式轮执行期间轮询此口取待审方案挂卡。全局唯一 pending,
+    顶掉语义与 create_pending 一致。"""
+    _admin(request)
+    plans: PlanStore = request.app.state.plans
+    plan = plans.active_of("web")
+    return _plan_item(plan) if plan else None
 
 
 # ---------------------------------------------------------------- 方案(/plan Web 版)

@@ -1149,6 +1149,92 @@ class SqliteTurnEventStore:
             ]
 
 
+class MessageSubmissionRow(Base):
+    """一次 Web 链提交(P5 记账级 durable):/api/chat 受理即落一行。
+
+    state: queued → running → settled | interrupted。settled 吸收正常与失败
+    结算(每条提交有始有终);interrupted 由取消(关停)与重启恢复(startup
+    批量终态化遗留行)写入,不重投——消息文本在事件账本可见,用户可重发。
+    """
+
+    __tablename__ = "message_submission"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    session_id: Mapped[int] = mapped_column(index=True)
+    turn_no: Mapped[int] = mapped_column(default=0)
+    msg_uuid: Mapped[str | None] = mapped_column(Text, default=None)
+    text: Mapped[str] = mapped_column(Text, default="")
+    state: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    submitted_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+    settled_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class SqliteMessageSubmissionStore:
+    """实现 MessageSubmissionStore 协议:提交行的创建与状态迁移。
+
+    写入点与 /api/chat 对齐:受理前 create(queued)、后台轮起跑 mark(running)、
+    终态(含失败)mark(settled);mark 失败安全——记账不得反噬消息链路。
+    """
+
+    def __init__(self, engine: Engine) -> None:
+        from sqlalchemy import Table
+        Base.metadata.create_all(
+            engine, tables=[cast(Table, MessageSubmissionRow.__table__)]
+        )  # 只建本族表:老库增量,不动他表
+        self._engine = engine
+
+    def create(
+        self, session_id: int, turn_no: int, msg_uuid: str | None, text: str
+    ) -> int:
+        """受理即落 queued;返回行 id(终态迁移的锚)。"""
+        with Session(self._engine) as s:
+            row = MessageSubmissionRow(
+                session_id=session_id, turn_no=turn_no, msg_uuid=msg_uuid,
+                text=text[:4000], state="queued",
+            )
+            s.add(row)
+            s.commit()
+            return row.id
+
+    def mark(self, sub_id: int, state: str, *, detail: str = "") -> None:
+        """状态迁移;settled 一并落 settled_at(有始有终的时间线)。"""
+        with Session(self._engine) as s:
+            row = s.get(MessageSubmissionRow, sub_id)
+            if row is None:
+                return
+            row.state = state
+            if detail:
+                row.detail = detail[:4000]
+            if state == "settled":
+                row.settled_at = datetime.now(UTC)
+            s.commit()
+
+    def interrupt_stale(self, *, detail: str) -> int:
+        """重启恢复:遗留 queued/running 全部标 interrupted;返回行数。
+
+        不重投(重启常是发版,重投=重复执行);消息文本在事件账本可见,
+        用户可重发——这就是「重启不静默丢消息」。
+        """
+        with Session(self._engine) as s:
+            n = s.execute(
+                sa_update(MessageSubmissionRow)
+                .where(MessageSubmissionRow.state.in_(("queued", "running")))
+                .values(state="interrupted", detail=detail[:4000])
+            ).rowcount  # type: ignore[attr-defined]  # update() 返回 CursorResult
+            s.commit()
+            return n or 0
+
+    def list_of(self, session_id: int) -> list[MessageSubmissionRow]:
+        """该会话的提交行(时间序)——测试与排障直查,无 API 暴露。"""
+        with Session(self._engine) as s:
+            return list(s.scalars(
+                select(MessageSubmissionRow)
+                .where(MessageSubmissionRow.session_id == session_id)
+                .order_by(MessageSubmissionRow.id.asc())
+            ).all())
+
+
 class _BoundRecorder:
     """TurnRecorder 协议实现:有状态,一次 run 一个;失败安全(落账不炸主流程)。
 

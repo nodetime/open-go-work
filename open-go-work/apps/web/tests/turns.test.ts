@@ -3,12 +3,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
-  CHAT_POST_MAX_WAIT_MS,
-  TRANSPORT_TIMEOUT_STATUSES,
   adoptServerTurns,
-  classifySendFailure,
   freshEarlier,
-  hasServerEcho,
   maxUserTurnNo,
   mergeTurns,
   needsWiderWindow,
@@ -183,41 +179,18 @@ test("指纹未变 / 窗口有块 / 真 legacy(无更早事件):都不重取", (
   )
 })
 
-test("服务端回显:只认「这一次」新出现的带轮号同文 user 轮(乐观份、历史旧轮都不算)", () => {
+test("本轮轮号:只认「这一次」新出现的带轮号同文 user 轮(乐观份、历史旧轮都不算)", () => {
+  // P4 后响应自带 turn_no,ownTurnNo 留给旧后端同步响应(发版窗口兼容)
+  // 的落位——判定语义不变:带轮号、轮号大于基线、同文
   const old = u("继续", { turnNo: 3 }) // 历史里以前发过的同一句
   const optimistic = u("继续") // 本地乐观份
   const echoed = u("继续", { turnNo: 12 }) // 这次服务端回显
   assert.equal(maxUserTurnNo([old, u("别的", { turnNo: 9 }), optimistic]), 9)
   assert.equal(maxUserTurnNo([optimistic]), 0)
-  assert.equal(hasServerEcho([old, optimistic], "继续", 9), false)
-  assert.equal(hasServerEcho([old, optimistic, echoed], "继续", 9), true)
-  assert.equal(hasServerEcho([old, u("别的话", { turnNo: 13 })], "继续", 9), false)
-  assert.equal(hasServerEcho([], "继续", 0), false)
-})
-
-test("处置分类:到点放手 / 反代隧道超时 / 网络层失败——只要服务端已回显,都算放手", () => {
-  const abortErr = Object.assign(new Error("The user aborted a request."), { name: "AbortError" })
-  // 到点放手
-  assert.equal(classifySendFailure(abortErr, { handedOff: true, echoed: true }), "handoff")
-  // 反代/隧道到点超时(Cloudflare 524、nginx 504):服务端已回显 = 这一轮已在它手里
-  assert.equal(classifySendFailure(new Error("HTTP 524"), { echoed: true, transportTimeout: true }), "handoff")
-  assert.equal(classifySendFailure(new Error("HTTP 524"), { echoed: false, transportTimeout: true }), "error")
-  // 网络层失败(没拿到任何响应):已回显 = 已送达,不报错;没回显 = 可能没送达,报错让用户重发
-  assert.equal(classifySendFailure(new TypeError("Load failed"), { echoed: true }), "handoff")
-  assert.equal(classifySendFailure(new TypeError("Load failed"), { echoed: false }), "error")
-})
-
-test("处置分类:应用自己报的错与用户急停,照旧", () => {
-  const abortErr = Object.assign(new Error("The user aborted a request."), { name: "AbortError" })
-  assert.equal(classifySendFailure(abortErr, { echoed: true }), "stopped")
-  assert.equal(classifySendFailure(new Error("HTTP 502"), { echoed: true }), "error") // 应用:claude 执行失败
-  assert.equal(classifySendFailure(new Error("HTTP 422"), { echoed: false }), "error")
-  assert.deepEqual([...TRANSPORT_TIMEOUT_STATUSES], [408, 504, 524])
-})
-
-test("放手时限要远早于链路重发同一个请求的时刻(实测 591~599 秒)", () => {
-  assert.ok(CHAT_POST_MAX_WAIT_MS >= 60_000, "太短:短任务也会被放手")
-  assert.ok(CHAT_POST_MAX_WAIT_MS <= 540_000, "太晚:还没放手就已被重发")
+  assert.equal(ownTurnNo([old, optimistic], "继续", 9), null)
+  assert.equal(ownTurnNo([old, optimistic, echoed], "继续", 9), 12)
+  assert.equal(ownTurnNo([old, u("别的话", { turnNo: 13 })], "继续", 9), null)
+  assert.equal(ownTurnNo([], "继续", 0), null)
 })
 
 // ---------- 排队中 / 执行中 / 已结束:状态要如实 ----------

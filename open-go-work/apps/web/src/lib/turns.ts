@@ -265,53 +265,19 @@ export function needsWiderWindow(
   )
 }
 
-/** 发送请求(/api/chat 同步等 CC 整轮)最多直挂多久(毫秒)。
- *
- *  回复本来就有 5s 轮询带回,请求不必一直挂着。实测请求挂到约 10 分钟时,链路上
- *  有环节会把同一个请求原样重发(2026-11-27/28 共四次,间隔 591~599 秒)——一条
- *  消息被执行两遍。到点主动放手:我们自己断开,那个环节就没有机会重发。 */
-export const CHAT_POST_MAX_WAIT_MS = 300_000
-
-/** 发送前已有的最大提问轮号(回显判定的基线)。 */
+/** 发送前已有的最大提问轮号(旧后端同步响应的落位基线;P4 起后端受理即回,
+ *  主要留给发版窗口的兼容路径)。 */
 export function maxUserTurnNo(turns: Turn[]): number {
   return turns.reduce(
     (m, t) => (t.role === "user" && t.turnNo != null && t.turnNo > m ? t.turnNo : m), 0)
 }
 
-/** 服务端是否已回显「这一次」的提问:轮询带回了带轮号、轮号大于基线(after)的同文
- *  user 轮。——放手的前提:没回显就断开,等于把可能没送达的消息悄悄弄丢。
- *  本地乐观份没有轮号,不算;历史里以前发过的同一句(轮号不大于基线)也不算,否则
- *  重发一句发过的话时会把「没送达」误判成已送达。 */
-export function hasServerEcho(turns: Turn[], text: string, after: number): boolean {
-  return ownTurnNo(turns, text, after) != null
-}
-
 /** 这次发送回显到的轮号:带轮号、轮号大于基线(after)的同文 user 轮。
- *  发送请求收场时,回复要落进与它配对的 assistant——那时列表尾巴上可能已经排着
+ *  旧后端同步响应的回复要落进与它配对的 assistant——那时列表尾巴上可能已经排着
  *  后来发的轮,不能再默认「最后一条就是本轮」(2026-11-30:回复被追加到排队轮
  *  下面,成了错位的孤儿)。没回显返回 null。 */
 export function ownTurnNo(turns: Turn[], text: string, after: number): number | null {
   return turns.find(
     (t) => t.role === "user" && t.turnNo != null && t.turnNo > after && t.text === text,
   )?.turnNo ?? null
-}
-
-/** 反代/隧道「等源站等到点」的状态码:Cloudflare 524、nginx 504、408。 */
-export const TRANSPORT_TIMEOUT_STATUSES: ReadonlySet<number> = new Set([408, 504, 524])
-
-/** 发送请求没拿到正常响应时的处置:
- *  - handoff:已放手(服务端已回显这一轮,仍在后台跑)——不还原输入、不报错,回复由
- *    轮询带回。三种情形:到点主动断开;反代/隧道到点超时;网络层失败(没拿到响应);
- *  - stopped:用户点了停止(急停掐断了本地请求);
- *  - error:真失败——应用自己报的错,或没回显时的网络失败;还原输入让用户可以重发。 */
-export type SendFailure = "handoff" | "stopped" | "error"
-
-export function classifySendFailure(
-  e: unknown,
-  ctx: { handedOff?: boolean; transportTimeout?: boolean; echoed: boolean },
-): SendFailure {
-  if (ctx.handedOff || ctx.transportTimeout) return ctx.echoed ? "handoff" : "error"
-  if (e instanceof Error && e.name === "AbortError") return "stopped"
-  if (e instanceof TypeError && ctx.echoed) return "handoff"
-  return "error"
 }

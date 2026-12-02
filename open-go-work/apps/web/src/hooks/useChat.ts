@@ -15,13 +15,16 @@ import {
   createSession,
   deleteSession,
   fetchCcLink,
+  fetchPendingPlan,
   fetchSessionHistory,
   fetchSessionTurns,
   fetchSessions,
   patchSession,
   resumeQueue as resumeQueueApi,
   rewindSession,
+  sendChat,
   type CcLink,
+  type ChatSendResult,
   type ChatSession,
   type TurnsResponse,
 } from "@/lib/sessionsApi"
@@ -49,12 +52,8 @@ import {
   type PlanItem,
 } from "@/lib/plansApi"
 import {
-  CHAT_POST_MAX_WAIT_MS,
-  TRANSPORT_TIMEOUT_STATUSES,
   adoptServerTurns,
-  classifySendFailure,
   freshEarlier,
-  hasServerEcho,
   maxUserTurnNo,
   needsWiderWindow,
   ownTurnNo,
@@ -917,123 +916,143 @@ export function useChat({
     setInflight((n) => n + 1)
     const ctrl = new AbortController()
     abortsRef.current.add(ctrl)
-    let handedOff = false
-    let transportTimeout = false // 反代/隧道到点超时(Cloudflare 524、nginx 504)
-    let handoffTimer = 0
-    // 回显基线:发送前已有的最大提问轮号——只认这一次新回显的轮,历史里的旧轮不算
+    // 回显基线:仅旧后端同步响应(发版窗口兼容)的落位仍需要
     const baseline = maxUserTurnNo(turnsRef.current)
-    // 到点放手(CHAT_POST_MAX_WAIT_MS):只放服务端已回显的——没回显说明可能没送达,
-    // 这时断开等于把消息悄悄弄丢,宁可继续等 fetch 自己成功或失败
-    const armHandoff = () => {
-      window.clearTimeout(handoffTimer)
-      handoffTimer = window.setTimeout(() => {
-        if (!hasServerEcho(turnsRef.current, text, baseline)) return armHandoff()
-        handedOff = true
-        ctrl.abort()
-      }, CHAT_POST_MAX_WAIT_MS)
-    }
     try {
       // 发送时刻才上传附件(Codex 式):上传与消息同事务,任一失败整条不发
       const attachments = await uploadPending(project.id)
-      const resPromise = fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
-        body: JSON.stringify({
-          project_id: project.id,
-          text,
-          attachments,
-          ...(sessionId != null ? { session_id: sessionId } : {}),
-        }),
-        signal: ctrl.signal,
-      })
-      void loadSessions(project.id) // 新线首轮:会话列表先刷新,5s 轮询才跟得上(回显是放手的前提)
-      armHandoff()
-      const res = await resPromise
-      window.clearTimeout(handoffTimer)
-      if (res.status === 401) throw new NeedKeyError()
-      if (!res.ok) {
-        // 链路到点超时:服务端已回显 = 这一轮已经在它手里,按放手处理(见 classifySendFailure)
-        transportTimeout = TRANSPORT_TIMEOUT_STATUSES.has(res.status)
-        throw new Error(`HTTP ${res.status}`)
-      }
-      const data = (await res.json()) as {
-        reply: string
-        duration_sec: number
-        plan_id?: number | null // 方案会话模式轮:产出待审方案(卡按钮审批)
-      }
-      // 方案会话模式轮:回复即方案 → 挂方案卡(批准/取消+3s 轮询,复用
-      // /plan 管线);取不到计划时退普通文本(尾巴里有人话引导,不空窗)
-      let plan: PlanItem | undefined
-      if (data.plan_id != null) {
-        try {
-          plan = { ...(await getPlan(data.plan_id)), chat_session_id: sessionId }
-        } catch {
-          plan = undefined
+      // P4:几百毫秒拿到受理句柄即收场,不再挂起等整轮——300s 到点放手、
+      // 反代 524、链路重发整族问题没有存在前提;回复由轮询/WS 带回
+      const data = await sendChat({
+        project_id: project.id,
+        text,
+        attachments,
+        ...(sessionId != null ? { session_id: sessionId } : {}),
+      }, ctrl.signal)
+      if (data.async_) {
+        // 受理即回:乐观气泡补上服务端派的轮号——轮询接回按轮号去重,
+        // 不再依赖「相邻同文本」匹配;新线首轮刷新列表让线露出
+        const ownTurn = data.turn_no ?? null
+        if (ownTurn != null) {
+          setTurns((t) => {
+            const i = t.findIndex(
+              (x) => x.role === "user" && x.turnNo == null && x.text === text)
+            return i >= 0
+              ? t.map((x, j) => (j === i ? { ...x, turnNo: ownTurn } : x))
+              : t
+          })
         }
+        void loadSessions(project.id)
+        // 方案会话模式轮:待审方案不再随 HTTP 返回,改探测轮询挂卡
+        if (ownTurn != null && (session == null || sessionMode === "plan")) {
+          watchPendingPlan(ownTurn)
+        }
+      } else {
+        // 旧后端同步形态(发版窗口):回复就位逻辑照旧
+        await settleSyncReply(data, text, baseline)
+        void loadSessions(project.id)
       }
-      // 这次发送回显到的轮号:后面可能已经排着后来发的轮,回复要落回自己那一轮
-      // (只认尾巴的话,回复会被追加到排队轮下面——2026-11-30 实测错位)
-      const own = ownTurnNo(turnsRef.current, text, baseline)
-      setTurns((t) => {
-        // 竞态守卫:轮询可能已把本轮接回(未结束的半轮)——回复落进该轮,
-        // 不再叠一条(叠了就是孤儿段,时间线双份)
-        const i = own == null
-          ? -1
-          : t.findIndex((x) => x.role === "assistant" && x.turnNo === own)
-        if (i >= 0 && (t[i].executing || t[i].queued)) {
-          return t.map((x, j) => (j === i
-            ? {
-                ...x, text: plan ? "" : data.reply, duration: data.duration_sec,
-                executing: false, queued: false,
-                at: x.at ?? new Date().toISOString(),
-                ...(plan ? { plan } : {}),
-              }
-            : x))
-        }
-        const last = t[t.length - 1]
-        if (last?.role === "assistant" && last.turnNo != null && last.executing) {
-          return t.map((x) => (x === last
-            ? { ...x, text: data.reply, duration: data.duration_sec, executing: false }
-            : x))
-        }
-        return [...t, {
-          role: "assistant", text: plan ? "" : data.reply, duration: data.duration_sec,
-          ...(plan ? { plan } : {}),
-          at: new Date().toISOString(),
-        }]
-      })
-      // 无选中时后端 ensure_current 自动建线;刷新让新线与标题露出来
-      void loadSessions(project.id)
     } catch (e) {
-      const failure = classifySendFailure(e, {
-        handedOff, transportTimeout,
-        echoed: hasServerEcho(turnsRef.current, text, baseline),
+      setInput(text) // 失败还原输入:长指令不许丢
+      setPending(files) // 暂存附件还原:File 还在内存,零丢失零重传
+      // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
+      setTurns((prev) => {
+        const i = prev.findIndex(
+          (t) => t.role === "user" && t.turnNo == null && t.text === text)
+        return i >= 0 ? prev.filter((_, j) => j !== i) : prev
       })
-      if (failure !== "handoff") {
-        // 急停/真失败都还原输入:长指令不许丢
-        setInput(text)
-        setPending(files) // 暂存附件还原:File 还在内存,零丢失零重传
-        // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
-        setTurns((prev) => {
-          const i = prev.findIndex(
-            (t) => t.role === "user" && t.turnNo == null && t.text === text)
-          return i >= 0 ? prev.filter((_, j) => j !== i) : prev
-        })
-        if (failure === "stopped") {
-          flashMsg("已强制停止") // 急停触发的中断不是失败,不吓人
-        } else {
-          flashMsg(errText(e, "发送失败"))
-        }
+      if (e instanceof Error && e.name === "AbortError") {
+        flashMsg("已强制停止") // 急停触发的中断不是失败,不吓人
+      } else {
+        flashMsg(errText(e, "发送失败"))
       }
-      // handoff:已送达、后台继续(到点放手 / 链路超时 / 回显后的网络失败)——
-      // 输入不还原、不报错,回复由 5s 轮询带回
     } finally {
-      window.clearTimeout(handoffTimer)
       abortsRef.current.delete(ctrl)
       setInflight((n) => Math.max(0, n - 1))
       // 本地请求收场:busy 立刻改由池状态接手(不等下一拍 5s,指示器不闪)
       void ccTickRef.current?.()
     }
+  }
+
+  /** 旧后端同步响应的回复落位(P4 发版窗口兼容;新后端 async_ 恒 true 不走这)。 */
+  async function settleSyncReply(
+    data: ChatSendResult, text: string, baseline: number
+  ) {
+    let plan: PlanItem | undefined
+    if (data.plan_id != null) {
+      try {
+        plan = { ...(await getPlan(data.plan_id)), chat_session_id: sessionId }
+      } catch {
+        plan = undefined
+      }
+    }
+    const own = ownTurnNo(turnsRef.current, text, baseline)
+    setTurns((t) => {
+      const i = own == null
+        ? -1
+        : t.findIndex((x) => x.role === "assistant" && x.turnNo === own)
+      if (i >= 0 && (t[i].executing || t[i].queued)) {
+        return t.map((x, j) => (j === i
+          ? {
+              ...x, text: plan ? "" : data.reply, duration: data.duration_sec,
+              executing: false, queued: false,
+              at: x.at ?? new Date().toISOString(),
+              ...(plan ? { plan } : {}),
+            }
+          : x))
+      }
+      const last = t[t.length - 1]
+      if (last?.role === "assistant" && last.turnNo != null && last.executing) {
+        return t.map((x) => (x === last
+          ? { ...x, text: data.reply, duration: data.duration_sec, executing: false }
+          : x))
+      }
+      return [...t, {
+        role: "assistant", text: plan ? "" : data.reply, duration: data.duration_sec,
+        ...(plan ? { plan } : {}),
+        at: new Date().toISOString(),
+      }]
+    })
+  }
+
+  // P4:方案会话模式轮的挂卡探测。待审方案(全局唯一 pending,新顶旧)不随
+  // 发送返回——3s 轮询 /api/chat/pending-plan,出现新 id 即挂到自己的轮上;
+  // 轮终态后多留两拍兜 result 与落方案的间隙,仍无则收
+  const pendingPlanTimerRef = useRef(0)
+  useEffect(() => () => window.clearInterval(pendingPlanTimerRef.current), [])
+  function watchPendingPlan(ownTurn: number) {
+    window.clearInterval(pendingPlanTimerRef.current)
+    let prevId: number | null = null
+    let armed = false // 基线快照拿到后才开判定(顶掉语义:新 id 才是这一轮的)
+    let sawTurn = false // 见过该轮的 assistant 才开始判终态(否则轮询没接回就会误判)
+    let doneTicks = 0
+    const stop = () => window.clearInterval(pendingPlanTimerRef.current)
+    const tickFn = async () => {
+      try {
+        const cur = await fetchPendingPlan()
+        if (armed && cur != null && cur.id !== prevId) {
+          const plan = cur
+          setTurns((t) => {
+            const i = t.findIndex(
+              (x) => x.role === "assistant" && x.turnNo === ownTurn)
+            return i >= 0 ? t.map((x, j) => (j === i ? { ...x, plan } : x)) : t
+          })
+          stop()
+          return
+        }
+        prevId = cur?.id ?? null
+        armed = true
+      } catch {
+        /* 下拍再试 */
+      }
+      const asst = turnsRef.current.find(
+        (x) => x.role === "assistant" && x.turnNo === ownTurn)
+      if (asst) sawTurn = true
+      if (sawTurn && asst && !asst.executing && !asst.queued) doneTicks += 1
+      if (doneTicks >= 3) stop() // 终态后两拍(当前拍+2)仍无方案:不是方案轮
+    }
+    void tickFn() // 首拍:基线快照
+    pendingPlanTimerRef.current = window.setInterval(() => void tickFn(), 3000)
   }
 
   // GenUI 卡片「跟进」入口:引用恒定。气泡组件是 memo 的,但 send 每次渲染都是新函数,

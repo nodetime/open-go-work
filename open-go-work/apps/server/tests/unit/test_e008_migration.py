@@ -110,8 +110,8 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
-    # head: …e012(观测两列) → e013(模式列) → e014(端口登记) → e015(uuid 对账)
-    assert version == "e015"
+    # head: …e013(模式列) → e014(端口登记) → e015(uuid 对账) → e016(提交落库)
+    assert version == "e016"
 
 
 def test_e015_uuid对账两列_升级补列_降级删列_存量不回填(tmp_path, monkeypatch):
@@ -153,3 +153,41 @@ def test_e015_uuid对账两列_升级补列_降级删列_存量不回填(tmp_pat
     cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
     command.downgrade(cfg, "e014")  # 降级:对称删列
     assert not ({"msg_uuid", "absorbed_uuids"} & set(_cols()))
+
+
+def test_e016_message_submission_升级建表_降级删表_列齐(tmp_path, monkeypatch):
+    """P5 迁移:提交落库表 up 建全量列与索引、down 对称删表。"""
+    import sqlite3
+    db = tmp_path / "old.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+    c.execute("INSERT INTO alembic_version VALUES ('e015')")
+    c.commit()
+    c.close()
+
+    def _tables() -> list[str]:
+        conn = sqlite3.connect(db)
+        out = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")]
+        conn.close()
+        return out
+
+    monkeypatch.setenv("OGW_DB_PATH", str(db))
+    run(db, "e016", monkeypatch)
+    assert "message_submission" in _tables()
+    conn = sqlite3.connect(db)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(message_submission)")]
+    ver = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    idx = [r[1] for r in conn.execute(
+        "PRAGMA index_list(message_submission)") if r[2] == 0]  # 普通索引(unique=0)
+    conn.close()
+    assert cols == ["id", "session_id", "turn_no", "msg_uuid", "text",
+                    "state", "detail", "submitted_at", "settled_at"]
+    assert ver == "e016"
+    assert set(idx) == {"ix_message_submission_session_id",
+                        "ix_message_submission_state"}
+
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
+    command.downgrade(cfg, "e015")  # 降级:对称删表
+    assert "message_submission" not in _tables()

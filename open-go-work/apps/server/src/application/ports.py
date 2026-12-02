@@ -366,6 +366,22 @@ class PlanStore(Protocol):
     def complete(self, plan_id: int, status: str) -> None: ...
 
 
+class MessageSubmissionStore(Protocol):
+    """Web 链提交落库(P5):一次 /api/chat 提交一行,重启不静默丢消息。
+
+    状态机 queued → running → settled | interrupted;失败结算也是 settled
+    (detail 记原因)——每条提交都有始有终,可追溯。
+    """
+
+    def create(
+        self, session_id: int, turn_no: int, msg_uuid: str | None, text: str
+    ) -> int: ...
+    def mark(self, sub_id: int, state: str, *, detail: str = "") -> None: ...
+    def interrupt_stale(self, *, detail: str) -> int:
+        """重启恢复:遗留 queued/running 批量标 interrupted;不重投。"""
+        ...
+
+
 class SkillPackStore(Protocol):
     """技能包目录 + 按项目的开通关系。"""
 
