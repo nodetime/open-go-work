@@ -6,6 +6,8 @@
 - require_admin:FastAPI 依赖(Depends)/直调两用,普通路由用
 - admin_gate:ASGI 中间件工厂,给 mount 的子应用(MCP /mcp)用——
   mount 不继承平台中间件,须单独套门
+- admin_key_accepted:鉴权核心(P2 2026-12-03 抽出)——HTTP 头与
+  WS 首条 auth 消息共用,语义只有这一处出处
 
 语义(与 2026-10 收敛前完全一致,行为零变化):
 设置 admin_key → 校验 X-Admin-Key 头,不符 401;
@@ -18,16 +20,26 @@ from fastapi import HTTPException, Request
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 
 
+def admin_key_accepted(admin_key: str, supplied: str, client_host: str) -> bool:
+    """鉴权核心:供应值(key)与来源(host)是否放行。
+
+    HTTP X-Admin-Key 头与 WS 首条 auth 消息共用——浏览器 new WebSocket()
+    带不了自定义 header,WS 走消息体供应,key 绝不进 URL query(会进日志)。
+    """
+    if not admin_key:
+        return client_host in LOOPBACK_HOSTS
+    return supplied == admin_key
+
+
 def require_admin(request: Request) -> None:
     """管理台鉴权:路由直调或 Depends(require_admin) 皆可。"""
     key = request.app.state.settings.admin_key
-    if not key:
-        host = request.client.host if request.client else ""
-        if host not in LOOPBACK_HOSTS:
-            raise HTTPException(401, "管理台未设置 admin_key,仅允许本机访问")
+    host = request.client.host if request.client else ""
+    if admin_key_accepted(key, request.headers.get("x-admin-key") or "", host):
         return
-    if request.headers.get("x-admin-key") != key:
-        raise HTTPException(401, "无效的 X-Admin-Key")
+    if not key:
+        raise HTTPException(401, "管理台未设置 admin_key,仅允许本机访问")
+    raise HTTPException(401, "无效的 X-Admin-Key")
 
 
 def admin_gate(inner, settings):
@@ -40,23 +52,19 @@ def admin_gate(inner, settings):
         if scope["type"] == "http":
             from fastapi.responses import JSONResponse
 
-            key = settings.admin_key
             supplied = ""
             for h, v in scope.get("headers") or []:
                 if h == b"x-admin-key":
                     supplied = v.decode("latin-1")
                     break
-            host = (scope.get("client") or [None])[0]
-            if key and supplied != key:
-                await JSONResponse(
-                    {"detail": "无效的 X-Admin-Key"}, status_code=401
-                )(scope, receive, send)
-                return
-            if not key and host not in LOOPBACK_HOSTS:
-                await JSONResponse(
-                    {"detail": "管理台未设置 admin_key,仅允许本机访问"},
-                    status_code=401,
-                )(scope, receive, send)
+            host = (scope.get("client") or [None])[0] or ""
+            if not admin_key_accepted(settings.admin_key, supplied, host):
+                detail = (
+                    "管理台未设置 admin_key,仅允许本机访问"
+                    if not settings.admin_key else "无效的 X-Admin-Key"
+                )
+                await JSONResponse({"detail": detail}, status_code=401)(
+                    scope, receive, send)
                 return
         await inner(scope, receive, send)
 

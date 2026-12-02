@@ -1022,6 +1022,17 @@ class SqliteTurnEventStore:
                 .limit(1)
             ).first()
 
+    def max_seq(self, session_id: int) -> int | None:
+        """该会话当前最大 seq(无事件为 None)——P2 WS tick 的便宜指纹探针:
+        (session_id, seq) 唯一索引单查,变了才做全量组装。"""
+        with Session(self._engine) as s:
+            return s.scalars(
+                select(TurnEventRow.seq)
+                .where(TurnEventRow.session_id == session_id)
+                .order_by(TurnEventRow.seq.desc())
+                .limit(1)
+            ).first()
+
     def _next_seq(self, s: Session, session_id: int) -> int:
         cur = s.scalars(
             select(TurnEventRow.seq)

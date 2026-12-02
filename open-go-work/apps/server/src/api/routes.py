@@ -9,6 +9,7 @@ import base64
 import contextlib
 import io
 import json
+import logging
 import re
 import time
 from dataclasses import asdict
@@ -17,12 +18,26 @@ from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
+import anyio
 import qrcode
 import qrcode.image.svg
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from httpx import HTTPError as HttpxHTTPError
+from starlette.datastructures import State
 
+from api.auth import admin_key_accepted  # 鉴权核心(WS 首条消息同源校验)
 from api.auth import require_admin as _require_admin  # 单一鉴权原语(2026-11-23 收敛)
 from api.schemas import (
     ApprovalCreateIn,
@@ -1714,15 +1729,29 @@ async def session_turns(
     before_seq 取更早一页(长会话向上翻);has_more 标识还有更早。
     每块带 state(running/queued/done,只标最新页):界面不再靠「哪一块
     没有回复」猜状态——排队被当成执行中、停止后还转圈都源于此。
+    组装本体在 build_turns_view(HTTP 与 P2 WS 推送共用,响应同构)。
     """
     _admin(request)
-    store = request.app.state.turn_events
+    return build_turns_view(
+        request.app.state, session_id, limit=limit, before_seq=before_seq)
+
+
+def build_turns_view(
+    state: State, session_id: int, *, limit: int = 200,
+    before_seq: int | None = None,
+) -> TurnsResponse:
+    """轮次视图组装(HTTP /turns 与 P2 WS 推送共用;2026-12-03 抽出)。
+
+    输入组装根的 app.state(turn_events/ledger/claude/sessions),
+    输出与 /turns 响应完全同构——WS 推 {"type":"turns", **本结果}。
+    """
+    store = state.turn_events
     if store is None:
         return TurnsResponse(fingerprint=0, blocks=[])
     evs = store.events_of(session_id, before_seq=before_seq, limit=limit)
     if not evs:
         return TurnsResponse(fingerprint=0, blocks=[])
-    ledger: MessageLedger = request.app.state.ledger
+    ledger: MessageLedger = state.ledger
     ds = ledger.deliveries_of([e.outbound_id for e in evs if e.outbound_id])
     # 先按轮分组再组装:嵌套压平,首末时刻单遍可得(轮耗时)
     turns: dict[int, list] = {}
@@ -1822,8 +1851,8 @@ async def session_turns(
     # (180s,冷启动+排队余量)且线锚点池空闲。空壳轮(仅 prompt 无任何
     # 后续,关停自愈重投的残影)整轮不出(否则成重复气泡孤儿);有过程
     # 无回复的轮标「⏹ 已中断」。正在跑的轮(时间未到或池忙)照常转圈
-    claude = request.app.state.claude
-    sess = request.app.state.sessions.get(session_id)
+    claude = state.claude
+    sess = state.sessions.get(session_id)
     cc_anchor = sess.cc_session_id if sess else None
     pool_busy = bool(
         cc_anchor and getattr(claude, "is_busy", None) and claude.is_busy(cc_anchor)
@@ -1921,6 +1950,123 @@ async def session_rewind(request: Request, session_id: int, body: RewindIn) -> d
     except RewindError as e:
         raise HTTPException(409, str(e)) from e
     return {"ok": True, "message": msg}
+
+
+# ---- P2 WS 推送(/ws/events)-----------------------------------------------
+WS_TICK_SEC = 0.25  # 服务端内部轮询拍:查 max(seq)(索引单查,极便宜)
+WS_PING_SEC = 25.0  # 应用心跳:过 nginx 空闲超时(客户端 40s 无消息判断线)
+WS_AUTH_TIMEOUT = 10.0  # 连上后首条 auth 消息的等待上限
+WS_WINDOW_LIMIT = 200  # 推送窗口与 HTTP /turns 默认窗口同宽(前端一套解析)
+_ws_live_ticks = 0  # 在途 tick 计数:测试断言断开即归零(无泄漏任务)
+_ws_log = logging.getLogger(__name__)
+
+
+def _ws_max_seq(store, session_id: int) -> int:
+    """该会话当前 max(seq)(无事件/未装配 store 为 0):tick 的便宜指纹探针。"""
+    if store is None:
+        return 0
+    return store.max_seq(session_id) or 0
+
+
+@router.websocket("/ws/events")
+async def ws_events(websocket: WebSocket) -> None:
+    """P2 WS 推送:事件落账后亚秒把轮次窗口推给前端(2026-12-03)。
+
+    - 鉴权走首条消息:浏览器 new WebSocket() 带不了自定义 header,
+      客户端连上后发 {"type":"auth","key":...,"session":N};与 _admin
+      同源逻辑(api.auth.admin_key_accepted)。失败发 error 后 close(1008),
+      不推任何会话数据;key 绝不进 URL query(会进日志)。
+    - 数据源是服务端内部 250ms tick,不改 recorder:每拍查 max(seq),
+      变了才组装(build_turns_view,与 HTTP /turns 同构);首拍推全量。
+    - 生命周期:客户端断开→收 Reader/Writer 两泵;服务端停机由传输层收口。
+      并发连接不设限,同一会话多连接各自独立 tick。
+    """
+    await websocket.accept()
+    try:
+        raw = await asyncio.wait_for(
+            websocket.receive_text(), timeout=WS_AUTH_TIMEOUT)
+        parsed = json.loads(raw)
+    except (TimeoutError, WebSocketDisconnect, ValueError):
+        parsed = None
+    auth = parsed if isinstance(parsed, dict) else {}
+    settings = websocket.app.state.settings
+    host = websocket.client.host if websocket.client else ""
+    session_id = auth.get("session")
+    if (
+        auth.get("type") != "auth"
+        or not isinstance(session_id, int) or isinstance(session_id, bool)
+        or not admin_key_accepted(settings.admin_key, str(auth.get("key") or ""), host)
+    ):
+        await websocket.send_json({"type": "error", "detail": "unauthorized"})
+        await websocket.close(code=1008)
+        return
+    if websocket.app.state.sessions.get(session_id) is None:
+        await websocket.send_json({"type": "error", "detail": "session not found"})
+        await websocket.close(code=1008)
+        return
+    # 任一泵退出(客户端断开由 Reader 察觉;发送失败由 Writer 察觉)即取消
+    # 作用域整体收口。用 anyio task group 而非 asyncio.wait/gather:TestClient
+    # 的 portal 在 anyio 取消域里跑本协程,asyncio 版收尾会让取消逃逸
+    # (fut.result() 抛 CancelledError 的竞态);task group 两边都干净。
+    async with anyio.create_task_group() as tg:
+
+        async def _read() -> None:
+            await _ws_read_pump(websocket)
+            tg.cancel_scope.cancel()
+
+        async def _tick() -> None:
+            await _ws_tick_pump(websocket, websocket.app.state, session_id)
+            tg.cancel_scope.cancel()
+
+        tg.start_soon(_read)
+        tg.start_soon(_tick)
+
+
+async def _ws_read_pump(websocket: WebSocket) -> None:
+    """入站泵:消费 pong 等客户端消息(一律忽略);断开即退出。
+
+    读是断线的哨兵——不读的话,客户端关页后要等下一次 send 失败才察觉。
+    """
+    while True:
+        try:
+            await websocket.receive_text()
+        except (WebSocketDisconnect, RuntimeError, ValueError):
+            return
+
+
+async def _ws_tick_pump(websocket: WebSocket, state: State, session_id: int) -> None:
+    """出站泵:tick 查 max(seq) 变了才组装推送;WS_PING_SEC 一次应用 ping。
+
+    组装走 asyncio.to_thread(事件流解析较重,不占事件循环;引擎是
+    QueuePool,跨线程连接安全)。变化探针只在指纹变时触发组装:
+    首拍推全量(等价首载),之后只推变化拍。
+    """
+    global _ws_live_ticks
+    _ws_live_ticks += 1
+    try:
+        store = state.turn_events
+        last: int | None = None
+        ping_at = time.monotonic()
+        while True:
+            fp = await asyncio.to_thread(_ws_max_seq, store, session_id)
+            if fp != last:
+                view = await asyncio.to_thread(
+                    build_turns_view, state, session_id, limit=WS_WINDOW_LIMIT)
+                await websocket.send_json({"type": "turns", **view.model_dump(mode="json")})
+                last = fp
+            now = time.monotonic()
+            if now - ping_at >= WS_PING_SEC:
+                await websocket.send_json({"type": "ping"})
+                ping_at = now
+            await asyncio.sleep(WS_TICK_SEC)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        # 客户端已断开(send 失败)或组装异常:泵退出交主循环收口;
+        # 组装异常记一笔(静默停推会让页面停在旧状态,靠 5s 轮询兜底但不可见)
+        _ws_log.warning("ws tick pump exited", exc_info=True)
+    finally:
+        _ws_live_ticks -= 1
 
 
 def _delivery_items(deliveries) -> list[DeliveryItem]:

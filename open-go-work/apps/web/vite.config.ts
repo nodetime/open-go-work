@@ -25,6 +25,9 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": "http://127.0.0.1:8300",
+      // P2 WS 推送:dev 预览(5199)也要透传 /ws/events(连接失败只会
+      // 退回 5s 轮询,但预览就该看到真链路)
+      "/ws": { target: "ws://127.0.0.1:8300", ws: true },
     },
   },
 })

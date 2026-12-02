@@ -182,6 +182,28 @@ export function resumeQueue(
   return postJson(`/api/sessions/${sessionId}/queue/resume`, {})
 }
 
+// ---------------------------------------------------------------- P2 WS 推送
+/** /ws/events 消息词汇表(2026-12-03):客户端连上后首条发 auth(浏览器
+ *  WebSocket 带不了自定义 header;key 绝不进 URL query);服务端推
+ *  turns(与 HTTP /turns 响应同构,前端一套解析)/ping/error。 */
+
+export interface WsAuthMessage {
+  type: "auth"
+  key: string
+  session: number
+}
+
+export interface WsTurnsMessage extends TurnsResponse {
+  type: "turns"
+}
+
+export type WsClientMessage = WsAuthMessage | { type: "pong" }
+
+export type WsServerMessage =
+  | WsTurnsMessage
+  | { type: "ping" }
+  | { type: "error"; detail: string }
+
 /** 回滚:anchorText 优先按消息文本定位截断点(轮号与转录天然可能错位——
  * 历史回填/compact 都会造成);404/409 detail=失败原因。 */
 export function rewindSession(

@@ -23,7 +23,13 @@ import {
   rewindSession,
   type CcLink,
   type ChatSession,
+  type TurnsResponse,
 } from "@/lib/sessionsApi"
+import {
+  POLL_FAST_MS,
+  POLL_SLOW_MS,
+  createChatSocket,
+} from "@/lib/chatSocket"
 import type { Project } from "@/lib/projectsApi"
 import {
   fetchFile,
@@ -419,45 +425,86 @@ export function useChat({
     }
   }, [sessionId, histLimit])
 
-  // 自动同步(chat-sync v1):页面可见时 5s 探测,fingerprint 变了才拉取;
-  // busy 也轮询——执行中过程可见(WorkBuddy 式),本地乐观 turn 由
-  // _adoptServerTurn 去重(相邻同文本 user 只留服务端那份)。
+  // 自动同步(chat-sync v1 + P2 WS):页面可见时定时探测,fingerprint 变了
+  // 才采纳;执行中过程优先由 WS 亚秒推送(P2),轮询退为兜底——WS 健康
+  // (收到过至少一条 turns)降 30s 一拍,断线/未连上维持 5s。
   const fpRef = useRef<number | null>(null)
+
+  /** 服务端轮次窗口落地(轮询与 WS 推送同一条管线;P2 抽出):
+   *  切会话守卫 → 闸门位同步 → 指纹比对(没变但在途的照样采纳)→
+   *  adopt 合并 → 池状态联动一拍 → 不贴底时挂新消息浮标。 */
+  const adoptServerWindow = useCallback((res: TurnsResponse, sid: number) => {
+    // 切会话瞬间的在途响应不许落新视图(串台 + 指纹污染)
+    if (sessionIdRef.current !== sid) return
+    if (res.blocks.length === 0) return
+    // 闸门是内存态不产生事件:指纹相同也得刷这一位(同值 setState 自动去重)
+    setQueuePaused(!!res.queue_paused)
+    if (fpRef.current !== null && res.fingerprint === fpRef.current) {
+      // 指纹没变,但列表里还有「执行中/排队中」:照样采纳。服务端有些改判不产生
+      // 新事件(冷启动宽限到期、180 秒死轮甄别),只按指纹过滤的话界面会一直
+      // 停在转圈+停止钮——2026-11-30 用户实报「已经没在工作了还显示工作中」
+      if (!turnsRef.current.some((t) => t.executing || t.queued)) return
+    } else {
+      fpRef.current = res.fingerprint
+    }
+    setTurns((prev) => adoptServerTurns(prev, turnsFromBlocks(res.blocks)))
+    void ccTickRef.current?.() // 新事件落屏(多为回复到达):池状态同步刷一拍,busy 不拖到下一拍
+    if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
+  }, [])
+
+  const wsSlowPollRef = useRef(false) // WS 健康 → 轮询降档
+  const lastPollAtRef = useRef(0) // 上次真正发轮询的时刻(降档的节流基准)
   useEffect(() => {
     if (sessionId == null) return
     fpRef.current = null // 切会话重置指纹(首载 effect 会回填)
+    wsSlowPollRef.current = false // 新会话从快档起步,收到 turns 才降档
     let alive = true
     const tick = () => {
       if (document.visibilityState !== "visible") return
+      // P2 降档:WS 健康时 30s 兜底(服务端无事件的改判靠它补);否则 5s
+      if (wsSlowPollRef.current && Date.now() - lastPollAtRef.current < POLL_SLOW_MS) {
+        return
+      }
+      lastPollAtRef.current = Date.now()
       fetchTurnsWindow(sessionId, fpRef.current)
         .then((res) => {
-          // 切会话瞬间的在途响应不许落新视图(串台 + 指纹污染)
-          if (!alive || sessionIdRef.current !== sessionId) return
-          if (res.blocks.length === 0) return
-          // 闸门是内存态不产生事件:指纹相同也得刷这一位(同值 setState 自动去重)
-          setQueuePaused(!!res.queue_paused)
-          if (fpRef.current !== null && res.fingerprint === fpRef.current) {
-            // 指纹没变,但列表里还有「执行中/排队中」:照样采纳。服务端有些改判不产生
-            // 新事件(冷启动宽限到期、180 秒死轮甄别),只按指纹过滤的话界面会一直
-            // 停在转圈+停止钮——2026-11-30 用户实报「已经没在工作了还显示工作中」
-            if (!turnsRef.current.some((t) => t.executing || t.queued)) return
-          } else {
-            fpRef.current = res.fingerprint
-          }
-          setTurns((prev) => adoptServerTurns(prev, turnsFromBlocks(res.blocks)))
-          void ccTickRef.current?.() // 新事件落屏(多为回复到达):池状态同步刷一拍,busy 不拖到下一拍
-          if (!nearBottomRef.current) setHasNew(true) // 读历史不拽走,浮提示
+          if (!alive) return
+          adoptServerWindow(res, sessionId)
         })
         .catch(() => {})
     }
-    const timer = window.setInterval(tick, 5000)
+    const timer = window.setInterval(tick, POLL_FAST_MS)
     document.addEventListener("visibilitychange", tick)
     return () => {
       alive = false
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", tick)
     }
-  }, [sessionId])
+  }, [sessionId, adoptServerWindow])
+
+  // P2 WS 推送:切会话关旧连接开新连接;鉴权 key 走 localStorage(经 getKey
+  // 注入,不落日志)。收 turns 走与轮询同一条落地管线;超长轮占满窗口
+  // (0 块 + has_more)时借 HTTP 放宽重取,不降级转录视图。
+  useEffect(() => {
+    if (sessionId == null) return
+    const sock = createChatSocket({
+      session: sessionId,
+      getKey,
+      onPollMs: (ms) => {
+        wsSlowPollRef.current = ms === POLL_SLOW_MS
+      },
+      onTurns: (msg) => {
+        if (needsWiderWindow(msg, fpRef.current)) {
+          void fetchTurnsWindow(sessionId, fpRef.current)
+            .then((res) => adoptServerWindow(res, sessionId))
+            .catch(() => {})
+          return
+        }
+        adoptServerWindow(msg, sessionId)
+      },
+    })
+    return () => sock.close()
+  }, [sessionId, adoptServerWindow])
 
   // 执行计时:busy 期间每秒 +1,结束归零
   useEffect(() => {
