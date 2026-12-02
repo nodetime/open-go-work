@@ -449,6 +449,13 @@ class TurnStepItem(BaseModel):
     item_class: str = "other"
 
 
+class ChangedFileItem(BaseModel):
+    """轮级 diff 汇总条目(P3):该轮 file_change 步骤解析出的文件改动。"""
+
+    path: str
+    op: str  # 规范操作名:Edit / Write / MultiEdit / NotebookEdit
+
+
 class TurnBlockItem(BaseModel):
     """一轮 = user 气泡(prompt)+ 折叠步骤 + 最终回复(带 IM 回执)。
 
@@ -470,6 +477,10 @@ class TurnBlockItem(BaseModel):
     # 「↩ 已并入第 N 轮」而不复制回复正文;未被并入为 None
     merged_into: int | None = None
     steps: list[TurnStepItem] = []  # 中间过程(thinking/工具往返;首末 text 除外)
+    # P3 轮级 diff 汇总:扫该轮 file_change 的 tool_use 步骤,从 payload 解析
+    # 文件路径与操作;去重按出现序(同文件后到操作覆盖),封顶 50 条。
+    # 无文件改动/旧轮/脏 payload 一律空列表——增强字段不打断时间线
+    changed_files: list[ChangedFileItem] = []
     reply: str = ""  # 最终 assistant 文本(轮末 text;无 result 时取 error 文本)
     reply_at: str | None = None
     duration_sec: float = 0.0  # 轮耗时:首末事件时刻差(进行中=到目前)

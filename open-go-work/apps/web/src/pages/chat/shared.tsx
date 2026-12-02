@@ -19,7 +19,7 @@ import type { Turn } from "@/lib/turns"
 import { cn } from "@/lib/utils"
 import { extractAttach, stripAttachInjection } from "@/lib/attach"
 import { DocViewer } from "@/components/DocViewer"
-import { Brain, CheckCircle2, Cog, FileText, Gauge, Maximize2, XCircle } from "lucide-react"
+import { Brain, CheckCircle2, Cog, FilePen, FileText, Gauge, Maximize2, XCircle } from "lucide-react"
 import { cmdPrefix } from "@/hooks/useChat"
 
 /** 战役卡片(ADR-003 一期):workflow 轮的编排可视化。
@@ -73,13 +73,7 @@ function WorkflowSteps({ steps, live }: { steps: TurnStep[]; live?: boolean }) {
                 return (
                   <li key={a.seq} className="text-xs">
                     <div className="flex items-center gap-1.5">
-                      {done ? (
-                        <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      ) : running ? (
-                        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
-                      ) : (
-                        <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" title="未见完成事件" />
-                      )}
+                      <AgentStatusMark done={done} running={running} />
                       <span className={cn("truncate", done ? "text-foreground/80" : "text-foreground")}>
                         {a.text.replace(/^\[[^\]]*\]\s*/, "")}
                       </span>
@@ -107,9 +101,73 @@ export function cwdTail(cwd?: string | null): string {
   return parts.slice(-2).join("/")
 }
 
-/** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。 */
-function StepsDisclosure({ steps, duration, live }: {
-  steps: TurnStep[]; duration?: number; live?: boolean
+// ---- P3 步骤词汇表化:六类 item_class 的卡片化数据源(纯函数,可测) ----
+
+/** tool_use 步骤的入参(payload JSON 的 input 下);解析失败给 null。 */
+function toolInput(step: TurnStep): Record<string, unknown> | null {
+  try {
+    const inp = (JSON.parse(step.payload || "{}") as { input?: unknown }).input
+    return inp && typeof inp === "object" ? (inp as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** 入参里的字符串字段(命令/路径等);没有或不是字符串给 null。 */
+function inputStr(inp: Record<string, unknown> | null, key: string): string | null {
+  const v = inp?.[key]
+  return typeof v === "string" && v ? v : null
+}
+
+/** 单步耗时(分钟粒度):该步到下一步(末步到轮末)的墙钟差,算不出给 null。
+ *  步骤 at 无年份("MM-DD HH:MM"):按轮末时刻的年份补齐;跨年差为负按算不出
+ *  处理——数据本身只有分钟粒度,只求「这条命令跑了多久」的示意,不冒充秒级精确。 */
+function stepDurMin(steps: TurnStep[], i: number, endAt?: string | null): number | null {
+  const end = endAt ? new Date(endAt) : null
+  const year =
+    end && !Number.isNaN(end.getTime()) ? end.getUTCFullYear() : new Date().getFullYear()
+  const cnEpoch = (at?: string | null): number | null => {
+    const m = /^(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(at ?? "")
+    return m ? Date.UTC(year, +m[1] - 1, +m[2], +m[3], +m[4]) - 8 * 3600_000 : null
+  }
+  const cur = cnEpoch(steps[i]?.at)
+  if (cur == null) return null
+  let nxt: number | null = i + 1 < steps.length ? cnEpoch(steps[i + 1]?.at) : null
+  if (nxt == null && end && !Number.isNaN(end.getTime())) nxt = end.getTime()
+  if (nxt == null) return null
+  const min = Math.round((nxt - cur) / 60_000)
+  return min > 0 ? min : null
+}
+
+/** 该步之后是否已跟来 tool_result(终局判定):CC 流多为顺序往返,并行的
+ *  极端场景按「有结果跟随」近似——比空判强,不冒充精确配对。 */
+function hasResultAfter(steps: TurnStep[], i: number): boolean {
+  for (let j = i + 1; j < steps.length; j++) {
+    if (steps[j].kind === "tool_result") return true
+  }
+  return false
+}
+
+/** 轮耗时格式:折叠条与署名行同一套(分钟以上 m+s,不足分钟整秒)。 */
+function fmtTurnDuration(sec: number): string {
+  return sec >= 60 ? `${Math.floor(sec / 60)}m${Math.round(sec % 60)}s` : `${Math.round(sec)}s`
+}
+
+/** 子代理状态标:P3 子代理卡与 WorkflowSteps 共用同一套(不重复实现)。 */
+function AgentStatusMark({ done, running }: { done: boolean; running: boolean }) {
+  if (done)
+    return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+  if (running) return <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+  return (
+    <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" title="未见完成事件" />
+  )
+}
+
+/** 轮次中间过程折叠条(ADR-001 刀二,Codex 式):默认收起,展开见步骤时间线。
+ *  P3 词汇表化:条目按 item_class 分卡——命令卡/文件改动卡/子代理卡/审批回执卡,
+ *  search/other 维持文本行;折叠行为与视觉骨架不变(执行中实时展开,终态默认收起)。 */
+function StepsDisclosure({ steps, duration, live, endAt }: {
+  steps: TurnStep[]; duration?: number; live?: boolean; endAt?: string | null
 }) {
   const [open, setOpen] = useState(!!live)
   useEffect(() => {
@@ -121,6 +179,20 @@ function StepsDisclosure({ steps, duration, live }: {
     if (k === "tool_use") return <Cog className="size-3 text-muted-foreground" strokeWidth={1.75} />
     return <FileText className="size-3 text-muted-foreground/70" strokeWidth={1.75} />
   }
+  const card = (st: TurnStep, i: number) => {
+    if (st.kind !== "tool_use") return null
+    if (st.item_class === "command_execution")
+      return <CommandCard key={st.seq ?? i} step={st} durMin={stepDurMin(steps, i, endAt)} />
+    if (st.item_class === "file_change")
+      return <FileCard key={st.seq ?? i} step={st} />
+    if (st.item_class === "subagent")
+      return (
+        <AgentCard key={st.seq ?? i} step={st} done={hasResultAfter(steps, i)} running={!!live} />
+      )
+    if (st.item_class === "approval")
+      return <ApprovalCard key={st.seq ?? i} step={st} done={hasResultAfter(steps, i)} />
+    return null
+  }
   return (
     <div className="mb-1.5">
       <button
@@ -129,18 +201,175 @@ function StepsDisclosure({ steps, duration, live }: {
       >
         <span className={cn("transition-transform", open && "rotate-90")}>▸</span>
         {steps.length} 步
-        {duration != null && duration > 0 && (
-          <span className="tabular-nums opacity-70">{duration >= 60 ? `${Math.floor(duration / 60)}m${Math.round(duration % 60)}s` : `${Math.round(duration)}s`}</span>
+        {/* P3 渲染纪律:轮次耗时只在终态显示——进行中的计时归活性的执行行 */}
+        {!live && duration != null && duration > 0 && (
+          <span className="tabular-nums opacity-70">{fmtTurnDuration(duration)}</span>
         )}
       </button>
       {open && (
         <ol className="mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
-          {steps.map((st, i) => (
+          {steps.map((st, i) => card(st, i) ?? (
             <StepRow key={st.seq ?? i} step={st} icon={icon(st.kind)} />
           ))}
         </ol>
       )}
     </div>
+  )
+}
+
+/** 步骤详情展开(卡片与文本行共用的收起/展开体)。 */
+function StepDetail({ open, detail }: { open: boolean; detail: string }) {
+  if (!open || !detail) return null
+  return (
+    <pre className="mt-0.5 mb-1 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2 font-mono text-[10.5px] leading-relaxed text-foreground/80">
+      {detail}
+    </pre>
+  )
+}
+
+/** 命令卡(item_class=command_execution):等宽命令行(截 120 字,title 全文)
+ *  + 完成后耗时(分钟粒度示意);点击看入参详情,不用纯文本行。 */
+function CommandCard({ step, durMin }: { step: TurnStep; durMin: number | null }) {
+  const [open, setOpen] = useState(false)
+  const cmd = inputStr(toolInput(step), "command") ?? step.text
+  const detail = step.payload || step.text
+  return (
+    <li className="min-w-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        title={cmd}
+        className="flex w-full min-w-0 items-baseline gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+      >
+        <span className="shrink-0 font-mono text-[11px] font-semibold text-primary/70">$</span>
+        <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/85">
+          {cmd.length > 120 ? `${cmd.slice(0, 120)}…` : cmd}
+        </code>
+        <span className="ml-auto flex shrink-0 items-baseline gap-1.5">
+          {durMin != null && (
+            <span
+              className="tabular-nums text-muted-foreground/70"
+              title={`约 ${durMin} 分钟(事件粒度为分钟)`}
+            >
+              {durMin}m
+            </span>
+          )}
+          {detail && (
+            <span className="text-muted-foreground/60">{open ? "收起" : "详情"}</span>
+          )}
+        </span>
+      </button>
+      <StepDetail open={open} detail={detail} />
+    </li>
+  )
+}
+
+/** 文件改动卡(item_class=file_change):操作徽标 + 等宽路径尾部对齐省略
+ *  (文件名是辨识段);点击展开该步原有详情(payload)。 */
+const OP_BADGES: Record<string, string> = {
+  edit: "编辑",
+  write: "新建",
+  multiedit: "多改",
+  notebookedit: "笔记",
+}
+function FileCard({ step }: { step: TurnStep }) {
+  const [open, setOpen] = useState(false)
+  const inp = toolInput(step)
+  const path = inputStr(inp, "file_path") ?? inputStr(inp, "notebook_path") ?? step.text
+  const op = OP_BADGES[step.tool.toLowerCase()] ?? step.tool
+  const detail = step.payload || step.text
+  return (
+    <li className="min-w-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        title={path}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+      >
+        <FilePen className="size-3 shrink-0 self-center text-muted-foreground" strokeWidth={1.75} />
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] font-medium text-muted-foreground">
+          {op}
+        </span>
+        {/* dir=rtl 让超长路径从左侧截断(文件名是辨识段,尾部对齐省略);
+            前置 LRM 钉住方向——纯中性字符开头的前导 / 会被 bidi 重排甩到行尾 */}
+        <code dir="rtl" className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/85">
+          {"\u200E" + path}
+        </code>
+        {detail && (
+          <span className="shrink-0 text-[11px] text-muted-foreground/60">{open ? "收起" : "详情"}</span>
+        )}
+      </button>
+      <StepDetail open={open} detail={detail} />
+    </li>
+  )
+}
+
+/** 子代理卡(item_class=subagent):代理名 + 一句话描述,状态标与
+ *  WorkflowSteps 同一套(AgentStatusMark);点击看调度详情。 */
+function AgentCard({ step, done, running }: {
+  step: TurnStep; done: boolean; running: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const inp = toolInput(step)
+  const name = inputStr(inp, "subagent_type") ?? inputStr(inp, "agent_type") ?? step.tool
+  const desc = step.text
+  const detail = step.payload || step.text
+  return (
+    <li className="min-w-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+      >
+        <AgentStatusMark done={done} running={running} />
+        <span className="shrink-0 text-[11px] font-medium text-foreground/90">{name}</span>
+        {desc && (
+          <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={desc}>
+            {desc}
+          </span>
+        )}
+        {detail && (
+          <span className="shrink-0 text-[11px] text-muted-foreground/60">{open ? "收起" : "详情"}</span>
+        )}
+      </button>
+      <StepDetail open={open} detail={detail} />
+    </li>
+  )
+}
+
+/** 审批回执卡(item_class=approval):答过的问题留痕(AskUserQuestion /
+ *  ExitPlanMode 等)——有结果跟随=已答复,进行中=待答复;配色贴合方案卡语言。 */
+function ApprovalCard({ step, done }: { step: TurnStep; done: boolean }) {
+  const [open, setOpen] = useState(false)
+  const detail = step.payload || step.text
+  return (
+    <li className="min-w-0">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "shrink-0 text-[11px]",
+            done ? "text-emerald-600 dark:text-emerald-400" : "text-amber-500"
+          )}
+        >
+          {done ? "✓" : "?"}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-foreground/85">
+          {step.text || "需要你确认"}
+        </span>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium",
+            done
+              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+              : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+          )}
+        >
+          {done ? "已答复" : "待答复"}
+        </span>
+      </button>
+      <StepDetail open={open} detail={detail} />
+    </li>
   )
 }
 
@@ -161,11 +390,7 @@ function StepRow({ step, icon: ic }: { step: TurnStep; icon: ReactNode }) {
         <span className="truncate">{step.text || "…"}</span>
         {detail && <span className="ml-auto shrink-0 opacity-60">{open ? "收起" : "详情"}</span>}
       </button>
-      {open && detail && (
-        <pre className="mt-0.5 mb-1 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2 font-mono text-[10.5px] leading-relaxed text-foreground/80">
-          {detail}
-        </pre>
-      )}
+      <StepDetail open={open} detail={detail} />
     </li>
   )
 }
@@ -367,7 +592,11 @@ function TurnBubble({
             {turn.deliveries.every((d) => d.status === "sent") ? "💬已送达" : "💬投递失败"}
           </span>
         )}
-        {turn.duration != null && <span>{turn.duration}s</span>}
+        {/* P3 渲染纪律:轮次耗时只在终态显示——执行中/排队中的轮不冒充已用时长
+            (进行中的活性计时归执行行「●●● 执行中 Ns」);格式与折叠条同一套 */}
+        {turn.duration != null && !turn.executing && !turn.queued && (
+          <span className="tabular-nums">{fmtTurnDuration(turn.duration)}</span>
+        )}
         {!turn.plan && !turn.executing && !turn.queued && (
           <button
             title="复制全文"
@@ -383,11 +612,27 @@ function TurnBubble({
           </button>
         )}
       </p>
+      {/* P3 轮头 diff 汇总:步骤条上方一行,折叠态也可见(动没动文件一眼可辨);
+          悬停看全部路径,点开步骤条见文件改动卡明细 */}
+      {turn.changedFiles && turn.changedFiles.length > 0 && (
+        <p
+          className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground"
+          title={turn.changedFiles.map((f) => `${f.op}\t${f.path}`).join("\n")}
+        >
+          <span aria-hidden className="text-muted-foreground/70">⇅</span>
+          {turn.changedFiles.length} 个文件改动
+        </p>
+      )}
       {turn.steps && turn.steps.some((s) => s.tool === "agent") ? (
         <WorkflowSteps steps={turn.steps} live={turn.executing} />
       ) : (
         turn.steps && (
-          <StepsDisclosure steps={turn.steps} duration={turn.duration} live={turn.executing} />
+          <StepsDisclosure
+            steps={turn.steps}
+            duration={turn.duration}
+            live={turn.executing}
+            endAt={turn.at}
+          />
         )
       )}
       {genui.length > 0 && projectId != null && onFollowUp && (

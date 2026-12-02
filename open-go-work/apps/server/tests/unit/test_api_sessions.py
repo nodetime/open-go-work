@@ -983,6 +983,70 @@ def test_turns透出absorbed_uuids与item_class(env):
     assert b2["steps"][0]["item_class"] == "other"
 
 
+def test_turns轮级diff汇总_changed_files(env):
+    """P3 S1:扫该轮 file_change 的 tool_use 步骤,从 payload 解析 {path, op}——
+    去重按出现序(同文件后到操作覆盖)、脏 payload 静默跳过不打断时间线、
+    无文件改动/旧轮给空列表(增强字段纪律,同 attachments/absorbed_uuids)。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="改文件")
+    # 真实落账形态:payload 是整个 tool_use 块的 JSON,入参在 input 下
+    for tool, payload in (
+        ("Edit", '{"type": "tool_use", "name": "Edit", "input": {"file_path": "/w/a.py"}}'),
+        ("Edit", '{"input": {"file_path": "/w/b.py"}}'),
+        ("Write", '{"input": {"file_path": "/w/a.py"}}'),  # 同文件:后到操作覆盖
+        ("MultiEdit", '{"input": {"file_path": "/w/c.py", "edits": []}}'),
+        ("NotebookEdit", '{"input": {"notebook_path": "/w/n.ipynb"}}'),
+        # 脏 payload:不打断时间线,也不进汇总
+        ("Edit", "垃圾串"),
+        ("Edit", '["a", "b"]'),
+        ("Edit", '{"input": "不是dict"}'),
+        ("Edit", '{"input": {"file_path": 123}}'),
+        ("Edit", '{"input": {}}'),
+        ("Bash", '{"input": {"file_path": "/w/不该进.py", "command": "cat x"}}'),  # 非文件类
+    ):
+        rec.append(kind="tool_use", tool=tool, payload=payload)
+    rec.append(kind="result", text="完")
+    rec.flush()
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    b = {x["prompt"]: x for x in blocks}["改文件"]
+    assert b["changed_files"] == [
+        {"path": "/w/a.py", "op": "Write"},
+        {"path": "/w/b.py", "op": "Edit"},
+        {"path": "/w/c.py", "op": "MultiEdit"},
+        {"path": "/w/n.ipynb", "op": "NotebookEdit"},
+    ]
+    assert len(b["steps"]) == 11  # 步骤条不受汇总影响
+
+    # 无文件改动的轮:空列表
+    rec.begin()
+    rec.append(kind="prompt", text="纯聊")
+    rec.append(kind="thinking", text="想")
+    rec.append(kind="text", text="答")
+    rec.flush()
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    assert {x["prompt"]: x for x in blocks}["纯聊"]["changed_files"] == []
+
+
+def test_turns轮级diff汇总_超50截断(env):
+    """50 个之后的不同路径不再进列表(封顶保序)。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    rec = st.turn_events.recorder_for(s.id)
+    rec.begin()
+    rec.append(kind="prompt", text="大改")
+    for i in range(55):
+        rec.append(kind="tool_use", tool="Edit",
+                   payload=json.dumps({"input": {"file_path": f"/w/f{i:02d}.py"}}))
+    rec.append(kind="result", text="完")
+    rec.flush()
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert [f["path"] for f in b["changed_files"]] == [f"/w/f{i:02d}.py" for i in range(50)]
+    assert all(f["op"] == "Edit" for f in b["changed_files"])
+
+
 def test_会话资源端点_活动采样空闲给最近值(env, monkeypatch):
     """资源监测:pid 在→采样(记忆);池回收→last(空闲态)。"""
     from sqlalchemy import text as sql
