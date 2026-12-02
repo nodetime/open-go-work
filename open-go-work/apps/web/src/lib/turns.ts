@@ -6,7 +6,7 @@
  * 未回显前乐观段不被轮询顶掉)+ plan 重挂(卡片对象不因接管消失)。
  */
 import type { PlanItem } from "./plansApi"
-import type { TurnBlock, TurnStep, TurnsResponse } from "./sessionsApi"
+import type { ChangedFile, TurnBlock, TurnStep, TurnsResponse } from "./sessionsApi"
 
 export interface Turn {
   role: "user" | "assistant"
@@ -16,6 +16,7 @@ export interface Turn {
   plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
   deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
   steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
+  changedFiles?: ChangedFile[] // P3 轮级 diff 汇总:步骤条上方的「N 个文件改动」行
   turnNo?: number // 轮号(事件流会话):增量合并的对齐键
   executing?: boolean // 执行中轮(此刻正被 CC 跑):渲染执行行
   queued?: boolean // 排队中轮(已收到,等前面的轮跑完才执行):不计时,渲染排队提示
@@ -235,6 +236,7 @@ export function turnsFromBlocks(
       at: b.reply_at ?? undefined,
       deliveries: !open && b.deliveries.length ? b.deliveries : undefined,
       steps: steps.length ? steps : undefined,
+      changedFiles: b.changed_files?.length ? b.changed_files : undefined,
       duration: b.duration_sec || undefined,
       turnNo: b.turn_no,
       executing: running,

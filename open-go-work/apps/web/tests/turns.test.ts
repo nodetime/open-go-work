@@ -138,6 +138,25 @@ test("没有提问的轮只有一条 assistant", () => {
   )
 })
 
+test("轮级 diff 汇总透传:changed_files 非空挂到 assistant 轮,空/缺省不挂", () => {
+  const withFiles = {
+    ...blk(1, "改文件", "完"),
+    steps: [{
+      seq: 1, kind: "tool_use", tool: "Edit", text: "/w/a.py",
+      payload: "{}", at: "12-03 10:00", item_class: "file_change",
+    }],
+    changed_files: [{ path: "/w/a.py", op: "Edit" }],
+  }
+  const asst = turnsFromBlocks([withFiles]).find((x) => x.role === "assistant")
+  assert.deepEqual(asst?.changedFiles, [{ path: "/w/a.py", op: "Edit" }])
+  // 空列表 / 旧服务端不带回:不挂字段(渲染层按无汇总处理)
+  const plain = turnsFromBlocks([blk(2, "纯聊", "答")]).find((x) => x.role === "assistant")
+  assert.equal(plain?.changedFiles, undefined)
+  const empty = turnsFromBlocks([{ ...blk(3, "空数组", "答"), changed_files: [] }])
+    .find((x) => x.role === "assistant")
+  assert.equal(empty?.changedFiles, undefined)
+})
+
 test("超长轮占满默认窗口(0 块但 has_more):不是 legacy,要放宽重取", () => {
   const cut = { blocks: [], has_more: true, oldest_seq: 27601, fingerprint: 27800 }
   // 首载(无已知指纹)与「超长轮有新事件」(指纹变了)都要重取

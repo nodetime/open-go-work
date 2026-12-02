@@ -136,11 +136,21 @@ export interface TurnStep {
   item_class?: string
 }
 
+/** P3 轮级 diff 汇总条目:该轮 file_change 步骤解析出的文件改动
+ *  (服务端去重按出现序、封顶 50)。op 为规范操作名:
+ *  Edit / Write / MultiEdit / NotebookEdit。 */
+export interface ChangedFile {
+  path: string
+  op: string
+}
+
 export interface TurnBlock {
   attachments?: string[]
   turn_no: number
   prompt: string
   steps: TurnStep[]
+  /** P3 轮级 diff 汇总:无文件改动/旧轮/脏 payload 为空数组或不带回。 */
+  changed_files?: ChangedFile[]
   reply: string
   reply_at: string | null
   duration_sec: number

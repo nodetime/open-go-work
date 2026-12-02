@@ -45,6 +45,7 @@ from api.schemas import (
     CCInstallIn,
     CcLinkItem,
     CCVersionStatus,
+    ChangedFileItem,
     ChatIn,
     ChatOut,
     CommandItem,
@@ -1768,6 +1769,7 @@ def build_turns_view(
         b = TurnBlockItem(turn_no=turn_no)
         t0 = group[0].created_at
         seen_ob: set[int] = set()  # 轮内多条 text 共用同一 outbound:回执只展一份
+        cf_idx: dict[str, int] = {}  # P3 diff 汇总:路径 → 在 changed_files 的下标
         has_result = False
         last_error = None  # 结局候选:轮内没有 result 时它进回复位
         for e in group:
@@ -1812,6 +1814,18 @@ def build_turns_view(
                     payload=_step_detail(e),
                     item_class=item_class(e.tool),
                 ))
+                # P3 轮级 diff 汇总:file_change 的 tool_use 现算路径与操作
+                # (派生不落库,同 item_class);去重按出现序,后到操作覆盖
+                if e.kind == "tool_use" and item_class(e.tool) == "file_change":
+                    cf = _changed_file(e)
+                    if cf is not None:
+                        path, op = cf
+                        at = cf_idx.get(path)
+                        if at is not None:
+                            b.changed_files[at].op = op  # 同文件再改:位置不变,操作更新
+                        elif len(b.changed_files) < _CHANGED_FILES_CAP:
+                            cf_idx[path] = len(b.changed_files)
+                            b.changed_files.append(ChangedFileItem(path=path, op=op))
                 if e.kind == "error":
                     last_error = e
         if last_error is not None and not has_result:
@@ -2105,6 +2119,36 @@ def _absorbed_uuids(e) -> list[str]:
         if isinstance(vals, list):
             return [str(x) for x in vals]
     return []
+
+
+# P3 轮级 diff 汇总:file_change 四件套 → 规范操作名(前端徽标文案的依据)
+_FILE_OPS = {
+    "edit": "Edit",
+    "write": "Write",
+    "multiedit": "MultiEdit",
+    "notebookedit": "NotebookEdit",
+}
+_CHANGED_FILES_CAP = 50  # 汇总封顶:超大改轮不把响应撑爆
+
+
+def _changed_file(e) -> tuple[str, str] | None:
+    """file_change 的 tool_use 步骤 → (路径, 规范操作名);解析不出给 None。
+
+    payload 是整个 tool_use 块的 JSON(入参在 input 下,NotebookEdit 的路径
+    键是 notebook_path)。脏 payload(截断/数组/非串路径)一律 None——
+    增强字段不打断时间线,同附件解析纪律。
+    """
+    op = _FILE_OPS.get((e.tool or "").strip().lower())
+    if op is None:
+        return None
+    with contextlib.suppress(Exception):
+        obj = json.loads(e.payload or "{}")
+        inp = obj.get("input") if isinstance(obj, dict) else None
+        if isinstance(inp, dict):
+            p = inp.get("file_path") or inp.get("notebook_path")
+            if isinstance(p, str) and p.strip():
+                return p.strip(), op
+    return None
 
 
 # ---- 轮次状态(/turns 的 state 字段)------------------------------------------
