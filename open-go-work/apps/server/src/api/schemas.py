@@ -89,15 +89,23 @@ class ChatIn(BaseModel):
 
 
 class ChatOut(BaseModel):
-    """Web 对话出参:完整回复(CC headless 为整段返回,流式留作演进)。
+    """Web 对话出参。
 
-    plan_id:方案会话模式轮产出的待审方案 id(非空时前端渲染批准/取消按钮)。
+    P4 起主路径发送即返回:async_=True,reply 恒空串,带 turn_no/msg_uuid/
+    state(受理那一刻的状态,后续由事件账本驱动,界面经 /turns + WS 拿回)。
+    即时分支(/compact、微信指令引导)仍是同步形态:async_=False、reply 有值;
+    plan_id 仅同步形态可能出现(兼容旧读取方;方案模式轮的待审方案改经
+    /api/chat/pending-plan 轮询挂卡)。
     """
 
     reply: str
     session_id: str | None = None
     duration_sec: float = 0.0
     plan_id: int | None = None
+    async_: bool = False
+    turn_no: int | None = None
+    msg_uuid: str | None = None
+    state: str | None = None
 
 
 class StatusResponse(BaseModel):

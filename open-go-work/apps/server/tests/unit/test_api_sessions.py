@@ -24,6 +24,7 @@ from infrastructure.repositories import (
     MessageRecordRow,
     ProjectRow,
     SqliteMessageLedger,
+    SqliteMessageSubmissionStore,
     SqliteModelStore,
     SqlitePlanStore,
     SqliteProjectStore,
@@ -42,6 +43,7 @@ class FakeClaude:
         self.busy_sids: set[str] = set()  # is_busy 命中集(删除防忙线)
         self.closed_sids: list[str] = []  # close_session 收口记录
         self.compacts: list[tuple[str, str | None, str | None]] = []  # compact 调用记录
+        self.loop: asyncio.AbstractEventLoop | None = None  # P4:后台轮的宿主 loop
 
     def is_busy(self, cc_session_id: str) -> bool:
         return cc_session_id in self.busy_sids
@@ -68,6 +70,7 @@ class FakeClaude:
         recorder=None,
         msg_uuid: str | None = None,
     ) -> ClaudeResult:
+        self.loop = asyncio.get_running_loop()  # P4:teardown 兜底取消后台轮用
         self.calls.append(
             {
                 "prompt": prompt,
@@ -111,7 +114,12 @@ def _seed_turns(rec, *turns: list[tuple[str, str]]) -> None:
 
 @pytest.fixture()
 def env(tmp_path: Path):
-    """app + 全套 store(文件 SQLite,跨线程可见)+ FakeClaude 注入 app.state。"""
+    """app + 全套 store(文件 SQLite,跨线程可见)+ FakeClaude 注入 app.state。
+
+    P4 起 /api/chat 后台跑整轮:TestClient 必须进上下文(裸用时每请求各起
+    一个 event loop,请求返回即关 loop,后台轮会被连带取消),teardown 先
+    取消排干残余后台轮再关 portal。
+    """
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
     projects = SqliteProjectStore(engine, work_root=tmp_path / "work")
     project = projects.create("wxid_t", "demo")
@@ -129,13 +137,34 @@ def env(tmp_path: Path):
     app.state.ledger = SqliteMessageLedger(engine)
     app.state.turn_events = SqliteTurnEventStore(engine)
     app.state.plans = SqlitePlanStore(engine)
+    app.state.message_submissions = SqliteMessageSubmissionStore(engine)
     app.state.claude = fake
     from infrastructure import transcript
     app.state.rewind_transcript = transcript  # rewind 端点:组装根同款代持
     app.state.read_history = _make_read_history(seen)
     app.state.history_reads = seen  # 测试断言用:history 端点读过哪些 cc 锚点
     client = TestClient(app, headers={"x-admin-key": "k"})
-    return client, app.state, fake, project, engine
+    client.__enter__()
+    yield client, app.state, fake, project, engine
+    import time as _time
+    for t in list(getattr(app.state, "chat_turns", None) or []):
+        if fake.loop is not None:
+            fake.loop.call_soon_threadsafe(t.cancel)
+    deadline = _time.monotonic() + 5
+    while getattr(app.state, "chat_turns", None) and _time.monotonic() < deadline:
+        _time.sleep(0.02)
+    client.__exit__(None, None, None)
+
+
+def _drain(st, timeout: float = 5.0) -> None:
+    """等 /api/chat 的后台轮收口(P4:受理即回,断言副作用前先等整轮跑完)。"""
+    import time as _time
+    deadline = _time.monotonic() + timeout
+    while _time.monotonic() < deadline:
+        if not (getattr(st, "chat_turns", None) or []):
+            return
+        _time.sleep(0.02)
+    pytest.fail("chat 后台轮未在时限内收口")
 
 
 def test_会话CRUD与指针(env):
@@ -201,17 +230,19 @@ def test_chat带session_id走指定线(env):
         json={"project_id": project.id, "text": " 调研下竞品 ", "session_id": s2.id},
     )
     assert r.status_code == 200
+    assert r.json()["async_"] is True  # P4:受理即回,回复不再走 HTTP
+    _drain(st)
     call = fake.calls[0]
     assert call["session_id"] == "cc-2"  # resume 锚点 = 指定线的 cc_session_id
     assert call["packs"] == ("deep-research",)  # always_on 包随行(对齐微信)
     assert call["model"] == "glm"  # 会话无覆盖 → 目录默认条目
     assert call["cwd"] == project.cwd
-    assert r.json()["reply"].startswith("好的")
-    assert st.sessions.get(s2.id).cc_session_id == "cc-new-1"  # 执行后回写锚点
+    assert st.sessions.get(s2.id).cc_session_id == "cc-new-1"  # 后台轮回写锚点
 
     # 会话级模型覆盖生效
     st.sessions.set_model(s2.id, "kimi")
     client.post("/api/chat", json={"project_id": project.id, "text": "继续", "session_id": s2.id})
+    _drain(st)
     assert fake.calls[1]["model"] == "kimi"
 
     # 404:会话不存在 / 会话不属于该项目 / 项目不存在
@@ -238,6 +269,7 @@ def test_chat不带session_id走当前指针(env):
     # 模型目录为空 → env 值回退(ADR-014:同按网关别名传 model 槽);无包 → packs 空
     r = client.post("/api/chat", json={"project_id": project.id, "text": "接着说"})
     assert r.status_code == 200
+    _drain(st)
     call = fake.calls[0]
     assert call["session_id"] == "cc-cur"
     assert call["model"] == "env-model"  # env 来源走 model 槽(单通道)
@@ -281,6 +313,7 @@ def test_失效指针回退(env):
     # chat 走 ensure_current 自动建新线(锚点空),执行后成为当前线
     r = client.post("/api/chat", json={"project_id": project.id, "text": "重新开始"})
     assert r.status_code == 200
+    _drain(st)
     assert fake.calls[0]["session_id"] is None
     new_cur = st.sessions.current_of(project.id)
     assert new_cur.cc_session_id == "cc-new-1" and new_cur.title == "重新开始"
@@ -307,12 +340,14 @@ def test_chat井号技能点名_对齐微信链路(env):
     r = client.post("/api/chat", json={"project_id": project.id,
                                        "text": "#爬虫 抓价格走势"})
     assert r.status_code == 200
+    _drain(st)
     calls = _fake.calls
     assert calls[-1]["prompt"] == "抓价格走势"  # 井号被解析消费
     assert "pack-crawl" in calls[-1]["packs"]  # 点名包挂载(优先于常驻)
     assert "pack-always" in calls[-1]["packs"]  # 常驻照挂
 
     client.post("/api/chat", json={"project_id": project.id, "text": "#demo 你好"})
+    _drain(st)
     assert calls[-1]["prompt"] == "你好"  # #项目名剔除(项目由左侧树选)
 
 
@@ -326,6 +361,7 @@ def test_chat斜杠指令前缀自动挂包(env):
         "/api/chat", json={"project_id": project.id, "text": "/copywriting:xhs 保温杯"}
     )
     assert r.status_code == 200
+    _drain(st)
     call = fake.calls[-1]
     assert call["packs"] == ("copywriting",)  # 指令点名,包自动随行
     assert call["prompt"] == "/copywriting:xhs 保温杯"  # 原文透传
@@ -337,6 +373,7 @@ def test_chat斜杠指令白名单外包不挂(env):
     st.skill_packs.upsert_pack("other", "别的包")  # 目录有但未给项目开通
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/other:cmd 干活"})
     assert r.status_code == 200
+    _drain(st)
     assert fake.calls[-1]["packs"] == ()
 
 
@@ -487,6 +524,7 @@ def test_chat带附件_切视觉模型(env):
               "attachments": ["uploads/ghost.png"]},
     )
     assert r.status_code == 200
+    _drain(st)
     assert fake.calls[0]["model"] == "vlm"  # 有附件 → 视觉模型,与微信链同语义
 
 
@@ -501,27 +539,31 @@ def test_chat每消息幂等播种_web链补齐存量项目(env):
 
 def test_chat的workflow前缀_注入编排提示(env):
     """/workflow 前缀(ADR-003 D7):提示增强,任务文本剥前缀。"""
-    client, _st, fake, project, _engine = env
+    client, st, fake, project, _engine = env
     r = client.post(
         "/api/chat",
         json={"project_id": project.id, "text": "/workflow 并行审查登录与支付"},
     )
     assert r.status_code == 200
+    _drain(st)
     p = fake.calls[0]["prompt"]
     assert "编排提示" in p and "Workflow 工具" in p
     assert p.rstrip().endswith("并行审查登录与支付")  # 前缀已剥,任务保留
 
 
-def test_chat执行失败_502可读并留痕_而非裸500(env):
+def test_chat执行失败_受理200_失败落账可追因(env):
+    """P4 行为变化:失败不再 HTTP 502(请求早已受理返回)——error 事件落账
+    上屏、提交行 settled 带原因,断头轮同样可追因。"""
     client, st, fake, project, _engine = env
     fake.error = ClaudeExecutionError("claude 退出码 1: boom")
     r = client.post("/api/chat", json={"project_id": project.id, "text": "干活"})
-    assert r.status_code == 502
-    assert "退出码" in r.json()["detail"]  # 可诊断信息,而非 Internal Server Error
-    # 失败也落账:时间线出现 error 步骤,断头轮可追因
+    assert r.status_code == 200 and r.json()["async_"] is True
+    _drain(st)
     cur = st.sessions.current_of(project.id)
     evs = st.turn_events.events_of(cur.id)
     assert any(e.kind == "error" and "退出码" in e.text for e in evs)
+    row = st.message_submissions.list_of(cur.id)[-1]
+    assert row.state == "settled" and "退出码" in row.detail
 
 
 def test_turns视图_result终态取全文_超4000不截尾(env):
@@ -565,13 +607,15 @@ def test_turns窗口切半轮_残块不出_翻页游标在真实起点(env):
     assert r3["blocks"][0]["prompt"] == "问0"  # 翻到底拉回最早完整轮
 
 
-def test_客户端断开_半途轮落中断标记(env):
-    """取消路径留痕:prompt 已落账但执行被发送方中断时,轮尾补
-    "发送方中断"标记——不留'发了没下文'的僵尸轮(pw 自测实报)。"""
+def test_后台轮被取消_半途轮落中断标记(env):
+    """取消路径留痕(P4 语义:HTTP 已受理返回,取消来自关停/任务取消而非
+    客户端断开):prompt 已落账但执行被中断时,轮尾补"发送方中断"标记——
+    不留'发了没下文'的僵尸轮(pw 自测实报)。"""
     client, st, fake, project, _engine = env
-    fake.error = asyncio.CancelledError()  # 模拟 handler 在 run 中被取消
-    with pytest.raises(Exception):  # noqa: B017  # 取消链路的异常形态由 TestClient 包裹,不细究
-        client.post("/api/chat", json={"project_id": project.id, "text": "将被中断"})
+    fake.error = asyncio.CancelledError()  # run 抛取消:后台轮走取消分支
+    r = client.post("/api/chat", json={"project_id": project.id, "text": "将被中断"})
+    assert r.status_code == 200  # 受理不受影响
+    _drain(st)
     cur = st.sessions.current_of(project.id)
     evs = st.turn_events.events_of(cur.id)
     kinds = [(e.kind, e.text) for e in evs]
@@ -679,9 +723,10 @@ def test_chat_plan裸指令_维持422(env):
 
 def test_chat未知斜杠_照旧透传(env):
     # 引导只认微信专属指令:未知斜杠仍是正文,照旧进 CC
-    client, _st, fake, project, _engine = env
+    client, st, fake, project, _engine = env
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/foo 干活"})
     assert r.status_code == 200
+    _drain(st)
     assert fake.calls  # 进了 CC
 
 
@@ -879,25 +924,35 @@ def test_im_busy_在途任务报忙(env):
     assert d["running"][0]["sender"] == "wxid_a"
 
 
-def test_chat急停强杀_回温和说明不报502(env):
-    """web 端在途被停止钮强杀:正常 200 + ⏹ 说明,不按执行失败吓人。"""
+def test_chat急停强杀_受理200_停止说明落账上屏(env):
+    """web 端在途被停止钮强杀(P4 行为变化):HTTP 早已受理返回;⏹ 温和说明
+    改走事件账本——turns 回复位即 ⏹ 文本,轮终态 done,不吓人也不装执行中。"""
     from application.ports import ClaudeFatalError
-    client, _st, fake, project, _e = env
+    client, st, fake, project, _e = env
     fake.error = ClaudeFatalError(
         "⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,重发任务即可继续")
     r = client.post("/api/chat",
                     json={"project_id": project.id, "text": "干活"})
-    assert r.status_code == 200
-    assert r.json()["reply"].startswith("⏹")
+    assert r.status_code == 200 and r.json()["async_"] is True
+    _drain(st)
+    cur = st.sessions.current_of(project.id)
+    b = client.get(f"/api/sessions/{cur.id}/turns").json()["blocks"][0]
+    assert b["reply"].startswith("⏹") and b["state"] == "done"
 
 
-def test_chat其他执行失败_仍502带原因(env):
+def test_chat其他执行失败_落账error带原因(env):
+    """P4 行为变化:HTTP 不再 502(早已受理);失败原因进 error 事件与提交行。"""
     from application.ports import ClaudeExecutionError
-    client, _st, fake, project, _e = env
+    client, st, fake, project, _e = env
     fake.error = ClaudeExecutionError("boom")
     r = client.post("/api/chat",
                     json={"project_id": project.id, "text": "干活"})
-    assert r.status_code == 502 and "boom" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["async_"] is True
+    _drain(st)
+    cur = st.sessions.current_of(project.id)
+    evs = st.turn_events.events_of(cur.id)
+    assert any(e.kind == "error" and "boom" in e.text for e in evs)
+    assert st.message_submissions.list_of(cur.id)[-1].state == "settled"
 
 
 def test_turns附件结构化透出_时间线缩略图数据源(env):
@@ -945,6 +1000,7 @@ def test_chat生成msg_uuid_prompt事件与runner同值(env):
     r = client.post("/api/chat",
                     json={"project_id": project.id, "session_id": s.id, "text": "对账"})
     assert r.status_code == 200
+    _drain(st)
     mu = fake.calls[-1]["msg_uuid"]
     assert mu and UUID(mu).version == 4  # 合法 uuid4(不是写死的哨兵值)
     # prompt 事件行存的正是它:对账 = 事件列 ↔ result 回显数组
@@ -1027,33 +1083,41 @@ def test_PATCH会话模式_三态与422(env):
 
 
 def test_chat按会话模式传permission_mode(env):
-    client, state, fake, project, _engine = env
-    s = state.sessions.create(project.id, "模式线")
-    state.sessions.set_current(project.id, s.id)
+    client, st, fake, project, _engine = env
+    s = st.sessions.create(project.id, "模式线")
+    st.sessions.set_current(project.id, s.id)
     client.post("/api/chat", json={"project_id": project.id, "text": "先干一个"})
+    _drain(st)
     assert fake.calls[-1]["permission_mode"] == "bypassPermissions"  # auto=热修基线
     client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "plan"})
     r = client.post("/api/chat", json={"project_id": project.id, "text": "建个文件"})
     assert r.status_code == 200
+    _drain(st)
     assert fake.calls[-1]["permission_mode"] == "plan"  # plan 线:只读调研
     client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "bypass"})
     client.post("/api/chat", json={"project_id": project.id, "text": "再建一个"})
+    _drain(st)
     assert fake.calls[-1]["permission_mode"] == "bypassPermissions"
     client.patch(f"/api/sessions/{s.id}", json={"permission_mode": None})
     client.post("/api/chat", json={"project_id": project.id, "text": "又建一个"})
+    _drain(st)
     assert fake.calls[-1]["permission_mode"] == "bypassPermissions"  # null=auto
 
 
-def test_chat方案模式轮_建待审并回plan_id(env):
+def test_chat方案模式轮_异步落待审_经查询口取回(env):
+    """P4 行为变化:方案模式轮也异步——plan_id 不再随 HTTP 返回,待审方案经
+    /api/chat/pending-plan 轮询取回(前端挂卡的替代通道)。"""
     client, state, _fake, project, _engine = env
     s = state.sessions.create(project.id, "模式线")
     state.sessions.set_current(project.id, s.id)
     client.patch(f"/api/sessions/{s.id}", json={"permission_mode": "plan"})
     r = client.post("/api/chat", json={"project_id": project.id, "text": "建个文件"})
     body = r.json()
-    assert body["plan_id"] is not None  # 方案轮必产待审
-    assert "批准" in body["reply"]  # 引导尾巴
-    plan = state.plans.get(body["plan_id"])
+    assert body["async_"] is True and body["plan_id"] is None
+    _drain(state)
+    got = client.get("/api/chat/pending-plan").json()
+    assert got is not None and got["status"] == "pending"
+    plan = state.plans.get(got["id"])
     assert plan.status == "pending" and plan.plan_text.startswith("好的:")
 
 
@@ -1314,13 +1378,13 @@ def test_turns窗口起点是rewind留痕_不出块不取回(env):
     assert r["oldest_seq"] == 4 and r["fingerprint"] == 6
 
 
-def test_客户端断开_中断标记同时落error_轮立刻算终态(env):
+def test_后台轮取消_中断标记同时落error_轮立刻算终态(env):
     """只落 text 时这一轮永远不是终态(要等 180 秒死轮甄别);补一条同文本
     的 error,界面立刻看到结局且不再转圈。text 留痕照旧(前端兼容)。"""
     client, st, fake, project, _engine = env
     fake.error = asyncio.CancelledError()
-    with pytest.raises(Exception):  # noqa: B017
-        client.post("/api/chat", json={"project_id": project.id, "text": "将被中断"})
+    client.post("/api/chat", json={"project_id": project.id, "text": "将被中断"})
+    _drain(st)
     cur = st.sessions.current_of(project.id)
     kinds = [(e.kind, e.text) for e in st.turn_events.events_of(cur.id)]
     assert ("text", "⏹ 发送方中断,本轮已取消") in kinds

@@ -1,5 +1,6 @@
 /** 会话(对话线)API 客户端。 */
 import { getKey, NeedKeyError } from "@/lib/api"
+import type { PlanItem } from "@/lib/plansApi"
 
 export interface ChatSession {
   id: number
@@ -180,6 +181,56 @@ export function resumeQueue(
   sessionId: number,
 ): Promise<{ ok: boolean; message: string }> {
   return postJson(`/api/sessions/${sessionId}/queue/resume`, {})
+}
+
+// ---------------------------------------------------------------- P4 异步发送
+/** /api/chat 出参:主路径受理即回(async_=true,reply 空、带 turn_no/msg_uuid/
+ *  state,回复由轮询/WS 的事件账本带回);旧后端同步形态 async_ 缺省为 false、
+ *  reply 有值——发版窗口的兼容路径仍按旧形态落位。 */
+export interface ChatSendResult {
+  reply: string
+  session_id?: string | null
+  duration_sec?: number
+  plan_id?: number | null
+  async_?: boolean
+  turn_no?: number | null
+  msg_uuid?: string | null
+  state?: string | null
+}
+
+/** 发送消息:几百毫秒内返回受理句柄;急停经 signal 掐断本地请求。 */
+export async function sendChat(
+  body: { project_id: number; text: string; attachments?: string[]; session_id?: number },
+  signal?: AbortSignal,
+): Promise<ChatSendResult> {
+  const res = await fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Admin-Key": getKey() },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      msg = (await res.json()).detail ?? msg
+    } catch {
+      /* 无 body 时退状态码 */
+    }
+    throw new Error(msg)
+  }
+  return (await res.json()) as ChatSendResult
+}
+
+/** 方案会话模式轮的待审方案(P4:plan_id 不再随发送返回,改经此口轮询挂卡)。
+ *  全局唯一 pending(新方案顶掉旧的),无待审返回 null。 */
+export async function fetchPendingPlan(): Promise<PlanItem | null> {
+  const res = await fetch("/api/chat/pending-plan", {
+    headers: { "X-Admin-Key": getKey() },
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as PlanItem | null
 }
 
 // ---------------------------------------------------------------- P2 WS 推送

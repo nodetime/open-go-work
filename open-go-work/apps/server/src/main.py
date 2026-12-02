@@ -41,6 +41,7 @@ from infrastructure.project_layout import ProjectAssetManager
 from infrastructure.repositories import (
     SqliteContactStore,
     SqliteMessageLedger,
+    SqliteMessageSubmissionStore,
     SqliteModelStore,
     SqlitePlanStore,
     SqliteProjectStore,
@@ -97,11 +98,25 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(
             "启动清扫 %d 条悬挂 sending 出站行(已标 failed)", stale)
 
+    # P5 重启恢复:上一进程遗留的 Web 链提交(queued/running)全部标
+    # interrupted(detail 注明重启时间)——不自动重投(重启常是发版,重投=
+    # 重复执行);消息文本在事件账本可见,用户可重发。每条提交有始有终,
+    # 这就是「重启不静默丢消息」。
+    from domain.timeutil import now_utc, to_display
+
+    submissions = SqliteMessageSubmissionStore(engine)
+    stale_subs = submissions.interrupt_stale(
+        detail=f"服务重启于 {to_display(now_utc())} 打断,消息未丢,可重发")
+    if stale_subs:
+        logging.getLogger(__name__).warning(
+            "启动清扫 %d 条被重启打断的 Web 提交(已标 interrupted,不重投)",
+            stale_subs)
+    app.state.message_submissions = submissions
+
     # 启动补告(ADR 复盘:重启杀轮诱发重发):上一进程被重启杀掉处理的
     # 入站消息,用户端表现为"发出去没下文"——不告知会一遍遍重发,
     # 时间线堆同文看起来像"消息重复"。延后 15s 推,等 bridge 就绪。
     from domain.ledger import interrupted_prompts
-    from domain.timeutil import now_utc, to_display
 
     stale_in = interrupted_prompts(
         ledger.list_recent(limit=50, direction="in"), now_utc())
@@ -388,6 +403,14 @@ async def lifespan(app: FastAPI):
                 # P1-5/D1:关停走致命语义——在途轮温和报停不降级重跑,
                 # 杜绝「重启时降级再起 one-shot → 孤儿 CC 进程(最长 4h)」
                 await _close_pool(fatal=True)
+        # P4:chat 后台轮在池收口后自然落账收尾(⏹/interrupted),给 10 秒
+        # 排干窗口;仍挂着的取消——留给启动清扫标 interrupted
+        _chat_turns = list(getattr(app.state, "chat_turns", None) or [])
+        if _chat_turns:
+            await asyncio.wait(_chat_turns, timeout=10)
+            for t_ in _chat_turns:
+                t_.cancel()
+            await asyncio.gather(*_chat_turns, return_exceptions=True)
         # P1-5:lane/plan/oss/pw 的持引用后台任务统一取消排干,不留在途协程
         bg: list[asyncio.Task] = []
         for holder in ("im_lanes", "plan_service", "oss", "pw"):
