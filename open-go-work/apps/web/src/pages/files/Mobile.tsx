@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils"
 import {
   DiffView,
   FileFullscreenPreview,
+  ImageFullscreen,
   FilePreviewBody,
   MARK_STYLE,
   fmtSize,
@@ -154,7 +155,7 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
                 previewKind(fp.preview.path) != null &&
                 !fp.editing && (
                   <div className="flex shrink-0 rounded-full bg-muted p-0.5 text-[10px]">
-                    {(["preview", "source"] as const).map((m) => (
+                    {(["preview", "source", "diff"] as const).map((m) => (
                       <button
                         key={m}
                         onClick={() => fp.setViewMode(m)}
@@ -165,7 +166,7 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
                             : "text-muted-foreground active:bg-background/50",
                         )}
                       >
-                        {m === "preview" ? "预览" : "源码"}
+                        {m === "preview" ? "预览" : m === "source" ? "源码" : "Diff"}
                       </button>
                     ))}
                   </div>
@@ -219,6 +220,7 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
                   path={fp.preview.path}
                   content={fp.preview.content.content}
                   viewMode={fp.viewMode}
+                  diffText={fp.diffText}
                 />
               )}
             </div>
@@ -291,13 +293,20 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
                   </>
                 )
               ) : (
-                <MIconBtn
-                  title="删除"
-                  danger
-                  onClick={() => void fp.remove(fp.preview!.path.split("/").pop()!, false)}
-                >
-                  <Trash2 className="size-4" strokeWidth={1.75} />
-                </MIconBtn>
+                <>
+                  {fp.preview.content.encoding === "image" && (
+                    <MIconBtn title="放大看图" onClick={() => fp.setFsOpen(true)}>
+                      <Maximize2 className="size-4" strokeWidth={1.75} />
+                    </MIconBtn>
+                  )}
+                  <MIconBtn
+                    title="删除"
+                    danger
+                    onClick={() => void fp.remove(fp.preview!.path.split("/").pop()!, false)}
+                  >
+                    <Trash2 className="size-4" strokeWidth={1.75} />
+                  </MIconBtn>
+                </>
               )
             ) : (
               <>
@@ -333,15 +342,22 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
           {fp.msg}
         </p>
       )}
-      {fp.fsOpen && fp.preview && (
+      {fp.fsOpen && fp.preview?.content.encoding === "image" ? (
+        <ImageFullscreen
+          src={fp.preview.content.content}
+          alt={fp.preview.path}
+          onClose={() => fp.setFsOpen(false)}
+        />
+      ) : fp.fsOpen && fp.preview ? (
         <FileFullscreenPreview
           path={fp.preview.path}
           content={fp.preview.content.content}
           viewMode={fp.viewMode}
           setViewMode={fp.setViewMode}
+          diffText={fp.diffText}
           onClose={() => fp.setFsOpen(false)}
         />
-      )}
+      ) : null}
     </aside>
   )
 }

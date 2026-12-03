@@ -48,8 +48,19 @@ export function useFilePanel(source: FileSource | null) {
   const [tab, setTab] = useState<"files" | "git" | "sites" | "terminal">("files")
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [preview, setPreview] = useState<{ path: string; content: FileContent } | null>(null)
-  const [viewMode, setViewMode] = useState<"preview" | "source">("preview")
+  const [viewMode, setViewMode] = useState<"preview" | "source" | "diff">("preview")
+  const [diffText, setDiffText] = useState<string | null>(null) // null=未拉,=""=无改动
   const [fsOpen, setFsOpen] = useState(false)
+
+  /** 切换预览模式;切 diff 时懒拉该文件相对 HEAD 的改动(缓存到换文件)。 */
+  function switchView(m: "preview" | "source" | "diff") {
+    setViewMode(m)
+    if (m === "diff" && diffText == null && preview != null && source?.projectId != null) {
+      fetchGitDiff(source.projectId, preview.path)
+        .then((r) => setDiffText(r.diff))
+        .catch(() => setDiffText(""))
+    }
+  }
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState("")
   const [msg, setMsg] = useState("")
@@ -78,6 +89,7 @@ export function useFilePanel(source: FileSource | null) {
         setPreview({ path: full(name), content })
         setEditing(false)
         setViewMode("preview") // html/md 打开即预览渲染
+        setDiffText(null)
         setFsOpen(false)
       })
       .catch((e) => setMsg(e instanceof Error ? e.message : "读取失败"))
@@ -153,7 +165,7 @@ export function useFilePanel(source: FileSource | null) {
 
   return {
     path, setPath, tab, setTab, entries, preview, setPreview,
-    viewMode, setViewMode, fsOpen, setFsOpen,
+    viewMode, setViewMode: switchView, fsOpen, setFsOpen, diffText,
     editing, setEditing, draft, setDraft, msg, setMsg, fileInput,
     load, full, open, save, remove, doUpload, newFolder, newFile, startEdit, crumbs,
   }
@@ -347,6 +359,43 @@ const mdNoRemoteImages = {
   ),
 }
 
+/** 全屏看图层(两版共用):黑底居中,点图切换 适应/原尺寸。 */
+export function ImageFullscreen({
+  src,
+  alt,
+  onClose,
+}: {
+  src: string
+  alt: string
+  onClose: () => void
+}) {
+  const [native, setNative] = useState(false)
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/92">
+      <div className="flex items-center justify-end px-3 py-2">
+        <button
+          onClick={onClose}
+          className="rounded-md p-1.5 text-white/60 hover:bg-white/10 hover:text-white"
+          title="关闭"
+        >
+          ✕
+        </button>
+      </div>
+      <div
+        className={native ? "flex-1 overflow-auto" : "flex flex-1 items-center justify-center overflow-hidden p-2"}
+        onClick={() => setNative((v) => !v)}
+        title={native ? "点击回到适应窗口" : "点击看原尺寸"}
+      >
+        <img
+          src={src}
+          alt={alt}
+          className={native ? "max-w-none" : "max-h-full max-w-full object-contain"}
+        />
+      </div>
+    </div>
+  )
+}
+
 /** 全屏预览层(两版共用):从文件栏弹出,html/md 认真看的地方——
  *  侧栏 w-72 放不下宽屏大屏(2026-12-04 用户截图实报)。
  *  对话区不被顶掉(Orca split-panes 哲学:产物是旁路,对话是主干,
@@ -356,12 +405,14 @@ export function FileFullscreenPreview({
   content,
   viewMode,
   setViewMode,
+  diffText,
   onClose,
 }: {
   path: string
   content: string
-  viewMode: "preview" | "source"
-  setViewMode: (m: "preview" | "source") => void
+  viewMode: "preview" | "source" | "diff"
+  setViewMode: (m: "preview" | "source" | "diff") => void
+  diffText?: string | null
   onClose: () => void
 }) {
   return (
@@ -388,6 +439,17 @@ export function FileFullscreenPreview({
           </div>
         )}
         <button
+          onClick={() => setViewMode("diff")}
+          className={
+            viewMode === "diff"
+              ? "shrink-0 rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary"
+              : "shrink-0 rounded-full px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+          }
+          title="该文件相对 HEAD 的改动(未跟踪/无改动会标注)"
+        >
+          Diff
+        </button>
+        <button
           onClick={onClose}
           className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           title="关闭全屏(回到侧栏)"
@@ -395,7 +457,7 @@ export function FileFullscreenPreview({
           ✕
         </button>
       </div>
-      <FilePreviewBody path={path} content={content} viewMode={viewMode} />
+      <FilePreviewBody path={path} content={content} viewMode={viewMode} diffText={diffText} />
     </div>
   )
 }
@@ -408,12 +470,29 @@ export function FilePreviewBody({
   path,
   content,
   viewMode,
+  diffText,
 }: {
   path: string
   content: string
-  viewMode: "preview" | "source"
+  viewMode: "preview" | "source" | "diff"
+  diffText?: string | null
 }) {
   const kind = previewKind(path)
+  if (viewMode === "diff") {
+    if (diffText == null) return <p className="p-3 text-[11px] text-muted-foreground">diff 载入中…</p>
+    if (!diffText) {
+      return (
+        <p className="p-3 text-[11px] text-muted-foreground">
+          无未提交改动(未被 git 追踪或与 HEAD 一致)
+        </p>
+      )
+    }
+    return (
+      <div className="min-h-0 flex-1 overflow-auto p-1">
+        <DiffView diff={diffText} />
+      </div>
+    )
+  }
   if (kind === "html" && viewMode === "preview") {
     return (
       <iframe

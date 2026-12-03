@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils"
 import {
   DiffView,
   FileFullscreenPreview,
+  ImageFullscreen,
   FilePreviewBody,
   MARK_STYLE,
   fmtSize,
@@ -216,10 +217,14 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                   {fp.preview.content.truncated && "(前64KB)"}
                 </span>
                 <div className="ml-auto flex items-center gap-1">
-                  {fp.preview.content.encoding === "text" &&
-                    previewKind(fp.preview.path) != null &&
+                  {(fp.preview.content.encoding === "image" ||
+                    (fp.preview.content.encoding === "text" &&
+                      previewKind(fp.preview.path) != null)) &&
                     !fp.editing && (
-                      <IconBtn title="全屏预览(宽屏 HTML 的正确打开方式)" onClick={() => fp.setFsOpen(true)}>
+                      <IconBtn
+                        title={fp.preview.content.encoding === "image" ? "放大看图" : "全屏预览"}
+                        onClick={() => fp.setFsOpen(true)}
+                      >
                         <Maximize2 className="size-3" />
                       </IconBtn>
                     )}
@@ -227,7 +232,7 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                     previewKind(fp.preview.path) != null &&
                     !fp.editing && (
                       <div className="mr-1 flex rounded-full bg-muted p-0.5 text-[10px]">
-                        {(["preview", "source"] as const).map((m) => (
+                        {(["preview", "source", "diff"] as const).map((m) => (
                           <button
                             key={m}
                             onClick={() => fp.setViewMode(m)}
@@ -238,7 +243,7 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                                 : "text-muted-foreground hover:text-foreground",
                             )}
                           >
-                            {m === "preview" ? "预览" : "源码"}
+                            {m === "preview" ? "预览" : m === "source" ? "源码" : "Diff"}
                           </button>
                         ))}
                       </div>
@@ -292,6 +297,7 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                   path={fp.preview.path}
                   content={fp.preview.content.content}
                   viewMode={fp.viewMode}
+                  diffText={fp.diffText}
                 />
               )}
             </div>
@@ -345,15 +351,22 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
           {fp.msg}
         </p>
       )}
-      {fp.fsOpen && fp.preview && (
+      {fp.fsOpen && fp.preview?.content.encoding === "image" ? (
+        <ImageFullscreen
+          src={fp.preview.content.content}
+          alt={fp.preview.path}
+          onClose={() => fp.setFsOpen(false)}
+        />
+      ) : fp.fsOpen && fp.preview ? (
         <FileFullscreenPreview
           path={fp.preview.path}
           content={fp.preview.content.content}
           viewMode={fp.viewMode}
           setViewMode={fp.setViewMode}
+          diffText={fp.diffText}
           onClose={() => fp.setFsOpen(false)}
         />
-      )}
+      ) : null}
     </aside>
   )
 }
