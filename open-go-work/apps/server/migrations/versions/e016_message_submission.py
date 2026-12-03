@@ -20,6 +20,11 @@ depends_on: str | None = None
 
 
 def upgrade() -> None:
+    # 幂等守卫:main.py lifespan 前段的 create_all 会先建本表(与既有安全网
+    # 同款)——老库(e015)上若服务先于 alembic 启动,表已存在,再跑本迁移会
+    # "table already exists" 且把启动迁移卡死。已建即跳过(评审实弹复现)
+    if sa.inspect(op.get_bind()).has_table("message_submission"):
+        return
     op.create_table(
         "message_submission",
         sa.Column("id", sa.Integer(), nullable=False),

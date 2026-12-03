@@ -218,6 +218,7 @@ def test_提交行状态机_受理queued_起跑running_终态settled(env):
     # 受理段快照:queued 或已起跑的 running(受理即写、起跑即迁,都算活态)
     seen = {r.state for r in _sub_rows(st, cur0.id)}
     assert seen & {"queued", "running"}, seen
+    _wait_calls(fake, 1)  # 等后台轮真正起跑(fake.loop 已设)再放闸,否则竞态 flaky(实测 5 跑 2 挂)
     fake.loop.call_soon_threadsafe(fake.gate.set)
     _drain(st)
     row = _sub_rows(st, cur0.id)[0]

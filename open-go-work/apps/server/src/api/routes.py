@@ -589,7 +589,7 @@ async def _chat_turn(
                 permission_mode=permission_mode,
                 recorder=recorder,
                 msg_uuid=msg_uuid,
-                **({"new_session_id": new_sid} if new_sid else {}),
+                new_session_id=new_sid,  # None=不带:与 kwargs 条件展开等价,mypy 全量口径可过
             )
     except asyncio.CancelledError:
         # 服务关停/任务取消:半途轮诚实标记,不留"发了没下文"的僵尸轮;
