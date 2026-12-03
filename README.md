@@ -4,9 +4,25 @@
 
 ## 🚀 主项目
 
-**→ [open-go-work/](./open-go-work/)** · 微信里的 Claude Code 数字员工平台
+**→ [open-go-work/](./open-go-work/)** · 开放的工作:说出目的,数字员工直达
 
-一个微信号 + 一个 Web 控制台,背后是同一个数字员工:双通道对话、/plan 方案审批、技能包生态、模型网关、用量统计。定位、架构与能力总览见 **[open-go-work/README.md](./open-go-work/README.md)**,架构决策见 [open-go-work/docs/adr/](./open-go-work/docs/adr/)(ADR-001 ~ 008)。
+IM(微信 iLink 已通,飞书/钉钉在路)+ Web 控制台,背后是同一个数字员工:双通道对话、/plan 方案审批、技能包生态、模型网关、用量统计。完整能力总览与架构见 **[open-go-work/README.md](./open-go-work/README.md)**,决策记录见 [open-go-work/docs/adr/](./open-go-work/docs/adr/)(ADR-001 ~ 008)。
+
+### 对标:企业级 Agent Runtime(如实盘点)
+
+> 标尺:「Agent 运行 30 分钟以上复杂任务,支持 MCP/Skills、长期记忆、任务中断恢复、用户权限隔离,并能量化不同模型与 Harness 的效果」
+
+| 维度 | 状态 | 已上线 | 缺口 |
+|---|---|---|---|
+| 30 分钟+长任务 | ✅ | 4h 兜底 · 心跳汇报 · CC 长驻池 · 忙时排队 | — |
+| MCP / Skills | ✅ | 技能包四分结构 · 三态路由 · 热审批 MCP · GenUI 卡片 | — |
+| 任务中断恢复 | ✅ | 重启三保险 · 消息回滚 · 平台派会话 id | — |
+| 长期记忆 | ◐ | 工作区 · transcript · turn_event+TraceID | 跨会话记忆沉淀 |
+| 用户权限隔离 | ◐ | 每 sender 独立工作区 · 审批闸 | 多租户硬隔离 |
+| Benchmark 量化 | ◐ | probe · 用量 · 轮级追踪 | 标准任务集跑分 |
+| 容器化执行面 | ○ | 方案定稿(每租户 compose) | 未启动——补齐上面三块 ◐ 的公共地基 |
+
+逐维明细(证据与机制)见产品 README 的「对标」章节。
 
 ## 其余目录
 
