@@ -638,3 +638,23 @@ class PortRegistryItem(BaseModel):
     registered_at: str
     last_probe_at: str
     probe_ok: bool | None
+
+
+class SystemDoctorItem(BaseModel):
+    """体检条目:名字/通过与否/一句详情(界面直接渲染)。"""
+
+    name: str
+    ok: bool
+    detail: str = ""
+
+
+class SystemDoctorOut(BaseModel):
+    """一键体检(只读零副作用):服务自身/数据/依赖/网关/通道/资源。"""
+
+    items: list[SystemDoctorItem]
+    checked_at: str
+
+
+class SystemRestartIn(BaseModel):
+    targets: list[str]  # "app" | "gateway"
+    force: bool = False  # 有在途任务时仍重启(默认拒)

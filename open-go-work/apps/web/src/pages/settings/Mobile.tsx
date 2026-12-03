@@ -13,6 +13,7 @@ import { CredsCard } from "@/components/CredsCard"
 import { McpCard } from "@/features/mcp/McpCard.mobile"
 import { PwCard } from "@/components/PwCard"
 import { SkillBackupCard } from "@/components/SkillBackupCard"
+import { SystemOpsCard } from "@/components/SystemOpsCard"
 import { ModelsMobile } from "@/pages/models/Mobile"
 import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/navViews"
 import { cn } from "@/lib/utils"
@@ -136,6 +137,8 @@ function SectionMobile({ leaf, status, onChanged }: SettingsSkinProps & { leaf: 
 
         {leaf === "runtime" && (
           <>
+            <SystemOpsCard />
+
             <CCVersionCard />
             <PwCard />
             <BuildCard />

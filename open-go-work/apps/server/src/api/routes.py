@@ -98,6 +98,9 @@ from api.schemas import (
     SessionUsage,
     SkillPackItem,
     StatusResponse,
+    SystemDoctorItem,
+    SystemDoctorOut,
+    SystemRestartIn,
     TurnBlockItem,
     TurnsResponse,
     TurnStepItem,
@@ -2827,6 +2830,117 @@ async def vitals(request: Request) -> dict:
     _admin(request)
     wechat = request.app.state.bridge.status().get("state", "offline")
     return await request.app.state.vitals.snapshot_async(wechat)
+
+
+# ---------------------------------------------------------------- 系统运维(设置页)
+_GW_CONTAINER = "ogw-litellm"
+_RESTART_DELAY_SEC = 45
+
+
+def _sysops(request: Request):
+    """运维命令执行口(可注入:测试替身替换;生产 subprocess,限时)。"""
+    runner = getattr(request.app.state, "sysops_runner", None)
+    if runner is not None:
+        return runner
+    import subprocess as _sp
+
+    def _run(argv: list[str]) -> int:
+        r = _sp.run(argv, capture_output=True, text=True, check=False, timeout=30)
+        return r.returncode
+
+    return _run
+
+
+@router.get("/api/system/doctor", response_model=SystemDoctorOut)
+async def system_doctor(request: Request) -> SystemDoctorOut:
+    """一键体检(只读零副作用):能答这条的就是「服务自身 ✅」,其余逐项现查。
+
+    覆盖:数据/依赖(node、claude)/网关容器与端口/微信通道/CC 池/磁盘内存。
+    每项都给 ok + 一句人话,设置页直接渲染;单项失败不炸整体(体检的意义
+    就是在坏的时候还能说出哪坏了)。
+    """
+    _admin(request)
+    import shutil as _shutil
+    import subprocess as _sp
+
+    items: list[SystemDoctorItem] = []
+    st = request.app.state.settings
+
+    def add(name: str, ok: bool, detail: str = "") -> None:
+        items.append(SystemDoctorItem(name=name, ok=ok, detail=detail))
+
+    add("服务自身", True, f"{st.port if hasattr(st, 'port') else 8300} 端口在答")
+    db = Path(st.db_path).parent / "open-go-work.db" if hasattr(st, "db_path") else None
+    add("数据目录", bool(db and db.exists()),
+        str(db.parent.name) if db and db.exists() else "库文件未找到")
+    for name, tool in (("node", "node"), ("claude CLI", "claude")):
+        w = _shutil.which(tool)
+        if not w and tool == "node":
+            w = str(Path.home() / ".nvm/versions/node")
+            w = w if Path(w).exists() else None
+        add(name, bool(w), w or "未找到")
+    # 网关:容器状态 + 存活探针
+    try:
+        r = _sp.run(["docker", "inspect", "-f", "{{.State.Status}}", _GW_CONTAINER],
+                    capture_output=True, text=True, check=False, timeout=15)
+        gw_state = r.stdout.strip()
+    except Exception:
+        gw_state = ""
+    add("网关容器", gw_state == "running", gw_state or "docker 不可用")
+    try:
+        import urllib.request as _u
+
+        probe = _u.urlopen("http://127.0.0.1:4000/health/liveliness", timeout=5)
+        add("网关探针", probe.status == 200, "liveliness 200")
+    except Exception as e:
+        add("网关探针", False, f"不可达:{type(e).__name__}")
+    bridge = getattr(request.app.state, "bridge", None)
+    st_b = bridge.status().get("state", "?") if bridge else "?"
+    add("微信通道", st_b == "running", f"状态 {st_b}")
+    pool = getattr(request.app.state, "claude", None)
+    n_pool = len(getattr(pool, "_pool", {}) or {}) if pool else 0
+    add("CC 池", pool is not None, f"{n_pool} 个活会话")
+    try:
+        du = _shutil.disk_usage(str(Path.home()))
+        add("磁盘", du.free > 5 * 1024**3, f"剩余 {du.free // 1024**3} GB")
+    except Exception:
+        add("磁盘", False, "读不到")
+    return SystemDoctorOut(
+        items=items, checked_at=to_display(now_utc(), "%Y-%m-%d %H:%M:%S"))
+
+
+@router.post("/api/system/restart")
+async def system_restart(request: Request, body: SystemRestartIn) -> dict:
+    """一键重启(设置页)。红线:app 绝不直接 systemctl restart 自己——
+    处理请求的进程会被杀在半路,响应都回不去(发版同款教训),必须
+    systemd-run 独立 unit + 延迟;gateway 是 docker restart,不自杀,直跑。
+
+    有在途任务时 app 重启默认 409(force 放行);gateway 重启会断模型
+    请求,与 app 同提示。"""
+    _admin(request)
+    run = _sysops(request)
+    targets = [t for t in body.targets if t in ("app", "gateway")]
+    out: dict = {}
+    if "app" in targets:
+        lanes = getattr(request.app.state, "im_lanes", None)
+        running = [r for r in (lanes.snapshot() if lanes else []) if r.get("running")]
+        if running and not body.force:
+            raise HTTPException(
+                409, f"有 {len(running)} 个任务在跑,确认打断请加 force")
+        import time as _t
+
+        unit = f"ogw-restart-{int(_t.time())}"
+        rc = run(["systemd-run", "--user", "--collect", f"--unit={unit}",
+                  "/bin/bash", "-c",
+                  f"sleep {_RESTART_DELAY_SEC} && systemctl --user restart open-go-work"])
+        out["app"] = {"scheduled": rc == 0, "delayed": True,
+                      "delay_sec": _RESTART_DELAY_SEC, "unit": unit}
+    if "gateway" in targets:
+        rc = run(["docker", "restart", _GW_CONTAINER])
+        out["gateway"] = {"restarted": rc == 0}
+    if not out:
+        raise HTTPException(422, "targets 里没有可识别的目标(app/gateway)")
+    return {"ok": True, **out}
 
 
 @router.get("/api/creds")
