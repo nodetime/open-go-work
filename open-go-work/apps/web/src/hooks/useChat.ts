@@ -1075,6 +1075,10 @@ export function useChat({
   })
   const followUp = useCallback((prompt: string) => void sendRef.current(prompt), [])
 
+  /** 修改人类消息:原文回填输入框,编辑后手动重发(Codex 式铅笔)。
+   *  只回填不聚焦——手机端不弹键盘打扰,桌面看得到输入框内容即达意。 */
+  const refill = useCallback((text: string) => setInput(text), [])
+
   /** /plan 出方案:assistant turn 换成方案卡片(按钮审批 + 轮询)。 */
   async function sendPlan(projectId: number, sessionId: number | undefined, task: string) {
     setInput("")
@@ -1311,6 +1315,7 @@ export function useChat({
     handleInputKeyDown,
     send,
     followUp,
+    refill,
     sessionMode,
     cycleMode,
     planActive,

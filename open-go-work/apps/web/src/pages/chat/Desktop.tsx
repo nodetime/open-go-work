@@ -40,7 +40,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     handleInputKeyDown, sessionMode, cycleMode, planActive, inputBaseH, setInputBaseH,
     modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, enabledModels,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
-    fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send, followUp,
+    fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send, followUp, refill,
     openCmdPanel, typeCommand, projectFileSource,
   } = chat
 
@@ -191,6 +191,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               onPlanAction={planAction}
               onRewind={rewindTo}
               onFollowUp={followUp}
+              onEdit={refill}
               live={statusSlotFor(t, i, statusCtx)}
             />
           </div>

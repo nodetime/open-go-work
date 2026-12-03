@@ -2,6 +2,7 @@
  *  PlanCard/StepsDisclosure 等消息流件 + 输入卡浮层件。结构差异大的
  *  布局(会话树/列表、header、输入卡组装)在各自版本文件里。 */
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Check, Copy, Pencil, RotateCcw } from "lucide-react"
 import { fmtMB } from "@/hooks/useSessionResources"
 import type { SessionResources } from "@/lib/resourcesApi"
 import type { PointerEvent as ReactPointerEvent } from "react"
@@ -423,6 +424,7 @@ function TurnBubble({
   onPlanAction,
   onRewind,
   onFollowUp,
+  onEdit,
   onJumpTurn,
   live,
 }: {
@@ -431,6 +433,8 @@ function TurnBubble({
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
   onRewind: (turnNo: number, text: string) => Promise<void>
   onFollowUp?: (prompt: string) => void
+  /** 修改人类消息:原文回填输入框(Codex 式铅笔,编辑后手动重发) */
+  onEdit?: (text: string) => void
   /** P1 已并入标注:点「已并入第 N 轮」跳到目标轮(滚动定位);未传退纯文本 */
   onJumpTurn?: (turnNo: number) => void
   /** 画在未结束轮气泡里的状态行(由 statusSlotFor 给):执行中的轮 = 执行行
@@ -545,15 +549,46 @@ function TurnBubble({
             </button>
           </div>
         )}
-        {/* Codex 式消息时间:每条都有,气泡下方右对齐小字 */}
-        {at && (
-          <span
-            className="mt-0.5 pr-0.5 text-[10px] tabular-nums text-muted-foreground/60"
-            title={at.toLocaleString("zh-CN", { hour12: false })}
+        {/* Codex 式消息行脚:时间 + 复制/修改/回滚小图标,气泡下方右对齐常驻;
+            浅灰低调,hover/active 加深,触控命中区比视觉大一圈 */}
+        <div className="mt-0.5 flex items-center gap-0.5 pr-0.5">
+          {at && (
+            <span
+              className="mr-0.5 text-[10px] tabular-nums text-muted-foreground/60"
+              title={at.toLocaleString("zh-CN", { hour12: false })}
+            >
+              {fmtMsgTime(at)}
+            </span>
+          )}
+          <button
+            title="复制文本"
+            className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+            onClick={() => void copyText(stripAttachInjection(turn.text), setCopied)}
           >
-            {fmtMsgTime(at)}
-          </span>
-        )}
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          </button>
+          {onEdit && (
+            <button
+              title="修改:原文回到输入框,编辑后重发"
+              className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+              onClick={() => {
+                setMenuOpen(false)
+                onEdit(stripAttachInjection(turn.text))
+              }}
+            >
+              <Pencil className="size-3.5" />
+            </button>
+          )}
+          {turn.turnNo != null && (
+            <button
+              title="回滚到此刻"
+              className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+              onClick={() => void doRewind()}
+            >
+              <RotateCcw className="size-3.5" />
+            </button>
+          )}
+        </div>
       </div>
     )
   }
