@@ -156,7 +156,7 @@ function fmtTurnDuration(sec: number): string {
 /** 子代理状态标:P3 子代理卡与 WorkflowSteps 共用同一套(不重复实现)。 */
 function AgentStatusMark({ done, running }: { done: boolean; running: boolean }) {
   if (done)
-    return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+    return <CheckCircle2 className="size-3.5 shrink-0 text-grow" />
   if (running) return <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
   return (
     <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" title="未见完成事件" />
@@ -349,7 +349,7 @@ function ApprovalCard({ step, done }: { step: TurnStep; done: boolean }) {
           aria-hidden
           className={cn(
             "shrink-0 text-[11px]",
-            done ? "text-emerald-600 dark:text-emerald-400" : "text-amber-500"
+            done ? "text-grow" : "text-amber-500"
           )}
         >
           {done ? "✓" : "?"}
@@ -361,8 +361,8 @@ function ApprovalCard({ step, done }: { step: TurnStep; done: boolean }) {
           className={cn(
             "shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium",
             done
-              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-              : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+              ? "bg-grow/10 text-grow"
+              : "bg-accent/10 text-accent-foreground"
           )}
         >
           {done ? "已答复" : "待答复"}
@@ -585,7 +585,7 @@ function TurnBubble({
             className={cn(
               "inline-flex items-center gap-0.5 rounded-full px-1.5 font-medium",
               turn.deliveries.every((d) => d.status === "sent")
-                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                ? "bg-grow/10 text-grow"
                 : "bg-destructive/10 text-destructive",
             )}
           >
@@ -753,7 +753,7 @@ function PlanCard({
       {plan.status === "running" && (
         <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground/80">
           CC 正在后台调研与执行,过程步骤随事件流上屏;需要你决策时下方会出现
-          <span className="mx-0.5 text-amber-600 dark:text-amber-400">审批卡</span>
+          <span className="mx-0.5 text-accent-foreground">审批卡</span>
           ——110 秒无人应答会自动拒绝,记得盯一下。
         </p>
       )}
@@ -864,7 +864,7 @@ function AttachOverlay({ url, source, onClose }: {
         {source === "oss" ? (
           <span className="ml-1 text-amber-500">☁ OSS 回源(30 天内可看)</span>
         ) : (
-          <span className="ml-1 text-emerald-500">本地文件 · 零 OSS 流量</span>
+          <span className="ml-1 text-grow">本地文件 · 零 OSS 流量</span>
         )}
       </p>
       <button className="absolute top-4 right-5 text-2xl text-muted-foreground/80" onClick={onClose}>
@@ -897,7 +897,7 @@ function AttachThumb({ path }: { path: string }) {
         <span
           className={
             "absolute right-1 bottom-1 rounded-full px-1.5 py-px text-[9px] text-white " +
-            (source === "oss" ? "bg-amber-500/90" : "bg-black/60")
+            (source === "oss" ? "bg-accent/90" : "bg-black/60")
           }
         >
           {source === "oss" ? "☁ OSS" : "本地"}
@@ -1006,13 +1006,13 @@ export function QueuePausedBar({
   return (
     <div
       role="status"
-      className="flex items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-400"
+      className="flex items-center gap-2 rounded-lg border border-amber-500/50 bg-accent/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-400"
     >
       <span className="shrink-0">⚠ 上一轮失败,排队消息已暂停</span>
       <button
         disabled={busyResume}
         onClick={onResume}
-        className="ml-auto shrink-0 rounded-md border border-amber-500/60 px-2 py-0.5 font-medium transition-colors hover:bg-amber-500/20 active:bg-amber-500/20 disabled:opacity-50"
+        className="ml-auto shrink-0 rounded-md border border-amber-500/60 px-2 py-0.5 font-medium transition-colors hover:bg-accent/20 active:bg-accent/20 disabled:opacity-50"
       >
         {busyResume ? "恢复中…" : "恢复"}
       </button>

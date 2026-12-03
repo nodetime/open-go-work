@@ -185,7 +185,7 @@ function BuildCard() {
         <span>提交于</span>
         <span className="tabular-nums text-foreground/80">{info?.committed_at ?? "…"}</span>
         <span>工作区</span>
-        <span className={info?.dirty === "干净" ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+        <span className={info?.dirty === "干净" ? "text-grow" : "text-accent-foreground"}>
           {info?.dirty ?? "…"}
         </span>
       </div>

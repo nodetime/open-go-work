@@ -460,7 +460,7 @@ function NavBtn({
       )}
     >
       {active && (
-        <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-emerald-400/90" />
+        <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-grow/90" />
       )}
       <Icon className="size-4" strokeWidth={1.75} />
       {n.label}

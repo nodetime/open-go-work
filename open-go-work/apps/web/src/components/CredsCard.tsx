@@ -21,9 +21,9 @@ interface ProbeResult {
 }
 
 const STATE_STYLE: Record<ProbeState, { dot: string; text: string; label: string }> = {
-  ok: { dot: "bg-emerald-500", text: "text-emerald-600 dark:text-emerald-400", label: "有效" },
+  ok: { dot: "bg-grow", text: "text-grow", label: "有效" },
   invalid: { dot: "bg-red-500", text: "text-red-600 dark:text-red-400", label: "失效" },
-  blocked: { dot: "bg-amber-500", text: "text-amber-600 dark:text-amber-400", label: "受限" },
+  blocked: { dot: "bg-accent", text: "text-accent-foreground", label: "受限" },
   unset: { dot: "bg-muted-foreground/30", text: "text-muted-foreground", label: "未配置" },
 }
 

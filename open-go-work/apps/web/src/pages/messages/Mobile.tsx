@@ -144,7 +144,7 @@ function FlowRow({ m, onRenamed }: { m: MessageRecord; onRenamed: () => void }) 
               className={cn(
                 "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium",
                 d.status === "sent"
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  ? "bg-grow/10 text-grow"
                   : "bg-destructive/10 text-destructive"
               )}
             >

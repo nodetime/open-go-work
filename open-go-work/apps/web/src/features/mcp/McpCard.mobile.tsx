@@ -37,7 +37,7 @@ export function McpCard() {
                 <span
                   className={
                     "size-1.5 shrink-0 rounded-full " +
-                    (sv.status === "healthy" ? "bg-emerald-500" : "bg-amber-500")
+                    (sv.status === "healthy" ? "bg-grow" : "bg-accent")
                   }
                 />
                 <span className="ml-auto shrink-0 text-[10px] text-muted-foreground/60">
@@ -51,8 +51,8 @@ export function McpCard() {
                 className={
                   "mt-1 break-all text-[10px] leading-relaxed " +
                   (sv.status === "healthy"
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : "text-amber-600 dark:text-amber-400")
+                    ? "text-grow"
+                    : "text-accent-foreground")
                 }
               >
                 {sv.detail}

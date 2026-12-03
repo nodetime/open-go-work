@@ -30,10 +30,10 @@ export function ApprovalCard({ queue }: { queue: ApprovalQueue }) {
         return (
           <section
             key={a.id}
-            className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3"
+            className="rounded-lg border border-amber-500/50 bg-accent/5 p-3"
           >
             <div className="flex items-center gap-2">
-              <Icon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" strokeWidth={1.75} />
+              <Icon className="size-4 shrink-0 text-accent-foreground" strokeWidth={1.75} />
               <span className="text-xs font-medium">{meta.label}</span>
               <span className="font-mono text-[10px] text-muted-foreground/60">{a.tool_name}</span>
               <span className="ml-auto text-[10px] text-muted-foreground/60">{meta.hint}</span>

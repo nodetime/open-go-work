@@ -291,11 +291,11 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             className={
               "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors " +
               (sessionMode === "plan"
-                ? "bg-amber-500/20 text-amber-600 ring-1 ring-amber-500/40 dark:text-amber-400"
+                ? "bg-accent/20 text-amber-600 ring-1 ring-accent/50 dark:text-amber-400"
                 : sessionMode === "bypass"
                   ? "bg-red-500/15 text-red-600 ring-1 ring-red-500/40 dark:text-red-400"
                   : planActive
-                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    ? "bg-accent/15 text-accent-foreground"
                     : "text-muted-foreground/70 hover:text-foreground")
             }
           >

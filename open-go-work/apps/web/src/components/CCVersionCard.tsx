@@ -88,7 +88,7 @@ export function CCVersionCard() {
             {behind ? (
               <>
                 {" "}· 最新 <span className="font-mono">{latest}</span>
-                <span className="text-amber-600 dark:text-amber-400">(可升级)</span>
+                <span className="text-accent-foreground">(可升级)</span>
               </>
             ) : (
               " · 已是最新"
@@ -169,7 +169,7 @@ export function CCVersionCard() {
             <Sparkles className="size-3.5 text-primary" />
             <span className="font-mono">{interp.version}</span> 更新解读
             {interp.error && (
-              <span className="text-amber-600 dark:text-amber-400">
+              <span className="text-accent-foreground">
                 (模型解读不可用:{interp.error},以下为原文)
               </span>
             )}
@@ -196,7 +196,7 @@ export function CCVersionCard() {
           className={cn(
             "mt-2 text-[11px] leading-relaxed",
             last.result === "ok" && !last.error
-              ? "text-emerald-600 dark:text-emerald-400"
+              ? "text-grow"
               : "text-destructive",
           )}
         >

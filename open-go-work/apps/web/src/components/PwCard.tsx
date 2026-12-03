@@ -149,7 +149,7 @@ export function PwCard() {
           <p className="mt-0.5 text-xs text-muted-foreground">
             演示视频/截图技能的运行时;库 {st?.current || "未装"}
             {latest && latest !== st?.current && (
-              <span className="text-amber-600 dark:text-amber-400">(最新 {latest})</span>
+              <span className="text-accent-foreground">(最新 {latest})</span>
             )}
           </p>
         </div>
@@ -195,8 +195,8 @@ export function PwCard() {
 
       {/* 升级残留:已装但当前库不再引用(一键清,当前引用绝不动) */}
       {stale.length > 0 && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-2 py-1.5 text-[11px]">
-          <span className="text-amber-600 dark:text-amber-400">
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-accent/5 px-2 py-1.5 text-[11px]">
+          <span className="text-accent-foreground">
             升级残留 {stale.length} 项({Math.round(stale.reduce((a, x) => a + x.size_mb, 0))} MB)
           </span>
           <span className="truncate font-mono text-[10px] text-muted-foreground/60">
@@ -319,7 +319,7 @@ export function PwCard() {
           <ul className="mt-1.5 space-y-0.5">
             {st.deps.map((d) => (
               <li key={d.name} className="flex items-center gap-2 text-[11px]">
-                <span className={d.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
+                <span className={d.ok ? "text-grow" : "text-destructive"}>
                   {d.ok ? "✓" : "✗"}
                 </span>
                 <span className="text-muted-foreground">{d.label}</span>

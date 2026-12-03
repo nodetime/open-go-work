@@ -39,10 +39,10 @@ interface PlanItem {
 }
 
 const STATUS_UI: Record<PlanItem["status"], { text: string; cls: string; pick: boolean }> = {
-  backup_only: { text: "备份独有", cls: "text-amber-600 dark:text-amber-400", pick: true },
+  backup_only: { text: "备份独有", cls: "text-accent-foreground", pick: true },
   differs: { text: "内容不同", cls: "text-red-600 dark:text-red-400", pick: true },
   same: { text: "一致", cls: "text-muted-foreground", pick: false },
-  local_only: { text: "本地独有(不动)", cls: "text-emerald-600 dark:text-emerald-400", pick: false },
+  local_only: { text: "本地独有(不动)", cls: "text-grow", pick: false },
 }
 
 export function SkillBackupCard() {

@@ -3,33 +3,36 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* 纸与墨:暖白纸面 + 墨绿油墨 + 深松侧栏,运维台账气质 */
+/* 白瓷与嫩绿(2026-12-03 定调):近白微绿底 + 纯白卡片 + 浅绿主色
+   (绿底深绿字) + 墨绿侧栏锚(全页唯一重色);琥珀只花在「干活中」
+   状态与主行动——浅绿 = 员工活着在干活,品牌即产品心智 */
 :root {
-  --background: oklch(0.982 0.005 95); /* 暖白纸面 #FAF9F3 */
-  --foreground: oklch(0.3 0.022 172); /* 墨绿近黑 #24332C */
-  --card: oklch(0.995 0.002 95);
-  --card-foreground: oklch(0.3 0.022 172);
-  --popover: oklch(0.995 0.002 95);
-  --popover-foreground: oklch(0.3 0.022 172);
-  --primary: oklch(0.43 0.058 168); /* 松绿 #2F5D50 */
-  --primary-foreground: oklch(0.975 0.005 95);
-  --secondary: oklch(0.955 0.008 130);
-  --secondary-foreground: oklch(0.36 0.03 170);
-  --muted: oklch(0.958 0.006 110);
-  --muted-foreground: oklch(0.51 0.018 165);
-  --accent: oklch(0.7 0.105 68); /* 琥珀 #C77E2E,仅状态点缀 */
-  --accent-foreground: oklch(0.3 0.04 60);
+  --background: oklch(0.995 0.004 160); /* 白瓷透绿 #FBFEFC */
+  --foreground: oklch(0.32 0.035 168); /* 墨绿落笔 #1E3A2E */
+  --card: oklch(1 0 0); /* 纯白卡片,靠底色差浮起 */
+  --card-foreground: oklch(0.32 0.035 168);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.32 0.035 168);
+  --primary: oklch(0.87 0.075 158); /* 嫩绿 #B4E0C4,浅绿做主色面 */
+  --primary-foreground: oklch(0.36 0.06 160); /* 绿底配深绿字,清爽且对比达标 */
+  --secondary: oklch(0.955 0.014 155);
+  --secondary-foreground: oklch(0.36 0.04 168);
+  --muted: oklch(0.955 0.02 158); /* 浅绿气色 #E9F4EC,选中/hover/次级面 */
+  --muted-foreground: oklch(0.47 0.03 162);
+  --accent: oklch(0.76 0.115 72); /* 琥珀 #DCA13F,只花在干活中/主行动 */
+  --accent-foreground: oklch(0.32 0.05 62);
   --destructive: oklch(0.55 0.155 28);
   --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.918 0.009 100); /* 暖灰边线 #E6E5DC */
-  --input: oklch(0.918 0.009 100);
-  --ring: oklch(0.43 0.058 168);
-  --sidebar: oklch(0.245 0.028 172); /* 深松 #182820,全页唯一重色 */
-  --sidebar-foreground: oklch(0.9 0.012 160);
-  --sidebar-muted: oklch(0.62 0.02 165);
-  --sidebar-active: oklch(0.31 0.032 170);
-  --chart-1: oklch(0.43 0.058 168);
-  --chart-2: oklch(0.7 0.105 68);
+  --border: oklch(0.93 0.014 155); /* 绿灰边线 #DDEAE1 */
+  --input: oklch(0.93 0.014 155);
+  --ring: oklch(0.62 0.1 158);
+  --sidebar: oklch(0.3 0.038 165); /* 墨绿锚 #1B3A2C,全页唯一重色 */
+  --sidebar-foreground: oklch(0.92 0.012 158);
+  --sidebar-muted: oklch(0.72 0.022 160);
+  --sidebar-active: oklch(0.38 0.045 163);
+  --grow: oklch(0.62 0.1 158); /* 干活绿 #4FA973:在线/成功/进行态,emerald 系全部收编于此 */
+  --chart-1: oklch(0.62 0.1 158);
+  --chart-2: oklch(0.76 0.115 72);
   --radius: 0.5rem;
 }
 
@@ -53,6 +56,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-grow: var(--grow);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-muted: var(--sidebar-muted);

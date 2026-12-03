@@ -116,7 +116,7 @@ export function SchedulesDesktop() {
             <span
               className={cn(
                 "mt-0.5 size-2 shrink-0 rounded-full",
-                job.enabled ? "bg-emerald-500" : "bg-muted-foreground/30",
+                job.enabled ? "bg-grow" : "bg-muted-foreground/30",
               )}
             />
             <button onClick={() => ctl.onOpen(job)} className="min-w-0 flex-1 text-left">
@@ -146,7 +146,7 @@ export function SchedulesDesktop() {
               title={job.enabled ? "停用" : "启用"}
               className={cn(
                 "relative h-5 w-9 shrink-0 rounded-full transition-colors",
-                job.enabled ? "bg-emerald-500" : "bg-muted",
+                job.enabled ? "bg-grow" : "bg-muted",
               )}
             >
               <span
@@ -205,10 +205,10 @@ export function SchedulesDesktop() {
                           className={cn(
                             "mt-1 size-1.5 shrink-0 rounded-full",
                             r.status === "ok"
-                              ? "bg-emerald-500"
+                              ? "bg-grow"
                               : r.status === "failed"
                                 ? "bg-destructive"
-                                : "bg-amber-500",
+                                : "bg-accent",
                           )}
                         />
                         <div className="min-w-0">

@@ -126,7 +126,7 @@ export function SchedulesMobile() {
               <span
                 className={cn(
                   "size-2 shrink-0 rounded-full",
-                  job.enabled ? "bg-emerald-500" : "bg-muted-foreground/30",
+                  job.enabled ? "bg-grow" : "bg-muted-foreground/30",
                 )}
               />
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{job.name}</span>
@@ -167,7 +167,7 @@ export function SchedulesMobile() {
               <span
                 className={cn(
                   "relative block h-6 w-11 rounded-full transition-colors",
-                  job.enabled ? "bg-emerald-500" : "bg-muted",
+                  job.enabled ? "bg-grow" : "bg-muted",
                 )}
               >
                 <span
@@ -218,10 +218,10 @@ export function SchedulesMobile() {
                           className={cn(
                             "mt-1 size-1.5 shrink-0 rounded-full",
                             r.status === "ok"
-                              ? "bg-emerald-500"
+                              ? "bg-grow"
                               : r.status === "failed"
                                 ? "bg-destructive"
-                                : "bg-amber-500",
+                                : "bg-accent",
                           )}
                         />
                         <div className="min-w-0 break-all">
