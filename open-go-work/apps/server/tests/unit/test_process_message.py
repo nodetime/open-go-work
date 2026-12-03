@@ -201,6 +201,7 @@ class FakeClaude:
         permission_mode: str | None = None,
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
+        approval: bool = False,
     ) -> ClaudeResult:
         self.prompts.append(prompt)
         self.session_ids.append(session_id)
@@ -258,6 +259,7 @@ class FailingClaude:
         permission_mode: str | None = None,
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
+        approval: bool = False,
     ) -> ClaudeResult:
         raise ClaudeExecutionError("claude 退出码 1: 超时")
 
@@ -510,6 +512,7 @@ class SlowClaude:
         permission_mode: str | None = None,
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
+        approval: bool = False,
     ) -> ClaudeResult:
         await asyncio.sleep(self.delay)
         return ClaudeResult(text="慢工出细活", session_id="s1")

@@ -938,6 +938,7 @@ class ProcessMessage:
         recorder=None,
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
+        approval: bool = True,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
@@ -946,6 +947,9 @@ class ProcessMessage:
         选中的包随本次执行挂载,工作区锚定项目,带附件时切多模态模型;
         model=网关别名(ADR-014 单通道,env 值同按别名处理);
         permission_mode 为 plan(只读调研)/bypassPermissions(批准后执行,全放行)。
+        approval 默认挂审批桥(Orca 常驻姿势,2026-12-04 实弹实证):
+        bypassPermissions 下权限类零打扰,仅交互类(AskUserQuestion 等)
+        递网页审批卡——普通对话也能被提问,不打断全放行爽快流。
         """
         interval = self._policy.heartbeat_interval_sec
         # Workflow 外化(ADR-003):run 期间 watch CC 编排产物 → turn_event;
@@ -965,6 +969,7 @@ class ProcessMessage:
                     recorder=recorder,
                     new_session_id=new_session_id or None,
                     msg_uuid=msg_uuid,
+                    approval=approval,
                 )
             )
             if interval <= 0:
