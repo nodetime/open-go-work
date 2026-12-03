@@ -22,10 +22,12 @@ import { SitesCard } from "@/features/site/SitesCard"
 import { cn } from "@/lib/utils"
 import {
   DiffView,
+  FilePreviewBody,
   MARK_STYLE,
   fmtSize,
   markBadge,
   nestedRootShort,
+  previewKind,
   useFilePanel,
   useGitPane,
   type FilePanelProps,
@@ -195,6 +197,26 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                 </span>
                 <div className="ml-auto flex items-center gap-1">
                   {fp.preview.content.encoding === "text" &&
+                    previewKind(fp.preview.path) != null &&
+                    !fp.editing && (
+                      <div className="mr-1 flex rounded-full bg-muted p-0.5 text-[10px]">
+                        {(["preview", "source"] as const).map((m) => (
+                          <button
+                            key={m}
+                            onClick={() => fp.setViewMode(m)}
+                            className={cn(
+                              "rounded-full px-2 py-0.5 transition-colors",
+                              fp.viewMode === m
+                                ? "bg-background font-medium text-foreground shadow-sm"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {m === "preview" ? "预览" : "源码"}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  {fp.preview.content.encoding === "text" &&
                     (fp.editing ? (
                       <>
                         <IconBtn title="保存" onClick={() => void fp.save()}>
@@ -239,9 +261,11 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                   二进制({fmtSize(fp.preview.content.size)}),不预览
                 </p>
               ) : (
-                <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-2 font-mono text-[11px] leading-relaxed">
-                  {fp.preview.content.content || "(空文件)"}
-                </pre>
+                <FilePreviewBody
+                  path={fp.preview.path}
+                  content={fp.preview.content.content}
+                  viewMode={fp.viewMode}
+                />
               )}
             </div>
           ) : (

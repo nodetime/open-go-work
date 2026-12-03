@@ -2,6 +2,7 @@
  *  目录浏览/预览编辑/增删上传的状态机 + git 状态/差异/提交/同步全链路;
  *  两版 UI 只做渲染,禁止复制逻辑。 */
 import { useCallback, useEffect, useRef, useState } from "react"
+import Markdown from "react-markdown"
 import type { FileContent, FileEntry } from "@/lib/filesApi"
 import {
   fetchGitDiff,
@@ -47,6 +48,7 @@ export function useFilePanel(source: FileSource | null) {
   const [tab, setTab] = useState<"files" | "git" | "sites" | "terminal">("files")
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [preview, setPreview] = useState<{ path: string; content: FileContent } | null>(null)
+  const [viewMode, setViewMode] = useState<"preview" | "source">("preview")
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState("")
   const [msg, setMsg] = useState("")
@@ -74,6 +76,7 @@ export function useFilePanel(source: FileSource | null) {
       .then((content) => {
         setPreview({ path: full(name), content })
         setEditing(false)
+        setViewMode("preview") // html/md 打开即预览渲染
       })
       .catch((e) => setMsg(e instanceof Error ? e.message : "读取失败"))
   }
@@ -148,9 +151,19 @@ export function useFilePanel(source: FileSource | null) {
 
   return {
     path, setPath, tab, setTab, entries, preview, setPreview,
+    viewMode, setViewMode,
     editing, setEditing, draft, setDraft, msg, setMsg, fileInput,
     load, full, open, save, remove, doUpload, newFolder, newFile, startEdit, crumbs,
   }
+}
+
+/** 文件类型 → 预览渲染方式(项目空间的预览/源码双模式)。
+ *  html=iframe 渲染;md=富文本渲染;其他文本=仅源码;word/excel/ppt 明确不做。 */
+export function previewKind(path: string): "html" | "md" | null {
+  const ext = path.toLowerCase().split(".").pop() ?? ""
+  if (ext === "html" || ext === "htm") return "html"
+  if (ext === "md" || ext === "markdown") return "md"
+  return null
 }
 
 /** 仓库面板主逻辑(Cursor SCM / Codex Review 的公共集,砍到微信管理台能扛的粒度):
@@ -320,4 +333,54 @@ export function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** Markdown 渲染纪律(与 chat 同款):远程图片不自动加载——项目文件可被
+ * 注入内容影响,![](https://…) 的自动请求会泄露管理员 IP/阅读时点。 */
+const mdNoRemoteImages = {
+  img: ({ alt }: { alt?: string }) => (
+    <span className="mx-0.5 rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
+      🖼 {alt || "图片"}(未自动加载)
+    </span>
+  ),
+}
+
+/** 预览正文(两版共用):html=沙箱 iframe 渲染 / md=富文本 / 其他文本=源码。
+ *  viewMode 切预览↔源码(html/md 专属;其他文本只有源码态)。
+ *  iframe 沙箱给 allow-scripts 不给 same-origin:大屏类 HTML 的 JS 能跑,
+ *  但拿不到父页面 cookie/storage/引用——srcdoc 内容天然跨源隔离。 */
+export function FilePreviewBody({
+  path,
+  content,
+  viewMode,
+}: {
+  path: string
+  content: string
+  viewMode: "preview" | "source"
+}) {
+  const kind = previewKind(path)
+  if (kind === "html" && viewMode === "preview") {
+    return (
+      <iframe
+        title={path}
+        srcDoc={content}
+        sandbox="allow-scripts allow-popups"
+        className="min-h-0 w-full flex-1 border-0 bg-white"
+      />
+    )
+  }
+  if (kind === "md" && viewMode === "preview") {
+    // 样式与 chat 消息文档同款(Tailwind 子选择器,不依赖 typography 插件),
+    // 字号适配侧栏窄栏
+    return (
+      <div className="min-h-0 flex-1 overflow-auto p-3 text-[13px] leading-relaxed [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:break-all [&_code]:font-mono [&_code]:text-[12px] [&_h1]:mt-4 [&_h1]:text-base [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_li]:break-words [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_p]:break-words [&_p]:my-2 [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-2.5 [&_pre]:font-mono [&_pre]:text-[11px] [&_table]:block [&_table]:my-2.5 [&_table]:overflow-x-auto [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2">
+        <Markdown components={mdNoRemoteImages}>{content}</Markdown>
+      </div>
+    )
+  }
+  return (
+    <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-2 font-mono text-[11px] leading-relaxed">
+      {content || "(空文件)"}
+    </pre>
+  )
 }
