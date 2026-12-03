@@ -1,8 +1,10 @@
 """ADR-015 项目终端:PTY 会话与回收策略(2026-12-03)。
 
 覆盖:启动回显/窗口尺寸生效/同项目复用/跨项目隔离/双订阅广播/
-环形缓冲重放/exit 收尾/闲置回收/有前台进程不回收/按会话杀干净。
-测试 shell 用 --norc 起得快;生产链路(登录 shell 全 env)由 WS 端点用例覆盖。
+环形缓冲重放/exit 收尾/闲置回收/有前台进程不回收/按会话杀干净/
+自然退出后 sweep 摘除/terminate 发退出哨兵/并发 acquire 互斥。
+测试 shell 用 --norc 起得快;生产链路(bash -l 登录 shell 全 env)
+由本文件末尾的冒烟用例覆盖。
 """
 from __future__ import annotations
 
@@ -121,9 +123,52 @@ class TestPtyTerminal:
         finally:
             await t.terminate()
 
+    async def test_terminate_订阅者收到退出哨兵(self, tmp_path: Path):
+        """评审 S1 防回归:terminate 不抢跑吞哨兵——订阅队列 drain 到空串。"""
+        t = _fast_term(tmp_path)
+        await t.start()
+        q = t.subscribe()
+        await t.terminate()
+        deadline = asyncio.get_running_loop().time() + 2.0
+        while True:
+            remain = deadline - asyncio.get_running_loop().time()
+            assert remain > 0, "等退出哨兵超时"
+            if await asyncio.wait_for(q.get(), remain) == "":
+                return  # 空串 = 流终止哨兵
+
+    async def test_自然退出后_sweep摘除死终端不打断(self, tmp_path: Path):
+        """评审 B2 防回归:exit 后死终端由 sweep 摘除,且不影响后续项目。"""
+        m = TerminalManager(term_factory=_fast_term)
+        t = await m.acquire(1, str(tmp_path), 24, 80)
+        t.write("exit\r")
+        await asyncio.wait_for(t.wait(), 5)
+        # 再放一个活终端:死条目若打断 sweep,这个永远轮不到
+        (tmp_path / "p2").mkdir()
+        t2 = await m.acquire(2, str(tmp_path / "p2"), 24, 80)
+        t2.subscribe()
+        assert await m.sweep() >= 1  # 摘掉死终端,无异常
+        assert m.get(1) is None and m.get(2) is t2
+        await m.shutdown()
+
+    async def test_生产链路_登录shell冒烟(self, tmp_path: Path):
+        """S6:bash -l 全 env(生产默认形态,非 --norc 快工厂)。"""
+        t = PtyTerminal(str(tmp_path))  # 默认: -l + 完整 env 继承
+        await t.start()
+        q = t.subscribe()
+        try:
+            t.write("echo __LOGIN_OK__\r")
+            await _until(q, "__LOGIN_OK__", timeout=15)  # 登录 shell 首响应慢
+            assert "xterm" in t._env.get("TERM", "")  # env 继承链路在位
+        finally:
+            await t.terminate()
+
 
 def _session_procs(sid: int) -> list[int]:
-    """该会话 id 下仍活着的进程(pid 列表);/proc 不在的机器返回空。"""
+    """该会话 id 下仍活着的进程(pid 列表);/proc 不在的机器返回空。
+
+    字段:去掉 pid/comm 后 [0]=state [1]=ppid [2]=pgrp [3]=session——
+    用 session(不是 pgrp:bash 的 job 各有独立组,只有 SID 全覆盖)。
+    """
     out: list[int] = []
     for name in os.listdir("/proc"):
         if not name.isdigit():
@@ -131,7 +176,7 @@ def _session_procs(sid: int) -> list[int]:
         try:
             with open(f"/proc/{name}/stat") as f:
                 fields = f.read().rsplit(")", 1)[1].split()
-            if int(fields[2]) == sid:  # stat 第 5 字段(session)= 去掉 comm 后第 3 个
+            if int(fields[3]) == sid:
                 out.append(int(name))
         except (OSError, IndexError, ValueError):
             continue
@@ -185,3 +230,17 @@ class TestTerminalManager:
         t = await m.acquire(1, str(tmp_path), 24, 80)
         await m.shutdown()
         assert t.is_alive() is False and m.get(1) is None
+
+    async def test_并发acquire_同项目同一终端(self, tmp_path: Path):
+        """评审 S3 防回归:死的窗口里并发两连接,只起一个 bash。"""
+        m = TerminalManager(term_factory=_fast_term)
+        t1 = await m.acquire(1, str(tmp_path), 24, 80)
+        t1.write("exit\r")
+        await asyncio.wait_for(t1.wait(), 5)  # 制造「刚死」窗口
+        a, b = await asyncio.gather(
+            m.acquire(1, str(tmp_path), 24, 80),
+            m.acquire(1, str(tmp_path), 24, 80),
+        )
+        assert a is b  # 锁互斥:后起者复用,先起者不脱离管理
+        assert m.get(1) is a
+        await m.shutdown()

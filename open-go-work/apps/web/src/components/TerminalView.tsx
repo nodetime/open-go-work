@@ -17,6 +17,7 @@ const PHASE_TEXT: Record<TermPhase, string> = {
   up: "",
   reconnecting: "连接断了,重连中…",
   closed: "终端已结束",
+  error: "连接被拒",
 }
 
 /** 移动端键条:一键发常用控制序列(软键盘敲不出 Ctrl/Esc)。 */
@@ -41,6 +42,7 @@ export function TerminalView({
   const termRef = useRef<Terminal | null>(null)
   const sockRef = useRef<TerminalSocket | null>(null)
   const [phase, setPhase] = useState<TermPhase>("dialing")
+  const [errDetail, setErrDetail] = useState("")
   const [keyBarOpen, setKeyBarOpen] = useState(true)
   const [exitCode, setExitCode] = useState<number | null>(null)
 
@@ -70,27 +72,33 @@ export function TerminalView({
 
     const sock = createTerminalSocket({
       projectId,
-      onOutput: (data) => term.write(data),
+      rows: term.rows, // fit 同步可得,auth 即带真实尺寸
+      cols: term.cols,
+      onOutput: (data, kind) => {
+        // 重连的 replay 是全量重放:先清屏再写,否则历史重复刷一遍(评审 S4)
+        if (kind === "replay") term.reset()
+        term.write(data)
+      },
       onExit: (code) => setExitCode(code),
-      onPhase: setPhase,
+      onPhase: (p, detail) => {
+        setPhase(p)
+        setErrDetail(detail ?? "")
+      },
     })
     sockRef.current = sock
-    // xterm 输入 → WS;连上后按真实视口设窗(vim/htop 尺寸才对)
+    // xterm 输入 → WS;窗口变化即 resize(vim/htop 跟随)
     term.onData((d) => sock.send(d))
-    const sendSize = () => sock.resize(term.rows, term.cols)
-    const t = window.setTimeout(sendSize, 150)
     const onWinResize = () => {
       try {
         fit.fit()
       } catch {
         /* 未挂载 */
       }
-      sendSize()
+      sock.resize(term.rows, term.cols)
     }
     window.addEventListener("resize", onWinResize)
     term.focus()
     return () => {
-      window.clearTimeout(t)
       window.removeEventListener("resize", onWinResize)
       sock.close()
       term.dispose()
@@ -118,7 +126,10 @@ export function TerminalView({
         <TerminalSquare className="size-4 text-[#A3C9A8]" />
         <span className="text-xs font-medium text-[#D8E2DC]">项目 #{projectId} 终端</span>
         {PHASE_TEXT[phase] && (
-          <span className="text-[11px] text-amber-300/90">{PHASE_TEXT[phase]}</span>
+          <span className="text-[11px] text-amber-300/90">
+            {PHASE_TEXT[phase]}
+            {errDetail ? `:${errDetail}` : ""}
+          </span>
         )}
         {exitCode != null && (
           <span className="text-[11px] text-white/50">已退出(code {exitCode}),即将返回…</span>

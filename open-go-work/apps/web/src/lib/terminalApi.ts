@@ -1,19 +1,23 @@
 /** ADR-015 项目终端 WS 客户端(/ws/terminal/{projectId})。
  *
  *  协议:首条 auth(key+初始 rows/cols) → 首帧 replay → output 增量;
- *  出站 input/resize/ping;bash 退出收 exit。
- *  断线自动退避重连(重连成功重新收 replay,画面不断档);
+ *  出站 input/resize/ping;bash 退出收 exit;鉴权/致命错收 error 后关。
+ *  断线自动退避重连(重连成功重新收 replay——组件收到 replay 先 reset
+ *  再写,避免整段历史重复刷屏);error 帧不重连(评审 S5:错 key 的
+ *  无限重连风暴要让用户看到原因)。
  *  key 走 localStorage,不进 URL 不落日志。
  */
 import { getKey } from "@/lib/api"
 
-export type TermPhase = "dialing" | "up" | "reconnecting" | "closed"
+export type TermPhase = "dialing" | "up" | "reconnecting" | "closed" | "error"
 
 export interface TerminalSocketOptions {
   projectId: number
-  onOutput: (data: string) => void
+  rows: number // 初始视口尺寸:进 auth(连上即正确设窗,vim/htop 不闪)
+  cols: number
+  onOutput: (data: string, kind: "replay" | "output") => void
   onExit: (code: number | null) => void
-  onPhase: (phase: TermPhase) => void
+  onPhase: (phase: TermPhase, detail?: string) => void
   onClose?: () => void
 }
 
@@ -27,7 +31,7 @@ const PING_MS = 20000 // 客户端心跳:过 nginx 空闲超时
 const RETRY_BASE_MS = 800
 const RETRY_CAP_MS = 8000
 
-/** 建 WS 并管理重连;onPhase 告知 dialing→up→reconnecting→closed 全程。 */
+/** 建 WS 并管理重连;onPhase 告知 dialing→up→reconnecting→closed/error 全程。 */
 export function createTerminalSocket(opts: TerminalSocketOptions): TerminalSocket {
   let ws: WebSocket | null = null
   let closedByUser = false
@@ -53,8 +57,8 @@ export function createTerminalSocket(opts: TerminalSocketOptions): TerminalSocke
         JSON.stringify({
           type: "auth",
           key: getKey(),
-          rows: 24,
-          cols: 80, // 视口尺寸由组件在 open 后立即 resize 修正
+          rows: opts.rows,
+          cols: opts.cols,
         }),
       )
     }
@@ -66,7 +70,7 @@ export function createTerminalSocket(opts: TerminalSocketOptions): TerminalSocke
         return
       }
       if (m.type === "replay" || m.type === "output") {
-        if (m.data) opts.onOutput(m.data)
+        if (m.data) opts.onOutput(m.data, m.type)
         if (m.type === "replay") {
           failures = 0
           opts.onPhase("up")
@@ -76,13 +80,19 @@ export function createTerminalSocket(opts: TerminalSocketOptions): TerminalSocke
         closedByUser = true // bash 已退:不再重连,交组件收尾
         clearTimers()
         socket.close()
+      } else if (m.type === "error") {
+        // 鉴权失败/项目不存在/致命错:服务端随即关——不再重连(评审 S5)
+        closedByUser = true
+        clearTimers()
+        opts.onPhase("error", m.detail || "连接被拒")
+        socket.close()
       }
-      // pong / error:保持连接(error 仅鉴权与致命错,服务端随即关)
+      // pong:保活回执,无事可做
     }
     socket.onclose = () => {
       clearTimers()
       if (closedByUser) {
-        opts.onPhase("closed")
+        if (ws === socket) opts.onPhase("closed")
         opts.onClose?.()
         return
       }

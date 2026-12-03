@@ -56,9 +56,11 @@ spawn/复用 PTY。之后双向 JSON 文本帧:
 - **懒起**:打开终端视图才 spawn;每 `project_id` 至多一个活跃 PTY(dict 管理),
   重复打开(手机+桌面接力)= 附加到同一 PTY,双连接各收 `output` 广播、均可写。
 - **闲置回收**:10 分钟无 `input` **且** PTY 无前台进程在跑,才回收(用户复盘定:
-  30 分钟太养)。前台进程判定读 `/proc/<bash_pid>/stat` 的 pgid 字段(Orca「闲置
-  拒绝回收」的简版)——dev server、vim 这类前台程序在跑的终端永不收,被收的只是
-  干晾着的提示符,丢了也只损失一个 shell(replay 兜底)。
+  30 分钟太养)。前台进程判定用 `tcgetpgrp(master)` ≠ bash 自身进程组——比读
+  `/proc/stat` 的 pgid 字段直接(那是 ADR 初稿的错案:bash 的 pgid 恒定,量它测不出
+  前台;tcgetpgrp 才是内核视角的前台组,评审后回写)。dev server、vim 这类前台
+  程序在跑的终端永不收,被收的只是干晾着的提示符,丢了也只损失一个 shell(replay
+  兜底)。自然退出(exit/Ctrl-D)的死终端由同一清扫摘除,不占闲置判定。
 - **回收 = 杀进程树**:`killpg(bash_pgid, SIGTERM)` → 1s 后仍活 `SIGKILL`(bash 自成
   进程组,组杀一次清;孙进程逃逸由 `start_new_session` + 组杀兜住)。杀后 `wait()`
   收尸,fd 关,dict 摘除。

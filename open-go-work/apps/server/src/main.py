@@ -426,8 +426,8 @@ async def lifespan(app: FastAPI):
             t_.cancel()
         if bg:
             await asyncio.gather(*bg, return_exceptions=True)
+        await terminals.shutdown()  # 项目终端:按会话杀干净,再放调度器与网关走
         schedule.shutdown()  # 调度器先于网关收尾
-        await terminals.shutdown()  # 项目终端:按会话杀干净再放调度器走
         await gateway.stop()
 
 

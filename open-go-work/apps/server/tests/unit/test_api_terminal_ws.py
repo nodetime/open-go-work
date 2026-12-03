@@ -2,7 +2,7 @@
 replay 重连重放、input/resize 双向、exit 事件。
 
 TestClient 走内存 ASGI(不起真端口);终端用 --norc 快起工厂注入,
-生产登录 shell(bash -l 全 env)由 pty_terminal 单测外的实弹验收覆盖。
+生产登录 shell(bash -l 全 env)的冒烟在 test_pty_terminal.py 末尾。
 """
 from __future__ import annotations
 

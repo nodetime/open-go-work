@@ -2159,6 +2159,11 @@ TERM_OUT_FLUSH_SEC = 0.04  # output 合并窗:终端手感(比 P2 推送的 250m
 _term_ws = logging.getLogger(__name__)
 
 
+def _safe_size(v: object, default: int) -> bool:
+    """rows/cols 合法性:真 int(排除 bool)且在 sane 上界内(struct.pack 防炸)。"""
+    return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 2000
+
+
 async def _term_in_pump(websocket: WebSocket, term) -> None:
     """入站泵:input 写 master / resize 落 ioctl / ping 回 pong。"""
     while True:
@@ -2174,8 +2179,8 @@ async def _term_in_pump(websocket: WebSocket, term) -> None:
                 term.write(m["data"])
             elif (
                 kind == "resize"
-                and isinstance(m.get("rows"), int)
-                and isinstance(m.get("cols"), int)
+                and _safe_size(m.get("rows"), 24)
+                and _safe_size(m.get("cols"), 80)
             ):
                 term.resize(m["rows"], m["cols"])
             elif kind == "ping":
@@ -2241,8 +2246,9 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
         await websocket.send_json({"type": "error", "detail": "project not found"})
         await websocket.close(code=1008)
         return
-    rows = auth.get("rows") if isinstance(auth.get("rows"), int) else 24
-    cols = auth.get("cols") if isinstance(auth.get("cols"), int) else 80
+    rows_r, cols_c = auth.get("rows"), auth.get("cols")
+    rows = rows_r if _safe_size(rows_r, 24) else 24
+    cols = cols_c if _safe_size(cols_c, 80) else 80
     terminals = websocket.app.state.terminals
     try:
         term = await terminals.acquire(project_id, project.cwd, rows, cols)
