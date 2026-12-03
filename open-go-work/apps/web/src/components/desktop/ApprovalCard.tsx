@@ -107,19 +107,31 @@ function QuestionBody({ a, onAnswer, onCancel }: {
 }) {
   const questions = parseQuestions(a)
   const qa = useQuestionAnswers(questions)
-  const { picked, custom } = qa
+  const { picked, multi, custom } = qa
   return (
     <div className="mt-2 space-y-2.5">
       {questions.map((q, qi) => (
         <div key={qi} className={qa.count > 1 ? "rounded-md border border-border/60 p-2" : ""}>
           {qa.count > 1 && (
             <p className="mb-1 text-[10px] font-medium text-muted-foreground/70">
-              问题 {qi + 1}/{qa.count}{q.header ? ` · ${q.header}` : ""}
+              问题 {qi + 1}/{qa.count}{q.header ? ` · ${q.header}` : ""}{q.multiSelect ? " · 可多选" : ""}
             </p>
           )}
-          <p className="text-xs">{q.question}</p>
+          <p className="text-xs">
+            {q.question}
+            {q.multiSelect && (
+              <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">可多选</span>
+            )}
+          </p>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {q.options?.map((o) => (
+            {q.options?.map((o) => q.multiSelect ? (
+              <Button key={o.label}
+                variant={(multi[qi] ?? []).includes(o.label) && !custom[qi] ? "default" : "outline"}
+                size="sm" className="h-7 text-xs" title={o.description}
+                onClick={() => qa.toggle(qi, o.label)}>
+                {(multi[qi] ?? []).includes(o.label) ? "✓ " : ""}{o.label}
+              </Button>
+            ) : (
               <Button key={o.label}
                 variant={picked[qi] === o.label && !custom[qi] ? "default" : "outline"}
                 size="sm" className="h-7 text-xs" title={o.description}

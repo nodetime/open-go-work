@@ -778,13 +778,15 @@ export function useChat({
     return paths
   }
 
-  /** 急停:掐断本地请求 + 强杀服务端全部 claude 子进程。 */
+  /** 停止:掐断本地请求 + 只杀本会话线的 claude 子进程(不连坐同项目
+   *  其他对话);锚点缺失(新会话未落 cc id)退全局急停兜底。 */
   async function killRunning() {
     for (const c of abortsRef.current) c.abort()
     try {
       const res = await fetch("/api/abort", {
         method: "POST",
-        headers: { "X-Admin-Key": getKey() },
+        headers: { "X-Admin-Key": getKey(), "Content-Type": "application/json" },
+        body: JSON.stringify({ cc_session_id: session?.cc_session_id ?? null }),
       })
       if (res.status === 401) throw new NeedKeyError()
       if (!res.ok) throw new Error(`HTTP ${res.status}`) // 失败响应无 killed 字段,别谎报"没有任务"

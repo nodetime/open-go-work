@@ -83,6 +83,8 @@ export interface ParsedQuestion {
   question: string
   header?: string
   options: QuestionOption[]
+  /** 官方 schema 字段:该题可多选(勾多个选项一起提交)。 */
+  multiSelect?: boolean
 }
 
 /** question 形态:questions 数组缺失/畸形时按无题处理。 */
@@ -116,6 +118,7 @@ export function planHead(plan: string): string {
  *  超时)。草稿随皮走:视口切换重选一次,代价可接受。 */
 export function useQuestionAnswers(questions: ParsedQuestion[]) {
   const [picked, setPicked] = useState<(string | null)[]>([])
+  const [multi, setMulti] = useState<string[][]>([]) // multiSelect 题的勾选列表
   const [custom, setCustom] = useState<boolean[]>([])
   const [customText, setCustomText] = useState<string[]>([])
 
@@ -123,6 +126,20 @@ export function useQuestionAnswers(questions: ParsedQuestion[]) {
     setPicked((p) => {
       const x = [...p]
       x[qi] = label
+      return x
+    })
+    setCustom((c) => {
+      const x = [...c]
+      x[qi] = false
+      return x
+    })
+  }
+  /** 多选题:勾/反勾一个选项,与其他勾选并存;走「其他」清全部勾选。 */
+  const toggle = (qi: number, label: string) => {
+    setMulti((m) => {
+      const x = [...m]
+      const cur = x[qi] ?? []
+      x[qi] = cur.includes(label) ? cur.filter((l) => l !== label) : [...cur, label]
       return x
     })
     setCustom((c) => {
@@ -142,6 +159,11 @@ export function useQuestionAnswers(questions: ParsedQuestion[]) {
       x[qi] = null
       return x
     })
+    setMulti((m) => {
+      const x = [...m]
+      x[qi] = []
+      return x
+    })
   }
   const writeCustom = (qi: number, text: string) =>
     setCustomText((t) => {
@@ -151,6 +173,7 @@ export function useQuestionAnswers(questions: ParsedQuestion[]) {
     })
   const reset = () => {
     setPicked([])
+    setMulti([])
     setCustom([])
     setCustomText([])
   }
@@ -159,9 +182,13 @@ export function useQuestionAnswers(questions: ParsedQuestion[]) {
   const answered = (qi: number) =>
     custom[qi]
       ? `用户回答:${(customText[qi] || "").trim()}`
-      : picked[qi]
-        ? `用户已选择:${picked[qi]}`
-        : ""
+      : questions[qi]?.multiSelect
+        ? (multi[qi] ?? []).length
+          ? `用户已选择:${(multi[qi] ?? []).join("、")}`
+          : ""
+        : picked[qi]
+          ? `用户已选择:${picked[qi]}`
+          : ""
   // 空题防误:questions 缺失时不亮提交(原版空数组 every 为 true 的洞)
   const ready = count > 0 && questions.every((_, i) => !!answered(i))
   const submitMsg = () =>
@@ -175,5 +202,5 @@ export function useQuestionAnswers(questions: ParsedQuestion[]) {
           )
           .join("\n")
 
-  return { picked, custom, customText, count, pick, goCustom, writeCustom, reset, ready, submitMsg }
+  return { picked, multi, custom, customText, count, pick, toggle, goCustom, writeCustom, reset, ready, submitMsg }
 }

@@ -626,6 +626,28 @@ def test_abort_急停杀全池():
     asyncio.run(scenario())
 
 
+def test_abort_会话级急停不连坐():
+    async def scenario():
+        log = _SpawnLog()
+
+        async def spawn(argv, cwd, env):
+            return log.make(argv)
+        r = _make_runner(spawn)
+        ta = asyncio.create_task(r.run("在途A", "sid-a", cwd="/tmp"))
+        tb = asyncio.create_task(r.run("在途B", "sid-b", cwd="/tmp"))
+        await asyncio.sleep(0.05)
+        assert set(r._pool) == {"sid-a", "sid-b"}  # 双线各自在池
+        assert await r.abort_session("sid-a") == 1  # 只计杀 a
+        assert set(r._pool) == {"sid-b"}  # b 不受牵连,仍在池
+        from application.ports import ClaudeFatalError
+        with pytest.raises(ClaudeFatalError):
+            await ta  # a 的在途轮 fatal 收口(不降级重跑)
+        assert not log.pool_procs[1].signals  # b 的进程没收到任何信号
+        # 不存在的会话 = no-op
+        assert await r.abort_session("sid-无") == 0
+    asyncio.run(scenario())
+
+
 # ---------------------------------------------------------------- TTL/上限
 def test_sweep空闲超TTL回收_忙进程绝不回收():
     async def scenario():

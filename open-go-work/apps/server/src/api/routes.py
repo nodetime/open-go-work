@@ -331,10 +331,19 @@ async def workflow_event_hook(request: Request) -> dict:
 
 @router.post("/api/abort")
 async def abort_tasks(request: Request) -> dict:
-    """急停:强杀全部进行中的 claude 子进程(控制台红色停止按钮)。"""
+    """急停:body 带 cc_session_id 只杀该会话线(停止按钮,不连坐同项目
+    其他对话);不带则全局强杀(控制台红色急停,原语义保留)。"""
     _admin(request)
     runner = request.app.state.claude
-    n = await runner.abort_active() if hasattr(runner, "abort_active") else 0
+    sid = ""
+    with contextlib.suppress(Exception):
+        body = await request.json()
+        if isinstance(body, dict):
+            sid = str(body.get("cc_session_id") or "")
+    if sid:
+        n = await runner.abort_session(sid) if hasattr(runner, "abort_session") else 0
+    else:
+        n = await runner.abort_active() if hasattr(runner, "abort_active") else 0
     return {"ok": True, "killed": n}
 
 

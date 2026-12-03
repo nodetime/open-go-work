@@ -117,20 +117,27 @@ function QuestionBody({ a, onAnswer, onCancel }: {
 }) {
   const questions = parseQuestions(a)
   const qa = useQuestionAnswers(questions)
-  const { picked, custom } = qa
+  const { picked, multi, custom } = qa
   return (
     <div className="mt-2 space-y-3">
       {questions.map((q, qi) => (
         <div key={qi} className={qa.count > 1 ? "rounded-lg border border-border/60 p-2.5" : ""}>
           {qa.count > 1 && (
             <p className="mb-1 text-[10px] font-medium text-muted-foreground/70">
-              问题 {qi + 1}/{qa.count}{q.header ? ` · ${q.header}` : ""}
+              问题 {qi + 1}/{qa.count}{q.header ? ` · ${q.header}` : ""}{q.multiSelect ? " · 可多选" : ""}
             </p>
           )}
-          <p className="break-words text-[13px] leading-relaxed">{q.question}</p>
+          <p className="break-words text-[13px] leading-relaxed">
+            {q.question}
+            {q.multiSelect && (
+              <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">可多选</span>
+            )}
+          </p>
           <div className="mt-2 space-y-1.5">
             {q.options?.map((o) => {
-              const on = picked[qi] === o.label && !custom[qi]
+              const on = q.multiSelect
+                ? (multi[qi] ?? []).includes(o.label) && !custom[qi]
+                : picked[qi] === o.label && !custom[qi]
               return (
                 <button
                   key={o.label}
@@ -140,9 +147,9 @@ function QuestionBody({ a, onAnswer, onCancel }: {
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-card text-foreground/85 active:bg-muted",
                   )}
-                  onClick={() => qa.pick(qi, o.label)}
+                  onClick={() => (q.multiSelect ? qa.toggle(qi, o.label) : qa.pick(qi, o.label))}
                 >
-                  <span className="break-words">{o.label}</span>
+                  <span className="break-words">{q.multiSelect && on ? "✓ " : ""}{o.label}</span>
                   {o.description && (
                     <span className={cn("mt-0.5 block break-words text-[11px] leading-snug", on ? "opacity-80" : "text-muted-foreground")}>
                       {o.description}

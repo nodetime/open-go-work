@@ -605,7 +605,8 @@ class ClaudeCliRunner:
     def __init__(self, settings: Settings, *, gateway: ModelGateway | None = None) -> None:
         self._s = settings
         self._gateway = gateway
-        self._active: dict[int, asyncio.subprocess.Process] = {}  # abort 一键全杀
+        # 一次性 run() 进程:proc 身份证 → (进程, 归属 sid|None);会话级急停按归属杀
+        self._active: dict[int, tuple[asyncio.subprocess.Process, str | None]] = {}
         # 长驻池(ADR-004):sid → _PooledSession;单写者,防 session 文件竞争
         self._pool: dict[str, _PooledSession] = {}
         self._pool_lock = asyncio.Lock()  # 查池/起进程/submit 的原子段
@@ -637,7 +638,7 @@ class ClaudeCliRunner:
         下次消息按 --resume 无损重起——急停与空闲回收殊途同归。
         """
         n = 0
-        for proc in list(self._active.values()):
+        for proc, _sid in list(self._active.values()):
             try:
                 proc.kill()
                 n += 1
@@ -650,6 +651,31 @@ class ClaudeCliRunner:
                 n += 1
             with contextlib.suppress(Exception):
                 # fatal:在途轮报 FatalError——顶层分级不降级重跑,急停即停
+                await session.close(fatal=True)
+        return n
+
+    async def abort_session(self, cc_session_id: str) -> int:
+        """会话级急停:只杀该 sid 的池进程与一次性子进程,别的会话线不受牵连。
+
+        同项目多会话并跑时,一条对话的停止按钮不再连坐(修误杀);
+        语义与 abort_active 对齐——fatal 收口,在途轮报 FatalError 不重跑,
+        下次消息按 --resume 无损重起。不在池/无在途 = no-op 返回 0。
+        """
+        n = 0
+        for key, (proc, sid) in list(self._active.items()):
+            if sid != cc_session_id:
+                continue
+            try:
+                proc.kill()
+                n += 1
+            except Exception:
+                pass
+            self._active.pop(key, None)
+        async with self._pool_lock:
+            session = self._pool.pop(cc_session_id, None)
+        if session is not None and not session.closed:
+            n += 1
+            with contextlib.suppress(Exception):
                 await session.close(fatal=True)
         return n
 
@@ -1171,7 +1197,7 @@ class ClaudeCliRunner:
             args += ["--plugin-dir", d]
         self._remember_dispatch(args, cwd or str(self._s.claude_cwd), env, prompt)
         proc = await self._spawn(args, cwd or str(self._s.claude_cwd), env)
-        self._active[id(proc)] = proc
+        self._active[id(proc)] = (proc, session_id or new_session_id)
         _mark_started(recorder)  # 进程已起=已交给 CC(此路径 prompt 走命令行,无 stdin)
 
         # stream-json:逐行事件流(ADR-001)。整体 deadline 保持原超时语义;
