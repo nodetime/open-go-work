@@ -100,7 +100,7 @@ export function SitesDesktop() {
                         onClick={() => ctl.release(r.port)}
                         className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
                       >
-                        {ctl.busyPort === r.port ? "释放中…" : "释放"}
+                        {ctl.busyPort === r.port ? "删除中…" : "删除"}
                       </button>
                     </td>
                   </tr>

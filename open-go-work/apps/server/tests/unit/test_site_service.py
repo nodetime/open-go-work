@@ -246,10 +246,30 @@ def test_删除_全链清(env):
     site = env.svc.publish(env.project.id, "web", ".", "node index.js")
     env.svc.delete(env.project.id, "web")
     assert env.runner.stopped == ["web"]
-    assert env.registry.lookup(site.port).status == "released"
+    # 登记行物理删除(2026-12-04 用户拍板双向真删;原 released 留档致
+    # 全局站点页删不掉的 bug 根因)
+    assert env.registry.lookup(site.port) is None
+    assert env.registry.list_all() == []
     assert _store(env).get(env.project.id, "web") is None
     with pytest.raises(SiteNotFound):
         env.svc.delete(env.project.id, "web")
+
+
+def test_全局删除_级联清项目级站点(env):
+    """全局站点页删除 → 停进程 + 删项目声明 + 删登记行(双向同步)。"""
+    site = env.svc.publish(env.project.id, "web", ".", "node index.js")
+    assert env.svc.registry_delete(site.port) is True
+    assert env.runner.stopped == ["web"]
+    assert _store(env).get(env.project.id, "web") is None
+    assert env.registry.lookup(site.port) is None
+
+
+def test_全局删除_孤儿行兜底与未知端口(env):
+    """项目已删/声明不在的孤儿登记行直接撤行;未知端口 False。"""
+    env.registry.register(39099, 999999, "ghost")
+    assert env.svc.registry_delete(39099) is True
+    assert env.registry.lookup(39099) is None
+    assert env.svc.registry_delete(39099) is False
 
 
 def test_未知项目与未知站点(env):

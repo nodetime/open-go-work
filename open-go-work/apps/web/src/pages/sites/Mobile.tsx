@@ -68,7 +68,7 @@ export function SitesMobile() {
                   onClick={() => ctl.release(r.port)}
                   className="mt-2.5 flex h-10 w-full items-center justify-center rounded-md border border-border text-xs text-muted-foreground active:bg-muted disabled:opacity-50"
                 >
-                  {ctl.busyPort === r.port ? "释放中…" : "释放端口"}
+                  {ctl.busyPort === r.port ? "删除中…" : "删除站点"}
                 </button>
               </div>
             )

@@ -161,14 +161,14 @@ class SiteService:
         return fresh
 
     def delete(self, project_id: int, name: str) -> None:
-        """停进程 + 回收登记 + 删声明(全链清,ADR §3.2)。"""
+        """停进程 + 撤登记(物理删行,全局站点页同步消失)+ 删声明(全链清)。"""
         project = self._project(project_id)
         store = self._store_of(project)
         site = self._site_of(store, project_id, name)
         with contextlib.suppress(Exception):
             self._runner.stop(site, cwd=project.cwd)
         if site.port is not None:
-            self._registry.release(site.port)
+            self._registry.remove(site.port)
         store.delete(project_id, name)
         self._fail_streak.pop((project_id, name), None)
 
@@ -227,8 +227,24 @@ class SiteService:
         return self._registry.list_all()
 
     def registry_release(self, port: int) -> bool:
-        """手动释放:仅撤登记不动进程——占用者仍活着时 bind 实测会拦住新人,不撕裂。"""
+        """已废弃的软释放(置 released 留档):保留给 resume 恢复路径,页面不再调用。"""
         return self._registry.release(port)
+
+    def registry_delete(self, port: int) -> bool:
+        """全局站点删除(级联):定位到占用站点就走项目级全链清
+        (停进程 + 删声明 + 删登记行);孤儿行(项目已删/声明不在)直接撤行。
+        2026-12-04 用户拍板:全局删项目级同步删,双向真删。"""
+        entry = self._registry.lookup(port)
+        if entry is None:
+            return False
+        for project in self._projects.list_all():
+            if project.id != entry.project_id:
+                continue
+            store = self._site_stores(project.cwd)
+            if store.get(project.id, entry.site_name) is not None:
+                self.delete(project.id, entry.site_name)
+                return True
+        return self._registry.remove(port)
 
     # ---- 内部 ----
     async def _probe_loop(self) -> None:

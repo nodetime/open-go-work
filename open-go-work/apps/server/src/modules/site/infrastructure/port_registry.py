@@ -87,12 +87,26 @@ class SqlitePortRegistry:
                 session.commit()
 
     def release(self, port: int) -> bool:
-        """释放(站点删除 / 登记页手动释放):置 released 留档,端口即可再登记。"""
+        """释放:置 released 留档,端口即可再登记(仅 resume 恢复路径还在用)。"""
         with Session(self._engine) as session:
             row = session.get(PortRegistryRow, port)
             if row is None:
                 return False
             row.status = "released"
+            session.commit()
+            return True
+
+    def remove(self, port: int) -> bool:
+        """物理删行:站点删除的同步语义——全局列表(=list_all)立即消失。
+
+        2026-12-04 用户拍板双向真删:原「released 留档」让项目删站后
+        全局站点页一直显示,是同步 bug 的根因;留档语义废弃。
+        """
+        with Session(self._engine) as session:
+            row = session.get(PortRegistryRow, port)
+            if row is None:
+                return False
+            session.delete(row)
             session.commit()
             return True
 

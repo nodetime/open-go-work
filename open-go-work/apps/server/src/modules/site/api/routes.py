@@ -137,9 +137,10 @@ async def port_registry_list(request: Request) -> list[PortRegistryItem]:
 
 
 @router.delete("/api/port-registry/{port}")
-async def port_registry_release(request: Request, port: int) -> dict:
-    """手动释放登记(平台级):仅撤登记不动进程——活着占用者的 bind 实测仍拦新人。"""
+async def port_registry_delete(request: Request, port: int) -> dict:
+    """全局删除(级联,2026-12-04 双向同步拍板):能定位占用站点则停进程 +
+    删项目声明 + 删登记行;孤儿行直接撤行。"""
     _admin(request)
-    if not _site_service(request).registry_release(port):
+    if not _site_service(request).registry_delete(port):
         raise HTTPException(404, f"端口 {port} 未登记")
     return {"ok": True}

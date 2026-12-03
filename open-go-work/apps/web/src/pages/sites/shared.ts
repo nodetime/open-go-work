@@ -26,15 +26,15 @@ export function useRegistry() {
     return () => clearInterval(timer)
   }, [reload])
 
-  /** 手动释放端口(防抢占的兜底阀;确认后调 DELETE /api/port-registry/{port})。 */
+  /** 删除全局站点(级联):停进程+删项目声明+撤登记行;确认后调 DELETE /api/port-registry/{port}。 */
   const release = (port: number) => {
-    if (!window.confirm(`释放端口 ${port}?占用站点不会被杀,但登记被清,可被其他项目抢占`))
+    if (!window.confirm(`删除端口 ${port} 的站点?进程停止、项目级站点与登记一并删除`))
       return
     setMsg("")
     setBusyPort(port)
     releasePort(port)
       .then(() => {
-        setMsg(`端口 ${port} 已释放`)
+        setMsg(`端口 ${port} 的站点已删除(项目级同步清)`)
         reload()
       })
       .catch((e: Error) => setMsg(e.message))

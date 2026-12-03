@@ -100,13 +100,21 @@ def test_发布列表暂停恢复删除与登记页全流程(env):
     body = r.json()
     assert body["ok"] is True and body["site"]["probe_ok"] is True
 
-    # 删除:全链清;登记页只剩 released 留档行,手动释放后消失语义
+    # 删除:全链清——登记行同步消失(2026-12-04 双向真删,bug 修复)
     assert client.delete(f"/api/projects/{project.id}/sites/web").json() == {"ok": True}
     assert client.get(f"/api/projects/{project.id}/sites").json() == []
-    reg = client.get("/api/port-registry").json()
-    assert reg[0]["status"] == "released"
-    assert client.delete("/api/port-registry/4700").status_code == 200  # 再释放幂等 200
+    assert client.get("/api/port-registry").json() == []
+    assert client.delete("/api/port-registry/4700").status_code == 404  # 行已删
     assert client.delete("/api/port-registry/4799").status_code == 404  # 未登记
+
+
+def test_全局删除_级联清项目级站点(env):
+    """全局站点页删除 → 停进程 + 删项目声明 + 删登记行(双向同步)。"""
+    client, _, project = env
+    port = _publish(client, project.id, "web2").json()["port"]
+    assert client.delete(f"/api/port-registry/{port}").json() == {"ok": True}
+    assert client.get(f"/api/projects/{project.id}/sites").json() == []
+    assert client.get("/api/port-registry").json() == []
 
 
 def test_配额409_端口冲突409(env):
