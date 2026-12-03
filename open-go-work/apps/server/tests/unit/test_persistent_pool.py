@@ -645,6 +645,9 @@ def test_abort_会话级急停不连坐():
         assert not log.pool_procs[1].signals  # b 的进程没收到任何信号
         # 不存在的会话 = no-op
         assert await r.abort_session("sid-无") == 0
+        assert await r.abort_session("sid-b") == 1  # 收尾清场:b 线同款 fatal
+        with pytest.raises(ClaudeFatalError):
+            await tb
     asyncio.run(scenario())
 
 
