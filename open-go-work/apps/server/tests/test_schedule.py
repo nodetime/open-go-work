@@ -195,3 +195,40 @@ class TestScheduleService:
         s, _, _ = svc
         with pytest.raises(ValueError, match="任务类型"):
             s.create("x", "0 9 * * *", "p", kind="shell")
+
+    async def test_编辑任务_指令改完即时生效(self, svc):
+        """prompt 二次编辑:改的是库(真源),到点/手动触发都跑新指令。"""
+        s, claude, _ = svc
+        j = s.create("早报", "30 8 * * *", "旧指令", ["旧包"])
+        u = s.update(j["id"], "早报v2", "30 8 * * *", "新指令", ["zhipu-mcp"])
+        assert u is not None
+        assert u["name"] == "早报v2" and u["prompt"] == "新指令"
+        assert u["packs"] == ["zhipu-mcp"]
+        await s._fire(j["id"])
+        assert claude.calls == [("新指令", ("zhipu-mcp",))]
+
+    async def test_编辑任务_改cron重装下次运行(self, svc):
+        s, _, _ = svc
+        j = s.create("早报", "30 8 * * *", "p")
+        u = s.update(j["id"], "早报", "0 9 * * 1", "p")
+        assert u is not None
+        assert u["cron_hint"] == "每周一 09:00"
+        assert u["next_run_at"] is not None  # 重装后下次运行可见
+
+    async def test_编辑任务_非法cron拒绝_原值不动(self, svc):
+        s, _, _ = svc
+        j = s.create("早报", "30 8 * * *", "旧指令")
+        with pytest.raises(ValueError, match="五段"):
+            s.update(j["id"], "早报", "abc", "新指令")
+        assert s.get(j["id"])["prompt"] == "旧指令"  # 拒绝即无副作用
+
+    async def test_编辑任务_改脚本名须受控(self, svc):
+        s, _, _ = svc
+        s._scripts = _FakeScripts()
+        j = s.create("晨报", "0 9 * * *", "daily_report.py", kind="script")
+        with pytest.raises(ValueError, match="脚本不存在"):
+            s.update(j["id"], "晨报", "0 9 * * *", "nosuch.py", kind="script")
+
+    async def test_编辑不存在任务_None语义(self, svc):
+        s, _, _ = svc
+        assert s.update(999, "x", "0 9 * * *", "p") is None

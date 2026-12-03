@@ -62,6 +62,10 @@ export const listScripts = () => send<ScriptItem[]>("GET", "/api/schedule/script
 export const createJob = (body: CronCreateBody) =>
   send<CronJobItem>("POST", "/api/schedule", body)
 
+/** 编辑任务(prompt 二次修改/改名/改 cron/换包换类型):改完服务端重装调度。 */
+export const updateJob = (id: number, body: CronCreateBody) =>
+  send<CronJobItem>("PUT", `/api/schedule/${id}`, body)
+
 export const toggleJob = (id: number, enabled: boolean) =>
   send<CronJobItem>("POST", `/api/schedule/${id}/toggle`, { enabled })
 

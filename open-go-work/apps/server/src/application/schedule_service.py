@@ -97,6 +97,36 @@ class ScheduleService:
         job = self._store.get_job(job_id)
         return self._job_view(job) if job else None
 
+    def update(
+        self,
+        job_id: int,
+        name: str,
+        cron: str,
+        prompt: str,
+        packs: list[str] | None = None,
+        kind: str = "prompt",
+    ) -> dict | None:
+        """编辑任务(prompt 二次修改等):校验同 create,改完重装调度器,
+        下次运行即时按新 cron 刷新。不存在返回 None(404 语义)。"""
+        ok, err = validate_cron(cron)
+        if not ok:
+            raise ValueError(err)
+        ok, err = validate_job_kind(kind)
+        if not ok:
+            raise ValueError(err)
+        if kind == "script":
+            if self._scripts is None:
+                raise ValueError("未装配脚本执行器,无法登记脚本任务")
+            self._scripts.resolve(prompt)  # 编辑期同样校验:脚本必须存在且受控
+        job = self._store.update_job(
+            job_id, name=name, cron=cron, prompt=prompt, packs=tuple(packs or ()), kind=kind
+        )
+        if job is None:
+            return None
+        nxt = self._runner.install(job)
+        self._store.mark_next_run(job_id, nxt)
+        return self._job_view(self._store.get_job(job_id) or job)
+
     def set_enabled(self, job_id: int, enabled: bool) -> dict | None:
         job = self._store.set_enabled(job_id, enabled)
         if job is None:

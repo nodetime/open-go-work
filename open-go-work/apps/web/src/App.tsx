@@ -353,7 +353,7 @@ export default function App() {
         senders={[...new Set(projects.map((p) => p.sender))]}
       />
 
-      {/* 移动端「更多」弹层:低频视图(定时/站点/设置)从底栏唤起;模型已并入设置 */}
+      {/* 移动端「更多」弹层:低频视图(自动/站点/设置)从底栏唤起;模型已并入设置 */}
       {moreOpen && (
         <>
           <div

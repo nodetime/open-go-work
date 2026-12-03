@@ -28,7 +28,7 @@ export const NAV: { key: View; label: string; icon: typeof Cpu }[] = [
   { key: "projects", label: "项目", icon: Workflow },
   { key: "messages", label: "消息", icon: MessageSquareText },
   { key: "packs", label: "插件", icon: Package },
-  { key: "schedules", label: "定时", icon: Clock3 },
+  { key: "schedules", label: "自动", icon: Clock3 },
   { key: "sites", label: "站点", icon: Globe },
   { key: "settings", label: "设置", icon: Settings },
 ]

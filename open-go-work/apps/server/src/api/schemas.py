@@ -516,6 +516,16 @@ class CronToggleIn(BaseModel):
     enabled: bool
 
 
+class CronUpdateIn(BaseModel):
+    """编辑任务:字段与新建一致(整行覆写业务五字段)。"""
+
+    name: str
+    cron: str
+    prompt: str
+    packs: list[str] = []
+    kind: str = "prompt"
+
+
 class CronRunItem(BaseModel):
     id: int
     job_id: int

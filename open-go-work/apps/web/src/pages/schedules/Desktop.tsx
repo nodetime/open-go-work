@@ -1,8 +1,8 @@
 import { cn } from "@/lib/utils"
-import { ChevronDown, Clock3, FileCode2, Play, Plus, Trash2, Zap } from "lucide-react"
+import { ChevronDown, Clock3, FileCode2, Pencil, Play, Plus, Trash2, Zap } from "lucide-react"
 import { useSchedules } from "./shared"
 
-/** 定时任务页·桌面版:现有布局收编——单列任务卡 + 行内启停/立即执行/删除,
+/** 自动任务页·桌面版:现有布局收编——单列任务卡 + 行内启停/立即执行/编辑/删除,
  *  图标钮常态半透明、hover 复亮;逻辑全在 shared。 */
 export function SchedulesDesktop() {
   const ctl = useSchedules()
@@ -11,7 +11,7 @@ export function SchedulesDesktop() {
     <div className="mx-auto w-full max-w-3xl space-y-4 p-4 pb-10">
       <header className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold">定时任务</h1>
+          <h1 className="text-lg font-semibold">自动</h1>
           <p className="text-xs text-muted-foreground">
             到点把指令交给数字员工执行;失败自动推微信告警
           </p>
@@ -30,6 +30,11 @@ export function SchedulesDesktop() {
 
       {ctl.adding && (
         <div className="space-y-2.5 rounded-lg border bg-card p-3.5">
+          {ctl.editing && (
+            <p className="text-xs text-muted-foreground">
+              正在编辑「{ctl.editing.name}」,保存后调度即时按新内容生效
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-1 text-xs font-medium">
             {(
               [
@@ -95,18 +100,18 @@ export function SchedulesDesktop() {
             </>
           )}
           <button
-            onClick={ctl.onCreate}
+            onClick={ctl.onSubmit}
             disabled={!ctl.form.name.trim() || !ctl.form.prompt.trim()}
             className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
           >
-            创建并装载
+            {ctl.editing ? "保存修改" : "创建并装载"}
           </button>
         </div>
       )}
 
       {ctl.jobs.length === 0 && !ctl.adding && (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          还没有定时任务。点右上「新建」,把周期性的活交给数字员工。
+          还没有自动任务。点右上「新建」,把周期性的活交给数字员工。
         </div>
       )}
 
@@ -184,9 +189,18 @@ export function SchedulesDesktop() {
           {ctl.openId === job.id && (
             <div className="space-y-3 border-t bg-muted/30 px-3.5 py-3">
               <div>
-                <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {job.kind === "script" ? "绑定脚本(服务端受控目录直跑,零模型开销)" : "任务指令"}
-                </p>
+                <div className="mb-1 flex items-center justify-between">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                    {job.kind === "script" ? "绑定脚本(服务端受控目录直跑,零模型开销)" : "任务指令"}
+                  </p>
+                  <button
+                    onClick={() => ctl.onEditOpen(job)}
+                    title="编辑任务(指令/cron/包)"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-70 transition-opacity hover:bg-muted hover:opacity-100"
+                  >
+                    <Pencil className="size-3" /> 编辑
+                  </button>
+                </div>
                 <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2.5 font-mono text-xs leading-relaxed text-foreground/85">
                   {job.kind === "script" ? job.prompt : job.prompt}
                 </pre>

@@ -56,6 +56,7 @@ from api.schemas import (
     CronJobItem,
     CronRunItem,
     CronToggleIn,
+    CronUpdateIn,
     DailyPoint,
     DeliveryItem,
     FileContentItem,
@@ -2717,6 +2718,27 @@ async def schedule_create(request: Request, body: CronCreateIn) -> CronJobItem:
         )
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    return CronJobItem(**j)
+
+
+@router.put("/api/schedule/{job_id}", response_model=CronJobItem)
+async def schedule_update(request: Request, job_id: int, body: CronUpdateIn) -> CronJobItem:
+    """编辑任务(prompt 二次修改/改名/改 cron/换包换类型)。
+
+    校验同新建;改完重装调度器,下次运行按新 cron 即时刷新。
+    启停与执行历史不受影响。
+    """
+    _admin(request)
+    svc: ScheduleService = request.app.state.schedule
+    try:
+        j = svc.update(
+            job_id, body.name.strip(), body.cron.strip(), body.prompt.strip(),
+            body.packs, kind=body.kind,
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    if j is None:
+        raise HTTPException(404, "任务不存在")
     return CronJobItem(**j)
 
 

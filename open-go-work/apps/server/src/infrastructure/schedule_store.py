@@ -94,6 +94,20 @@ class SqliteScheduleStore:
             s.commit()
             return self._to_domain(r)
 
+    def update_job(
+        self, job_id: int, name: str, cron: str, prompt: str,
+        packs: tuple[str, ...], kind: str = "prompt",
+    ) -> CronJob | None:
+        """编辑任务(含 prompt 二次修改):整行覆写五业务字段,历史/启停不动。"""
+        with Session(self._engine) as s:
+            r = s.get(CronJobRow, job_id)
+            if not r:
+                return None
+            r.name, r.cron, r.prompt = name, cron, prompt
+            r.packs, r.kind = ",".join(packs), kind
+            s.commit()
+            return self._to_domain(r)
+
     def set_enabled(self, job_id: int, enabled: bool) -> CronJob | None:
         with Session(self._engine) as s:
             r = s.get(CronJobRow, job_id)

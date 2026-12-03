@@ -1,8 +1,8 @@
 import { cn } from "@/lib/utils"
-import { ChevronDown, Clock3, FileCode2, Play, Plus, Trash2, Zap } from "lucide-react"
+import { ChevronDown, Clock3, FileCode2, Pencil, Play, Plus, Trash2, Zap } from "lucide-react"
 import { useSchedules } from "./shared"
 
-/** 定时任务页·移动版:纵向堆叠——任务主卡整块点按展开详情与历史,
+/** 自动任务页·移动版:纵向堆叠——任务主卡整块点按展开详情与历史,
  *  操作下沉独立一行(触控目标≥40px),hover 语义全改 active 点按,
  *  长文本 break-all、密度收紧;逻辑全在 shared。 */
 export function SchedulesMobile() {
@@ -12,7 +12,7 @@ export function SchedulesMobile() {
     <div className="mx-auto w-full max-w-3xl space-y-3 p-3 pb-10">
       <header className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold">定时任务</h1>
+          <h1 className="text-lg font-semibold">自动</h1>
           <p className="text-xs text-muted-foreground">
             到点把指令交给数字员工执行;失败自动推微信告警
           </p>
@@ -34,6 +34,11 @@ export function SchedulesMobile() {
 
       {ctl.adding && (
         <div className="space-y-2.5 rounded-lg border bg-card p-3">
+          {ctl.editing && (
+            <p className="break-all text-xs text-muted-foreground">
+              正在编辑「{ctl.editing.name}」,保存后调度即时按新内容生效
+            </p>
+          )}
           {/* 形态选择:纵向整条 h-10 触控条 */}
           <div className="space-y-1 rounded-lg bg-muted p-1 text-xs font-medium">
             {(
@@ -100,18 +105,18 @@ export function SchedulesMobile() {
             </>
           )}
           <button
-            onClick={ctl.onCreate}
+            onClick={ctl.onSubmit}
             disabled={!ctl.form.name.trim() || !ctl.form.prompt.trim()}
             className="h-10 w-full rounded-md bg-primary text-sm font-medium text-primary-foreground disabled:opacity-40 active:opacity-80"
           >
-            创建并装载
+            {ctl.editing ? "保存修改" : "创建并装载"}
           </button>
         </div>
       )}
 
       {ctl.jobs.length === 0 && !ctl.adding && (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          还没有定时任务。点右上「新建」,把周期性的活交给数字员工。
+          还没有自动任务。点右上「新建」,把周期性的活交给数字员工。
         </div>
       )}
 
@@ -199,9 +204,17 @@ export function SchedulesMobile() {
           {ctl.openId === job.id && (
             <div className="space-y-3 border-t bg-muted/30 px-3.5 py-3">
               <div>
-                <p className="mb-1 text-[11px] font-medium text-muted-foreground">
-                  {job.kind === "script" ? "绑定脚本 · 受控目录直跑,零模型开销" : "任务指令"}
-                </p>
+                <div className="mb-1 flex items-center justify-between">
+                  <p className="text-[11px] font-medium text-muted-foreground">
+                    {job.kind === "script" ? "绑定脚本 · 受控目录直跑,零模型开销" : "任务指令"}
+                  </p>
+                  <button
+                    onClick={() => ctl.onEditOpen(job)}
+                    className="flex h-8 items-center gap-1 rounded-md px-2 text-[11px] text-muted-foreground active:bg-muted"
+                  >
+                    <Pencil className="size-3" /> 编辑
+                  </button>
+                </div>
                 <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-background/60 p-2.5 font-mono text-xs leading-relaxed text-foreground/85">
                   {job.kind === "script" ? job.prompt : job.prompt}
                 </pre>
