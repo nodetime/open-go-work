@@ -10,6 +10,7 @@ import {
   FileText,
   FolderClosed,
   FolderPlus,
+  Maximize2,
   Pencil,
   RefreshCw,
   TerminalSquare,
@@ -23,6 +24,7 @@ import { SitesCard } from "@/features/site/SitesCard"
 import { cn } from "@/lib/utils"
 import {
   DiffView,
+  FileFullscreenPreview,
   FilePreviewBody,
   MARK_STYLE,
   fmtSize,
@@ -268,6 +270,14 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
                   </>
                 ) : (
                   <>
+                    {previewKind(fp.preview.path) != null && (
+                      <MIconBtn
+                        title="全屏预览(宽屏 HTML 的正确打开方式)"
+                        onClick={() => fp.setFsOpen(true)}
+                      >
+                        <Maximize2 className="size-4" strokeWidth={1.75} />
+                      </MIconBtn>
+                    )}
                     <MIconBtn title="编辑" onClick={fp.startEdit}>
                       <Pencil className="size-4" strokeWidth={1.75} />
                     </MIconBtn>
@@ -322,6 +332,15 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
         >
           {fp.msg}
         </p>
+      )}
+      {fp.fsOpen && fp.preview && (
+        <FileFullscreenPreview
+          path={fp.preview.path}
+          content={fp.preview.content.content}
+          viewMode={fp.viewMode}
+          setViewMode={fp.setViewMode}
+          onClose={() => fp.setFsOpen(false)}
+        />
       )}
     </aside>
   )

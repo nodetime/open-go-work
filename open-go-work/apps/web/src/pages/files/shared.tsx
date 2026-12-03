@@ -49,6 +49,7 @@ export function useFilePanel(source: FileSource | null) {
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [preview, setPreview] = useState<{ path: string; content: FileContent } | null>(null)
   const [viewMode, setViewMode] = useState<"preview" | "source">("preview")
+  const [fsOpen, setFsOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState("")
   const [msg, setMsg] = useState("")
@@ -77,6 +78,7 @@ export function useFilePanel(source: FileSource | null) {
         setPreview({ path: full(name), content })
         setEditing(false)
         setViewMode("preview") // html/md 打开即预览渲染
+        setFsOpen(false)
       })
       .catch((e) => setMsg(e instanceof Error ? e.message : "读取失败"))
   }
@@ -151,7 +153,7 @@ export function useFilePanel(source: FileSource | null) {
 
   return {
     path, setPath, tab, setTab, entries, preview, setPreview,
-    viewMode, setViewMode,
+    viewMode, setViewMode, fsOpen, setFsOpen,
     editing, setEditing, draft, setDraft, msg, setMsg, fileInput,
     load, full, open, save, remove, doUpload, newFolder, newFile, startEdit, crumbs,
   }
@@ -343,6 +345,59 @@ const mdNoRemoteImages = {
       🖼 {alt || "图片"}(未自动加载)
     </span>
   ),
+}
+
+/** 全屏预览层(两版共用):从文件栏弹出,html/md 认真看的地方——
+ *  侧栏 w-72 放不下宽屏大屏(2026-12-04 用户截图实报)。
+ *  对话区不被顶掉(Orca split-panes 哲学:产物是旁路,对话是主干,
+ *  跑任务时看 HTML 不瞎进度);与终端全屏同款心智。 */
+export function FileFullscreenPreview({
+  path,
+  content,
+  viewMode,
+  setViewMode,
+  onClose,
+}: {
+  path: string
+  content: string
+  viewMode: "preview" | "source"
+  setViewMode: (m: "preview" | "source") => void
+  onClose: () => void
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-background">
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={path}>
+          {path}
+        </span>
+        {previewKind(path) != null && (
+          <div className="flex shrink-0 rounded-full bg-muted p-0.5 text-[11px]">
+            {(["preview", "source"] as const).map((m) => (
+              <button
+                key={m}
+                onClick={() => setViewMode(m)}
+                className={
+                  viewMode === m
+                    ? "rounded-full bg-background px-2.5 py-1 font-medium text-foreground shadow-sm"
+                    : "rounded-full px-2.5 py-1 text-muted-foreground hover:text-foreground"
+                }
+              >
+                {m === "preview" ? "预览" : "源码"}
+              </button>
+            ))}
+          </div>
+        )}
+        <button
+          onClick={onClose}
+          className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          title="关闭全屏(回到侧栏)"
+        >
+          ✕
+        </button>
+      </div>
+      <FilePreviewBody path={path} content={content} viewMode={viewMode} />
+    </div>
+  )
 }
 
 /** 预览正文(两版共用):html=沙箱 iframe 渲染 / md=富文本 / 其他文本=源码。

@@ -1,5 +1,6 @@
-/** 文件栏/仓库面板桌面版:右侧窄侧栏(w-72)+ hover 增强与 group-hover 快捷位。
- *  逻辑全在 ./shared(useFilePanel / useGitPane),此处只做渲染。 */
+/** 文件栏/仓库面板桌面版:右侧窄侧栏(默认 w-72,左缘可拖宽)+ hover 增强与
+ *  group-hover 快捷位。逻辑全在 ./shared(useFilePanel / useGitPane),此处只做渲染。 */
+import { useRef, useState } from "react"
 import {
   ArrowDownUp,
   ArrowLeft,
@@ -9,6 +10,7 @@ import {
   FileText,
   FolderClosed,
   FolderPlus,
+  Maximize2,
   Pencil,
   RefreshCw,
   TerminalSquare,
@@ -22,6 +24,7 @@ import { SitesCard } from "@/features/site/SitesCard"
 import { cn } from "@/lib/utils"
 import {
   DiffView,
+  FileFullscreenPreview,
   FilePreviewBody,
   MARK_STYLE,
   fmtSize,
@@ -34,11 +37,58 @@ import {
   type GitPaneProps,
 } from "./shared"
 
-/** 文件栏桌面版:宿主页 flex 行尾的窄侧栏;tab 条(文件 [+ 仓库])+ 浏览/预览。 */
+/** 文件栏桌面版:宿主页 flex 行尾的窄侧栏;tab 条(文件 [+ 仓库])+ 浏览/预览。
+ *  侧栏宽度可拖(左缘把手,288~640px,localStorage 记忆)——文件名与
+ *  源码行太宽截断的解法(2026-12-04 用户实报)。 */
+const PANEL_W_KEY = "ogw_filepanel_w"
+const PANEL_W_MIN = 288
+const PANEL_W_MAX = 640
+
 export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
   const fp = useFilePanel(source)
+  const [width, setWidth] = useState(() => {
+    const n = Number(localStorage.getItem(PANEL_W_KEY))
+    return Number.isFinite(n) && n >= PANEL_W_MIN && n <= PANEL_W_MAX ? n : 288
+  })
+  const dragging = useRef(false)
+
+  const onHandleDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    dragging.current = true
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onHandleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging.current) return
+    // 贴右缘:光标往左移 = 变宽(拖左缘把手)
+    const w = Math.min(
+      PANEL_W_MAX,
+      Math.max(PANEL_W_MIN, window.innerWidth - e.clientX - 8))
+    setWidth(w)
+  }
+  const onHandleUp = () => {
+    if (!dragging.current) return
+    dragging.current = false
+    localStorage.setItem(PANEL_W_KEY, String(width))
+  }
+
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-l border-border pl-3">
+    <aside
+      className="relative flex shrink-0 flex-col border-l border-border pl-3"
+      style={{ width }}
+    >
+      {/* 左缘拖宽把手:拖动调宽,双击回默认 */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调宽(双击复位)"
+        onPointerDown={onHandleDown}
+        onPointerMove={onHandleMove}
+        onPointerUp={onHandleUp}
+        onDoubleClick={() => {
+          setWidth(288)
+          localStorage.setItem(PANEL_W_KEY, "288")
+        }}
+        className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize touch-none hover:bg-primary/20"
+      />
       <input
         ref={fp.fileInput}
         type="file"
@@ -199,6 +249,13 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                   {fp.preview.content.encoding === "text" &&
                     previewKind(fp.preview.path) != null &&
                     !fp.editing && (
+                      <IconBtn title="全屏预览(宽屏 HTML 的正确打开方式)" onClick={() => fp.setFsOpen(true)}>
+                        <Maximize2 className="size-3" />
+                      </IconBtn>
+                    )}
+                  {fp.preview.content.encoding === "text" &&
+                    previewKind(fp.preview.path) != null &&
+                    !fp.editing && (
                       <div className="mr-1 flex rounded-full bg-muted p-0.5 text-[10px]">
                         {(["preview", "source"] as const).map((m) => (
                           <button
@@ -317,6 +374,15 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
         >
           {fp.msg}
         </p>
+      )}
+      {fp.fsOpen && fp.preview && (
+        <FileFullscreenPreview
+          path={fp.preview.path}
+          content={fp.preview.content.content}
+          viewMode={fp.viewMode}
+          setViewMode={fp.setViewMode}
+          onClose={() => fp.setFsOpen(false)}
+        />
       )}
     </aside>
   )
