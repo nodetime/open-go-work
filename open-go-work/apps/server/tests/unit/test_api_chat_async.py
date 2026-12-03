@@ -43,7 +43,7 @@ class FakeClaude:
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None, model=None,
                   permission_mode=None, new_session_id=None, recorder=None,
-                  msg_uuid=None) -> ClaudeResult:
+                  msg_uuid=None, approval=False) -> ClaudeResult:
         self.loop = asyncio.get_running_loop()
         self.calls.append({"prompt": prompt, "session_id": session_id,
                            "msg_uuid": msg_uuid, "recorder": recorder})

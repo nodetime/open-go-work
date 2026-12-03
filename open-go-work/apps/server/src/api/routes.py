@@ -603,6 +603,8 @@ async def _chat_turn(
                 recorder=recorder,
                 msg_uuid=msg_uuid,
                 new_session_id=new_sid,  # None=不带:与 kwargs 条件展开等价,mypy 全量口径可过
+                approval=True,  # 审批桥常驻(Orca 姿势):bypassPermissions 下仅交互类递卡,
+                # 网页链路与微信 _run_with_heartbeat 同语义——漏传即不挂桥(06:49 实报根因)
             )
     except asyncio.CancelledError:
         # 服务关停/任务取消:半途轮诚实标记,不留"发了没下文"的僵尸轮;

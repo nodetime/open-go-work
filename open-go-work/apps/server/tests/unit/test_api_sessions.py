@@ -69,6 +69,7 @@ class FakeClaude:
         new_session_id: str | None = None,
         recorder=None,
         msg_uuid: str | None = None,
+        approval: bool = False,
     ) -> ClaudeResult:
         self.loop = asyncio.get_running_loop()  # P4:teardown 兜底取消后台轮用
         self.calls.append(

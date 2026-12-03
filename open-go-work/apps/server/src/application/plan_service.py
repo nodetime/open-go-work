@@ -171,6 +171,7 @@ class PlanService:
                 EXECUTE_PROMPT, session_id=plan.session_id,
                 packs=(), cwd=plan.cwd, model=model,
                 permission_mode="bypassPermissions",
+                approval=True,  # 执行轮同样常驻审批桥:交互类可递卡(与微信执行轮同语义)
             )
             self._plans.update_status(plan.id, "done", result.text)
         except Exception as e:
