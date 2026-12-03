@@ -13,7 +13,7 @@ export function SchedulesDesktop() {
         <div>
           <h1 className="text-lg font-semibold">自动</h1>
           <p className="text-xs text-muted-foreground">
-            到点把指令交给数字员工执行;失败自动推微信告警
+            到点把指令交给云端智能体执行;失败自动推微信告警
           </p>
         </div>
         <button
@@ -38,7 +38,7 @@ export function SchedulesDesktop() {
           <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-1 text-xs font-medium">
             {(
               [
-                ["prompt", "指令任务(数字员工执行)"],
+                ["prompt", "指令任务(云端智能体执行)"],
                 ["script", "脚本任务(零 CC 开销)"],
               ] as const
             ).map(([k, label]) => (
@@ -87,7 +87,7 @@ export function SchedulesDesktop() {
               <textarea
                 value={ctl.form.prompt}
                 onChange={(e) => ctl.setField("prompt", e.target.value)}
-                placeholder="到点交给数字员工的指令(如:执行 morning-brief 出早报并推送)"
+                placeholder="到点交给云端智能体的指令(如:执行 morning-brief 出早报并推送)"
                 rows={3}
                 className="w-full resize-none rounded-md bg-background px-3 py-2 text-sm outline-none ring-1 ring-border focus:ring-2 focus:ring-ring"
               />
@@ -111,7 +111,7 @@ export function SchedulesDesktop() {
 
       {ctl.jobs.length === 0 && !ctl.adding && (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          还没有自动任务。点右上「新建」,把周期性的活交给数字员工。
+          还没有自动任务。点右上「新建」,把周期性的活交给云端智能体。
         </div>
       )}
 

@@ -4,9 +4,11 @@
 
 ## 🚀 主项目
 
-**→ [open-go-work/](./open-go-work/)** · 开放的工作:说出目的,数字员工直达
+**→ [open-go-work/](./open-go-work/)** · Cloud Agents 云端工作台
 
-IM(微信 iLink 已通,飞书/钉钉在路)+ Web 控制台,背后是同一个数字员工:双通道对话、/plan 方案审批、技能包生态、模型网关、用量统计。完整能力总览与架构见 **[open-go-work/README.md](./open-go-work/README.md)**,决策记录见 [open-go-work/docs/adr/](./open-go-work/docs/adr/)(ADR-001 ~ 008)。
+> **open · go · work = 工作开放**——以开放的态度容纳工作,迎接未来。
+
+IM(微信 iLink 已通,飞书/钉钉在路)+ Web 工作台,背后是同一群云端智能体:双通道对话、/plan 方案审批、技能包生态、模型网关、用量统计。完整能力总览与架构见 **[open-go-work/README.md](./open-go-work/README.md)**,决策记录见 [open-go-work/docs/adr/](./open-go-work/docs/adr/)(ADR-001 ~ 008)。
 
 ### 对标:企业级 Agent Runtime(如实盘点)
 

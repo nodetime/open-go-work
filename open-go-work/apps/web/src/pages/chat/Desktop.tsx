@@ -241,7 +241,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               ? "方案模式:只出方案,批准后才动手…"
               : sessionMode === "bypass"
                 ? "全放权模式:零询问自动执行…"
-                : "给数字员工派个活"}
+                : "给云端智能体派个活"}
             rows={1}
             value={input}
             onChange={handleInputChange}

@@ -92,10 +92,10 @@ export interface SettingsSectionMeta {
 
 /** 设置首页目录:五行,顺序固定。文案是设计定稿,照抄不改写。 */
 export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
-  { key: "models", title: "模型", blurb: "数字员工用哪些模型,以及 token 用量", path: "/settings/models", icon: Cpu },
+  { key: "models", title: "模型", blurb: "云端智能体用哪些模型,以及 token 用量", path: "/settings/models", icon: Cpu },
   { key: "account", title: "账号与通道", blurb: "微信通道、控制台登录、服务端凭证", path: "/settings/account", icon: IdCard },
   { key: "runtime", title: "运行环境", blurb: "Claude Code 版本、浏览器自动化、构建信息", path: "/settings/runtime", icon: Terminal },
-  { key: "mcp", title: "MCP", blurb: "数字员工 ↔ 平台的能力通道", path: "/settings/mcp", icon: Plug },
+  { key: "mcp", title: "MCP", blurb: "云端智能体 ↔ 平台的能力通道", path: "/settings/mcp", icon: Plug },
   { key: "storage", title: "存储与备份", blurb: "分享存储、技能资产备份", path: "/settings/storage", icon: DatabaseBackup },
 ]
 

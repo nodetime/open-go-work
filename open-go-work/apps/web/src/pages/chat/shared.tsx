@@ -570,7 +570,7 @@ function TurnBubble({
     <div className="group/msg min-w-0">
       {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名;右侧复制交付物 */}
       <p className="mb-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-muted-foreground">
-        <span className="font-medium text-primary/80">数字员工</span>
+        <span className="font-medium text-primary/80">云端智能体</span>
         {at && (
           <span title={at.toLocaleString("zh-CN", { hour12: false })}>{fmtMsgTime(at)}</span>
         )}
@@ -1077,7 +1077,7 @@ export function ExecIndicator({ busySec, imTask }: { busySec: number; imTask: st
   )
 }
 
-/** 空状态工牌:数字员工的在场证明;示例指令即邀请行动。 */
+/** 空状态工牌:云端智能体的在场证明;示例指令即邀请行动。 */
 export function EmptyHero({ projectName, onSample }: {
   projectName?: string; onSample: (s: string) => void
 }) {
@@ -1086,7 +1086,7 @@ export function EmptyHero({ projectName, onSample }: {
       <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-primary text-lg font-bold text-primary-foreground">
         微
       </div>
-      <h2 className="mt-3 text-base font-semibold">数字员工 · {projectName}</h2>
+      <h2 className="mt-3 text-base font-semibold">云端智能体 · {projectName}</h2>
       <p className="mx-auto mt-1.5 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
         它能读写项目工作区、跑命令、改代码——你在微信或这里说的话,背后是同一个它。
       </p>

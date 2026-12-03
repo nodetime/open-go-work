@@ -81,7 +81,7 @@ function HubDesktop({ visible, status }: SettingsSkinProps) {
         </div>
       </nav>
       <p className="mt-6 text-center text-[11px] text-muted-foreground/60">
-        open-go-work · 开放的工作 · 数字员工 · iLink 官方通道
+        open-go-work · 开放的工作 · 云端智能体 · iLink 官方通道
         <br />build {buildTime}
       </p>
     </>

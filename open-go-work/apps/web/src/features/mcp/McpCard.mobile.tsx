@@ -21,7 +21,7 @@ export function McpCard() {
         <PlugZap className="size-4 shrink-0 text-primary/80" strokeWidth={1.75} />
         <div className="text-sm font-medium">平台 MCP</div>
         <span className="ml-auto text-[10px] text-muted-foreground">
-          数字员工 ↔ 平台
+          云端智能体 ↔ 平台
         </span>
       </div>
       {err ? (

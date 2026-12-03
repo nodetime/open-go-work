@@ -8,7 +8,7 @@ export interface CronJobItem {
   cron_hint: string
   prompt: string
   packs: string[]
-  kind: string // prompt=数字员工指令 / script=受控脚本(prompt 为脚本名)
+  kind: string // prompt=云端智能体指令 / script=受控脚本(prompt 为脚本名)
   enabled: boolean
   last_run_at: string | null
   next_run_at: string | null

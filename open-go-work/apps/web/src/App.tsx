@@ -200,7 +200,7 @@ export default function App() {
             <Mark />
             <div>
               <div className="text-sm font-semibold">open-go-work</div>
-              <div className="text-xs text-muted-foreground">数字员工控制台</div>
+              <div className="text-xs text-muted-foreground">Cloud Agents · 云端工作台</div>
             </div>
           </div>
           <KeyGate onSaved={load} />
@@ -243,7 +243,7 @@ export default function App() {
           <Mark dark />
           <div>
             <div className="text-sm font-semibold tracking-wide">open-go-work</div>
-            <div className="text-[11px] text-sidebar-muted">数字员工控制台</div>
+            <div className="text-[11px] text-sidebar-muted">Cloud Agents · 云端工作台</div>
           </div>
         </div>
         {/* IA 六定稿(2026-11-25):概览退役——上组 = 项目/消息;
