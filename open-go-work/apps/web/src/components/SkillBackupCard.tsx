@@ -42,7 +42,7 @@ const STATUS_UI: Record<PlanItem["status"], { text: string; cls: string; pick: b
   backup_only: { text: "备份独有", cls: "text-accent-foreground", pick: true },
   differs: { text: "内容不同", cls: "text-red-600 dark:text-red-400", pick: true },
   same: { text: "一致", cls: "text-muted-foreground", pick: false },
-  local_only: { text: "本地独有(不动)", cls: "text-grow", pick: false },
+  local_only: { text: "本地独有(不动)", cls: "text-grow-ink", pick: false },
 }
 
 export function SkillBackupCard() {

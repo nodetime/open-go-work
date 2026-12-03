@@ -13,25 +13,26 @@
   --card-foreground: oklch(0.32 0.035 168);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.32 0.035 168);
-  --primary: oklch(0.87 0.075 158); /* 嫩绿 #B4E0C4,浅绿做主色面 */
-  --primary-foreground: oklch(0.36 0.06 160); /* 绿底配深绿字,清爽且对比达标 */
-  --secondary: oklch(0.955 0.014 155);
-  --secondary-foreground: oklch(0.36 0.04 168);
-  --muted: oklch(0.955 0.02 158); /* 浅绿气色 #E9F4EC,选中/hover/次级面 */
-  --muted-foreground: oklch(0.47 0.03 162);
+  --primary: oklch(0.86 0.23 128); /* 柠檬绿 #91E600(简历站标准档) */
+  --primary-foreground: oklch(0.35 0.08 127); /* 深橄榄 #3F5203,柠檬底配字 */
+  --secondary: oklch(0.955 0.04 128);
+  --secondary-foreground: oklch(0.38 0.06 130);
+  --muted: oklch(0.955 0.055 128); /* 柠檬奶油 #F0FAD7,选中/hover/次级面 */
+  --muted-foreground: oklch(0.43 0.028 130);
   --accent: oklch(0.76 0.115 72); /* 琥珀 #DCA13F,只花在干活中/主行动 */
   --accent-foreground: oklch(0.32 0.05 62);
   --destructive: oklch(0.55 0.155 28);
   --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.93 0.014 155); /* 绿灰边线 #DDEAE1 */
-  --input: oklch(0.93 0.014 155);
-  --ring: oklch(0.62 0.1 158);
-  --sidebar: oklch(0.3 0.038 165); /* 墨绿锚 #1B3A2C,全页唯一重色 */
-  --sidebar-foreground: oklch(0.92 0.012 158);
-  --sidebar-muted: oklch(0.72 0.022 160);
-  --sidebar-active: oklch(0.38 0.045 163);
-  --grow: oklch(0.62 0.1 158); /* 干活绿 #4FA973:在线/成功/进行态,emerald 系全部收编于此 */
-  --chart-1: oklch(0.62 0.1 158);
+  --border: oklch(0.93 0.028 128); /* 柠檬灰边线 #E4ECD4 */
+  --input: oklch(0.93 0.028 128);
+  --ring: oklch(0.70 0.18 128);
+  --sidebar: oklch(0.30 0.045 130); /* 橄榄墨绿锚 #22371A,全页唯一重色 */
+  --sidebar-foreground: oklch(0.92 0.03 128);
+  --sidebar-muted: oklch(0.72 0.04 130);
+  --sidebar-active: oklch(0.34 0.06 130);
+  --grow: oklch(0.83 0.21 128); /* 亮柠檬 #A6E01B:在线/成功/进行态的点与面 */
+  --grow-ink: oklch(0.42 0.10 127); /* 橄榄 #55700A:绿系文字(lime 亮,字必须深) */
+  --chart-1: oklch(0.83 0.21 128);
   --chart-2: oklch(0.76 0.115 72);
   --radius: 0.5rem;
 }
@@ -57,6 +58,7 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-grow: var(--grow);
+  --color-grow-ink: var(--grow-ink);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-muted: var(--sidebar-muted);

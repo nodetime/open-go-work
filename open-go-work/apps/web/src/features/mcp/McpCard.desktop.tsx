@@ -61,7 +61,7 @@ export function McpCard() {
                 <span
                   className={
                     sv.status === "healthy"
-                      ? "text-grow"
+                      ? "text-grow-ink"
                       : "text-accent-foreground"
                   }
                 >

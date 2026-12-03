@@ -217,7 +217,7 @@ function BuildRow({
           "min-w-0 break-all text-right",
           mono && "font-mono text-foreground/80",
           !mono && !tone && "tabular-nums text-foreground/80",
-          tone === "ok" && "text-grow",
+          tone === "ok" && "text-grow-ink",
           tone === "warn" && "text-accent-foreground",
         )}
       >

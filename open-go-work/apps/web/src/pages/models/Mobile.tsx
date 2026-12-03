@@ -203,7 +203,7 @@ export function ModelsMobile({ onChanged, breadcrumb, tab, onTabChange }: Models
                                 >
                                   {copied ? "已复制 ✓" : revealed.key}
                                 </code>
-                                <button aria-label="复制密钥" onClick={() => copyKey(revealed.key)} className={copied ? "text-grow" : "text-muted-foreground/60 active:text-primary"}>
+                                <button aria-label="复制密钥" onClick={() => copyKey(revealed.key)} className={copied ? "text-grow-ink" : "text-muted-foreground/60 active:text-primary"}>
                                   {copied
                                     ? <CheckIcon className="size-3.5" strokeWidth={2} />
                                     : <Copy className="size-3.5" strokeWidth={1.75} />}
@@ -569,7 +569,7 @@ function ModelForm({
       {msg && <p className="mt-2 break-all text-xs text-destructive">{msg}</p>}
       {testState && testState !== "loading" && (
         <p
-          className={`mt-1 break-all text-xs ${testState.ok ? "text-grow" : "text-destructive"}`}
+          className={`mt-1 break-all text-xs ${testState.ok ? "text-grow-ink" : "text-destructive"}`}
         >
           {testState.ok
             ? `✓ ${testState.detail}(${testState.latency_ms}ms)`

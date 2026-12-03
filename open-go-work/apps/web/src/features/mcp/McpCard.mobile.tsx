@@ -51,7 +51,7 @@ export function McpCard() {
                 className={
                   "mt-1 break-all text-[10px] leading-relaxed " +
                   (sv.status === "healthy"
-                    ? "text-grow"
+                    ? "text-grow-ink"
                     : "text-accent-foreground")
                 }
               >

@@ -196,7 +196,7 @@ export function CCVersionCard() {
           className={cn(
             "mt-2 text-[11px] leading-relaxed",
             last.result === "ok" && !last.error
-              ? "text-grow"
+              ? "text-grow-ink"
               : "text-destructive",
           )}
         >

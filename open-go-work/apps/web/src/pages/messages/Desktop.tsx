@@ -141,7 +141,7 @@ function TelegraphRow({ m, onRenamed }: { m: MessageRecord; onRenamed: () => voi
               className={cn(
                 "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium",
                 d.status === "sent"
-                  ? "bg-grow/10 text-grow"
+                  ? "bg-grow/20 text-grow-ink"
                   : "bg-destructive/10 text-destructive"
               )}
             >

@@ -319,7 +319,7 @@ export function PwCard() {
           <ul className="mt-1.5 space-y-0.5">
             {st.deps.map((d) => (
               <li key={d.name} className="flex items-center gap-2 text-[11px]">
-                <span className={d.ok ? "text-grow" : "text-destructive"}>
+                <span className={d.ok ? "text-grow-ink" : "text-destructive"}>
                   {d.ok ? "✓" : "✗"}
                 </span>
                 <span className="text-muted-foreground">{d.label}</span>

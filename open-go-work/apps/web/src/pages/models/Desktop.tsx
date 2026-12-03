@@ -211,7 +211,7 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
                                   className={
                                     "shrink-0 transition-colors " +
                                     (copied
-                                      ? "text-grow"
+                                      ? "text-grow-ink"
                                       : "text-muted-foreground/60 hover:text-primary")
                                   }
                                 >
@@ -602,7 +602,7 @@ function ModelForm({
         </Button>
         {msg && <span className="text-xs text-destructive">{msg}</span>}
         {testState && testState !== "loading" && (
-          <span className={`text-xs ${testState.ok ? "text-grow" : "text-destructive"}`}>
+          <span className={`text-xs ${testState.ok ? "text-grow-ink" : "text-destructive"}`}>
             {testState.ok ? `✓ ${testState.detail}(${testState.latency_ms}ms)` : `✗ ${testState.detail}`}
           </span>
         )}

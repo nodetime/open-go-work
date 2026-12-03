@@ -156,7 +156,7 @@ function fmtTurnDuration(sec: number): string {
 /** 子代理状态标:P3 子代理卡与 WorkflowSteps 共用同一套(不重复实现)。 */
 function AgentStatusMark({ done, running }: { done: boolean; running: boolean }) {
   if (done)
-    return <CheckCircle2 className="size-3.5 shrink-0 text-grow" />
+    return <CheckCircle2 className="size-3.5 shrink-0 text-grow-ink" />
   if (running) return <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
   return (
     <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" title="未见完成事件" />
@@ -349,7 +349,7 @@ function ApprovalCard({ step, done }: { step: TurnStep; done: boolean }) {
           aria-hidden
           className={cn(
             "shrink-0 text-[11px]",
-            done ? "text-grow" : "text-amber-500"
+            done ? "text-grow-ink" : "text-amber-500"
           )}
         >
           {done ? "✓" : "?"}
@@ -361,7 +361,7 @@ function ApprovalCard({ step, done }: { step: TurnStep; done: boolean }) {
           className={cn(
             "shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium",
             done
-              ? "bg-grow/10 text-grow"
+              ? "bg-grow/20 text-grow-ink"
               : "bg-accent/10 text-accent-foreground"
           )}
         >
@@ -585,7 +585,7 @@ function TurnBubble({
             className={cn(
               "inline-flex items-center gap-0.5 rounded-full px-1.5 font-medium",
               turn.deliveries.every((d) => d.status === "sent")
-                ? "bg-grow/10 text-grow"
+                ? "bg-grow/20 text-grow-ink"
                 : "bg-destructive/10 text-destructive",
             )}
           >
@@ -864,7 +864,7 @@ function AttachOverlay({ url, source, onClose }: {
         {source === "oss" ? (
           <span className="ml-1 text-amber-500">☁ OSS 回源(30 天内可看)</span>
         ) : (
-          <span className="ml-1 text-grow">本地文件 · 零 OSS 流量</span>
+          <span className="ml-1 text-grow-ink">本地文件 · 零 OSS 流量</span>
         )}
       </p>
       <button className="absolute top-4 right-5 text-2xl text-muted-foreground/80" onClick={onClose}>

@@ -105,7 +105,7 @@ export function OssCard() {
       {c && !editing && (
         <div className="mt-2.5 grid grid-cols-[72px_1fr] gap-y-1 text-xs text-muted-foreground">
           <span>状态</span>
-          <span className={c.configured ? "text-grow" : "text-accent-foreground"}>
+          <span className={c.configured ? "text-grow-ink" : "text-accent-foreground"}>
             {c.configured ? "已配置" : "未配置(分享能力降级为截断)"} · CLI {st.deps.cli ? "✓" : "缺失"}
           </span>
           <span>CLI 位置</span>
@@ -164,7 +164,7 @@ export function OssCard() {
       )}
       {st?.last_install && !st.installing && (
         <p className={cn("mt-1.5 text-[11px] leading-relaxed",
-          st.last_install.ok ? "text-grow" : "text-destructive")}>
+          st.last_install.ok ? "text-grow-ink" : "text-destructive")}>
           上次安装 {st.last_install.at}:{st.last_install.ok ? "成功" : "失败"} · {st.last_install.detail}
         </p>
       )}
@@ -172,7 +172,7 @@ export function OssCard() {
       {msg && !busy && <p className="mt-2 text-xs text-muted-foreground">{msg}</p>}
       {st?.last_test && (
         <p className={cn("mt-1.5 text-[11px] leading-relaxed",
-          st.last_test.ok ? "text-grow" : "text-destructive")}>
+          st.last_test.ok ? "text-grow-ink" : "text-destructive")}>
           上次测试 {st.last_test.at}:{st.last_test.ok ? "通路正常" : "失败"}
           {st.last_test.ok && st.last_test.url && (
             <> · <a href={st.last_test.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">点开测试链接验证</a></>

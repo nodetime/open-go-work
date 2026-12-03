@@ -288,7 +288,8 @@ export default function App() {
         <div className="mt-auto px-3 py-2 text-[11px] leading-relaxed text-sidebar-muted">
           <div>
             <span className="mr-1.5 inline-block size-1.5 rounded-full align-middle"
-              style={{ background: running ? "var(--primary)" : "var(--destructive)" }} />
+              style={{ background: running ? "var(--primary)" : "var(--destructive)",
+                boxShadow: "0 0 0 1.5px rgba(255,255,255,.4)" }} />
             {status ? (running ? "机器人在线" : "机器人离线") : "连接中"}
             {status?.uptime_sec != null && (
               <span className="ml-1.5 tabular-nums">已运行 {fmtUptime(status.uptime_sec)}</span>
