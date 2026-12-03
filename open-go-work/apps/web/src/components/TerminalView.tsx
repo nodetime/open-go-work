@@ -143,8 +143,13 @@ export function TerminalView({
         </button>
       </div>
 
-      {/* 终端主体 */}
-      <div ref={hostRef} className="min-h-0 flex-1 px-1 py-1" />
+      {/* 终端主体:点按即聚焦——iOS/安卓软键盘只认用户手势,
+          useEffect 里的 focus() 弹不出键盘,必须点按唤起 */}
+      <div
+        ref={hostRef}
+        className="min-h-0 flex-1 px-1 py-1"
+        onPointerDown={() => termRef.current?.focus()}
+      />
 
       {/* 移动端键条:窄屏显示,可收起 */}
       <div className="border-t border-white/10 md:hidden">

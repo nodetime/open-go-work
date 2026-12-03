@@ -1,12 +1,10 @@
-import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { TerminalView } from "@/components/TerminalView"
 import { SitesCard } from "@/features/site/SitesCard"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
-import { ChevronLeft, Pencil, Plus, TerminalSquare, Trash2, X } from "lucide-react"
+import { ChevronLeft, Pencil, Plus, Trash2, X } from "lucide-react"
 import {
   useGitImportForm,
   useNewProjectForm,
@@ -203,29 +201,15 @@ function ProjectDetailMobile({
   onChanged: () => void
 }) {
   const d = useProjectDetail(project, onChanged)
-  const [terminalOpen, setTerminalOpen] = useState(false)
 
   return (
     <>
-      {terminalOpen && (
-        <TerminalView projectId={project.id} onExit={() => setTerminalOpen(false)} />
-      )}
       {/* 概要卡:操作改整行大按钮,信息改纵向键值行 */}
       <section className="space-y-3 rounded-lg border border-border bg-card p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="min-w-0 flex-1 break-all text-base font-semibold">{project.name}</h2>
         </div>
         <div className="flex gap-2">
-          <Button
-            size="lg"
-            variant="outline"
-            className="flex-1"
-            title="在项目工作区里开一个终端(闲置 10 分钟自动回收)"
-            onClick={() => setTerminalOpen(true)}
-          >
-            <TerminalSquare className="size-4" strokeWidth={1.75} />
-            终端
-          </Button>
           {!project.current && (
             <Button
               size="lg"

@@ -9,6 +9,7 @@ import { ProjectsPage } from "@/pages/ProjectsPage"
 import { SchedulesPage } from "@/pages/SchedulesPage"
 import { SettingsPage } from "@/pages/SettingsPage"
 import { SitesPage } from "@/pages/SitesPage"
+import { TerminalPage } from "@/pages/TerminalPage"
 import {
   fetchMessages,
   fetchStatus,
@@ -51,6 +52,7 @@ const MMessagesPage = memo(MessagesPage)
 const MPacksPage = memo(PacksPage)
 const MSchedulesPage = memo(SchedulesPage)
 const MSitesPage = memo(SitesPage)
+const MTerminalPage = memo(TerminalPage)
 const MSettingsPage = memo(SettingsPage)
 
 /** 内容相同不换引用:5s 轮询的 setState 不再连环触发全树重渲染。
@@ -342,6 +344,7 @@ export default function App() {
             )}
             {n.key === "schedules" && <MSchedulesPage />}
             {n.key === "sites" && <MSitesPage />}
+            {n.key === "terminal" && <MTerminalPage projects={projects} />}
           </div>
         ))}
       </main>
