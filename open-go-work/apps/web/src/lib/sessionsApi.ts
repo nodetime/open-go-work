@@ -149,6 +149,8 @@ export interface TurnBlock {
   attachments?: string[]
   turn_no: number
   prompt: string
+  /** 提问发出时刻(prompt 事件,ISO+08:00):user 气泡时间显示;旧轮无。 */
+  prompt_at?: string | null
   steps: TurnStep[]
   /** P3 轮级 diff 汇总:无文件改动/旧轮/脏 payload 为空数组或不带回。 */
   changed_files?: ChangedFile[]

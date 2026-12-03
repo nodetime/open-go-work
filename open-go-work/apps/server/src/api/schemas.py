@@ -476,6 +476,9 @@ class TurnBlockItem(BaseModel):
 
     turn_no: int
     prompt: str = ""
+    # 提问发出时刻(prompt 事件时刻,ISO+08:00):user 气泡时间显示用;
+    # 旧轮事件无时刻时为 None,前端退不显示
+    prompt_at: str | None = None
     attachments: list[str] = []  # 轮附件路径(结构化,ADR-009 时间线缩略图数据源)
     # 消息级对账(P0):该轮 result 事件回显的 user_message_uuids(吸收顺序,
     # 含被并进在跑轮的排队消息);无 uuid 数据(旧轮/未回显)给空列表

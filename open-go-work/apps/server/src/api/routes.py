@@ -1872,6 +1872,7 @@ def build_turns_view(
                 continue  # P1 闸门状态标记:不是过程事件,不进步骤条
             if e.kind == "prompt":
                 b.prompt = e.text
+                b.prompt_at = to_display(e.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
                 prompt_uuid[turn_no] = e.msg_uuid
                 # 附件是增强字段:任何脏 payload 都不许打断时间线(P0 实报:
                 # payload 为 JSON 数组/数字时 .get 抛 AttributeError → 500)

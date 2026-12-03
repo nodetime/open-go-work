@@ -213,6 +213,7 @@ export function turnsFromBlocks(
       out.push({
         role: "user",
         text: b.prompt,
+        at: b.prompt_at ?? undefined, // 提问时刻(历史):本地发送走 useChat 的本机时刻
         turnNo: b.turn_no,
         attachments: b.attachments?.length ? b.attachments : undefined,
       })
