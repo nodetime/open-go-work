@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
 import { ProjectTree } from "@/components/ProjectTree"
 import { NewProjectDialog } from "@/components/NewProjectCard"
+import { panelHandleCls, usePanelWidth } from "@/hooks/usePanelWidth"
 import { MessagesPage } from "@/pages/MessagesPage"
 import { PacksPage } from "@/pages/PacksPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
@@ -116,6 +117,10 @@ export default function App() {
   const [needKey, setNeedKey] = useState(false)
   // 访问过即保活:切 tab 只切 hidden,不卸载——不重拉数据、图表动画不重放
   const [visited, setVisited] = useState<Set<View>>(() => new Set([view]))
+  // 左栏(导航+会话树)可拖宽:与右文件栏同款,288 上限防挤扁中栏
+  const leftPanel = usePanelWidth({
+    storageKey: "ogw_navpanel_w", def: 232, min: 200, max: 328, anchor: "left",
+  })
   const [moreOpen, setMoreOpen] = useState(false) // 移动端「更多」弹层
   const [newProjOpen, setNewProjOpen] = useState(false) // 新建项目弹卡(一级动作)
   // IA 六定稿:树区折叠态——「项目」tab 行是开关(项目视图内点行收/放)
@@ -222,7 +227,18 @@ export default function App() {
       </header>
 
       {/* 桌面侧栏:唯一的重色块 */}
-      <aside className="sticky top-0 hidden h-dvh flex-col bg-sidebar px-3 py-5 text-sidebar-foreground lg:flex min-h-0">
+      <aside
+        className="sticky top-0 relative hidden h-dvh flex-col bg-sidebar px-3 py-5 text-sidebar-foreground lg:flex min-h-0"
+        style={{ width: leftPanel.width }}
+      >
+        {/* 右缘拖宽把手:左栏(导航+会话树)可拖,与右文件栏同款交互 */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="拖动调宽(双击复位)"
+          {...leftPanel.handleProps}
+          className={panelHandleCls("left")}
+        />
         <div className="mb-8 flex items-center gap-2.5 px-2">
           <Mark dark />
           <div>
