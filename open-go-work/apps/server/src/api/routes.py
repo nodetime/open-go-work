@@ -1527,17 +1527,28 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
 # ---------------------------------------------------------------- 项目指令(/唤醒面板)
 @router.get("/api/projects/{project_id}/commands", response_model=list[CommandItem])
 async def project_commands(request: Request, project_id: int) -> list[CommandItem]:
-    """/ 面板数据:项目工作区自带指令(短名)+ 挂载包指令(全名 包:指令)
+    """/ 面板数据:CC 原生命令精选(kind=native,stdin 透传即执行)+
+    项目工作区自带指令(短名)+ 挂载包指令(全名 包:指令)
     + 挂载包技能(kind=skill,# 点名用)。项目级技能/连接器自动随行,不在此列。"""
     _admin(request)
     projects: ProjectStore = request.app.state.projects
     project = next((p for p in projects.list_all() if p.id == project_id), None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
+    # 原生精选(Orca 式静态字典):全部经 stream-json stdin 实测可用——
+    # 零轮次本地应答不烧模型;/help /status /memory 在非交互模式不可用不收。
+    # 用 CC 原生英文名,「压缩」只出现在描述里讲人话。
     out: list[CommandItem] = [
-        # 内置指令与聊天拦截器同款:面板不露脸用户就不知道有这招——
-        # 用 CC 原生英文名,「压缩」只出现在描述里讲人话
-        CommandItem(name="compact", pack="", description="压缩上下文:历史浓缩为摘要,窗口回血")
+        CommandItem(name="compact", pack="", kind="native",
+                    description="压缩上下文:历史浓缩为摘要,窗口回血(长会话提速根治手段)"),
+        CommandItem(name="clear", pack="", kind="native",
+                    description="清空上下文,从新对话开始"),
+        CommandItem(name="context", pack="", kind="native",
+                    description="查看上下文占用:token 水位与构成"),
+        CommandItem(name="model", pack="", kind="native",
+                    description="查看当前模型与可用列表;/model <名> 切换"),
+        CommandItem(name="cost", pack="", kind="native",
+                    description="查看本会话费用与时长统计"),
     ]
     out.extend(
         CommandItem(name=c.name, pack="", description=c.description)

@@ -1145,13 +1145,17 @@ export function CmdPanel({ matches, idx, onPick }: {
       <p className="border-b border-border px-3 py-1.5 text-[10px] text-muted-foreground">
         / 指令  # 技能  ↑↓ 选择  Enter/Tab 补全  Esc 关闭
       </p>
-      {(["command", "skill"] as const).map((kind) => {
+      {(["native", "command", "skill"] as const).map((kind) => {
         const group = matches.filter((c) => (c.kind ?? "command") === kind)
         if (!group.length) return null
         return (
           <div key={kind}>
             <p className="bg-muted/40 px-3 py-1 text-[10px] font-medium text-muted-foreground">
-              {kind === "command" ? "指令 command" : "技能 skill(# 点名)"}
+              {kind === "native"
+                ? "原生命令 CLI(透传即执行·不烧模型)"
+                : kind === "command"
+                  ? "指令 command"
+                  : "技能 skill(# 点名)"}
             </p>
             {group.map((c) => {
               const i = matches.indexOf(c)
