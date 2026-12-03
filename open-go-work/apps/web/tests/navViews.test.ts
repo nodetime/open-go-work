@@ -19,23 +19,23 @@ import {
   legacyViewRedirect,
 } from "../src/lib/navViews.ts"
 
-test("模型并入设置:NAV 不再有 models 项;终端入导航后总数 7", () => {
+test("模型并入设置:NAV 不再有 models 项,总数 7→6", () => {
   assert.equal(NAV.some((n) => n.key === "models"), false)
   assert.equal(NAV.some((n) => n.key === "overview"), false)
-  assert.equal(NAV.length, 7)
+  assert.equal(NAV.length, 6)
   assert.equal(NAV[0].key, "projects")
   assert.equal(NAV[1].key, "messages")
-  // 左栏底部一组固定顺序:插件 / 自动 / 站点 / 终端 / 设置
+  // 左栏底部一组固定顺序:插件 / 定时 / 站点 / 设置
   assert.deepEqual(
     NAV.slice(2).map((n) => n.key),
-    ["packs", "schedules", "sites", "terminal", "settings"],
+    ["packs", "schedules", "sites", "settings"],
   )
 })
 
-test("移动端底栏 3 格 + 更多:模型撤出「更多」,剩 自动/站点/终端/设置", () => {
+test("移动端底栏 3 格 + 更多:模型撤出「更多」,剩 定时/站点/设置", () => {
   assert.deepEqual(TAB_BAR, ["projects", "messages", "packs"])
   assert.equal(TAB_BAR.includes("overview"), false)
-  assert.deepEqual(MORE_VIEWS, ["schedules", "sites", "terminal", "settings"])
+  assert.deepEqual(MORE_VIEWS, ["schedules", "sites", "settings"])
 })
 
 test("路由表:/overview 与 /models 都不再是视图(URL 兜底为 null,由 savedView 收口)", () => {

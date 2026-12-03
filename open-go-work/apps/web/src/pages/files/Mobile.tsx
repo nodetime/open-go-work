@@ -12,11 +12,13 @@ import {
   FolderPlus,
   Pencil,
   RefreshCw,
+  TerminalSquare,
   Trash2,
   Undo2,
   Upload,
   X,
 } from "lucide-react"
+import { TerminalView } from "@/components/TerminalView"
 import { SitesCard } from "@/features/site/SitesCard"
 import { cn } from "@/lib/utils"
 import {
@@ -85,6 +87,20 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
             站点
           </button>
         )}
+        {source?.projectId != null && (
+          <button
+            onClick={() => fp.setTab("terminal")}
+            className={cn(
+              "flex h-10 items-center gap-0.5 rounded-full px-3 text-xs transition-colors",
+              fp.tab === "terminal"
+                ? "font-medium text-foreground"
+                : "text-muted-foreground active:bg-muted"
+            )}
+          >
+            <TerminalSquare className="size-3.5" strokeWidth={1.75} />
+            终端
+          </button>
+        )}
         {onClose && (
           <button
             title="收起"
@@ -96,7 +112,16 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
           </button>
         )}
       </div>
-      {fp.tab === "git" && source?.projectId != null ? (
+      {fp.tab === "terminal" && source?.projectId != null ? (
+        /* 终端 tab:全屏视图挂这里(fixed 层不占抽屉布局),X/退出回文件 tab */
+        <>
+          <TerminalView
+            projectId={source.projectId}
+            onExit={() => fp.setTab("files")}
+          />
+          <p className="p-3 text-[11px] text-muted-foreground">终端已全屏打开,关闭后回到这里</p>
+        </>
+      ) : fp.tab === "git" && source?.projectId != null ? (
         <GitPaneMobile projectId={source.projectId} onMsg={fp.setMsg} />
       ) : fp.tab === "sites" && source?.projectId != null ? (
         /* 站点面板:复用项目详情页的 SitesCard,自取数;外留白可滚动 */
