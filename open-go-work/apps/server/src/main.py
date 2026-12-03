@@ -216,6 +216,11 @@ async def lifespan(app: FastAPI):
     app.state.bridge = bridge
     app.state.ledger = ledger
     app.state.projects = projects
+    # ADR-015 项目终端:懒起 + 闲置 10 分钟回收;关停时全数收口(先于调度器)
+    from infrastructure.pty_terminal import TerminalManager
+    terminals = TerminalManager()
+    terminals.start_sweeper()
+    app.state.terminals = terminals
     app.state.sessions = sessions
     app.state.models = models
     app.state.contacts = contacts
@@ -422,6 +427,7 @@ async def lifespan(app: FastAPI):
         if bg:
             await asyncio.gather(*bg, return_exceptions=True)
         schedule.shutdown()  # 调度器先于网关收尾
+        await terminals.shutdown()  # 项目终端:按会话杀干净再放调度器走
         await gateway.stop()
 
 

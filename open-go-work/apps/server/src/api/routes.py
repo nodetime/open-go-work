@@ -2154,6 +2154,121 @@ async def _ws_tick_pump(websocket: WebSocket, state: State, session_id: int) -> 
         _ws_live_ticks -= 1
 
 
+# ---- ADR-015 项目终端 WS(/ws/terminal/{project_id})----------------------
+TERM_OUT_FLUSH_SEC = 0.04  # output 合并窗:终端手感(比 P2 推送的 250ms 密)
+_term_ws = logging.getLogger(__name__)
+
+
+async def _term_in_pump(websocket: WebSocket, term) -> None:
+    """入站泵:input 写 master / resize 落 ioctl / ping 回 pong。"""
+    while True:
+        try:
+            m = json.loads(await websocket.receive_text())
+        except (WebSocketDisconnect, RuntimeError, ValueError):
+            return
+        if not isinstance(m, dict):
+            continue
+        kind = m.get("type")
+        try:
+            if kind == "input" and isinstance(m.get("data"), str):
+                term.write(m["data"])
+            elif (
+                kind == "resize"
+                and isinstance(m.get("rows"), int)
+                and isinstance(m.get("cols"), int)
+            ):
+                term.resize(m["rows"], m["cols"])
+            elif kind == "ping":
+                await websocket.send_json({"type": "pong"})
+        except OSError:
+            return  # bash 已退:交出站泵发 exit
+
+
+async def _term_out_pump(websocket: WebSocket, term, q) -> None:
+    """出站泵:订阅队列 → output 帧(40ms 合并);空串哨兵 → exit 帧收口。"""
+    try:
+        while True:
+            data = await q.get()
+            if not data:  # 流终止(bash 退出)
+                await websocket.send_json({"type": "exit", "code": term.exit_code})
+                return
+            await asyncio.sleep(TERM_OUT_FLUSH_SEC)  # 合并窗:把窗内已到的并一帧
+            while not q.empty():
+                chunk = q.get_nowait()
+                if not chunk:  # 窗内出现哨兵:带上并退出
+                    await websocket.send_json({"type": "output", "data": data})
+                    await websocket.send_json({"type": "exit", "code": term.exit_code})
+                    return
+                data += chunk
+            await websocket.send_json({"type": "output", "data": data})
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        _term_ws.warning("terminal out pump exited", exc_info=True)
+
+
+@router.websocket("/ws/terminal/{project_id}")
+async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
+    """ADR-015 项目终端:浏览器 xterm ⇄ PTY 里的 bash(cwd=项目根)。
+
+    - 鉴权同 P2 首条消息(auth 带 key,顺带带初始 rows/cols——连上先按
+      当前视口设窗再重放,vim/htop 才不会尺寸错);key 不进 URL。
+    - 首帧固定 replay(环形缓冲整段,可空),之后 output 增量;bash 退出
+      发 exit 帧后收口。同项目重复连接=附加同一 PTY(双端接力)。
+    - 懒起 + 闲置回收(10 分钟,无订阅且无前台进程才收)在 manager;
+      服务重启=终端丢,重连即新会话。
+    """
+    await websocket.accept()
+    try:
+        raw = await asyncio.wait_for(
+            websocket.receive_text(), timeout=WS_AUTH_TIMEOUT)
+        parsed = json.loads(raw)
+    except (TimeoutError, WebSocketDisconnect, ValueError):
+        parsed = None
+    auth = parsed if isinstance(parsed, dict) else {}
+    settings = websocket.app.state.settings
+    host = websocket.client.host if websocket.client else ""
+    if (
+        auth.get("type") != "auth"
+        or not admin_key_accepted(settings.admin_key, str(auth.get("key") or ""), host)
+    ):
+        await websocket.send_json({"type": "error", "detail": "unauthorized"})
+        await websocket.close(code=1008)
+        return
+    projects = websocket.app.state.projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        await websocket.send_json({"type": "error", "detail": "project not found"})
+        await websocket.close(code=1008)
+        return
+    rows = auth.get("rows") if isinstance(auth.get("rows"), int) else 24
+    cols = auth.get("cols") if isinstance(auth.get("cols"), int) else 80
+    terminals = websocket.app.state.terminals
+    try:
+        term = await terminals.acquire(project_id, project.cwd, rows, cols)
+    except (FileNotFoundError, OSError):
+        await websocket.send_json({"type": "error", "detail": "工作目录不存在"})
+        await websocket.close(code=1011)
+        return
+    q = term.subscribe()
+    try:
+        await websocket.send_json({"type": "replay", "data": term.replay()})
+        async with anyio.create_task_group() as tg:
+
+            async def _in() -> None:
+                await _term_in_pump(websocket, term)
+                tg.cancel_scope.cancel()
+
+            async def _out() -> None:
+                await _term_out_pump(websocket, term, q)
+                tg.cancel_scope.cancel()
+
+            tg.start_soon(_in)
+            tg.start_soon(_out)
+    finally:
+        term.unsubscribe(q)
+
+
 def _delivery_items(deliveries) -> list[DeliveryItem]:
     """回执条目:时间统一走展示时区(naive UTC → +8)。"""
     return [

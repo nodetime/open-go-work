@@ -1,10 +1,12 @@
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { TerminalView } from "@/components/TerminalView"
 import { SitesCard } from "@/features/site/SitesCard"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
-import { Pencil, Plus, Trash2, X } from "lucide-react"
+import { Pencil, Plus, TerminalSquare, Trash2, X } from "lucide-react"
 import {
   useGitImportForm,
   useNewProjectForm,
@@ -179,9 +181,13 @@ export function ProjectDetail({
   onChanged: () => void
 }) {
   const d = useProjectDetail(project, onChanged)
+  const [terminalOpen, setTerminalOpen] = useState(false)
 
   return (
     <div className="space-y-6">
+      {terminalOpen && (
+        <TerminalView projectId={project.id} onExit={() => setTerminalOpen(false)} />
+      )}
       <section className="rounded-lg border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-lg font-semibold">{project.name}</h2>
@@ -190,6 +196,16 @@ export function ProjectDetail({
               当前项目
             </span>
           )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs"
+            title="在这个项目的工作区里开一个终端(闲置 10 分钟自动回收)"
+            onClick={() => setTerminalOpen(true)}
+          >
+            <TerminalSquare className="size-3.5" strokeWidth={1.75} />
+            终端
+          </Button>
           {!project.current && (
             <Button
               size="sm"
