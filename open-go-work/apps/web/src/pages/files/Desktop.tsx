@@ -58,7 +58,7 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
               : "text-muted-foreground hover:text-foreground"
           )}
         >
-          文件
+          项目空间
         </button>
         {source?.projectId != null && (
           <button

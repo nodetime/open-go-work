@@ -48,7 +48,7 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
           e.target.value = ""
         }}
       />
-      {/* 顶条:tab(文件 [+ 仓库])+ 关闭;触控目标≥40px */}
+      {/* 顶条:tab(项目空间 [+ 仓库/站点/终端])+ 关闭;触控目标≥40px */}
       <div className="flex items-center gap-0.5 border-b border-border pb-1">
         <button
           onClick={() => fp.setTab("files")}
@@ -59,7 +59,7 @@ export function FilePanelMobile({ source, onClose }: FilePanelProps) {
               : "text-muted-foreground active:bg-muted"
           )}
         >
-          文件
+          项目空间
         </button>
         {source?.projectId != null && (
           <button
