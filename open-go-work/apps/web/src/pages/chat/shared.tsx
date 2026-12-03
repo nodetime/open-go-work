@@ -1396,3 +1396,44 @@ export function ResPanel({ data }: { data: SessionResources }) {
     </div>
   )
 }
+
+/** 输入卡上缘拖高手柄(两版共用):上拖变高、下拖收矮(下限=拖动时的
+ *  当前高度),双击复位 auto。基准高走 useChat.inputBaseH(localStorage
+ *  记忆),内容多时照旧自动长高。 */
+export function InputResizeBar({
+  textareaRef,
+  baseH,
+  onBase,
+}: {
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>
+  baseH: number | null
+  onBase: (h: number | null) => void
+}) {
+  const start = useRef<{ y: number; h: number; min: number } | null>(null)
+  return (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      title="拖动调输入框高度(双击复位)"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        const el = textareaRef.current
+        start.current = { y: e.clientY, h: baseH ?? el?.offsetHeight ?? 96, min: el?.offsetHeight ?? 96 }
+      }}
+      onPointerMove={(e) => {
+        if (!start.current) return
+        const { y, h, min } = start.current
+        const nh = Math.min(Math.round(window.innerHeight * 0.6), Math.max(min, h + (y - e.clientY)))
+        onBase(nh)
+      }}
+      onPointerUp={() => (start.current = null)}
+      onDoubleClick={() => {
+        localStorage.removeItem("ogw_input_base_h")
+        onBase(null)
+      }}
+      className="absolute -top-1.5 left-0 right-0 z-10 h-3 cursor-row-resize touch-none"
+    >
+      <div className="mx-auto mt-0.5 h-1 w-10 rounded-full bg-border" />
+    </div>
+  )
+}

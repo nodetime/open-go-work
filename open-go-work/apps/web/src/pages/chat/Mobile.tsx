@@ -14,6 +14,7 @@ import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import {
   CmdPanel,
+  InputResizeBar,
   CtxPopup,
   cwdTail,
   DispatchCopy,
@@ -44,7 +45,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
     inputRef, handleInputChange, handleInputPaste, handleInputKeyDown,
-    sessionMode, cycleMode, planActive,
+    sessionMode, cycleMode, planActive, inputBaseH, setInputBaseH,
     refreshModels, changeModel, enabledModels,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send, followUp,
@@ -231,6 +232,14 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             stageFromDataTransfer(e.dataTransfer)
           }}
         >
+          <InputResizeBar
+            textareaRef={inputRef}
+            baseH={inputBaseH}
+            onBase={(h) => {
+              setInputBaseH(h)
+              if (h != null) localStorage.setItem("ogw_input_base_h", String(h))
+            }}
+          />
         <div className="flex items-end gap-1 pl-2 pr-1.5">
           {cmdOpen && cmdMatches.length > 0 && (
             <CmdPanel

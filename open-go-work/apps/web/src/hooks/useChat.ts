@@ -280,14 +280,22 @@ export function useChat({
     sessionIdRef.current = sessionId
   }, [sessionId])
 
-  // 输入框随内容自动长高(上限内不滚);清空/发送后自然回落
+  // 输入框随内容自动长高(上限内不滚);清空/发送后自然回落。
+  // 手动基准高(拖把手设定,2026-12-04):内容少也保持、内容多继续长;
+  // null = auto 现状。下限由拖动起点保证「最下就是现在这么高」。
+  const [inputBaseH, setInputBaseH] = useState<number | null>(() => {
+    const n = Number(localStorage.getItem("ogw_input_base_h"))
+    return Number.isFinite(n) && n > 0 ? n : null
+  })
   useEffect(() => {
     const el = inputRef.current
     if (el) {
       el.style.height = "auto"
-      el.style.height = `${el.scrollHeight}px`
+      const h = Math.max(el.scrollHeight, inputBaseH ?? 0)
+      el.style.height = `${h}px`
+      el.style.maxHeight = inputBaseH != null ? `${Math.max(inputBaseH, el.scrollHeight)}px` : ""
     }
-  }, [input])
+  }, [input, inputBaseH])
 
   // 两级树需要各项目的会话;当前项目另在切项目时刷新
   useEffect(() => {
@@ -1317,7 +1325,7 @@ export function useChat({
     setCmdIdx,
     setCmdClosed,
     cmdSel,
-    openCmdPanel,
+    openCmdPanel, inputBaseH, setInputBaseH,
     typeCommand,
     // 执行状态
     busy,

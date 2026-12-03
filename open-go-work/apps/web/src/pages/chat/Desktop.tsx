@@ -14,6 +14,7 @@ import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import { MessageRail } from "./MessageRail"
 import {
   CmdPanel,
+  InputResizeBar,
   CtxPopup,
   cwdTail,
   DispatchCopy,
@@ -36,7 +37,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
     inputRef, handleInputChange, handleInputPaste,
-    handleInputKeyDown, sessionMode, cycleMode, planActive,
+    handleInputKeyDown, sessionMode, cycleMode, planActive, inputBaseH, setInputBaseH,
     modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, enabledModels,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send, followUp,
@@ -225,6 +226,14 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             stageFromDataTransfer(e.dataTransfer)
           }}
         >
+          <InputResizeBar
+            textareaRef={inputRef}
+            baseH={inputBaseH}
+            onBase={(h) => {
+              setInputBaseH(h)
+              if (h != null) localStorage.setItem("ogw_input_base_h", String(h))
+            }}
+          />
         <div className="flex items-end gap-1 pl-2 pr-1.5">
           {/* 指令按钮:/ 显式入口,键盘党直接打 /;面板浮层贴输入卡上缘 */}
           {cmdOpen && cmdMatches.length > 0 && (
