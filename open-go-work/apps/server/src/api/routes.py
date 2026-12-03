@@ -2906,7 +2906,7 @@ async def system_doctor(request: Request) -> SystemDoctorOut:
     except Exception:
         add("磁盘", False, "读不到")
     return SystemDoctorOut(
-        items=items, checked_at=to_display(now_utc(), "%Y-%m-%d %H:%M:%S"))
+        items=items, checked_at=to_display(now_utc(), "%Y-%m-%d %H:%M:%S") or "")
 
 
 @router.post("/api/system/restart")

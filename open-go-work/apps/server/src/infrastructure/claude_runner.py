@@ -32,6 +32,7 @@ from application.ports import (
     ClaudeTimeoutError,
     GatewayUnavailableError,
     ModelGateway,
+    TurnRecorder,
 )
 from config import Settings
 
@@ -120,7 +121,7 @@ class _PendingTurn:
     """一次待结算的轮:future 收 result 事件,recorder 是本轮账本。"""
 
     future: asyncio.Future
-    recorder: object | None
+    recorder: TurnRecorder | None
     prompt: str
     saw_output: bool = False  # 这一轮收到过 CC 的内容行(assistant / user)
     held_raw: str | None = None  # 被扣住的空壳结果原文(结算时才落账)
@@ -331,16 +332,18 @@ class _PooledSession:
                 if isinstance(got, dict):  # result:本轮终态
                     self.touch()
                     echoed = self._echoed_uuids(got)
-                    cur_live = cur is not None and not cur.future.done()
-                    if cur_live and echoed and cur.msg_uuid not in echoed \
-                            and self._match_pending(echoed):
-                        # CC 先为某个直写轮开了轮(它的 stdin 行早于 current
-                        # 的——老式轮被 _advance 喂晚于直写):结算被回显的
-                        # 排队轮,current 原地继续等自己的 result
-                        self._wake_absorbed(got, echoed)
-                    elif cur_live:
-                        # 现行规则:结算 current(回显含它/回显为空/陌生 uuid)
-                        await self._settle(cur, got)
+                    if cur is not None and not cur.future.done():
+                        if (echoed
+                                and (cur.msg_uuid is None
+                                     or cur.msg_uuid not in echoed)
+                                and self._match_pending(echoed)):
+                            # CC 先为某个直写轮开了轮(它的 stdin 行早于 current
+                            # 的——老式轮被 _advance 喂晚于直写):结算被回显的
+                            # 排队轮,current 原地继续等自己的 result
+                            self._wake_absorbed(got, echoed)
+                        else:
+                            # 现行规则:结算 current(回显含它/回显为空/陌生 uuid)
+                            await self._settle(cur, got)
                     elif self._match_pending(echoed):
                         # 无 current:被 CC 排成独立轮的直写消息到了
                         # (闸门/时序窗口里等着的)——按回显唤醒
@@ -396,8 +399,13 @@ class _PooledSession:
         task.add_done_callback(self._settle_tasks.discard)
 
     async def _settle_held(self, turn: _PendingTurn) -> None:
-        raw, turn.held_raw = turn.held_raw, None
-        await self._settle(turn, ClaudeCliRunner._consume(raw, turn.recorder))
+        raw = turn.held_raw
+        if raw is None:
+            return
+        turn.held_raw = None
+        got = ClaudeCliRunner._consume(raw, turn.recorder)
+        if isinstance(got, dict):
+            await self._settle(turn, got)
 
     async def _settle(self, turn: _PendingTurn, got: dict) -> None:
         self._drop_held(turn)
