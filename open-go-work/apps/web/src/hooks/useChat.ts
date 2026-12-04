@@ -709,17 +709,34 @@ export function useChat({
     }
   }, [reloadTurns])
 
-  /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。 */
-  async function newSession() {
-    if (projectId == null) return
+  /** 新会话:只建并在网页侧选中,不调 select——不动微信端当前指针。
+   *  pid 可带(桌面左栏跨项目新建,先切项目);成功广播 ogw:session-created
+   *  供左栏树刷列表(树自己拉的那份 sessions 不与本 hook 同源)。 */
+  async function newSession(pid?: number) {
+    const target = pid ?? projectId
+    if (target == null) return
     try {
-      const created = await createSession(projectId)
-      await loadSessions(projectId)
+      const created = await createSession(target)
+      await loadSessions(target)
+      if (pid != null && pid !== projectId) setProjectId(pid)
       setSessionId(created.id)
+      window.dispatchEvent(new CustomEvent("ogw:session-created", { detail: { pid: target } }))
     } catch (e) {
       flashMsg(errText(e, "新建会话失败"))
     }
   }
+
+  // 桌面左栏「新建聊天」(12-05 实报"没走设定逻辑"):ProjectTree 是导航层
+  // 够不到本 hook,经 ogw:new-session 事件触发同款 newSession——真建会话
+  // +网页侧选中,而非只 navigate(项目根再点即同 URL 零反应)。
+  useEffect(() => {
+    const onNew = (ev: Event) => {
+      void newSession((ev as CustomEvent<{ pid: number | null }>).detail?.pid ?? undefined)
+    }
+    window.addEventListener("ogw:new-session", onNew)
+    return () => window.removeEventListener("ogw:new-session", onNew)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId])
 
   // ---- composer 能力:附件暂存 / 急停杀任务 / 模型左置 ----
   // Codex 桌面端模式:选文件只进内存暂存,点发送才真正上传——不发=零上传

@@ -50,6 +50,16 @@ export function ProjectTree({
       .catch(() => setSessions((prev) => ({ ...prev, [pid]: [] })))
   }, [])
 
+  // 新会话落地回执(12-05):useChat 建完广播,刷对应组让计数与新行立即可见
+  useEffect(() => {
+    const onCreated = (ev: Event) => {
+      const pid = (ev as CustomEvent<{ pid: number }>).detail?.pid
+      if (pid != null) load(pid)
+    }
+    window.addEventListener("ogw:session-created", onCreated)
+    return () => window.removeEventListener("ogw:session-created", onCreated)
+  }, [load])
+
   // 项目集合变化:全量轻拉(树是导航真源,宁可有数据)
   useEffect(() => {
     projects.forEach((p) => {
@@ -115,7 +125,10 @@ export function ProjectTree({
     <div className="flex min-h-0 flex-1 flex-col">
       {/* ＋新聊天:主动作(Codex 顶部同款);落当前项目的新对话态 */}
       <button
-        onClick={() => newPid != null && navigate(`/projects/${newPid}`)}
+        onClick={() =>
+          newPid != null &&
+          window.dispatchEvent(new CustomEvent("ogw:new-session", { detail: { pid: newPid } }))
+        }
         className="mx-1 mb-2 flex items-center justify-center gap-1.5 rounded-md border border-sidebar-active px-2.5 py-2 text-[13px] font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-active"
       >
         <Plus className="size-3.5" strokeWidth={2} /> 新建聊天
