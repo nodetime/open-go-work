@@ -8,7 +8,7 @@ export function SchedulesDesktop() {
   const ctl = useSchedules()
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 p-4 pb-10">
+    <div className="mx-auto w-full max-w-3xl space-y-4 px-4 pb-10">
       <header className="flex items-center justify-between">
         <div>
           <h1 className="text-lg font-semibold">自动</h1>
