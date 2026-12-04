@@ -189,7 +189,9 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             className="scroll-mt-5"
           >
             {day && day !== prevDay && (
-              <Daybreak date={new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
+              <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
+                ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
+                : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
             )}
             <MTurnBubble
               turn={t}

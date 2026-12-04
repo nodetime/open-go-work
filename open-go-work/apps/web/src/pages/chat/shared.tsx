@@ -56,7 +56,7 @@ function WorkflowSteps({ steps, live }: { steps: TurnStep[]; live?: boolean }) {
   return (
     <div className="mb-1.5 overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
-        <Gauge className="size-3.5 shrink-0 text-primary/70" />
+        <Gauge className="size-3.5 shrink-0 text-grow-ink/70" />
         <span className="truncate">Workflow · {agents.length} 个代理</span>
         <span className="tabular-nums">
           {doneCount}/{agents.length}
@@ -176,7 +176,7 @@ function StepsDisclosure({ steps, duration, live, endAt }: {
   }, [live])
   if (steps.length === 0) return null
   const icon = (k: string): ReactNode => {
-    if (k === "thinking") return <Brain className="size-3 text-primary/70" strokeWidth={1.75} />
+    if (k === "thinking") return <Brain className="size-3 text-grow-ink/70" strokeWidth={1.75} />
     if (k === "tool_use") return <Cog className="size-3 text-muted-foreground" strokeWidth={1.75} />
     return <FileText className="size-3 text-muted-foreground/70" strokeWidth={1.75} />
   }
@@ -208,7 +208,7 @@ function StepsDisclosure({ steps, duration, live, endAt }: {
         )}
       </button>
       {open && (
-        <ol className="mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
+        <ol className="anim-fade mt-1 space-y-0.5 border-l border-dashed border-border pl-3">
           {steps.map((st, i) => card(st, i) ?? (
             <StepRow key={st.seq ?? i} step={st} icon={icon(st.kind)} />
           ))}
@@ -241,7 +241,7 @@ function CommandCard({ step, durMin }: { step: TurnStep; durMin: number | null }
         title={cmd}
         className="flex w-full min-w-0 items-baseline gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
       >
-        <span className="shrink-0 font-mono text-[11px] font-semibold text-primary/70">$</span>
+        <span className="shrink-0 font-mono text-[11px] font-semibold text-grow-ink/70">$</span>
         <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/85">
           {cmd.length > 120 ? `${cmd.slice(0, 120)}…` : cmd}
         </code>
@@ -628,16 +628,19 @@ function TurnBubble({
   const toolCount = turn.steps?.length ?? 0
   const isWorkflow = turn.steps?.some((s) => s.tool === "agent")
   return (
-    <div className="group/msg min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+    <div className={cn(
+        "group/msg min-w-0 overflow-hidden rounded-lg border border-border bg-card shadow-sm",
+        turn.executing && "border-grow/60",
+      )}>
       {/* 轮头:轮号锚 + 时刻 + 工具/文件汇总 + 耗时;右侧复制交付物 */}
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border bg-gradient-to-b from-muted/60 to-transparent px-4 py-1.5 text-[11px] tabular-nums text-muted-foreground">
-        <span className="font-bold text-[#4A7A1E]">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border bg-muted/50 px-4 py-1.5 text-[11px] tabular-nums text-muted-foreground">
+        <span className="font-bold text-grow-ink">
           {turn.turnNo != null ? `#${turn.turnNo}` : "云端智能体"}
         </span>
         {at && (
           <span title={at.toLocaleString("zh-CN", { hour12: false })}>{fmtMsgTime(at)}</span>
         )}
-        {turn.executing && <span className="font-medium text-primary">运行中</span>}
+        {turn.executing && <span className="font-medium text-grow-ink">运行中</span>}
         {turn.deliveries && turn.deliveries.length > 0 && (
           <span
             title={
@@ -661,7 +664,7 @@ function TurnBubble({
             悬停看全部路径,点开卡脚步骤条见文件改动卡明细 */}
         {turn.changedFiles && turn.changedFiles.length > 0 && (
           <span
-            className="text-[#4A7A1E]"
+            className="text-grow-ink"
             title={turn.changedFiles.map((f) => `${f.op}\t${f.path}`).join("\n")}
           >
             ⇅ {turn.changedFiles.length} 文件
@@ -677,9 +680,9 @@ function TurnBubble({
             title="复制全文"
             onClick={() => void copyText(turn.text, setCopied)}
             className={cn(
-              "ml-auto rounded px-1 py-0.5 text-[10px] transition-opacity",
+              "ml-auto rounded px-2 py-1.5 text-[11px] transition-opacity",
               copied
-                ? "text-primary opacity-100"
+                ? "text-grow-ink opacity-100"
                 : "opacity-50 hover:text-primary md:opacity-0 md:group-hover/msg:opacity-100"
             )}
           >
@@ -1301,7 +1304,7 @@ export function ModelMenuList({ models, current, onPick }: {
  *  分档变色:<70% 橄榄绿 / ≥70% 琥珀 / ≥90% 红——数字与环同 tone,
  *  悬停 title 报水位百分比与分母。14px 原位替换静态 Gauge。 */
 function ctxTone(pct: number) {
-  return pct >= 90 ? "text-red-500" : pct >= 70 ? "text-amber-500" : "text-[#4A7A1E]"
+  return pct >= 90 ? "text-red-500" : pct >= 70 ? "text-amber-500" : "text-grow-ink"
 }
 function ctxPct(usage: UsageContext) {
   const limit = usage.context_limit || 200_000
