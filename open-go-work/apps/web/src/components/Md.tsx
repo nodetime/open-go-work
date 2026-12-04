@@ -1,12 +1,11 @@
-/** 统一 Markdown 渲染(ADR 位:2026-12-04 方案 A,Orca 同款)。
+/** 统一 Markdown 渲染(2026-12-04 方案 A,Orca 同款 streamdown)。
  *
- * streamdown = react-markdown 生态 + AI 流式优化(未闭合语法优雅降级,
- * 边跑边显示不闪跳)+ 内置排版与 highlight.js 代码高亮。聊天正文、
- * plan 文本、文件预览共用本组件——与 Orca「预览与正文同渲染器」同构。
- *
- * 渲染纪律:远程图片不自动加载——CC 回复/项目文件可被注入内容影响,
- * ![](https://…) 的自动请求会泄露管理员 IP/阅读时点。
+ * 高亮引擎在独立包 @streamdown/code(依赖 shiki)——不装则代码块永远
+ * 显示未着色 fallback(22:15 实弹踩过)。浅色页面统一 github-light
+ * 双主题:代码块白底融入正文,不再一块块深色(用户拍板美观第一)。
+ * 远程图片纪律:不自动加载(防管理员 IP/阅读时点泄露)。
  */
+import { code } from "@streamdown/code"
 import { Streamdown } from "streamdown"
 
 const noRemoteImages = {
@@ -17,10 +16,18 @@ const noRemoteImages = {
   ),
 }
 
+const LIGHT: ["github-light", "github-light"] = ["github-light", "github-light"]
+
 export function Md({ text, className }: { text: string; className?: string }) {
   return (
     <div className={className}>
-      <Streamdown components={noRemoteImages}>{text}</Streamdown>
+      <Streamdown
+        shikiTheme={LIGHT}
+        plugins={{ code }}
+        components={noRemoteImages}
+      >
+        {text}
+      </Streamdown>
     </div>
   )
 }
