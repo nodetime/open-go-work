@@ -178,7 +178,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto py-4"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto pt-2 pb-4"
       >
         <div className="w-full space-y-5 px-2 pb-1">
         {loadingEarlier && (

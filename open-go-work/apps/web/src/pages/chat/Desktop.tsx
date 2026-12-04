@@ -87,7 +87,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               </span>
             </div>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto py-5">
+          <div className="min-h-0 flex-1 overflow-y-auto pt-2 pb-5">
             <div className="mx-auto w-full max-w-3xl px-2 pb-4">{workbench.detailNode}</div>
           </div>
         </div>
@@ -161,7 +161,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="scrollbar-none h-full overflow-y-auto py-5"
+        className="scrollbar-none h-full overflow-y-auto pt-2 pb-5"
       >
         {/* 消息列限宽居中:长文档最佳行宽 */}
         <div className="mx-auto w-full max-w-3xl space-y-6 px-2 pb-1">
