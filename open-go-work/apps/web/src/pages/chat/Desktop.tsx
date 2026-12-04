@@ -167,7 +167,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         className="scrollbar-none h-full overflow-y-auto pt-2 pb-2"
       >
         {/* 消息列限宽居中:长文档最佳行宽 */}
-        <div className="mx-auto w-full max-w-3xl space-y-3 px-2 pb-1">
+        <div className="mx-auto w-full max-w-3xl space-y-4 px-2 pb-1">
         {/* feed 流:按钮退役,触顶自动加载;这里只留进行中指示 */}
         {loadingEarlier && (
           <div className="mx-auto flex items-center gap-1.5 py-1 text-[11px] text-muted-foreground">

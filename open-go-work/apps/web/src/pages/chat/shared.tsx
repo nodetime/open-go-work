@@ -515,16 +515,13 @@ function TurnBubble({
     }
   }
   if (user) {
-    /* 方案 A(2026-12-05 拍板:文档卡主导):提问从绿气泡降为全宽小行——
-     * 「你 · 提问 · 时刻」,回答才是视觉主体。附件条保留(先发图后打字);
-     * 复制/修改/回滚操作:行内 hover 小图标(桌面)+ 长按/右键菜单(触屏)。 */
     return (
-      <div className="group/q relative flex flex-col py-1.5">
-        {/* 消息还原保真:附件条在上(先发图)、文字行在下(后打字),
-            文本剥注入段——只显示用户当时说的话(数据不动,仅渲染层) */}
+      <div className="relative flex flex-col items-end">
+        {/* 消息还原保真:附件条在上(先发图)、文字气泡在下(后打字),
+            气泡文本剥注入段——只显示用户当时说的话(数据不动,仅渲染层) */}
         <AttachRow prompt={turn.text} attachments={turn.attachments} />
-        <div
-          className="flex min-w-0 select-none items-baseline gap-2"
+        <p
+          className="max-w-[85%] select-none whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
           title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
           onPointerDown={onBubblePointerDown}
           onPointerMove={onBubblePointerMove}
@@ -536,48 +533,8 @@ function TurnBubble({
             setMenuOpen(true)
           }}
         >
-          <span className="shrink-0 text-[11px] font-bold tracking-wide text-[#4A7A1E]">你</span>
-          <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-foreground/90">
-            {stripAttachInjection(turn.text)}
-          </p>
-          <span
-            className="shrink-0 self-center text-[10px] tabular-nums text-muted-foreground/60"
-            title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
-          >
-            {at ? fmtMsgTime(at) : ""}
-          </span>
-          {/* 行内操作(桌面 hover 浮现;触屏走长按菜单) */}
-          <span className="flex shrink-0 self-center items-center gap-0.5 opacity-60 transition-opacity group-hover/q:opacity-100 max-md:hidden">
-            <button
-              title="复制文本"
-              className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
-              onClick={() => void copyText(stripAttachInjection(turn.text), setCopied)}
-            >
-              {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-            </button>
-            {onEdit && (
-              <button
-                title="修改:原文回到输入框,编辑后重发"
-                className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onEdit(stripAttachInjection(turn.text))
-                }}
-              >
-                <Pencil className="size-3.5" />
-              </button>
-            )}
-            {turn.turnNo != null && (
-              <button
-                title="回滚到此刻"
-                className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
-                onClick={() => void doRewind()}
-              >
-                <RotateCcw className="size-3.5" />
-              </button>
-            )}
-          </span>
-        </div>
+          {stripAttachInjection(turn.text)}
+        </p>
         {menuOpen && (
           <div
             ref={menuRef}
@@ -613,6 +570,46 @@ function TurnBubble({
             )}
           </div>
         )}
+        {/* Codex 式消息行脚:时间 + 复制/修改/回滚小图标,气泡下方右对齐常驻;
+            浅灰低调,hover/active 加深,触控命中区比视觉大一圈 */}
+        <div className="mt-0.5 flex items-center gap-0.5 pr-0.5">
+          {at && (
+            <span
+              className="mr-0.5 text-[10px] tabular-nums text-muted-foreground/60"
+              title={at.toLocaleString("zh-CN", { hour12: false })}
+            >
+              {fmtMsgTime(at)}
+            </span>
+          )}
+          <button
+            title="复制文本"
+            className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+            onClick={() => void copyText(stripAttachInjection(turn.text), setCopied)}
+          >
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          </button>
+          {onEdit && (
+            <button
+              title="修改:原文回到输入框,编辑后重发"
+              className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+              onClick={() => {
+                setMenuOpen(false)
+                onEdit(stripAttachInjection(turn.text))
+              }}
+            >
+              <Pencil className="size-3.5" />
+            </button>
+          )}
+          {turn.turnNo != null && (
+            <button
+              title="回滚到此刻"
+              className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+              onClick={() => void doRewind()}
+            >
+              <RotateCcw className="size-3.5" />
+            </button>
+          )}
+        </div>
       </div>
     )
   }
