@@ -1518,7 +1518,7 @@ async def usage(request: Request) -> UsageResponse:
 async def usage_context(request: Request, cc: str) -> UsageContextResponse:
     """单会话上下文占用 + 累计消耗(输入框右下角图标)。"""
     _admin(request)
-    from domain.usage import context_of
+    from domain.usage import context_of, model_window
 
     # P0 修复:一次扫描复用两处(原实现连扫两次),并离事件循环
     records_all = await asyncio.to_thread(request.app.state.scan_usage)
@@ -1546,6 +1546,7 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
         history_tokens=history_tokens,
         fixed_tokens=max(0, ctx - history_tokens),
         breakdown=[ContextPartItem(label=lbl, tokens=t) for lbl, t in top],
+        context_limit=model_window(last_model.model if last_model else ""),
     )
 
 

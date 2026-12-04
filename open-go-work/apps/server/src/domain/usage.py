@@ -167,6 +167,23 @@ def context_of(records: list[UsageRecord], session_id: str) -> int:
     return last.input_tokens + last.cache_read + last.cache_creation
 
 
+# 模型上下文窗口(名字小写包含匹配,先命中先用;未命中走默认)。
+# 2026-12-05:供输入框水位环 context_limit;仅录有官方把握的档,其余默认 200k。
+_MODEL_WINDOWS: list[tuple[str, int]] = [
+    ("glm-4.5", 128_000),
+    ("qwen3-max", 262_144),
+]
+
+
+def model_window(model: str) -> int:
+    """模型上下文窗口大小(token),未知型号默认 200k。"""
+    m = (model or "").lower()
+    for key, win in _MODEL_WINDOWS:
+        if key in m:
+            return win
+    return 200_000
+
+
 def est_tokens(text: str) -> int:
     """粗估 token(展示用,标注估算):CJK 按字计,其余按 4 字符/token。"""
     cjk = sum(1 for ch in text if "一" <= ch <= "鿿")

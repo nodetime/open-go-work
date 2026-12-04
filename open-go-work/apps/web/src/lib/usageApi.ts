@@ -55,6 +55,8 @@ export interface UsageContext {
   history_tokens?: number
   fixed_tokens?: number
   breakdown?: { label: string; tokens: number }[]
+  /** 模型上下文窗口(水位环分母,后端按模型名映射,默认 200k) */
+  context_limit?: number
 }
 
 async function getJson<T>(url: string): Promise<T> {

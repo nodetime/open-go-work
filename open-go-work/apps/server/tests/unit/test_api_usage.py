@@ -69,8 +69,10 @@ def test_会话上下文占用(env):
     assert body["context_tokens"] == 300 + 700 + 100  # 最末请求 in+cr+cc
     assert body["requests"] == 2 and body["input_tokens"] == 400
     assert body["model"] == "glm-5.3"  # 最末请求所用模型
+    assert body["context_limit"] == 200_000  # 未命中映射走默认(水位环分母)
     empty = client.get("/api/usage/context", params={"cc": "nope"}).json()
     assert empty["context_tokens"] == 0 and empty["requests"] == 0
+    assert empty["context_limit"] == 200_000  # 无记录也有分母
 
 
 def test_全局含daily热力与会话明细(env):

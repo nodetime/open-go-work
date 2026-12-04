@@ -2,13 +2,12 @@
  *  (项目分组,归属「项目」一级 tab 的二级内容,Codex 形态)+ 主区(聊天/
  *  项目详情态)。树组件同时存在于全局左栏的版本已回退(ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
-import { Activity, ArrowUp, ChevronDown, FolderOpen, Gauge, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
+import { Activity, ArrowUp, ChevronDown, FolderOpen, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
 import { useState } from "react"
 import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { cn } from "@/lib/utils"
-import { fmtTokens } from "@/lib/usageApi"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import { MessageRail } from "./MessageRail"
@@ -26,6 +25,8 @@ import {
   MTurnBubble,
   NewMsgsPill,
   PendingChips,
+  CtxGauge,
+  CtxNum,
 } from "./shared"
 
 export function Desktop({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
@@ -347,8 +348,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
                 onClick={() => setCtxMenu((v) => !v)}
                 className="flex h-9 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <Gauge className="size-3.5" strokeWidth={1.75} />
-                {fmtTokens(ctxUsage.context_tokens)}
+                <CtxGauge usage={ctxUsage} />
+                <CtxNum usage={ctxUsage} />
                 <ChevronDown className="size-3" strokeWidth={2} />
               </button>
             </div>

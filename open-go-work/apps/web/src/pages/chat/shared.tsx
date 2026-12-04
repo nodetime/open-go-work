@@ -1251,6 +1251,41 @@ export function ModelMenuList({ models, current, onPick }: {
   )
 }
 
+/** 上下文水位环(12-05 实报"图标一成不变"):迷你环形随真实占用填充,
+ *  pct = context_tokens / context_limit(后端按模型窗口映射)。
+ *  分档变色:<70% 橄榄绿 / ≥70% 琥珀 / ≥90% 红——数字与环同 tone,
+ *  悬停 title 报水位百分比与分母。14px 原位替换静态 Gauge。 */
+function ctxTone(pct: number) {
+  return pct >= 90 ? "text-red-500" : pct >= 70 ? "text-amber-500" : "text-[#4A7A1E]"
+}
+function ctxPct(usage: UsageContext) {
+  const limit = usage.context_limit || 200_000
+  return Math.min(100, Math.round((usage.context_tokens / limit) * 100))
+}
+/** 数字位(与环同 tone):60.2k 随水位变色。 */
+export function CtxNum({ usage }: { usage: UsageContext }) {
+  return <span className={ctxTone(ctxPct(usage))}>{fmtTokens(usage.context_tokens)}</span>
+}
+export function CtxGauge({ usage }: { usage: UsageContext }) {
+  const pct = ctxPct(usage)
+  const tone = ctxTone(pct)
+  const C = 2 * Math.PI * 6 // r=6 周长≈37.7
+  return (
+    <span
+      className={cn("inline-flex size-3.5 shrink-0", tone)}
+      title={`上下文水位 ${pct}% · ${fmtTokens(usage.context_tokens)} / ${fmtTokens(usage.context_limit || 200_000)}`}
+    >
+      <svg viewBox="0 0 16 16" className="size-3.5 -rotate-90" aria-hidden>
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2.5" className="opacity-15" />
+        <circle
+          cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2.5"
+          strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - pct / 100)}
+        />
+      </svg>
+    </span>
+  )
+}
+
 /** 上下文弹卡内容(两版共用):占用总量 + 构成(估算)+ 最大的轮次。
  *  align:锚定按钮左缘/右缘展开(Mobile 项目区右端用 right 防溢出屏缘)。 */
 export function CtxPopup({ usage, align = "left" }: { usage: UsageContext; align?: "left" | "right" }) {
@@ -1277,8 +1312,8 @@ export function CtxPopup({ usage, align = "left" }: { usage: UsageContext; align
             tokens 上下文
           </span>
         </span>
-        <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground">
-          {usage.model || "—"}
+        <span className={cn("mt-0.5 block font-mono text-[10px]", ctxTone(ctxPct(usage)))}>
+          {usage.model || "—"} · 水位 {ctxPct(usage)}%
         </span>
       </div>
       <span className="my-1.5 block border-t border-border" />

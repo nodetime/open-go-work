@@ -3,13 +3,12 @@
  *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
  *  点按)、长文本 truncate/break-all、密度收紧(延续 open-go-work 设计语言)。 */
 import { useState } from "react"
-import { Activity, ArrowUp, CheckCircle2, ChevronDown, FolderCog, FolderOpen, Gauge, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import { Activity, ArrowUp, CheckCircle2, ChevronDown, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { NewProjectCard } from "@/components/NewProjectCard"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
 import { cn } from "@/lib/utils"
-import { fmtTokens } from "@/lib/usageApi"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import {
@@ -25,6 +24,8 @@ import {
   MTurnBubble,
   NewMsgsPill,
   PendingChips,
+  CtxGauge,
+  CtxNum,
 } from "./shared"
 
 export function Mobile({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
@@ -392,8 +393,8 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
                 onClick={() => setCtxMenu((v) => !v)}
                 className="ml-1 flex shrink-0 items-center gap-1 rounded-full px-1.5 py-1 text-[11px] tabular-nums text-muted-foreground transition-colors active:bg-muted"
               >
-                <Gauge className="size-3.5" strokeWidth={1.75} />
-                {fmtTokens(ctxUsage.context_tokens)}
+                <CtxGauge usage={ctxUsage} />
+                <CtxNum usage={ctxUsage} />
                 <ChevronDown className="size-3" strokeWidth={2} />
               </button>
             </div>

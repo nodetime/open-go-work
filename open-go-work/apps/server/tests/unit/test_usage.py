@@ -155,3 +155,10 @@ def test_每日多维序列_四维各自累计():
     assert days[0] == ("2026-09-23", 0, 0, 0, 0)  # 缺日补零
     d, inp, out, cr, cc = days[1]
     assert (d, inp, out, cr, cc) == ("2026-09-24", 101, 12, 53, 9)
+
+
+def test_模型窗口映射_命中与默认():
+    from domain.usage import model_window
+    assert model_window("GLM-4.5-Air") == 128_000  # 小写包含匹配命中
+    assert model_window("GLM-4.6") == 200_000  # 未命中走默认
+    assert model_window("") == 200_000  # 无模型(空会话)也有分母

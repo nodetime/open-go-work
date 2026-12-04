@@ -365,6 +365,7 @@ class UsageContextResponse(BaseModel):
     history_tokens: int = 0  # 历史消息估算(转录文本)
     fixed_tokens: int = 0  # 系统与工具推算(总量-历史,含技能包/MCP)
     breakdown: list[ContextPartItem] = []  # 最大轮次 top5
+    context_limit: int = 200_000  # 模型窗口(水位环分母)
 
 
 class PackMemberItem(BaseModel):
