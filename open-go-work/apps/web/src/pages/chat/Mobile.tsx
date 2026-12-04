@@ -110,7 +110,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
   return (
     <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] flex-col">
       {/* 顶栏:会话入口 + 面包屑 + 文件面板;CC 长链接状态点随行 */}
-      <header className="border-b border-border pb-2">
+      <header className="border-b border-border py-1 pb-1.5">
         <div className="flex items-center gap-1">
           <button
             title="会话列表"
@@ -120,12 +120,8 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           >
             <Menu className="size-4.5" strokeWidth={1.75} />
           </button>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm">
-              <span className="text-muted-foreground/70">{project?.name ?? "…"}</span>
-              <span className="mx-1 text-muted-foreground/40">/</span>
-              <span className="font-medium">{session?.title || "新对话"}</span>
-            </div>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {/* 瘦身条(23:54 拍板):项目/会话名撤下,只留会话锚 id+命脉点 */}
             {session?.cc_session_id && (
               <div className="flex items-center gap-1">
                 <span
@@ -495,7 +491,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
 
       {/* 全屏会话列表(替代桌面左树):项目分组 > 会话线,点按即切 */}
       {sesOpen && (
-        <div className="fixed inset-0 z-40 flex flex-col bg-background">
+        <div className="anim-slide-left fixed inset-0 z-40 flex flex-col bg-background">
           <div className="flex items-center gap-2 border-b border-border px-2 py-1.5">
             <div className="min-w-0 flex-1 pl-1 text-[11px] font-medium text-muted-foreground">项目</div>
             <button

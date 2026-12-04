@@ -94,15 +94,11 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
       ) : (
         <>
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="border-b border-border pb-2">
-        {/* 面包屑:项目 / 会话(层级一眼可辨);口号降级为 title */}
+      <header className="border-b border-border py-1 pb-1.5">
+        {/* 瘦身条(23:54 拍板):项目/会话名撤下(左栏树已可辨),只留
+            会话锚 id+命脉点——高度压到一行,对话区上移 */}
         <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm">
-              <span className="text-muted-foreground/70">{project?.name ?? "…"}</span>
-              <span className="mx-1.5 text-muted-foreground/40">/</span>
-              <span className="font-medium">{session?.title || "新对话"}</span>
-            </div>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {session?.cc_session_id && (
               <>
                 <span
