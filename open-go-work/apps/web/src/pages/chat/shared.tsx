@@ -397,6 +397,26 @@ function StepRow({ step, icon: ic }: { step: TurnStep; icon: ReactNode }) {
 }
 
 /** 消息时间 IM 语感:当天只显 HH:mm,跨天补 M/d;悬停 title 看全量。 */
+/** 日期分隔(方案 A,12-05):跨天的轮之间出一条日期线,长会话有骨架
+ *  (Codex TUI 同款 daybreak;微信的日期分隔同语感)。 */
+export function Daybreak({ date }: { date: string }) {
+  return (
+    <div className="flex items-center gap-3 py-1.5 text-[11px] text-muted-foreground/70">
+      <span className="h-px flex-1 bg-border" />
+      {date}
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  )
+}
+
+/** 轮的本地日期键(与署名时刻同口径):at 缺失/坏值给 null=不出分隔。 */
+export function turnDayKey(at?: string): string | null {
+  if (!at) return null
+  const d = new Date(at)
+  if (Number.isNaN(d.getTime())) return null
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
+}
+
 function fmtMsgTime(at: Date): string {
   const now = new Date()
   const sameDay =
@@ -495,13 +515,16 @@ function TurnBubble({
     }
   }
   if (user) {
+    /* 方案 A(2026-12-05 拍板:文档卡主导):提问从绿气泡降为全宽小行——
+     * 「你 · 提问 · 时刻」,回答才是视觉主体。附件条保留(先发图后打字);
+     * 复制/修改/回滚操作:行内 hover 小图标(桌面)+ 长按/右键菜单(触屏)。 */
     return (
-      <div className="relative flex flex-col items-end">
-        {/* 消息还原保真:附件条在上(先发图)、文字气泡在下(后打字),
-            气泡文本剥注入段——只显示用户当时说的话(数据不动,仅渲染层) */}
+      <div className="group/q relative flex flex-col py-1.5">
+        {/* 消息还原保真:附件条在上(先发图)、文字行在下(后打字),
+            文本剥注入段——只显示用户当时说的话(数据不动,仅渲染层) */}
         <AttachRow prompt={turn.text} attachments={turn.attachments} />
-        <p
-          className="max-w-[85%] select-none whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
+        <div
+          className="flex min-w-0 select-none items-baseline gap-2"
           title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
           onPointerDown={onBubblePointerDown}
           onPointerMove={onBubblePointerMove}
@@ -513,8 +536,48 @@ function TurnBubble({
             setMenuOpen(true)
           }}
         >
-          {stripAttachInjection(turn.text)}
-        </p>
+          <span className="shrink-0 text-[11px] font-bold tracking-wide text-[#4A7A1E]">你</span>
+          <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-foreground/90">
+            {stripAttachInjection(turn.text)}
+          </p>
+          <span
+            className="shrink-0 self-center text-[10px] tabular-nums text-muted-foreground/60"
+            title={at ? at.toLocaleString("zh-CN", { hour12: false }) : undefined}
+          >
+            {at ? fmtMsgTime(at) : ""}
+          </span>
+          {/* 行内操作(桌面 hover 浮现;触屏走长按菜单) */}
+          <span className="flex shrink-0 self-center items-center gap-0.5 opacity-60 transition-opacity group-hover/q:opacity-100 max-md:hidden">
+            <button
+              title="复制文本"
+              className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+              onClick={() => void copyText(stripAttachInjection(turn.text), setCopied)}
+            >
+              {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            </button>
+            {onEdit && (
+              <button
+                title="修改:原文回到输入框,编辑后重发"
+                className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onEdit(stripAttachInjection(turn.text))
+                }}
+              >
+                <Pencil className="size-3.5" />
+              </button>
+            )}
+            {turn.turnNo != null && (
+              <button
+                title="回滚到此刻"
+                className="rounded p-1 text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
+                onClick={() => void doRewind()}
+              >
+                <RotateCcw className="size-3.5" />
+              </button>
+            )}
+          </span>
+        </div>
         {menuOpen && (
           <div
             ref={menuRef}
@@ -537,48 +600,19 @@ function TurnBubble({
             >
               {copied ? "已复制" : "复制文本"}
             </button>
+            {onEdit && (
+              <button
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted active:bg-muted"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onEdit(stripAttachInjection(turn.text))
+                }}
+              >
+                ✏ 修改后重发
+              </button>
+            )}
           </div>
         )}
-        {/* Codex 式消息行脚:时间 + 复制/修改/回滚小图标,气泡下方右对齐常驻;
-            浅灰低调,hover/active 加深,触控命中区比视觉大一圈 */}
-        <div className="mt-0.5 flex items-center gap-0.5 pr-0.5">
-          {at && (
-            <span
-              className="mr-0.5 text-[10px] tabular-nums text-muted-foreground/60"
-              title={at.toLocaleString("zh-CN", { hour12: false })}
-            >
-              {fmtMsgTime(at)}
-            </span>
-          )}
-          <button
-            title="复制文本"
-            className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
-            onClick={() => void copyText(stripAttachInjection(turn.text), setCopied)}
-          >
-            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-          </button>
-          {onEdit && (
-            <button
-              title="修改:原文回到输入框,编辑后重发"
-              className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
-              onClick={() => {
-                setMenuOpen(false)
-                onEdit(stripAttachInjection(turn.text))
-              }}
-            >
-              <Pencil className="size-3.5" />
-            </button>
-          )}
-          {turn.turnNo != null && (
-            <button
-              title="回滚到此刻"
-              className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
-              onClick={() => void doRewind()}
-            >
-              <RotateCcw className="size-3.5" />
-            </button>
-          )}
-        </div>
       </div>
     )
   }
@@ -591,14 +625,22 @@ function TurnBubble({
       <span className="size-1.5 animate-pulse rounded-full bg-primary/70 [animation-delay:300ms]" />
     </div>
   )
+  /* 方案 A:AI 回答=全宽文档大卡(轮头/卡体/卡脚)——回答是交付物,
+   * 视觉重心全在这;轮头即锚(轮号/时刻/工具数/文件改动/耗时),
+   * 过程(Workflow/步骤折叠)收进卡脚。 */
+  const toolCount = turn.steps?.length ?? 0
+  const isWorkflow = turn.steps?.some((s) => s.tool === "agent")
   return (
-    <div className="group/msg min-w-0">
-      {/* meta 行:身份 · 时间 · 耗时——弱化成文档署名;右侧复制交付物 */}
-      <p className="mb-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-muted-foreground">
-        <span className="font-medium text-primary/80">云端智能体</span>
+    <div className="group/msg min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+      {/* 轮头:轮号锚 + 时刻 + 工具/文件汇总 + 耗时;右侧复制交付物 */}
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-border bg-gradient-to-b from-muted/60 to-transparent px-4 py-1.5 text-[11px] tabular-nums text-muted-foreground">
+        <span className="font-bold text-[#4A7A1E]">
+          {turn.turnNo != null ? `#${turn.turnNo}` : "云端智能体"}
+        </span>
         {at && (
           <span title={at.toLocaleString("zh-CN", { hour12: false })}>{fmtMsgTime(at)}</span>
         )}
+        {turn.executing && <span className="font-medium text-primary">运行中</span>}
         {turn.deliveries && turn.deliveries.length > 0 && (
           <span
             title={
@@ -615,6 +657,17 @@ function TurnBubble({
             )}
           >
             {turn.deliveries.every((d) => d.status === "sent") ? "💬已送达" : "💬投递失败"}
+          </span>
+        )}
+        {toolCount > 0 && <span>{toolCount} 工具</span>}
+        {/* P3 轮头 diff 汇总:折叠态也可见(动没动文件一眼可辨);
+            悬停看全部路径,点开卡脚步骤条见文件改动卡明细 */}
+        {turn.changedFiles && turn.changedFiles.length > 0 && (
+          <span
+            className="text-[#4A7A1E]"
+            title={turn.changedFiles.map((f) => `${f.op}\t${f.path}`).join("\n")}
+          >
+            ⇅ {turn.changedFiles.length} 文件
           </span>
         )}
         {/* P3 渲染纪律:轮次耗时只在终态显示——执行中/排队中的轮不冒充已用时长
@@ -637,67 +690,62 @@ function TurnBubble({
           </button>
         )}
       </p>
-      {/* P3 轮头 diff 汇总:步骤条上方一行,折叠态也可见(动没动文件一眼可辨);
-          悬停看全部路径,点开步骤条见文件改动卡明细 */}
-      {turn.changedFiles && turn.changedFiles.length > 0 && (
-        <p
-          className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground"
-          title={turn.changedFiles.map((f) => `${f.op}\t${f.path}`).join("\n")}
-        >
-          <span aria-hidden className="text-muted-foreground/70">⇅</span>
-          {turn.changedFiles.length} 个文件改动
-        </p>
-      )}
-      {turn.steps && turn.steps.some((s) => s.tool === "agent") ? (
-        <WorkflowSteps steps={turn.steps} live={turn.executing} />
-      ) : (
-        turn.steps && (
-          <StepsDisclosure
-            steps={turn.steps}
-            duration={turn.duration}
-            live={turn.executing}
-            endAt={turn.at}
+      {/* 卡体:交付正文(文档级排版) */}
+      <div className="px-4 py-3 sm:px-5">
+        {turn.plan ? (
+          <PlanCard
+            plan={turn.plan}
+            projectId={projectId}
+            onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
+            onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
           />
-        )
-      )}
-      {genui.length > 0 && projectId != null && onFollowUp && (
-        <GenUICards projectId={projectId} files={genui} onFollowUp={onFollowUp} />
-      )}
-      {turn.plan ? (
-        <PlanCard
-          plan={turn.plan}
-          projectId={projectId}
-          onApprove={() => void onPlanAction(turn.plan!.id, "approve")}
-          onCancel={() => void onPlanAction(turn.plan!.id, "cancel")}
-        />
-      ) : turn.mergedInto != null ? (
-        /* P1 已并入:忙时插队的消息被 CC 并进在跑的轮一起回答——回复不复制
-           (挂在吸收轮,复制会双份),只指路;点按跳到目标轮看全文 */
-        <p className="text-xs text-muted-foreground">
-          {onJumpTurn ? (
-            <button
-              className="rounded px-0.5 py-0.5 underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground active:text-foreground"
-              onClick={() => onJumpTurn(turn.mergedInto!)}
-            >
-              ↩ 已并入第 {turn.mergedInto} 轮一起回答
-            </button>
+        ) : turn.mergedInto != null ? (
+          /* P1 已并入:忙时插队的消息被 CC 并进在跑的轮一起回答——回复不复制
+             (挂在吸收轮,复制会双份),只指路;点按跳到目标轮看全文 */
+          <p className="text-xs text-muted-foreground">
+            {onJumpTurn ? (
+              <button
+                className="rounded px-0.5 py-0.5 underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground active:text-foreground"
+                onClick={() => onJumpTurn(turn.mergedInto!)}
+              >
+                ↩ 已并入第 {turn.mergedInto} 轮一起回答
+              </button>
+            ) : (
+              <span>↩ 已并入第 {turn.mergedInto} 轮一起回答</span>
+            )}
+          </p>
+        ) : turn.queued ? (
+          /* 排队中:还没开始,不计时、不转圈(状态行由调用方传,只挂在最后一条排队轮上) */
+          live
+        ) : turn.executing && !turn.text ? (
+          /* 执行中且尚无正文(卡脚步骤实时展开,这里只做活性指示) */
+          live ?? dots
+        ) : (
+          <>
+            <Md text={turn.text} className="text-[15px] leading-relaxed" />
+            {/* 有阶段性文字、但这一轮还没跑完:正文照常显示,下面补执行行——
+                否则正在跑的那轮看上去像已经答完了,全页找不到一处「执行中」 */}
+            {turn.executing && (live ?? dots)}
+          </>
+        )}
+        {genui.length > 0 && projectId != null && onFollowUp && (
+          <GenUICards projectId={projectId} files={genui} onFollowUp={onFollowUp} />
+        )}
+      </div>
+      {/* 卡脚:过程折叠(Workflow 卡 / 步骤条),border 分隔 */}
+      {(isWorkflow || (turn.steps && turn.steps.length > 0)) && (
+        <div className="border-t border-border bg-muted/30 px-2 py-1 sm:px-3">
+          {isWorkflow ? (
+            <WorkflowSteps steps={turn.steps!} live={turn.executing} />
           ) : (
-            <span>↩ 已并入第 {turn.mergedInto} 轮一起回答</span>
+            <StepsDisclosure
+              steps={turn.steps!}
+              duration={turn.duration}
+              live={turn.executing}
+              endAt={turn.at}
+            />
           )}
-        </p>
-      ) : turn.queued ? (
-        /* 排队中:还没开始,不计时、不转圈(状态行由调用方传,只挂在最后一条排队轮上) */
-        live
-      ) : turn.executing && !turn.text ? (
-        /* 执行中且尚无正文(步骤在上方实时展开,这里只做活性指示) */
-        live ?? dots
-      ) : (
-        <>
-          <Md text={turn.text} className="text-[15px] leading-relaxed" />
-          {/* 有阶段性文字、但这一轮还没跑完:正文照常显示,下面补执行行——
-              否则正在跑的那轮看上去像已经答完了,全页找不到一处「执行中」 */}
-          {turn.executing && (live ?? dots)}
-        </>
+        </div>
       )}
     </div>
   )

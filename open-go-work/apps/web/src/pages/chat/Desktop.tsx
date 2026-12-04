@@ -26,6 +26,8 @@ import {
   NewMsgsPill,
   PendingChips,
   CtxGauge,
+  Daybreak,
+  turnDayKey,
   CtxNum,
 } from "./shared"
 
@@ -165,7 +167,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         className="scrollbar-none h-full overflow-y-auto pt-2 pb-2"
       >
         {/* 消息列限宽居中:长文档最佳行宽 */}
-        <div className="mx-auto w-full max-w-3xl space-y-6 px-2 pb-1">
+        <div className="mx-auto w-full max-w-3xl space-y-3 px-2 pb-1">
         {/* feed 流:按钮退役,触顶自动加载;这里只留进行中指示 */}
         {loadingEarlier && (
           <div className="mx-auto flex items-center gap-1.5 py-1 text-[11px] text-muted-foreground">
@@ -175,13 +177,20 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         {turns.length === 0 && (
           <EmptyHero projectName={project?.name} onSample={typeCommand} />
         )}
-        {turns.map((t, i) => (
+        {turns.map((t, i) => {
+          // 跨天出日期分隔(方案 A):与上一条消息的本地日期比,变化即插线
+          const day = turnDayKey(t.at)
+          const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
+          return (
           // 外层挂序号锚点:目录轨按 data-turn-idx 找到气泡并滚到顶沿
           <div
             key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
             data-turn-idx={i}
             className="scroll-mt-5"
           >
+            {day && day !== prevDay && (
+              <Daybreak date={new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
+            )}
             <MTurnBubble
               turn={t}
               projectId={project?.id}
@@ -192,7 +201,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               live={statusSlotFor(t, i, statusCtx)}
             />
           </div>
-        ))}
+          )
+        })}
         {busy && !executing && statusCtx.queuedIdx.length === 0 && (
           <ExecIndicator busySec={busySec} imTask={imTask} />
         )}

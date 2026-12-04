@@ -25,6 +25,8 @@ import {
   NewMsgsPill,
   PendingChips,
   CtxGauge,
+  Daybreak,
+  turnDayKey,
   CtxNum,
 } from "./shared"
 
@@ -181,7 +183,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
         onScroll={handleScroll}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto pt-2 pb-2"
       >
-        <div className="w-full space-y-5 px-2 pb-1">
+        <div className="w-full space-y-3 px-2 pb-1">
         {loadingEarlier && (
           <div className="mx-auto flex items-center gap-1.5 py-1 text-[11px] text-muted-foreground">
             <span className="size-1.5 animate-pulse rounded-full bg-primary" /> 加载更早…
@@ -190,18 +192,26 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
         {turns.length === 0 && (
           <EmptyHero projectName={project?.name} onSample={typeCommand} />
         )}
-        {turns.map((t, i) => (
-          <MTurnBubble
-            key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
-            turn={t}
-            projectId={project?.id}
-            onPlanAction={planAction}
-            onRewind={rewindTo}
-            onFollowUp={followUp}
-            onEdit={refill}
-            live={statusSlotFor(t, i, statusCtx)}
-          />
-        ))}
+        {turns.map((t, i) => {
+          const day = turnDayKey(t.at)
+          const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
+          return (
+          <div key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}>
+            {day && day !== prevDay && (
+              <Daybreak date={new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
+            )}
+            <MTurnBubble
+              turn={t}
+              projectId={project?.id}
+              onPlanAction={planAction}
+              onRewind={rewindTo}
+              onFollowUp={followUp}
+              onEdit={refill}
+              live={statusSlotFor(t, i, statusCtx)}
+            />
+          </div>
+          )
+        })}
         {busy && !executing && statusCtx.queuedIdx.length === 0 && (
           <ExecIndicator busySec={busySec} imTask={imTask} />
         )}
