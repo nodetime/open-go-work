@@ -161,7 +161,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="scrollbar-none h-full overflow-y-auto pt-2 pb-5"
+        className="scrollbar-none h-full overflow-y-auto pt-2 pb-2"
       >
         {/* 消息列限宽居中:长文档最佳行宽 */}
         <div className="mx-auto w-full max-w-3xl space-y-6 px-2 pb-1">
@@ -207,7 +207,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
       <MessageRail turns={turns} scrollRef={scrollRef} />
       </div>
 
-      <div className="min-w-0 pt-3">
+      <div className="min-w-0 pt-2">
         <div className="mx-auto w-full max-w-3xl">
         <PendingChips files={pending} onRemove={(f) => setPending((p) => p.filter((x) => x !== f))} />
         {/* 输入卡片分两层(学 Claude app):层1 textarea 独占整行,层2 工具条左右分区。
