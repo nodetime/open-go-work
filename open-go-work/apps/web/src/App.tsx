@@ -330,7 +330,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="min-w-0 w-full px-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-4">
+      <main className="min-w-0 w-full px-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-0">
         {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden */}
         {NAV.filter((n) => visited.has(n.key)).map((n) => (
           <div key={n.key} className={view === n.key ? "block" : "hidden"}>

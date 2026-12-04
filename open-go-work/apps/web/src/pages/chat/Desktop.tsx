@@ -67,7 +67,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     executing,
   }
   return (
-    <div className="flex h-[calc(100dvh-4.5rem)]">
+    <div className="flex h-dvh">
 
       {workbench.detailPid != null && workbench.detailNode ? (
         <div className="flex min-w-0 flex-1 flex-col">
