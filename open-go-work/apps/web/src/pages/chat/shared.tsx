@@ -6,7 +6,7 @@ import { Check, Copy, Pencil, RotateCcw } from "lucide-react"
 import { fmtMB } from "@/hooks/useSessionResources"
 import type { SessionResources } from "@/lib/resourcesApi"
 import type { PointerEvent as ReactPointerEvent } from "react"
-import Markdown from "react-markdown"
+import { Md } from "@/components/Md"
 import { getKey, NeedKeyError } from "@/lib/api"
 import type { ModelEntryItem } from "@/lib/modelsApi"
 import type { TurnStep } from "@/lib/sessionsApi"
@@ -407,16 +407,6 @@ function fmtMsgTime(at: Date): string {
   return sameDay ? hm : `${at.getMonth() + 1}/${at.getDate()} ${hm}`
 }
 
-/** Markdown 渲染纪律:远程图片不自动加载——CC 回复可被注入内容影响,
- * ![](https://…) 的自动请求会泄露管理员 IP/阅读时点。 */
-const mdNoRemoteImages = {
-  img: ({ alt }: { alt?: string }) => (
-    <span className="mx-0.5 rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
-      🖼 {alt || "图片"}(未自动加载)
-    </span>
-  ),
-}
-
 /** 消息双形态:你说的 = 微信式绿气泡(右,紧凑);它交付的 = 纸面文档(左,铺开)。 */
 function TurnBubble({
   turn,
@@ -703,9 +693,7 @@ function TurnBubble({
         live ?? dots
       ) : (
         <>
-          <div className="text-[15px] leading-relaxed [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_code]:break-all [&_code]:font-mono [&_code]:text-[13px] [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_p]:my-2 [&_p]:break-words [&_li]:break-words [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:mt-4 [&_h1]:text-lg [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_table]:my-2.5 [&_table]:block [&_table]:overflow-x-auto [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground">
-            <Markdown components={mdNoRemoteImages}>{turn.text}</Markdown>
-          </div>
+          <Md text={turn.text} className="text-[15px] leading-relaxed" />
           {/* 有阶段性文字、但这一轮还没跑完:正文照常显示,下面补执行行——
               否则正在跑的那轮看上去像已经答完了,全页找不到一处「执行中」 */}
           {turn.executing && (live ?? dots)}
@@ -784,7 +772,7 @@ function PlanCard({
         )}
         {fileMsg && <span className="text-[10px] text-muted-foreground/70">{fileMsg}</span>}
       </div>
-      <Markdown components={mdNoRemoteImages}>{plan.plan_text}</Markdown>
+      <Md text={plan.plan_text} />
       {plan.status === "running" && (
         <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground/80">
           CC 正在后台调研与执行,过程步骤随事件流上屏;需要你决策时下方会出现
@@ -825,7 +813,7 @@ function PlanCard({
       {(plan.status === "done" || plan.status === "failed") && plan.result && (
         <div className="mt-3 border-t border-dashed border-border pt-2.5">
           <div className="mb-1 text-[11px] text-muted-foreground">执行结果</div>
-          <Markdown components={mdNoRemoteImages}>{plan.result}</Markdown>
+          <Md text={plan.result} />
         </div>
       )}
     </div>

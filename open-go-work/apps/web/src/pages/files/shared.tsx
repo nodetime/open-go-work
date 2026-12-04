@@ -2,7 +2,7 @@
  *  目录浏览/预览编辑/增删上传的状态机 + git 状态/差异/提交/同步全链路;
  *  两版 UI 只做渲染,禁止复制逻辑。 */
 import { useCallback, useEffect, useRef, useState } from "react"
-import Markdown from "react-markdown"
+import { Md } from "@/components/Md"
 import type { FileContent, FileEntry } from "@/lib/filesApi"
 import {
   fetchGitDiff,
@@ -349,16 +349,6 @@ export function fmtSize(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** Markdown 渲染纪律(与 chat 同款):远程图片不自动加载——项目文件可被
- * 注入内容影响,![](https://…) 的自动请求会泄露管理员 IP/阅读时点。 */
-const mdNoRemoteImages = {
-  img: ({ alt }: { alt?: string }) => (
-    <span className="mx-0.5 rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
-      🖼 {alt || "图片"}(未自动加载)
-    </span>
-  ),
-}
-
 /** 全屏看图层(两版共用):黑底居中,点图切换 适应/原尺寸。 */
 export function ImageFullscreen({
   src,
@@ -504,12 +494,10 @@ export function FilePreviewBody({
     )
   }
   if (kind === "md" && viewMode === "preview") {
-    // 样式与 chat 消息文档同款(Tailwind 子选择器,不依赖 typography 插件),
-    // 字号适配侧栏窄栏
+    // Orca 同构:文件预览与聊天正文共用 streamdown 渲染器(方案 A),
+    // 窄栏字号收紧一档;宽读区(全屏层)由调用侧覆盖 className 放宽
     return (
-      <div className="min-h-0 flex-1 overflow-auto p-3 text-[13px] leading-relaxed [&_a]:break-all [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:break-all [&_code]:font-mono [&_code]:text-[12px] [&_h1]:mt-4 [&_h1]:text-base [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-medium [&_li]:break-words [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_p]:break-words [&_p]:my-2 [&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-2.5 [&_pre]:font-mono [&_pre]:text-[11px] [&_table]:block [&_table]:my-2.5 [&_table]:overflow-x-auto [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2">
-        <Markdown components={mdNoRemoteImages}>{content}</Markdown>
-      </div>
+      <Md text={content} className="min-h-0 flex-1 overflow-auto p-4 text-[13px] leading-relaxed" />
     )
   }
   return (
