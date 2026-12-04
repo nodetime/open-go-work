@@ -878,7 +878,7 @@ function AttachOverlay({ url, source, onClose }: {
 }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6"
+      className="anim-fade fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6"
       onClick={onClose}
     >
       <img src={url} alt="" className="max-h-[76vh] max-w-[88vw] rounded-xl shadow-2xl" />
@@ -1164,7 +1164,7 @@ export function CmdPanel({ matches, idx, onPick }: {
   onPick: (c: CommandItem) => void
 }) {
   return (
-    <div className="absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
+    <div className="anim-fade-up absolute bottom-full left-0 right-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-md border border-border bg-card text-xs shadow-lg">
       <p className="border-b border-border px-3 py-1.5 text-[10px] text-muted-foreground">
         / 指令  # 技能  ↑↓ 选择  Enter/Tab 补全  Esc 关闭
       </p>

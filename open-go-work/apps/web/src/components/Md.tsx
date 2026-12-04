@@ -53,13 +53,7 @@ const PAPER: [ThemeInput, ThemeInput] = [paperTheme, paperTheme]
 
 export function Md({ text, className }: { text: string; className?: string }) {
   return (
-    <div className={
-      // 压掉 streamdown 默认蹭用的 bg-sidebar 深色:容器与头部条回纸面系
-      "[&_[data-streamdown='code-block']]:border-border " +
-      "[&_[data-streamdown='code-block']]:bg-[#F7FBEF] " +
-      "[&_[data-streamdown='code-block']]:text-muted-foreground " +
-      className
-    }>
+    <div className={className}>
       <Streamdown
         shikiTheme={PAPER}
         plugins={{ code: codeEngine }}

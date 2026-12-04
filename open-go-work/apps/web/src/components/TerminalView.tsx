@@ -120,7 +120,7 @@ export function TerminalView({
   }, [])
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#1E2721]">
+    <div className="anim-fade-up fixed inset-0 z-50 flex flex-col bg-[#1E2721]">
       {/* 顶栏:项目终端 + 连接状态 + 关闭 */}
       <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
         <TerminalSquare className="size-4 text-[#A3C9A8]" />

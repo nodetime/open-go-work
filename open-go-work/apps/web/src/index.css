@@ -95,3 +95,45 @@ body {
 .animate-pop {
   animation: pop-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
+
+/* ============ streamdown 容器品牌化(2026-12-04,eb66d8d 延伸) ============
+ * streamdown 的 code/table/mermaid 容器默认蹭宿主 bg-sidebar——本站
+ * sidebar 是橄榄墨绿「全页唯一重色」(左栏导航锚),被内容容器抢用即
+ * 层次崩坏(22:46 实报:表格整块黑绿、按钮融进底色)。属性选择器一次
+ * 收编全部 8 处泄漏,纸面系接管;高于 Tailwind 类需 !important。 */
+[data-streamdown="code-block"],
+[data-streamdown="table-wrapper"],
+[data-streamdown^="mermaid"] {
+  background: #F7FBEF !important;            /* 纸面(比 muted 亮半档) */
+  border-color: var(--border) !important;
+  color: var(--muted-foreground) !important; /* 头部条文字回可读灰绿 */
+}
+[data-streamdown] button {
+  color: var(--muted-foreground);            /* 工具钮:深底不可见 → 纸底可点 */
+}
+[data-streamdown] button:hover {
+  background: var(--muted);
+}
+
+/* ============ 面板过渡动画实践(2026-12-04,22:47 实报"生硬") ============
+ * 优秀实践收敛:时长 150-220ms(快于 100 闪/慢于 300 拖);进入用
+ * ease-out-expo 曲线(即刻响应+柔和收尾);只动 transform/opacity
+ * (合成层,不触发 layout);尊重 prefers-reduced-motion。
+ * 全屏层用 fade-up,侧拉面板用 slide-in,轻反馈用 fade。 */
+@keyframes ogw-fade-up {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ogw-slide-in-right {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ogw-fade {
+  from { opacity: 0; }
+}
+.anim-fade-up { animation: ogw-fade-up 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
+.anim-slide-in { animation: ogw-slide-in-right 0.22s cubic-bezier(0.16, 1, 0.3, 1); }
+.anim-fade { animation: ogw-fade 0.16s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-fade-up, .anim-slide-in, .anim-fade { animation: none; }
+}

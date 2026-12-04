@@ -207,7 +207,7 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
           </div>
 
           {fp.preview ? (
-            <div className="flex min-h-0 flex-1 flex-col">
+            <div className="anim-slide-in flex min-h-0 flex-1 flex-col">
               <div className="flex items-center gap-1 px-2 py-1.5">
                 <span
                   className="truncate font-mono text-[11px] text-muted-foreground"

@@ -31,7 +31,7 @@ export function ApprovalCard({ queue }: { queue: ApprovalQueue }) {
         return (
           <section
             key={a.id}
-            className="rounded-xl border border-amber-500/50 bg-accent/5 p-3"
+            className="anim-fade-up rounded-xl border border-amber-500/50 bg-accent/5 p-3"
           >
             <div className="flex items-center gap-1.5">
               <Icon className="size-4 shrink-0 text-accent-foreground" strokeWidth={1.75} />
