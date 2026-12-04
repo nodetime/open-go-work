@@ -112,3 +112,62 @@ def test_mcp清单_健康与降级(tmp_path):
             ensure_files(cfg_dir, port=8300)  # a 目录现配齐后再验 healthy
             d2 = client.get("/api/mcp").json()
             assert d2["servers"][0]["status"] == "healthy"
+
+
+# ---------------- ADR-016 D2:桥提交带会话 → 反查归属(500 回归防线)
+class _Sess:
+    def __init__(self, pid: int) -> None:
+        self.project_id = pid
+
+    def find_by_cc_session(self, cc_sid: str):
+        class _CS:
+            pass
+        cs = _CS()
+        cs.project_id = self.project_id
+        return cs
+
+
+class _ProjStore:
+    def __init__(self, sender: str) -> None:
+        self._sender = sender
+
+    def get(self, pid: int):  # 与 SqliteProjectStore.get 同形
+        class _P:
+            pass
+        p = _P()
+        p.sender = self._sender if pid == 7 else None
+        return p if pid == 7 else None
+
+
+def test_桥提交带会话_反查归属入条目():
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.approvals = ApprovalService()
+    app.state.bridge_token = "br1dge"
+    app.state.sessions = _Sess(7)
+    app.state.projects = _ProjStore("u-e2e")
+    c = TestClient(app, headers={"x-admin-key": "k"})
+    r = c.post("/api/internal/approvals",
+               headers={"X-Bridge-Token": "br1dge"},
+               json={"tool_name": "AskUserQuestion",
+                     "input": {"questions": [{"question": "Q?", "options": []}]},
+                     "session_id": "sid-x"})
+    assert r.status_code == 200  # 反查路径不炸(08:31 实弹 500 的回归防线)
+    a = app.state.approvals.list("sid-x")[0]
+    assert a["project_id"] == 7 and a["sender"] == "u-e2e"
+
+
+def test_桥提交空会话_全局条目不反查():
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.approvals = ApprovalService()
+    app.state.bridge_token = "br1dge"
+    app.state.sessions = _Sess(7)  # 故意不齐 projects:空 sid 不应触碰反查
+    c = TestClient(app, headers={"x-admin-key": "k"})
+    r = c.post("/api/internal/approvals",
+               headers={"X-Bridge-Token": "br1dge"},
+               json={"tool_name": "Write", "input": {}, "session_id": ""})
+    assert r.status_code == 200
+    assert app.state.approvals.list()[0]["project_id"] is None

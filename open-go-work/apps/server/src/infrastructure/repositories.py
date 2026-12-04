@@ -170,6 +170,12 @@ class SqliteProjectStore:
             rows = session.scalars(select(ProjectRow).order_by(ProjectRow.id)).all()
         return [self._to_domain(r) for r in rows]
 
+    def get(self, project_id: int) -> Project | None:
+        """按 id 反查(ADR-016 D2:审批归属桥端点用)。"""
+        with Session(self._engine) as session:
+            row = session.get(ProjectRow, project_id)
+        return self._to_domain(row) if row else None
+
     def ensure_default(self, sender: str) -> Project:
         mine = self.projects_of(sender)
         if not mine:
