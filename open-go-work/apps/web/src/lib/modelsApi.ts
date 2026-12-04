@@ -11,6 +11,7 @@ export interface ModelEntryItem {
   is_vision: boolean
   enabled: boolean
   remark: string
+  context_window: number // 上下文窗口(token);0 = 自动映射
 }
 
 export interface ModelsResponse {
@@ -27,6 +28,7 @@ export interface ModelCreateBody {
   is_vision?: boolean
   enabled?: boolean
   remark?: string
+  context_window?: number
 }
 
 export type ModelPatchBody = Partial<Omit<ModelCreateBody, "alias">>

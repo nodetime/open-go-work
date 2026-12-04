@@ -36,6 +36,12 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
         # e013 要 ALTER chat_session(真实 e010 库必有)
         "CREATE TABLE chat_session (id INTEGER PRIMARY KEY, project_id INTEGER,"
         " title TEXT, cc_session_id TEXT, sid_origin TEXT, model_alias TEXT,"
+        " created_at DATETIME, updated_at DATETIME);"
+        # e008 建的 model_config(真实 e010 老库必有;e018 要 ALTER 它)
+        "CREATE TABLE model_config (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " alias VARCHAR(64) NOT NULL UNIQUE, litellm_model VARCHAR(128) NOT NULL,"
+        " base_url VARCHAR(256), api_key VARCHAR(256), is_default BOOLEAN,"
+        " is_vision BOOLEAN, enabled BOOLEAN, remark VARCHAR(128),"
         " created_at DATETIME, updated_at DATETIME);")
     c.commit()
     c.close()
@@ -45,7 +51,7 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
     # head:…e013(模式列)→ e014(端口登记)→ e015(uuid 对账两列)
-    assert ver == "e017" and "trace_id" in cols and "msg_uuid" in cols
+    assert ver == "e018" and "trace_id" in cols and "msg_uuid" in cols
 
 
 def test_新库无版本戳_启动stamp到head不动表(tmp_path):
@@ -61,4 +67,4 @@ def test_新库无版本戳_启动stamp到head不动表(tmp_path):
     ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
-    assert ver == "e017" and "trace_id" in cols  # head 随 e016 前移(提交落库表)
+    assert ver == "e018" and "trace_id" in cols  # head 随 e018 前移(模型窗口列)

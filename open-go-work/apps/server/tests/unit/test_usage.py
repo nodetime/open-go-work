@@ -160,5 +160,6 @@ def test_每日多维序列_四维各自累计():
 def test_模型窗口映射_命中与默认():
     from domain.usage import model_window
     assert model_window("GLM-4.5-Air") == 128_000  # 小写包含匹配命中
-    assert model_window("GLM-4.6") == 200_000  # 未命中走默认
-    assert model_window("") == 200_000  # 无模型(空会话)也有分母
+    assert model_window("glm-5.3") == 1_000_000  # glm-5 系百万(用户实情 12-05)
+    assert model_window("glm-4.6-flash") == 200_000
+    assert model_window("") == 1_000_000  # 无模型走默认档(全系 glm-5.3+)

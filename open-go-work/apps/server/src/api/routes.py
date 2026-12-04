@@ -1520,6 +1520,19 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
     _admin(request)
     from domain.usage import context_of, model_window
 
+    # 窗口分母优先级:模型登记(设置页可改)> 名字映射兜底。
+    # jsonl 的 model 名与 litellm_model/alias 对齐(网关别名即两者)。
+    def _window_limit(model_name: str) -> int:
+        if model_name:
+            tail = model_name.split("/")[-1]
+            for m in request.app.state.models.list_all():
+                litellm = m.litellm_model.split("/")[-1]
+                if model_name in (m.litellm_model, m.alias) or tail in (litellm, m.alias):
+                    if m.context_window > 0:
+                        return m.context_window
+                    break  # 登记了但未设窗口:落回名字映射
+        return model_window(model_name)
+
     # P0 修复:一次扫描复用两处(原实现连扫两次),并离事件循环
     records_all = await asyncio.to_thread(request.app.state.scan_usage)
     records = [r for r in records_all if r.session_id == cc]
@@ -1546,7 +1559,7 @@ async def usage_context(request: Request, cc: str) -> UsageContextResponse:
         history_tokens=history_tokens,
         fixed_tokens=max(0, ctx - history_tokens),
         breakdown=[ContextPartItem(label=lbl, tokens=t) for lbl, t in top],
-        context_limit=model_window(last_model.model if last_model else ""),
+        context_limit=_window_limit(last_model.model if last_model else ""),
     )
 
 
@@ -2662,6 +2675,7 @@ def _model_item(e: ModelEntry) -> ModelItem:
         is_vision=e.is_vision,
         enabled=e.enabled,
         remark=e.remark,
+        context_window=e.context_window,
     )
 
 
@@ -2737,6 +2751,7 @@ async def models_create(request: Request, body: ModelCreateIn) -> ModelItem:
                 is_vision=body.is_vision,
                 enabled=body.enabled,
                 remark=body.remark.strip()[:128],
+                context_window=max(0, body.context_window),
             )
         )
     except ValueError as e:  # alias 冲突
@@ -2768,6 +2783,8 @@ async def models_patch(
     for key, val in fields.items():
         if val is None:
             raise HTTPException(422, f"字段 {key} 不接受 null")
+        if key == "context_window":
+            fields[key] = max(0, val)  # 窗口非负;0 = 清回自动映射
     if "alias" in fields:
         raise HTTPException(422, "alias 不支持修改(删除重建)")
     if fields.get("api_key") == "":

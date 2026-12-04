@@ -148,6 +148,7 @@ class ModelConfigRow(Base):
     is_vision: Mapped[bool] = mapped_column(default=False)
     enabled: Mapped[bool] = mapped_column(default=True)
     remark: Mapped[str] = mapped_column(String(128), default="")
+    context_window: Mapped[int | None] = mapped_column(default=None)  # None=自动映射
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
@@ -453,7 +454,10 @@ class SqliteModelStore:
     """model_config 表:管理台 CRUD;置 default/vision 时先清其余行的同位。"""
 
     _UPDATABLE = frozenset(
-        {"litellm_model", "base_url", "api_key", "is_default", "is_vision", "enabled", "remark"}
+        {
+            "litellm_model", "base_url", "api_key", "is_default",
+            "is_vision", "enabled", "remark", "context_window",
+        }
     )
 
     def __init__(self, engine: Engine) -> None:
@@ -488,6 +492,7 @@ class SqliteModelStore:
                 is_vision=entry.is_vision,
                 enabled=entry.enabled,
                 remark=entry.remark,
+                context_window=entry.context_window or None,
             )
             session.add(row)
             session.commit()
@@ -537,6 +542,7 @@ class SqliteModelStore:
             base_url=r.base_url or "",
             api_key=r.api_key or "",
             remark=r.remark,
+            context_window=r.context_window or 0,
         )
 
 

@@ -25,6 +25,7 @@ class ModelEntry:
     base_url: str = ""
     api_key: str = ""
     remark: str = ""
+    context_window: int = 0  # 上下文窗口(token):0 = 未设定(水位环按模型名自动映射)
     id: int = 0  # 目录行号:store 读取时回填,API 层据此定位 PATCH/DELETE;0 = 未入库
 
 

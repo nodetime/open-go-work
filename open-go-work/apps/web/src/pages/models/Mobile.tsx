@@ -550,6 +550,16 @@ function ModelForm({
           onChange={(e) => set("remark", e.target.value)}
         />
       </label>
+      <label className="mt-3 block space-y-1.5 text-xs text-muted-foreground">
+        上下文窗口 token(可选)
+        <Input
+          className="h-10 text-sm tabular-nums"
+          inputMode="numeric"
+          placeholder="留空按模型名自动,如 1000000 = 100 万"
+          value={f.context_window}
+          onChange={(e) => set("context_window", e.target.value.replace(/[^0-9]/g, ""))}
+        />
+      </label>
       <div className="mt-4 flex gap-2">
         <Button size="lg" className="flex-1" onClick={() => void submit()}>
           {editing ? "保存" : "创建"}

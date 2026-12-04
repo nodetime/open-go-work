@@ -5,8 +5,8 @@
  *  IA 六定稿:新建项目收一级 tab(树底入口删);整树可被「项目」tab 行收起。 */
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ChevronDown, FolderCog, Plus } from "lucide-react"
-import { fetchSessions, type ChatSession } from "@/lib/sessionsApi"
+import { ChevronDown, FolderCog, Plus, Trash2 } from "lucide-react"
+import { deleteSession, fetchSessions, type ChatSession } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
 
@@ -68,6 +68,39 @@ export function ProjectTree({
       localStorage.setItem(RECENT_KEY, JSON.stringify(next))
       return next
     })
+  }
+
+  /** 删除会话(12-05 补桌面入口,与手机端抽屉同款语义):确认后 DELETE,
+   *  重拉该组、剔最近列表;删的是当前线则换剩余首条(无则回项目页)。 */
+  const remove = async (pid: number, s: ChatSession) => {
+    const name = s.title || "未命名"
+    if (
+      !window.confirm(
+        `删除会话「${name}」?消息、轮事件与 CC 转录将一并清除,不可恢复。`
+      )
+    )
+      return
+    try {
+      await deleteSession(s.id)
+    } catch (e) {
+      window.alert(`删除失败:${e instanceof Error ? e.message : "未知错误"}`)
+      return
+    }
+    setRecent((prev) => {
+      const next = prev.filter((x) => x.sid !== s.id)
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+      return next
+    })
+    const rest = await fetchSessions(pid).catch(() => [] as ChatSession[])
+    setSessions((prev) => ({ ...prev, [pid]: rest }))
+    if (activeCc != null && s.cc_session_id === activeCc) {
+      const nxt = rest[0]
+      navigate(
+        nxt?.cc_session_id
+          ? `/projects/${pid}/s/${nxt.cc_session_id}`
+          : `/projects/${pid}`,
+      )
+    }
   }
 
   const openRecent = (r: RecentChat) => {
@@ -149,24 +182,39 @@ export function ProjectTree({
                       const active =
                         activePid === p.id && activeCc != null && s.cc_session_id === activeCc
                       return (
-                        <button
+                        <div
                           key={s.id}
-                          onClick={() => pick(p.id, s)}
                           className={cn(
-                            "flex w-full items-center gap-2 truncate rounded-md py-1.5 pl-5 pr-2 text-left text-[12.5px] transition-colors",
-                            active
-                              ? "bg-sidebar-active font-medium text-sidebar-foreground"
-                              : "text-sidebar-muted/80 hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
+                            "group/ses flex items-center rounded-md transition-colors",
+                            active ? "bg-sidebar-active" : "hover:bg-sidebar-active/50",
                           )}
                         >
-                          <span
+                          <button
+                            onClick={() => pick(p.id, s)}
                             className={cn(
-                              "size-1 shrink-0 rounded-full",
-                              active ? "bg-primary" : "bg-sidebar-muted/40"
+                              "flex min-w-0 flex-1 items-center gap-2 truncate py-1.5 pl-5 pr-1 text-left text-[12.5px] transition-colors",
+                              active
+                                ? "font-medium text-sidebar-foreground"
+                                : "text-sidebar-muted/80 hover:text-sidebar-foreground",
                             )}
-                          />
-                          <span className="truncate">{s.title || "未命名"}</span>
-                        </button>
+                          >
+                            <span
+                              className={cn(
+                                "size-1 shrink-0 rounded-full",
+                                active ? "bg-primary" : "bg-sidebar-muted/40"
+                              )}
+                            />
+                            <span className="truncate">{s.title || "未命名"}</span>
+                          </button>
+                          <button
+                            title="删除会话"
+                            aria-label={`删除会话 ${s.title || "未命名"}`}
+                            onClick={() => void remove(p.id, s)}
+                            className="mr-1 hidden shrink-0 rounded p-1 text-sidebar-muted/50 transition-colors hover:bg-destructive/25 hover:text-red-300 group-hover/ses:block"
+                          >
+                            <Trash2 className="size-3.5" strokeWidth={1.75} />
+                          </button>
+                        </div>
                       )
                     })}
                     {open && list.length === 0 && (

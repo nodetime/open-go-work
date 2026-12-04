@@ -40,6 +40,10 @@ def env(tmp_path: Path):
     app = FastAPI()
     app.include_router(router)
     app.state.settings = Settings(_env_file=None, admin_key="k")
+    from infrastructure.repositories import SqliteModelStore
+
+    app.state.models = SqliteModelStore(
+        make_engine(f"sqlite:///{tmp_path}/models.db"))  # usage_context 反查登记窗口
     from infrastructure.repositories import SqliteSessionStore
 
     app.state.projects = store
@@ -69,10 +73,21 @@ def test_会话上下文占用(env):
     assert body["context_tokens"] == 300 + 700 + 100  # 最末请求 in+cr+cc
     assert body["requests"] == 2 and body["input_tokens"] == 400
     assert body["model"] == "glm-5.3"  # 最末请求所用模型
-    assert body["context_limit"] == 200_000  # 未命中映射走默认(水位环分母)
+    assert body["context_limit"] == 1_000_000  # glm-5 命中百万(用户实情:全系 glm-5.3+)
+    # 登记窗口优先:给 glm-5.3 登记自定义窗口,分母即改(设置页可编辑的底层)
+    st = client.app.state
+    from domain.model_router import ModelEntry
+
+    mid = st.models.create(ModelEntry(
+        alias="glm-5.3", litellm_model="glm-5.3", context_window=128_000))
+    body2 = client.get("/api/usage/context", params={"cc": "s1"}).json()
+    assert body2["context_limit"] == 128_000
+    st.models.update(mid, context_window=0)  # 清回自动
+    back = client.get("/api/usage/context", params={"cc": "s1"}).json()
+    assert back["context_limit"] == 1_000_000
     empty = client.get("/api/usage/context", params={"cc": "nope"}).json()
     assert empty["context_tokens"] == 0 and empty["requests"] == 0
-    assert empty["context_limit"] == 200_000  # 无记录也有分母
+    assert empty["context_limit"] == 1_000_000  # 无记录也有分母(默认档)
 
 
 def test_全局含daily热力与会话明细(env):

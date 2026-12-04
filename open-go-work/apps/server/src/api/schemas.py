@@ -141,6 +141,7 @@ class ModelItem(BaseModel):
     is_vision: bool
     enabled: bool
     remark: str
+    context_window: int = 0  # 上下文窗口(token);0 = 自动映射
 
 
 class ModelCreateIn(BaseModel):
@@ -154,6 +155,7 @@ class ModelCreateIn(BaseModel):
     is_vision: bool = False
     enabled: bool = True
     remark: str = ""
+    context_window: int = 0  # 0 = 自动映射(水位环按模型名兜底)
 
 
 class ModelDraftProbeIn(BaseModel):
@@ -181,6 +183,7 @@ class ModelPatchIn(BaseModel):
     is_vision: bool | None = None
     enabled: bool | None = None
     remark: str | None = None
+    context_window: int | None = None  # 传 0 = 清回自动映射(null 与未传同义被拒)
 
 
 class ModelsResponse(BaseModel):

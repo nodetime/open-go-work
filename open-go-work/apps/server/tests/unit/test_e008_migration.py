@@ -99,6 +99,12 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
               "session_id INTEGER, turn_no INTEGER, seq INTEGER, kind VARCHAR(16),"
               "tool VARCHAR(64), text TEXT, payload TEXT, outbound_id INTEGER,"
               "created_at DATETIME)")
+    # 真实 e008 库必有 model_config(e008 建);e018 要 ALTER 它
+    c.execute("CREATE TABLE model_config (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+              "alias VARCHAR(64) NOT NULL UNIQUE, litellm_model VARCHAR(128) NOT NULL,"
+              "base_url VARCHAR(256), api_key VARCHAR(256), is_default BOOLEAN,"
+              "is_vision BOOLEAN, enabled BOOLEAN, remark VARCHAR(128),"
+              "created_at DATETIME, updated_at DATETIME)")
     c.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
     c.execute("INSERT INTO alembic_version VALUES ('e008')")  # 旧库已升到 e008
     c.commit()
@@ -110,8 +116,8 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
-    # head: …e013(模式列) → e014(端口登记) → e015(uuid 对账) → e016(提交落库) → e017(决策底稿)
-    assert version == "e017"
+    # head: …e015(uuid 对账) → e016(提交落库) → e017(决策底稿) → e018(模型窗口列)
+    assert version == "e018"
 
 
 def test_e015_uuid对账两列_升级补列_降级删列_存量不回填(tmp_path, monkeypatch):

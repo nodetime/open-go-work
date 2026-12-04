@@ -168,20 +168,23 @@ def context_of(records: list[UsageRecord], session_id: str) -> int:
 
 
 # 模型上下文窗口(名字小写包含匹配,先命中先用;未命中走默认)。
-# 2026-12-05:供输入框水位环 context_limit;仅录有官方把握的档,其余默认 200k。
+# 2026-12-05 供水位环分母;用户实情:全系 glm-5.3+(百万窗口),故默认 1M;
+# 精确值以模型登记(context_window 列,设置页可改)优先,本表仅兜底。
 _MODEL_WINDOWS: list[tuple[str, int]] = [
+    ("glm-5", 1_000_000),
+    ("glm-4.6", 200_000),
     ("glm-4.5", 128_000),
     ("qwen3-max", 262_144),
 ]
 
 
 def model_window(model: str) -> int:
-    """模型上下文窗口大小(token),未知型号默认 200k。"""
+    """模型上下文窗口大小(token),未知型号默认 1M(当前全系 glm-5.3+)。"""
     m = (model or "").lower()
     for key, win in _MODEL_WINDOWS:
         if key in m:
             return win
-    return 200_000
+    return 1_000_000
 
 
 def est_tokens(text: str) -> int:

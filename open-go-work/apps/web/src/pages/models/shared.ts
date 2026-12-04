@@ -45,6 +45,7 @@ export const EMPTY_FORM = {
   is_vision: false,
   enabled: true,
   remark: "",
+  context_window: "", // 字符串表单值;空/0 = 按模型名自动映射
 }
 
 export type ModelFormState = typeof EMPTY_FORM
@@ -260,7 +261,12 @@ export function useModelForm(
 ) {
   const [f, setF] = useState<ModelFormState>(() =>
     editing
-      ? { ...EMPTY_FORM, ...editing, api_key: "" } // api_key 不回传,编辑态恒从空开始
+      ? {
+          ...EMPTY_FORM,
+          ...editing,
+          api_key: "", // api_key 不回传,编辑态恒从空开始
+          context_window: editing.context_window ? String(editing.context_window) : "",
+        }
       : { ...EMPTY_FORM, ...preset },
   )
   const [msg, setMsg] = useState("")
@@ -281,6 +287,7 @@ export function useModelForm(
           is_vision: f.is_vision,
           enabled: f.enabled,
           remark: f.remark.trim(),
+          context_window: Math.max(0, parseInt(f.context_window, 10) || 0),
         }
         if (f.api_key) body.api_key = f.api_key // 空串即不变,不发
         await updateModel(editing.id, body)
@@ -294,6 +301,7 @@ export function useModelForm(
           is_vision: f.is_vision,
           enabled: f.enabled,
           remark: f.remark.trim(),
+          context_window: Math.max(0, parseInt(f.context_window, 10) || 0),
         })
       }
       onDone()
