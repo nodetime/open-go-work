@@ -214,9 +214,9 @@ export default function App() {
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[216px_1fr]">
       {/* 移动端顶栏:品牌 + 通道状态,导航全在底部 tab */}
-      <header className="sticky top-0 z-20 flex items-center gap-2.5 bg-sidebar px-4 py-2.5 text-sidebar-foreground lg:hidden">
+      <header className="sticky top-0 z-20 flex items-center gap-2 bg-sidebar px-4 py-1.5 text-sidebar-foreground lg:hidden">
         <Mark dark />
-        <span className="text-sm font-semibold">open-go-work</span>
+        <span className="text-[13px] font-semibold">open-go-work</span>
         <span className="ml-auto flex items-center gap-1.5 text-[11px] text-sidebar-muted">
           <span
             className="inline-block size-1.5 rounded-full"

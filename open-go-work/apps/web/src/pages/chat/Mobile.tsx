@@ -116,7 +116,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             title="会话列表"
             aria-label="会话列表"
             onClick={() => setSesOpen(true)}
-            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
           >
             <Menu className="size-4.5" strokeWidth={1.75} />
           </button>
