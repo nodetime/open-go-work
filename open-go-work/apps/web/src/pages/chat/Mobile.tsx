@@ -209,7 +209,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           <ExecIndicator busySec={busySec} imTask={imTask} />
         )}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里,全宽出场 */}
-        <ApprovalCard />
+        <ApprovalCard sessionId={session?.cc_session_id ?? null} />
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
         <DispatchCopy />
         <div ref={endRef} />

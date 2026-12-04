@@ -56,6 +56,7 @@ GET /api/approvals?session_id=xxx
 | id / session_id / project_id / sender | 归属四件套 |
 | kind | question / plan / permission |
 | tool_name / input(JSON) | 脱敏后完整载荷(questions/options/multiSelect 原样保留) |
+| question_text | 冗余摘要:各题问题文本拼接(`[header] 问题` 竖线分隔)——决策台列表免解析 JSON、可直接 LIKE 搜索 |
 | status | pending → decided / timeout |
 | verdict | allow / deny |
 | answer_message | 人的代答全文(选项拼接/多选/自由输入) |

@@ -243,8 +243,10 @@ async def lifespan(app: FastAPI):
     mcp_cfg, bridge_token = ensure_approval_files(
         Path.home() / ".config" / "open-go-work")
     settings.approval_mcp_config = Path(mcp_cfg)  # runner 与本表同源一配置
+    from infrastructure.repositories import ApprovalLedgerStore
     app.state.approvals = ApprovalService(
-        redact=_redact, window_sec=settings.approval_window_sec)
+        redact=_redact, window_sec=settings.approval_window_sec,
+        ledger=ApprovalLedgerStore(engine))  # ADR-016 D3:决策事实底稿
     app.state.bridge_token = bridge_token
     app.state.plans = plans  # web chat 方案会话模式的待审方案落库(routes 代持)
     app.state.plan_service = PlanService(

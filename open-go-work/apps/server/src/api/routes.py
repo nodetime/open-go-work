@@ -801,10 +801,10 @@ def _bridge_auth(request: Request) -> None:
 
 
 @router.get("/api/approvals")
-async def approvals_list(request: Request) -> dict:
+async def approvals_list(request: Request, session_id: str | None = None) -> dict:
     """前端审批卡数据源:新→旧;已决留最近若干条供「刚才批了什么」反馈。"""
     _admin(request)
-    return {"approvals": request.app.state.approvals.list()}
+    return {"approvals": request.app.state.approvals.list(session_id)}
 
 
 @router.post("/api/approvals/{aid}/decide")
@@ -825,9 +825,23 @@ async def approvals_decide(request: Request, aid: int, body: ApprovalDecideIn) -
 
 @router.post("/api/internal/approvals")
 async def bridge_create(request: Request, body: ApprovalCreateIn) -> dict:
-    """桥提交(CC 的权限/计划/提问进来);仅本机回环 + token 场景可达。"""
+    """桥提交(CC 的权限/计划/提问进来);仅本机回环 + token 场景可达。
+
+    session_id(ADR-016 D2)由桥从宿主 CC 进程 env 透传——服务端反查
+    项目/用户归属,审批卡按会话过滤不串卡;空串=全局(旧桥兼容)。
+    """
     _bridge_auth(request)
-    return {"id": request.app.state.approvals.create(body.tool_name, body.input)}
+    project_id: int | None = None
+    sender = ""
+    if body.session_id:
+        cs = request.app.state.sessions.find_by_cc_session(body.session_id)
+        if cs is not None:
+            project_id = cs.project_id
+            proj = request.app.state.projects.get(cs.project_id)
+            sender = proj.sender if proj else ""
+    return {"id": request.app.state.approvals.create(
+        body.tool_name, body.input,
+        session_id=body.session_id, project_id=project_id, sender=sender)}
 
 
 @router.get("/api/internal/approvals/{aid}/verdict")

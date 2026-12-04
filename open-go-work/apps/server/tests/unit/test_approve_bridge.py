@@ -77,3 +77,26 @@ def test_通道故障_自deny不悬挂():
 def test_通知与未知方法不炸():
     resp = run_bridge(FakeHttp(), {"method": "notifications/initialized"})
     assert resp == []  # 通知无响应
+
+
+def test_提交带宿主会话标识_env透传(monkeypatch):
+    """ADR-016 D2:桥从宿主 CC 进程 env 读 OGW_CC_SID 随 post 透传。"""
+    monkeypatch.setenv("OGW_CC_SID", "sid-from-env")
+    http = FakeHttp(verdict={"behavior": "deny", "message": "x"})
+    run_bridge(
+        http,
+        {"method": "initialize", "id": 1},
+        {"method": "tools/call", "id": 2, "params": {"arguments": {
+            "tool_name": "Write", "input": {"file_path": "/tmp/a"}}}})
+    assert http.posts[0]["session_id"] == "sid-from-env"
+
+
+def test_无env时session_id为空_全局审批兼容(monkeypatch):
+    monkeypatch.delenv("OGW_CC_SID", raising=False)
+    http = FakeHttp(verdict={"behavior": "deny", "message": "x"})
+    run_bridge(
+        http,
+        {"method": "initialize", "id": 1},
+        {"method": "tools/call", "id": 2, "params": {"arguments": {
+            "tool_name": "Write", "input": {}}}})
+    assert http.posts[0]["session_id"] == ""

@@ -201,7 +201,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         )}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
             它本就是对话的一环——AI 问→你答;空队列不出场 */}
-        <ApprovalCard />
+        <ApprovalCard sessionId={session?.cc_session_id ?? null} />
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
         <DispatchCopy />
         <div ref={endRef} />

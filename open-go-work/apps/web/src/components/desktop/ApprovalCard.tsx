@@ -157,23 +157,26 @@ function QuestionBody({ a, onAnswer, onCancel }: {
           )}
         </div>
       ))}
-      {qa.ready && (
-        <div className="flex items-center gap-1.5 border-t border-dashed border-border pt-2">
-          <Button size="sm" className="h-7 text-xs" onClick={() => onAnswer(qa.submitMsg())}>
-            <Check className="size-3" strokeWidth={1.75} />
-            提交{qa.count > 1 ? `(${qa.count} 题)` : ""}
-          </Button>
-          <Button variant="outline" size="sm" className="h-7 text-xs"
-            onClick={() => {
-              qa.reset(); onCancel()
-            }}>
-            <X className="size-3" strokeWidth={1.75} /> 取消
-          </Button>
-          <span className="text-[10px] text-muted-foreground/60">
-            {qa.count > 1 ? "逐题已答,一次提交" : custom[0] ? "自由作答" : `已选:${picked[0]}`}
-          </span>
-        </div>
-      )}
+      {/* ADR-016 D1:按钮常驻——取消随时可点(整轮拒绝,CC 原生同语义);
+          提交常驻但答完才亮,进度可感知 */}
+      <div className="flex items-center gap-1.5 border-t border-dashed border-border pt-2">
+        <Button size="sm" className="h-7 text-xs" disabled={!qa.ready}
+          onClick={() => onAnswer(qa.submitMsg())}>
+          <Check className="size-3" strokeWidth={1.75} />
+          提交{qa.count > 1 ? `(${qa.count} 题)` : ""}
+        </Button>
+        <Button variant="outline" size="sm" className="h-7 text-xs"
+          onClick={() => {
+            qa.reset(); onCancel()
+          }}>
+          <X className="size-3" strokeWidth={1.75} /> 取消
+        </Button>
+        <span className="text-[10px] text-muted-foreground/60">
+          {qa.count > 1
+            ? (qa.ready ? "逐题已答,一次提交" : `已答 ${questions.filter((_, i) => !!qa.answered(i)).length}/${qa.count} 题`)
+            : custom[0] ? "自由作答" : `已选:${picked[0] ?? "—"}`}
+        </span>
+      </div>
     </div>
   )
 }

@@ -182,27 +182,29 @@ function QuestionBody({ a, onAnswer, onCancel }: {
         </div>
       ))}
 
-      {/* 吸底操作条:贴滚动区可视底,拇指直达 */}
-      {qa.ready && (
-        <div className="sticky bottom-2 z-10 -mx-1 mt-2 flex items-center gap-2 rounded-xl border border-border bg-card/95 px-2 py-2 shadow-lg backdrop-blur">
-          <button
-            className="flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-[13px] font-medium text-primary-foreground transition-colors active:opacity-90"
-            onClick={() => onAnswer(qa.submitMsg())}
-          >
-            <Check className="size-4 shrink-0" strokeWidth={1.75} />
-            提交{qa.count > 1 ? `(${qa.count} 题)` : ""}
-          </button>
-          <button
-            className="flex h-11 shrink-0 items-center justify-center rounded-lg border border-border px-4 text-[13px] text-muted-foreground transition-colors active:bg-muted"
-            onClick={() => {
-              qa.reset()
-              onCancel()
-            }}
-          >
-            取消
-          </button>
-        </div>
-      )}
+      {/* 吸底操作条:贴滚动区可视底,拇指直达。ADR-016 D1:常驻——取消
+          随时可点(整轮拒绝),提交答完才亮,未答满显示进度 */}
+      <div className="sticky bottom-2 z-10 -mx-1 mt-2 flex items-center gap-2 rounded-xl border border-border bg-card/95 px-2 py-2 shadow-lg backdrop-blur">
+        <button
+          className="flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-[13px] font-medium text-primary-foreground transition-colors active:opacity-90 disabled:opacity-40"
+          disabled={!qa.ready}
+          onClick={() => onAnswer(qa.submitMsg())}
+        >
+          <Check className="size-4 shrink-0" strokeWidth={1.75} />
+          {qa.ready
+            ? `提交${qa.count > 1 ? `(${qa.count} 题)` : ""}`
+            : `已答 ${questions.filter((_, i) => !!qa.answered(i)).length}/${qa.count} 题`}
+        </button>
+        <button
+          className="flex h-11 shrink-0 items-center justify-center rounded-lg border border-border px-4 text-[13px] text-muted-foreground transition-colors active:bg-muted"
+          onClick={() => {
+            qa.reset()
+            onCancel()
+          }}
+        >
+          取消
+        </button>
+      </div>
     </div>
   )
 }

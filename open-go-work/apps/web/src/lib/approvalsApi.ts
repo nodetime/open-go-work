@@ -27,8 +27,12 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 /** 审批队列(pending 在前;已决留最近几条作反馈)。 */
-export function listApprovals(): Promise<{ approvals: ApprovalItem[] }> {
-  return send<{ approvals: ApprovalItem[] }>("GET", "/api/approvals")
+export function listApprovals(
+  sessionId?: string | null,
+): Promise<{ approvals: ApprovalItem[] }> {
+  // ADR-016 D2:带会话锚点只拉自己的审批(治串卡);空=全局(控制台视角)
+  const q = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""
+  return send<{ approvals: ApprovalItem[] }>("GET", `/api/approvals${q}`)
 }
 
 /** 裁决:allow / deny / answer(代答,message 为用户选择)。 */

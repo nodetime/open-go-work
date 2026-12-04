@@ -88,8 +88,11 @@ def _bridge(cfg: dict, http, tool_name: str, tool_input: dict) -> str:
     """提交 + 等裁决;任何故障 → deny(宁拒不悬)。"""
     url, token = cfg["url"], cfg["token"]
     try:
+        # ADR-016 D2:带上宿主 CC 进程的会话标识(env 由平台 _spawn 注入),
+        # 服务端据此归会话/项目——跨会话不串卡;独立跑桥时为空=全局审批
         aid = http.post(url, token, {
-            "tool_name": tool_name, "input": tool_input})["id"]
+            "tool_name": tool_name, "input": tool_input,
+            "session_id": os.environ.get("OGW_CC_SID", "")})["id"]
     except Exception as e:
         return _deny(f"审批通道不可达(提交失败:{type(e).__name__}),已自动拒绝")
     try:

@@ -110,8 +110,8 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     version = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
-    # head: …e013(模式列) → e014(端口登记) → e015(uuid 对账) → e016(提交落库)
-    assert version == "e016"
+    # head: …e013(模式列) → e014(端口登记) → e015(uuid 对账) → e016(提交落库) → e017(决策底稿)
+    assert version == "e017"
 
 
 def test_e015_uuid对账两列_升级补列_降级删列_存量不回填(tmp_path, monkeypatch):

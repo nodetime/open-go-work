@@ -1316,3 +1316,60 @@ def _quietly(label: str, fn, *args, **kwargs) -> None:
 
 
 
+
+
+class ApprovalDecisionRow(Base):
+    """人机决策底稿(ADR-016 D3):AI 问人的每次提问与人的裁决,全量保留。
+
+    内存审批表管实时;本表管事实——重启不丢,迭代二多项目决策台直取。
+    """
+
+    __tablename__ = "approval_decision"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(128), default="", index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("project.id"), default=None)
+    sender: Mapped[str] = mapped_column(String(128), default="")
+    kind: Mapped[str] = mapped_column(String(16))  # question/plan/permission
+    tool_name: Mapped[str] = mapped_column(String(64))
+    input_json: Mapped[str] = mapped_column(Text, default="{}")
+    question_text: Mapped[str] = mapped_column(String(500), default="")  # 冗余摘要,免解析
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/decided/timeout
+    verdict: Mapped[str | None] = mapped_column(String(8), default=None)  # allow/deny
+    answer_message: Mapped[str] = mapped_column(Text, default="")
+    decide_source: Mapped[str] = mapped_column(String(24), default="")  # web/wechat/auto_*
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+    decided_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class ApprovalLedgerStore:
+    """ApprovalLedger 端口实现:两写一读都不阻塞调用方(失败由服务层吞)。"""
+
+    def __init__(self, engine: Engine) -> None:
+        Base.metadata.create_all(engine)
+        self._engine = engine
+
+    def insert_pending(self, *, session_id: str, project_id: int | None, sender: str,
+                       kind: str, tool_name: str, input_json: str,
+                       question_text: str) -> int:
+        with Session(self._engine) as s:
+            row = ApprovalDecisionRow(
+                session_id=session_id, project_id=project_id, sender=sender,
+                kind=kind, tool_name=tool_name, input_json=input_json,
+                question_text=question_text)
+            s.add(row)
+            s.commit()
+            return row.id
+
+    def mark_final(self, ledger_id: int, *, status: str, verdict: str,
+                   answer_message: str, source: str) -> None:
+        with Session(self._engine) as s:
+            row = s.get(ApprovalDecisionRow, ledger_id)
+            if row is None:
+                return
+            row.status = status
+            row.verdict = verdict
+            row.answer_message = answer_message
+            row.decide_source = source
+            row.decided_at = datetime.now(UTC)
+            s.commit()

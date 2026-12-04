@@ -7,8 +7,8 @@ import { useApprovalQueue } from "@/components/approvalShared"
 import { ApprovalCard as DesktopApprovalCard } from "@/components/desktop/ApprovalCard"
 import { ApprovalCard as MobileApprovalCard } from "@/components/mobile/ApprovalCard"
 
-export function ApprovalCard() {
+export function ApprovalCard({ sessionId }: { sessionId?: string | null }) {
   const isMobile = useIsMobile()
-  const queue = useApprovalQueue()
+  const queue = useApprovalQueue(sessionId)
   return isMobile ? <MobileApprovalCard queue={queue} /> : <DesktopApprovalCard queue={queue} />
 }

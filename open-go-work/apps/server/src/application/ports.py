@@ -518,6 +518,29 @@ class Redactor(Protocol):
     def __call__(self, text: str, /) -> str: ...
 
 
+class ApprovalLedger(Protocol):
+    """人机决策事实底稿(ADR-016 D3):approval_decision 表的写端口。
+
+    内存审批表管实时(long-poll Event 唤醒);本端口把每次 AI 问人/
+    人的裁决落到 SQLite 全量保留——重启不丢,迭代二「多项目统一
+    决策台」直取此数据。写失败由调用方吞掉(不阻塞裁决链)。
+    """
+
+    def insert_pending(
+        self, *, session_id: str, project_id: int | None, sender: str,
+        kind: str, tool_name: str, input_json: str, question_text: str,
+    ) -> int:
+        """桥 create 即落 pending 行,返回库 id(回填用)。"""
+        ...
+
+    def mark_final(
+        self, ledger_id: int, *, status: str, verdict: str,
+        answer_message: str, source: str,
+    ) -> None:
+        """裁决/超时回填终态(web/wechat/auto_timeout/auto_plan_window)。"""
+        ...
+
+
 class PwRuntime(Protocol):
     """Playwright 运行时(浏览器/依赖环境管理)。
 

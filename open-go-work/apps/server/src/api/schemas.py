@@ -244,10 +244,15 @@ class PlanDirIn(BaseModel):
 
 
 class ApprovalCreateIn(BaseModel):
-    """桥提交:CC 的权限/计划/提问(tool_name + 原始 input)。"""
+    """桥提交:CC 的权限/计划/提问(tool_name + 原始 input)。
+
+    session_id=宿主 CC 进程的会话标识(env 注入,ADR-016 D2);
+    空串=旧桥/独立跑桥,归全局审批。
+    """
 
     tool_name: str
     input: dict = {}
+    session_id: str = ""
 
 
 class ApprovalDecideIn(BaseModel):

@@ -956,6 +956,8 @@ class ClaudeCliRunner:
                 for d in pack_dirs:
                     args += ["--plugin-dir", d]
                 self._remember_dispatch(args, workdir, env, prompt)
+                # ADR-016 D2:审批桥靠 env 认会话(桥 post 带回,审批表归属)
+                env = {**(env or {}), "OGW_CC_SID": session_id}
                 proc = await self._spawn(args, workdir, env)
                 session = _PooledSession(session_id, fingerprint, proc)
                 await session.start()
@@ -1196,6 +1198,9 @@ class ClaudeCliRunner:
         for d in pack_dirs:
             args += ["--plugin-dir", d]
         self._remember_dispatch(args, cwd or str(self._s.claude_cwd), env, prompt)
+        # ADR-016 D2:one-shot 同款带会话标识(首建用平台派 id,续跑用 resume id)
+        env = {**(env or {}),
+               "OGW_CC_SID": session_id or new_session_id or ""}
         proc = await self._spawn(args, cwd or str(self._s.claude_cwd), env)
         self._active[id(proc)] = (proc, session_id or new_session_id)
         _mark_started(recorder)  # 进程已起=已交给 CC(此路径 prompt 走命令行,无 stdin)

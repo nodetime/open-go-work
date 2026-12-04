@@ -37,15 +37,15 @@ export const DONE_LABEL: Record<string, string> = {
 
 /** 审批队列:3s 轮询 + 裁决。挂在分流层——视口切换只换皮,轮询与
  *  裁决态不重挂不丢(与 chat 页「逻辑不重挂」同一设计)。 */
-export function useApprovalQueue() {
+export function useApprovalQueue(sessionId?: string | null) {
   const [items, setItems] = useState<ApprovalItem[]>([])
   const [msg, setMsg] = useState("")
 
   const load = useCallback(() => {
-    listApprovals()
+    listApprovals(sessionId)
       .then((r) => setItems(r.approvals))
       .catch(() => {}) // 轮询失败静默:下次再试
-  }, [])
+  }, [sessionId])
 
   useEffect(() => {
     load()
@@ -202,5 +202,5 @@ export function useQuestionAnswers(questions: ParsedQuestion[]) {
           )
           .join("\n")
 
-  return { picked, multi, custom, customText, count, pick, toggle, goCustom, writeCustom, reset, ready, submitMsg }
+  return { picked, multi, custom, customText, count, answered, pick, toggle, goCustom, writeCustom, reset, ready, submitMsg }
 }

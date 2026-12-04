@@ -45,7 +45,7 @@ def test_老库停在e010_启动upgrade补出trace_id(tmp_path):
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
     # head:…e013(模式列)→ e014(端口登记)→ e015(uuid 对账两列)
-    assert ver == "e016" and "trace_id" in cols and "msg_uuid" in cols
+    assert ver == "e017" and "trace_id" in cols and "msg_uuid" in cols
 
 
 def test_新库无版本戳_启动stamp到head不动表(tmp_path):
@@ -61,4 +61,4 @@ def test_新库无版本戳_启动stamp到head不动表(tmp_path):
     ver = c.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     cols = [r[1] for r in c.execute("PRAGMA table_info(turn_event)")]
     c.close()
-    assert ver == "e016" and "trace_id" in cols  # head 随 e016 前移(提交落库表)
+    assert ver == "e017" and "trace_id" in cols  # head 随 e016 前移(提交落库表)

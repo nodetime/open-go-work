@@ -172,3 +172,77 @@ def test_auto窗只放行白名单写操作_未知请求弹卡问人():
     aid2 = svc.create("control_request", {"whatever": 1})
     item2 = next(a for a in svc.list() if a["id"] == aid2)
     assert item2["status"] == "pending"
+
+
+# --------------------------------------------- ADR-016:归属过滤 + 落库底稿
+class _FakeLedger:
+    """ApprovalLedger 桩:记录两写调用,mark_final 可断言回填。"""
+
+    def __init__(self) -> None:
+        self.pending: list[dict] = []
+        self.finals: list[dict] = []
+
+    def insert_pending(self, *, session_id, project_id, sender, kind,
+                       tool_name, input_json, question_text) -> int:
+        self.pending.append(dict(session_id=session_id, project_id=project_id,
+                                 sender=sender, kind=kind, tool_name=tool_name,
+                                 input_json=input_json, question_text=question_text))
+        return 100 + len(self.pending)
+
+    def mark_final(self, ledger_id, *, status, verdict, answer_message, source) -> None:
+        self.finals.append(dict(ledger_id=ledger_id, status=status,
+                                verdict=verdict, answer_message=answer_message,
+                                source=source))
+
+
+def test_会话归属_列表带参只回本会话():
+    svc = _svc()
+    svc.create("AskUserQuestion", {"questions": [{"question": "A?", "header": "h",
+                 "options": [{"label": "x"}]}]}, session_id="sid-a")
+    svc.create("AskUserQuestion", {"questions": [{"question": "B?"}]}, session_id="sid-b")
+    svc.create("Write", {"file_path": "/tmp/a"})  # 无归属(旧桥)=全局
+    a = svc.list("sid-a")
+    assert len(a) == 1 and a[0]["session_id"] == "sid-a"
+    assert len(svc.list()) == 3  # 无参=全量(控制台视角)
+
+
+def test_落库底稿_创建即pending行_裁决回填终态():
+    led = _FakeLedger()
+    svc = _svc(ledger=led)
+    aid = svc.create("AskUserQuestion", {"questions": [
+        {"question": "选哪些平台?", "header": "平台",
+         "options": [{"label": "iOS"}, {"label": "Web"}], "multiSelect": True}]},
+        session_id="sid-1", project_id=2, sender="u1")
+    assert len(led.pending) == 1
+    row = led.pending[0]
+    assert row["kind"] == "question" and row["session_id"] == "sid-1"
+    assert "multiSelect" in row["input_json"]  # 原始载荷全量入库
+    assert "平台" in row["question_text"] and "选哪些平台" in row["question_text"]
+    svc.decide(aid, "answer", "用户已选择:iOS、Web")
+    assert led.finals[-1]["ledger_id"] == 101
+    assert led.finals[-1]["verdict"] == "deny"  # answer=deny 语义带答案
+    assert led.finals[-1]["answer_message"] == "用户已选择:iOS、Web"
+    assert led.finals[-1]["source"] == "web"
+
+
+def test_落库底稿_超时回填auto_timeout():
+    led = _FakeLedger()
+    svc = _svc(ledger=led, window_sec=0.01)
+    svc.create("Write", {"file_path": "/tmp/b"}, session_id="sid-2")
+    asyncio.run(svc.await_verdict(svc.list("sid-2")[0]["id"]))
+    assert led.finals[-1]["source"] == "auto_timeout"
+    assert led.finals[-1]["status"] == "timeout"
+
+
+def test_落库失败不阻塞裁决链():
+    class _Boom:
+        def insert_pending(self, **kw):
+            raise RuntimeError("db down")
+
+        def mark_final(self, *a, **kw):
+            raise RuntimeError("db down")
+
+    svc = _svc(ledger=_Boom())
+    aid = svc.create("Write", {"file_path": "/tmp/c"})
+    v = svc.decide(aid, "deny", "用户已拒绝")
+    assert v is not None and v["behavior"] == "deny"  # 内存裁决照常
