@@ -67,7 +67,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
   /** 项目详情态(IA 2026-11-23):整页切换,返回回到会话。 */
   if (workbench.detailPid != null && workbench.detailNode) {
     return (
-      <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] flex-col">
+      <div className="flex h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] flex-col">
         <header className="flex items-center gap-1 border-b border-border pb-2">
           <button
             title="返回会话"
@@ -108,7 +108,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     executing,
   }
   return (
-    <div className="flex h-[calc(100dvh-8.75rem-env(safe-area-inset-bottom))] flex-col">
+    <div className="flex h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] flex-col">
       {/* 顶栏:会话入口 + 面包屑 + 文件面板;CC 长链接状态点随行 */}
       <header className="border-b border-border py-1 pb-1.5">
         <div className="flex items-center gap-1">

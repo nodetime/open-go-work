@@ -145,3 +145,50 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .anim-slide-left { animation: none; }
 }
+
+/* ============ 滚动条品牌化(2026-12-05,01:09 实报"原生太丑") ============
+ * 优秀实践(Linear/Notio 系):8px 细条、轨道透明、圆角胶囊 thumb、
+ * hover 加深、颜色融主题——彻底替换浏览器原生(灰底+三角箭头)。
+ * 浅色区灰绿、深色 sidebar 半透明浅色;Firefox 走 thin+配色。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(111, 127, 119, 0.35) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(111, 127, 119, 0.35);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(111, 127, 119, 0.6);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* 深色墨绿侧栏:thumb 用浅色半透明,不突兀 */
+.bg-sidebar ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  background-clip: padding-box;
+}
+.bg-sidebar ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+  background-clip: padding-box;
+}
+.bg-sidebar * {
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+/* 原生上下三角箭头按钮一并清形(Windows Chrome 默认带箭头) */
+::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+  width: 0;
+}
