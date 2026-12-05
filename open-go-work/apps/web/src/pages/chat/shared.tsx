@@ -19,7 +19,7 @@ import { fetchFile } from "@/lib/filesApi"
 import type { Turn } from "@/lib/turns"
 import { cn } from "@/lib/utils"
 import { extractAttach, stripAttachInjection } from "@/lib/attach"
-import { extractQuotes, quoteLabel, type FileQuote } from "@/lib/quote"
+import { extractQuotes, quoteIcon, quoteLabel, quoteSource, type FileQuote } from "@/lib/quote"
 import { DocViewer } from "@/components/DocViewer"
 import { Brain, CheckCircle2, Cog, FilePen, FileText, Gauge, Maximize2, XCircle } from "lucide-react"
 import { cmdPrefix } from "@/hooks/useChat"
@@ -1240,14 +1240,13 @@ function openQuote(q: FileQuote) {
  *  onRemove 只在输入卡草稿传(× 移除,评审 must-fix:反悔要有手段),
  *  气泡回显是已发送历史,不可移除不传。 */
 function QuoteChip({ q, onRemove }: { q: FileQuote; onRemove?: (q: FileQuote) => void }) {
-  const src = q.from === 0 && q.to === 0 ? "预览中选中的文字段落" : `源码第 ${q.from}-${q.to} 行`
   return (
     <span
-      title={`${q.path}(${src}),点击打开定位`}
+      title={`${q.path}(${quoteSource(q)}),点击打开定位`}
       className="flex shrink-0 items-center gap-1 rounded-full bg-muted py-0.5 pl-2 text-[11px] text-muted-foreground transition-colors hover:bg-border hover:text-foreground"
     >
       <button type="button" onClick={() => openQuote(q)} className="pr-0.5">
-        📄 {quoteLabel(q)}
+        {quoteIcon(q)} {quoteLabel(q)}
       </button>
       {onRemove != null && (
         <button

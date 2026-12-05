@@ -7,6 +7,7 @@
  *  跳转接口、预览滚动位置会话级记忆(source/md 态)。 */
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref, type UIEventHandler } from "react"
 import { Md } from "@/components/Md"
+import { HtmlAnnotate } from "@/components/HtmlAnnotate"
 import type { FileContent, FileEntry } from "@/lib/filesApi"
 import {
   fetchGitDiff,
@@ -683,14 +684,8 @@ export function FilePreviewBody({
       )
     }
   } else if (kind === "html" && viewMode === "preview") {
-    body = (
-      <iframe
-        title={path}
-        srcDoc={content}
-        sandbox="allow-scripts allow-popups"
-        className="min-h-0 w-full flex-1 border-0 bg-white"
-      />
-    )
+    // 三件套容器(2026-12-06):iframe(注入 inspect 桥)+绘制 overlay+可拖工具条
+    body = <HtmlAnnotate path={path} content={content} />
   } else if (kind === "md" && viewMode === "preview") {
     // Orca 同构:文件预览与聊天正文共用 streamdown 渲染器(方案 A),
     // 窄栏字号收紧一档;宽读区(全屏层)由调用侧覆盖 className 放宽。

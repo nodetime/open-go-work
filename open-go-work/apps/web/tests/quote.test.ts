@@ -6,11 +6,16 @@ import { test } from "node:test"
 import { stripAttachInjection } from "../src/lib/attach.ts"
 import type { FileQuote } from "../src/lib/quote.ts"
 import {
+  drawQuote,
+  elementQuote,
   extractQuotes,
   lineRange,
   mdQuote,
+  noteQuote,
   parseDataLine,
+  quoteIcon,
   quoteLabel,
+  quoteSource,
   serializeQuotes,
 } from "../src/lib/quote.ts"
 
@@ -144,4 +149,72 @@ test("两层还原组合(B4 回显路径,§4.4 顺序):先 stripAttachInjection 
   // 只有附件没有引用:两层还原后原话照旧(普通链路零回归)
   const onlyAttach = extractQuotes(stripAttachInjection(`一句话\n${attachBlock}`))
   assert.deepEqual(onlyAttach, { clean: "一句话", quotes: [] })
+})
+
+// ---------------- P1.5 HTML 三件套(element/note/draw) ----------------
+
+test("element 序列化/反解往返:html+样式摘要对称", () => {
+  const q = elementQuote("web/index.html", "button.btn", '<button class="btn">确定</button>', "color:rgb(51, 51, 51);font-size:14px")
+  const text = serializeQuotes("改这个按钮", [q])
+  assert.ok(text.includes("(引用 web/index.html 网页元素 <button.btn>,请按片段与样式修改)"), text)
+  const { clean, quotes } = extractQuotes(text)
+  assert.equal(clean, "改这个按钮")
+  assert.equal(quotes.length, 1)
+  assert.equal(quotes[0].variant, "element")
+  assert.equal(quotes[0].cls, "button.btn")
+  assert.equal(quotes[0].text, '<button class="btn">确定</button>')
+  assert.equal(quotes[0].style, "color:rgb(51, 51, 51);font-size:14px")
+})
+
+test("note 聚簇:同 path 多条并成一块,反解拆回多条", () => {
+  const qs = [
+    noteQuote("web/index.html", "button.btn", "按钮颜色太浅"),
+    noteQuote("web/index.html", "h1", "标题换行奇怪"),
+  ]
+  const text = serializeQuotes("两处要改", qs)
+  assert.ok(text.includes("(注释 web/index.html 共 2 条)"), text)
+  assert.ok(text.includes("> 1① <button.btn>: 按钮颜色太浅"))
+  assert.ok(text.includes("> 2① <h1>: 标题换行奇怪"))
+  const { clean, quotes } = extractQuotes(text)
+  assert.equal(clean, "两处要改")
+  assert.equal(quotes.length, 2)
+  assert.equal(quotes[0].variant, "note")
+  assert.equal(quotes[0].cls, "button.btn")
+  assert.equal(quotes[0].text, "按钮颜色太浅")
+  assert.equal(quotes[1].text, "标题换行奇怪")
+})
+
+test("draw 聚簇:shapes 逐行+说明,反解逐条拆回", () => {
+  const qs = [
+    drawQuote("web/index.html", [{ kind: "rect", x: 320, y: 88, w: 210, h: 46 }], "按钮和文字重叠"),
+    drawQuote("web/index.html", [{ kind: "arrow", x: 10, y: 20, w: 120, h: 60 }], ""),
+  ]
+  const text = serializeQuotes("圈出来两处", qs)
+  assert.ok(text.includes("(圈选 web/index.html 页面区域 2 处)"), text)
+  assert.ok(text.includes("> 矩形(左 320,上 88,宽 210,高 46)"))
+  assert.ok(text.includes("> 说明: 按钮和文字重叠"))
+  const { clean, quotes } = extractQuotes(text)
+  assert.equal(clean, "圈出来两处")
+  assert.equal(quotes.length, 2)
+  assert.equal(quotes[0].variant, "draw")
+  // text 语义=圈选说明(显示/CC 理解优先;坐标行在说明缺位时兜底为 text)
+  assert.equal(quotes[0].text, "按钮和文字重叠")
+  assert.equal(quotes[1].text, "箭头(左 10,上 20,宽 120,高 60)")
+})
+
+test("旧格式(P0)回归:无 variant 消息反解不回归", () => {
+  const p0 = "看下这段\n(引用 src/api/routes.py 第 860-875 行,请用 Read 工具查看原文)\n> async def file_read\n\n(引用 docs/notes.md 预览选中,请用 Read 工具查看原文)\n> 某段文字"
+  const { clean, quotes } = extractQuotes(p0)
+  assert.equal(clean, "看下这段")
+  assert.equal(quotes.length, 2)
+  assert.equal(quotes[0].from, 860) // 旧数据无 variant 字段,variantOf 按 from 回退 lines
+  assert.equal(quotes[1].from, 0) // 回退 text
+})
+
+test("chip 图标/来源按 variant 区分", () => {
+  assert.equal(quoteIcon(elementQuote("a.html", "div", "<div/>", "")), "🧲")
+  assert.equal(quoteIcon(noteQuote("a.html", "div", "x")), "📝")
+  assert.equal(quoteIcon(drawQuote("a.html", [], "")), "✏️")
+  assert.equal(quoteLabel(elementQuote("a.html", "div", "<div/>", "")), "a.html·元素")
+  assert.equal(quoteSource(noteQuote("a.html", "div.x", "文字")), "元素 <div.x> 上的注释")
 })
