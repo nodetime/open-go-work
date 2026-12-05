@@ -99,7 +99,6 @@ class ChatOut(BaseModel):
     """
 
     reply: str
-    session_id: str | None = None
     duration_sec: float = 0.0
     plan_id: int | None = None
     async_: bool = False

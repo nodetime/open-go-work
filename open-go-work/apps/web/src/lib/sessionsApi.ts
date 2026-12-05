@@ -201,7 +201,6 @@ export function resumeQueue(
  *  reply 有值——发版窗口的兼容路径仍按旧形态落位。 */
 export interface ChatSendResult {
   reply: string
-  session_id?: string | null
   duration_sec?: number
   plan_id?: number | null
   async_?: boolean

@@ -411,6 +411,13 @@ async def send_file(request: Request, to: str, path: str,
                             detail=f"file={f.name}", source="api_push")
         ledger.finish_outbound(out_id, status="replied")
         return JSONResponse({"ok": True, "file": f.name})
+    except asyncio.CancelledError:
+        # 12-05 审计修复:与 /api/send 同构出口漏改——CancelledError 是
+        # BaseException 系,穿透 except Exception 后流水行永久卡 sending
+        ledger.add_delivery(out_id, channel="ilink", status="failed",
+                            detail="请求被取消(服务关停)", source="api_push")
+        ledger.finish_outbound(out_id, status="failed")
+        raise
     except Exception as e:
         ledger.add_delivery(out_id, channel="ilink", status="failed",
                             detail=f"{str(e)[:180]}", source="api_push")
@@ -466,7 +473,6 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             raise HTTPException(502, f"压缩失败:{e}") from e
         return ChatOut(
             reply="✅ 已压缩:历史浓缩为摘要,接着聊不受影响。",
-            session_id=session.cc_session_id,
             duration_sec=round(time.monotonic() - start, 2),
         )
     # 微信专属指令(/切换 /新会话 /模型…):web 端有对应的 UI 操作,
@@ -566,8 +572,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     bg.add(task)
     task.add_done_callback(bg.discard)
     return ChatOut(
-        reply="", session_id=session.cc_session_id,
-        async_=True, turn_no=turn_no or None, msg_uuid=msg_uuid,
+        reply="", async_=True, turn_no=turn_no or None, msg_uuid=msg_uuid,
         state="queued",
     )
 
@@ -1854,8 +1859,11 @@ async def session_turns(
     组装本体在 build_turns_view(HTTP 与 P2 WS 推送共用,响应同构)。
     """
     _admin(request)
-    return build_turns_view(
-        request.app.state, session_id, limit=limit, before_seq=before_seq)
+    # 12-05 审计修复:组装是同步 DB IO,原直接在事件循环上跑——轮询接口
+    # 每 5s 一次每会话都在打,卡顿尖峰都叠这里;WS 侧同函数已包,HTTP 侧补齐
+    return await asyncio.to_thread(
+        build_turns_view, request.app.state, session_id,
+        limit=limit, before_seq=before_seq)
 
 
 def build_turns_view(

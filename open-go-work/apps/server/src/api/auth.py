@@ -15,6 +15,8 @@
 """
 from __future__ import annotations
 
+import hmac
+
 from fastapi import HTTPException, Request
 
 LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
@@ -28,7 +30,8 @@ def admin_key_accepted(admin_key: str, supplied: str, client_host: str) -> bool:
     """
     if not admin_key:
         return client_host in LOOPBACK_HOSTS
-    return supplied == admin_key
+    # 12-05 审计修复:常数时间比较防时序侧信道(逐字节早退的 == 会泄露前缀)
+    return hmac.compare_digest(supplied.encode(), admin_key.encode())
 
 
 def require_admin(request: Request) -> None:
