@@ -217,9 +217,11 @@ function ShapeView({ s }: { s: DrawShape }) {
         strokeLinejoin="round"
       />
     )
-  // arrow:主线 + 三角头(按方向自动)
+  // arrow:主线 + 两撇头(角度=atan2 带符号差值,方向严格跟手;头长随线长
+  // 自适应——短线头不比线长,长线头不细弱)
   const x2 = s.x + (s.w ?? 0), y2 = s.y + (s.h ?? 0)
-  const ang = Math.atan2(s.h ?? 0, s.w ?? 0), L = 12
+  const ang = Math.atan2(s.h ?? 0, s.w ?? 0)
+  const L = Math.min(14, Math.max(7, Math.hypot(s.w ?? 0, s.h ?? 0) * 0.25))
   return (
     <g stroke={C} strokeWidth={2.5} fill="none" strokeLinecap="round">
       <line x1={s.x} y1={s.y} x2={x2} y2={y2} />
@@ -369,7 +371,12 @@ export function HtmlAnnotate({
   }
   function onDrawUp() {
     if (draft == null) return
-    const tiny = draft.kind === "pen" ? (draft.points ?? []).length < 4 : (draft.w ?? 0) < 6 && (draft.h ?? 0) < 6
+    // 误触判定取绝对值:箭头 w/h 带方向符号(向左/向上为负),不 abs 时
+    // 负方向箭头恒被判 tiny 丢弃(画了就消失)——用户实报「方向性是绝对的」
+    const tiny =
+      draft.kind === "pen"
+        ? (draft.points ?? []).length < 4
+        : Math.abs(draft.w ?? 0) < 6 && Math.abs(draft.h ?? 0) < 6
     drawStart.current = null
     if (tiny) {
       setDraft(null) // 误触/单击:丢弃
