@@ -20,6 +20,7 @@ from api.schemas import (
     UpstreamModelItem,
     UpstreamModelsResponse,
 )
+from api.state import state  # 类型化服务定位器(12-05)
 from application.ports import ModelProber, ModelStore
 from domain.model_router import ModelEntry
 from domain.skill_router import SkillPack
@@ -41,7 +42,7 @@ def _pack_items(packs: list[SkillPack]) -> list[SkillPackItem]:
 @router.get("/api/packs", response_model=list[SkillPackItem])
 async def packs_list(request: Request) -> list[SkillPackItem]:
     _admin(request)
-    return _pack_items(request.app.state.skill_packs.list_packs())
+    return _pack_items(state(request).skill_packs.list_packs())
 
 
 @router.post("/api/packs", response_model=None)
@@ -50,7 +51,7 @@ async def packs_upsert(request: Request, name: str, title: str = "",
     """目录 upsert:keywords 逗号分隔。目录须与 pack_root 下实际目录同名。"""
     _admin(request)
     kws = tuple(k.strip() for k in keywords.split(",") if k.strip())
-    request.app.state.skill_packs.upsert_pack(
+    state(request).skill_packs.upsert_pack(
         name.strip()[:32], title.strip()[:64], alias=alias.strip()[:32], keywords=kws
     )
     return {"ok": True}
@@ -59,7 +60,7 @@ async def packs_upsert(request: Request, name: str, title: str = "",
 @router.delete("/api/packs", response_model=None)
 async def packs_delete(request: Request, name: str) -> object:
     _admin(request)
-    if not request.app.state.skill_packs.delete_pack(name):
+    if not state(request).skill_packs.delete_pack(name):
         raise HTTPException(404, "包不存在")
     return {"ok": True}
 
@@ -84,8 +85,8 @@ def _model_item(e: ModelEntry) -> ModelItem:
 async def models_list(request: Request) -> ModelsResponse:
     """模型目录 + 网关状态(管理台模型页一屏取全;密钥不回传)。"""
     _admin(request)
-    store: ModelStore = request.app.state.models
-    gateway = request.app.state.gateway
+    store: ModelStore = state(request).models
+    gateway = state(request).gateway
     return ModelsResponse(
         gateway=GatewayStatus(state=gateway.state(), port=gateway.port()),
         models=[_model_item(e) for e in store.list_all()],
@@ -93,15 +94,15 @@ async def models_list(request: Request) -> ModelsResponse:
 
 
 def _gateway_status(request: Request) -> GatewayStatus:
-    return GatewayStatus(state=request.app.state.gateway.state(),
-                         port=request.app.state.gateway.port())
+    return GatewayStatus(state=state(request).gateway.state(),
+                         port=state(request).gateway.port())
 
 
 @router.post("/api/gateway/start", response_model=GatewayStatus)
 async def gateway_start(request: Request) -> GatewayStatus:
     """手动启动网关(幂等:running 时 no-op;await 到状态结算,最长约 30s)。"""
     _admin(request)
-    gw = request.app.state.gateway
+    gw = state(request).gateway
     if not gw.is_running():
         await gw.start()
     return _gateway_status(request)
@@ -112,7 +113,7 @@ async def gateway_stop(request: Request) -> GatewayStatus:
     """手动停止网关:CC 消息链路将抛 GatewayUnavailableError(不降级直连,
     ADR-014 D2);解读类功能走 model_config 直连通道。"""
     _admin(request)
-    await request.app.state.gateway.stop()
+    await state(request).gateway.stop()
     return _gateway_status(request)
 
 
@@ -122,7 +123,7 @@ async def models_key(request: Request, model_id: int) -> dict:
     不破;单条查看是显式动作,语义等同凭证页的显示——管理台前端小眼睛)。"""
     _admin(request)
     entry = next(
-        (x for x in request.app.state.models.list_all() if x.id == model_id), None)
+        (x for x in state(request).models.list_all() if x.id == model_id), None)
     if entry is None:
         raise HTTPException(404, "模型不存在")
     return {"api_key": entry.api_key}
@@ -140,7 +141,7 @@ async def models_create(request: Request, body: ModelCreateIn) -> ModelItem:
     """新增模型条目;置默认/视觉位时经 store 先清后置收回旧行,随后热重启网关。"""
     _admin(request)
     _reject_url_key(body.api_key)
-    store: ModelStore = request.app.state.models
+    store: ModelStore = state(request).models
     try:
         mid = store.create(
             ModelEntry(
@@ -163,7 +164,7 @@ async def models_create(request: Request, body: ModelCreateIn) -> ModelItem:
         store.update(mid, is_default=True)
     if body.is_vision:
         store.update(mid, is_vision=True)
-    await request.app.state.gateway.restart()  # T9 挂账:首个调用方,await 到状态结算
+    await state(request).gateway.restart()  # T9 挂账:首个调用方,await 到状态结算
     entry = store.get(mid)
     assert entry is not None  # 开头刚创建,delete 不可能在中间发生
     return _model_item(entry)
@@ -175,7 +176,7 @@ async def models_patch(
 ) -> ModelItem:
     """部分更新:未传不动;api_key 非空=更新、空串=不变(清除走 DELETE);后热重启网关。"""
     _admin(request)
-    store: ModelStore = request.app.state.models
+    store: ModelStore = state(request).models
     if store.get(model_id) is None:
         raise HTTPException(404, f"模型 {model_id} 不存在")
     fields = body.model_dump(exclude_unset=True)
@@ -194,7 +195,7 @@ async def models_patch(
         _reject_url_key(fields["api_key"])
     if fields:  # 置 is_default/is_vision 时 store 先清后置,唯一性成立
         store.update(model_id, **fields)
-        await request.app.state.gateway.restart()  # no-op(null 检查/空串 pop 后无字段)不重启
+        await state(request).gateway.restart()  # no-op(null 检查/空串 pop 后无字段)不重启
     entry = store.get(model_id)
     assert entry is not None  # 开头已校验存在,patch 不会删行
     return _model_item(entry)
@@ -204,10 +205,10 @@ async def models_patch(
 async def models_delete(request: Request, model_id: int) -> object:
     """删除模型条目(密钥随行删除,唯一的清 key 通道);后热重启网关。"""
     _admin(request)
-    store: ModelStore = request.app.state.models
+    store: ModelStore = state(request).models
     if not store.delete(model_id):
         raise HTTPException(404, f"模型 {model_id} 不存在")
-    await request.app.state.gateway.restart()
+    await state(request).gateway.restart()
     return {"ok": True}
 
 
@@ -219,7 +220,7 @@ async def models_draft_probe(request: Request, body: ModelDraftProbeIn) -> Probe
     (改了 base_url/模型名想先试试连通,key 没动就不用重粘)。
     """
     _admin(request)
-    store: ModelStore = request.app.state.models
+    store: ModelStore = state(request).models
     saved = store.get(body.id) if body.id is not None else None
     if body.id is not None and saved is None:
         raise HTTPException(404, f"模型 {body.id} 不存在")
@@ -230,7 +231,7 @@ async def models_draft_probe(request: Request, body: ModelDraftProbeIn) -> Probe
         base_url=body.base_url.strip() or (saved.base_url if saved else ""),
         api_key=body.api_key.strip() or (saved.api_key if saved else ""),
     )
-    prober: ModelProber = request.app.state.prober
+    prober: ModelProber = state(request).prober
     r = await prober.probe(entry)
     return ProbeResultOut(ok=r.ok, latency_ms=r.latency_ms, detail=r.detail)
 
@@ -239,11 +240,11 @@ async def models_draft_probe(request: Request, body: ModelDraftProbeIn) -> Probe
 async def models_probe(request: Request, model_id: int) -> ProbeResultOut:
     """探测单条可用性:直打上游(不依赖网关状态,网关挂时正好定位);只读不动网关。"""
     _admin(request)
-    store: ModelStore = request.app.state.models
+    store: ModelStore = state(request).models
     entry = store.get(model_id)
     if entry is None:
         raise HTTPException(404, f"模型 {model_id} 不存在")
-    prober: ModelProber = request.app.state.prober
+    prober: ModelProber = state(request).prober
     r = await prober.probe(entry)
     return ProbeResultOut(ok=r.ok, latency_ms=r.latency_ms, detail=r.detail)
 
@@ -252,14 +253,14 @@ async def models_probe(request: Request, model_id: int) -> ProbeResultOut:
 async def models_upstream(request: Request) -> UpstreamModelsResponse:
     """拉上游最新模型列表:凭据取首个带凭据的启用条目;标注是否已在目录。"""
     _admin(request)
-    store: ModelStore = request.app.state.models
+    store: ModelStore = state(request).models
     entry = next(
         (e for e in store.list_all() if e.enabled and e.base_url and e.api_key), None)
     if entry is None:
         raise HTTPException(
             400, "无启用条目带凭据:先跑 scripts/seed_models.py 或先配一条")
     try:
-        prober: ModelProber = request.app.state.prober
+        prober: ModelProber = state(request).prober
         ids = await prober.fetch_models(entry.base_url, entry.api_key)
     except HttpxHTTPError as e:
         raise HTTPException(502, f"上游不可达: {e}") from e

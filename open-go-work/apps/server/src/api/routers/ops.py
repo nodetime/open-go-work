@@ -26,6 +26,7 @@ from api.schemas import (
     SystemDoctorOut,
     SystemRestartIn,
 )
+from api.state import state  # 类型化服务定位器(12-05)
 from application.cc_version_service import CCVersionService
 from application.ports import ScriptRunner
 from application.schedule_service import ScheduleService
@@ -39,7 +40,7 @@ router = APIRouter()
 async def schedule_list(request: Request) -> list[CronJobItem]:
     """任务列表:cron 人话 + 上次/下次运行,前端定时页直读。"""
     _admin(request)
-    svc: ScheduleService = request.app.state.schedule
+    svc: ScheduleService = state(request).schedule
     return [CronJobItem(**j) for j in svc.list_jobs()]
 
 
@@ -51,7 +52,7 @@ async def schedule_create(request: Request, body: CronCreateIn) -> CronJobItem:
     执行零模型开销——运维类周期活不为确定性步骤花 token。
     """
     _admin(request)
-    svc: ScheduleService = request.app.state.schedule
+    svc: ScheduleService = state(request).schedule
     try:
         j = svc.create(
             body.name.strip(), body.cron.strip(), body.prompt.strip(),
@@ -70,7 +71,7 @@ async def schedule_update(request: Request, job_id: int, body: CronUpdateIn) -> 
     启停与执行历史不受影响。
     """
     _admin(request)
-    svc: ScheduleService = request.app.state.schedule
+    svc: ScheduleService = state(request).schedule
     try:
         j = svc.update(
             job_id, body.name.strip(), body.cron.strip(), body.prompt.strip(),
@@ -87,7 +88,7 @@ async def schedule_update(request: Request, job_id: int, body: CronUpdateIn) -> 
 async def schedule_scripts(request: Request) -> list[ScriptItem]:
     """可绑定的受控脚本清单:控制台登记脚本任务时的下拉源。"""
     _admin(request)
-    runner: ScriptRunner = request.app.state.scripts
+    runner: ScriptRunner = state(request).scripts
     return [ScriptItem(**s) for s in runner.list()]
 
 
@@ -97,7 +98,7 @@ async def schedule_scripts(request: Request) -> list[ScriptItem]:
 async def oss_status(request: Request) -> dict:
     """检测:依赖(CLI)/配置(掩码)/上次测通路结果。"""
     _admin(request)
-    return request.app.state.oss.status()
+    return state(request).oss.status()
 
 
 @router.post("/api/oss/config")
@@ -105,7 +106,7 @@ async def oss_config(request: Request, body: OssConfigIn) -> dict:
     """保存配置:写入托管 env(600 权限);AK/SK 只进不回。"""
     _admin(request)
     try:
-        request.app.state.oss.save(
+        state(request).oss.save(
             body.access_key_id.strip(), body.secret.strip(),
             body.bucket.strip(), body.endpoint.strip(),
         )
@@ -118,7 +119,7 @@ async def oss_config(request: Request, body: OssConfigIn) -> dict:
 async def oss_install(request: Request) -> dict:
     """安装缺失依赖(后台):oss2 走 pip --user,CLI 从 skill 脚本建链接。"""
     _admin(request)
-    ok, msg = request.app.state.oss.install()
+    ok, msg = state(request).oss.install()
     if not ok:
         raise HTTPException(409, msg)
     return {"ok": True, "msg": msg}
@@ -128,7 +129,7 @@ async def oss_install(request: Request) -> dict:
 async def oss_test(request: Request) -> dict:
     """测通路:check 连通 + 上传探针文件,返回可点开的测试链接。"""
     _admin(request)
-    return await request.app.state.oss.test()
+    return await state(request).oss.test()
 
 
 # ---------------------------------------------------------------- CC 运行时版本
@@ -144,8 +145,8 @@ _CRED_LABELS = {
 async def skill_backup_status(request: Request) -> dict:
     """上次备份记录 + 包内 manifest(详情口数据源);空=从未备份。"""
     _admin(request)
-    rec = request.app.state.skill_last()
-    rec.setdefault("manifest", request.app.state.skill_manifest())
+    rec = state(request).skill_last()
+    rec.setdefault("manifest", state(request).skill_manifest())
     return rec
 
 
@@ -154,7 +155,7 @@ async def skill_backup_run(request: Request) -> dict:
     """一键备份闭环:打包(排除 .env/__pycache__)→ OSS 私有对象(180 天)→ 记录。"""
     _admin(request)
     try:
-        rec = await request.app.state.skill_backup()
+        rec = await state(request).skill_backup()
     except Exception as e:
         raise HTTPException(502, f"备份失败:{e}") from e
     return {"ok": True, **rec}
@@ -165,8 +166,8 @@ async def skill_restore_plan(request: Request) -> dict:
     """拉最新备份并与本地逐文件比对:backup_only/differs/same/local_only。"""
     _admin(request)
     try:
-        archive = await request.app.state.skill_fetch()
-        plan = request.app.state.skill_plan(archive)
+        archive = await state(request).skill_fetch()
+        plan = state(request).skill_plan(archive)
     except Exception as e:
         raise HTTPException(502, f"比对失败:{e}") from e
     return plan
@@ -180,8 +181,8 @@ async def skill_restore(request: Request, body: dict) -> dict:
     if not paths:
         raise HTTPException(400, "未选择要恢复的文件")
     try:
-        archive = await request.app.state.skill_fetch()
-        done = request.app.state.skill_restore(archive, paths)
+        archive = await state(request).skill_fetch()
+        done = state(request).skill_restore(archive, paths)
     except Exception as e:
         raise HTTPException(502, f"恢复失败:{e}") from e
     return {"ok": True, "restored": done}
@@ -191,8 +192,8 @@ async def skill_restore(request: Request, body: dict) -> dict:
 async def vitals(request: Request) -> dict:
     """命脉灯(ADR-005):微信(进)/OSS(出);OSS 探针带 TTL 缓存防轮询打爆。"""
     _admin(request)
-    wechat = request.app.state.bridge.status().get("state", "offline")
-    return await request.app.state.vitals.snapshot_async(wechat)
+    wechat = state(request).bridge.status().get("state", "offline")
+    return await state(request).vitals.snapshot_async(wechat)
 
 
 # ---------------------------------------------------------------- 系统运维(设置页)
@@ -227,7 +228,7 @@ async def system_doctor(request: Request) -> SystemDoctorOut:
     import subprocess as _sp
 
     items: list[SystemDoctorItem] = []
-    st = request.app.state.settings
+    st = state(request).settings
 
     def add(name: str, ok: bool, detail: str = "") -> None:
         items.append(SystemDoctorItem(name=name, ok=ok, detail=detail))
@@ -310,7 +311,7 @@ async def system_restart(request: Request, body: SystemRestartIn) -> dict:
 async def creds_status(request: Request) -> dict:
     """凭证配置中心:三件凭证的掩码与状态(ADR-005 配置时层;值永不回传)。"""
     _admin(request)
-    cs = request.app.state.creds  # 组装根代持(架构红线:api 不碰 infrastructure)
+    cs = state(request).creds  # 组装根代持(架构红线:api 不碰 infrastructure)
     out = []
     for name, label in _CRED_LABELS.items():
         if name == "oss_secret":
@@ -323,7 +324,7 @@ async def creds_status(request: Request) -> dict:
 async def cred_write(request: Request, name: str, body: dict) -> dict:
     """写凭证(空值=清除)。zhipu 同步 server .env(重启生效);oss 成对后透写 oss-share。"""
     _admin(request)
-    cs = request.app.state.creds
+    cs = state(request).creds
     try:
         cs.write_credential(name, str(body.get("value", "")))
     except KeyError as e:
@@ -337,21 +338,21 @@ async def cred_write(request: Request, name: str, body: dict) -> dict:
 async def cred_test(request: Request, name: str) -> dict:
     """测活:ok 绿 / invalid 红 / blocked 黄(网络风控受限,凭证未必坏)。"""
     _admin(request)
-    return await request.app.state.cred_probe(name)
+    return await state(request).cred_probe(name)
 
 
 @router.get("/api/pw/status")
 async def pw_status(request: Request) -> dict:
     """Playwright 运行时全景:库版本/可用版本/已装浏览器/headless 约定/busy。"""
     _admin(request)
-    return await asyncio.to_thread(request.app.state.pw.status)  # P1-1:子进程查询离循环
+    return await asyncio.to_thread(state(request).pw.status)  # P1-1:子进程查询离循环
 
 
 @router.post("/api/pw/install")
 async def pw_install(request: Request, body: PwInstallIn) -> dict:
     """装/升级:kind=lib(pip 用户级,version 空=最新)或 browser(下载到缓存)。"""
     _admin(request)
-    svc = request.app.state.pw
+    svc = state(request).pw
     if body.kind == "lib":
         ok, msg = svc.install_lib(body.version.strip())
     elif body.kind == "browser":
@@ -367,14 +368,14 @@ async def pw_install(request: Request, body: PwInstallIn) -> dict:
 async def pw_stale(request: Request) -> dict:
     """升级残留(已装但当前库不再引用的 chromium revision)。"""
     _admin(request)
-    return {"stale": await asyncio.to_thread(request.app.state.pw.stale)}  # P1-1
+    return {"stale": await asyncio.to_thread(state(request).pw.stale)}  # P1-1
 
 
 @router.post("/api/pw/clean-stale")
 async def pw_clean_stale(request: Request) -> dict:
     """一键清理升级残留(当前引用的绝不动)。"""
     _admin(request)
-    n, detail = request.app.state.pw.clean_stale()
+    n, detail = state(request).pw.clean_stale()
     return {"ok": True, "removed": n, "detail": detail}
 
 
@@ -382,7 +383,7 @@ async def pw_clean_stale(request: Request) -> dict:
 async def pw_uninstall(request: Request, body: PwUninstallIn) -> dict:
     """删浏览器缓存目录(name-revision);库不提供卸载(pip 环境共用)。"""
     _admin(request)
-    ok, _msg = request.app.state.pw.uninstall_browser(body.name.strip(), body.revision.strip())
+    ok, _msg = state(request).pw.uninstall_browser(body.name.strip(), body.revision.strip())
     if not ok:
         raise HTTPException(404, "缓存目录不存在")
     return {"ok": True}
@@ -392,7 +393,7 @@ async def pw_uninstall(request: Request, body: PwUninstallIn) -> dict:
 async def pw_install_deps(request: Request, body: dict) -> dict:
     """补齐 one-take 技能依赖(pip 用户级;系统包走 sudo -n,失败给手动命令)。"""
     _admin(request)
-    ok, msg = request.app.state.pw.install_deps(body.get("names") or [])
+    ok, msg = state(request).pw.install_deps(body.get("names") or [])
     if not ok:
         raise HTTPException(409, msg)
     return {"ok": True, "msg": f"已启动:{msg};进度看 /api/pw/status 的 last"}
@@ -402,7 +403,7 @@ async def pw_install_deps(request: Request, body: dict) -> dict:
 async def pw_headless(request: Request, body: PwHeadlessIn) -> dict:
     """有头/无头约定(写 ~/.config/open-go-work/pw.json,技能脚本读取)。"""
     _admin(request)
-    request.app.state.pw.set_headless(body.headless)
+    state(request).pw.set_headless(body.headless)
     return {"ok": True, "headless": body.headless}
 
 
@@ -410,7 +411,7 @@ async def pw_headless(request: Request, body: PwHeadlessIn) -> dict:
 async def cc_version_status(request: Request) -> CCVersionStatus:
     """当前/最新/操作状态;探测失败的字段为空串(不炸状态端点)。"""
     _admin(request)
-    svc: CCVersionService = request.app.state.cc_version
+    svc: CCVersionService = state(request).cc_version
     return CCVersionStatus(**await asyncio.to_thread(svc.status))  # P1-1:npm view 最坏 300s
 
 
@@ -431,19 +432,19 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
     section = ch.extract_section(md, version)
     if not section:
         raise HTTPException(404, f"changelog 无版本 {version} 段")
-    gw = request.app.state.gateway
+    gw = state(request).gateway
     report, error = "", ""
     if gw.state() == "running":  # 12-05 审计修复:原为绑定方法与串比较恒 False
         try:
             report = await asyncio.to_thread(
                 ch.interpret, section,
                 base_url=gw.base_url(), api_key=gw.api_key,
-                model=request.app.state.settings.claude_model)
+                model=state(request).settings.claude_model)
         except Exception as e:
             error = str(e)[:200]
     else:
         # 网关懒启动未开 → 直连默认模型(Anthropic 兼容,与 CC 直连同款)
-        entry = next((e for e in request.app.state.models.list_all()
+        entry = next((e for e in state(request).models.list_all()
                       if e.enabled and e.api_key
                       and (e.is_default or not e.is_vision)), None)
         if entry is None:
@@ -467,7 +468,7 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
 async def cc_version_list(request: Request) -> dict:
     """可安装的版本(新 → 旧,近 30 个):升级/回退下拉源。"""
     _admin(request)
-    svc: CCVersionService = request.app.state.cc_version
+    svc: CCVersionService = state(request).cc_version
     return {"versions": await asyncio.to_thread(svc.versions)}  # P1-1
 
 
@@ -475,7 +476,7 @@ async def cc_version_list(request: Request) -> dict:
 async def cc_install(request: Request, body: CCInstallIn) -> dict:
     """后台安装指定版本(空=最新):装→验→败则自动回退;busy 拒并发。"""
     _admin(request)
-    svc: CCVersionService = request.app.state.cc_version
+    svc: CCVersionService = state(request).cc_version
     ok, code, msg = svc.install(body.version)
     if not ok:
         raise HTTPException(409 if code == "busy" else 422, msg)
@@ -486,7 +487,7 @@ async def cc_install(request: Request, body: CCInstallIn) -> dict:
 async def schedule_toggle(request: Request, job_id: int, body: CronToggleIn) -> CronJobItem:
     """启停:停=从调度器卸载(库留档),启=重装。"""
     _admin(request)
-    svc: ScheduleService = request.app.state.schedule
+    svc: ScheduleService = state(request).schedule
     j = svc.set_enabled(job_id, body.enabled)
     if j is None:
         raise HTTPException(404, f"任务 {job_id} 不存在")
@@ -497,7 +498,7 @@ async def schedule_toggle(request: Request, job_id: int, body: CronToggleIn) -> 
 async def schedule_run_now(request: Request, job_id: int) -> dict:
     """立即执行一次(后台跑,历史照落):给「装好了先试试」一个按钮。"""
     _admin(request)
-    svc: ScheduleService = request.app.state.schedule
+    svc: ScheduleService = state(request).schedule
     if not svc.trigger(job_id):
         raise HTTPException(404, f"任务 {job_id} 不存在")
     return {"ok": True, "msg": "已触发,结果看执行历史"}
@@ -507,7 +508,7 @@ async def schedule_run_now(request: Request, job_id: int) -> dict:
 async def schedule_delete(request: Request, job_id: int) -> dict:
     """删除任务及其执行历史(不可逆)。"""
     _admin(request)
-    svc: ScheduleService = request.app.state.schedule
+    svc: ScheduleService = state(request).schedule
     if not svc.delete(job_id):
         raise HTTPException(404, f"任务 {job_id} 不存在")
     return {"ok": True}
@@ -517,7 +518,7 @@ async def schedule_delete(request: Request, job_id: int) -> dict:
 async def schedule_runs(request: Request, job_id: int) -> list[CronRunItem]:
     """执行历史:最近 N 次,含产出摘要与失败原因。"""
     _admin(request)
-    svc: ScheduleService = request.app.state.schedule
+    svc: ScheduleService = state(request).schedule
     if svc.get(job_id) is None:
         raise HTTPException(404, f"任务 {job_id} 不存在")
     return [

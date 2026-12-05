@@ -185,6 +185,10 @@ async def lifespan(app: FastAPI):
         runner=SystemdSiteRunner(),
         alerter=_WxAlerter(bridge, contacts),
     )
+    # 12-05 类型化第一步:独立构造(原先内联,组装根只能回挖私有属性)
+    sharer = OssShareSharer()  # workflow 战报分享链(ADR-003)
+    turn_events_store = SqliteTurnEventStore(engine)
+    project_assets = ProjectAssetManager(settings.upload_root)
     process_message = ProcessMessage(
         policy=ReplyPolicy(
             max_chars=settings.max_reply_chars,
@@ -193,7 +197,7 @@ async def lifespan(app: FastAPI):
         ),
         claude=claude_runner,
         replier=replier,
-        sharer=OssShareSharer(),
+        sharer=sharer,
         workflow_watch=watching_workflow,  # ADR-003:编排外化工厂(防腐层注入)
         rewind_transcript=transcript,  # /rewind:定位/计数/截断三函数(app.state 同款代持)
         transcript_exists=_t_exists,  # ADR-007:平台派 id 的防撞预检
@@ -207,8 +211,8 @@ async def lifespan(app: FastAPI):
         env_default_model=settings.claude_model,
         env_vision_model=settings.vision_model,
         reply_session_tag=settings.reply_session_tag,
-        turn_events=SqliteTurnEventStore(engine),
-        assets=ProjectAssetManager(settings.upload_root),
+        turn_events=turn_events_store,
+        assets=project_assets,
         site_service=app.state.site_service,
         site_base_url=settings.site_base_url or "http://127.0.0.1",
     )
@@ -250,7 +254,7 @@ async def lifespan(app: FastAPI):
     app.state.bridge_token = bridge_token
     app.state.plans = plans  # web chat 方案会话模式的待审方案落库(routes 代持)
     app.state.plan_service = PlanService(
-        claude=process_message._claude, plans=plans,
+        claude=claude_runner, plans=plans,
         approvals=app.state.approvals, transcript_exists=_t_exists,
         models=models, env_default_model=settings.claude_model)
     app.state.transcript_exists = _t_exists  # web chat 链的派 id 预检(routes 代持)
@@ -279,7 +283,7 @@ async def lifespan(app: FastAPI):
     app.state.git_error = GitError  # 类也挂上:routes 精确捕获且不见 infra
     app.state.repo_name = repo_name_of  # 远端地址 → 缺省项目名
     app.state.process_message = process_message
-    app.state.claude = process_message._claude  # web 对话端点直接复用同一 runner
+    app.state.claude = claude_runner  # web 对话端点直接复用同一 runner
     # 最近一次 CC 调度快照(argv/env 脱敏/prompt):「复制调度全貌」数据源
     app.state.cc_dispatch = claude_runner.last_dispatch
     app.state.cc_session_pid = claude_runner.session_pid
@@ -287,13 +291,13 @@ async def lifespan(app: FastAPI):
     app.state.cc_resources = cc_resources
     from infrastructure import cc_changelog
     app.state.cc_changelog = cc_changelog  # CC 更新解读:抓取/抽取/网关解读三件套
-    app.state.sharer = process_message._sharer  # workflow 战报分享链(ADR-003)
+    app.state.sharer = sharer  # workflow 战报分享链(ADR-003)
     app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
     app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)
     # 幂等播种入口(ADR-002 D4 消息路径触发):web 链此前漏 seed——
     # 存量项目永远补不上 hooks 注入与新布局
     app.state.seed_layout = (
-        process_message._assets.seed_layout if process_message._assets else None)
+        project_assets.seed_layout if project_assets else None)
 
     # 定时任务:库真源 + APScheduler 随服务起停;执行走同一 ClaudeRunner
     schedule_store = SqliteScheduleStore(
@@ -303,13 +307,13 @@ async def lifespan(app: FastAPI):
     scripts = SubprocessScriptRunner(settings.scripts_root)
     schedule = ScheduleService(
         schedule_store, SchedulerRunner(),
-        claude=process_message._claude, alerter=_WxAlerter(bridge, contacts),
+        claude=claude_runner, alerter=_WxAlerter(bridge, contacts),
         scripts=scripts,
         models=models, env_default_model=settings.claude_model,
     )
     app.state.schedule = schedule
     app.state.scripts = scripts
-    app.state.turn_events = process_message._turn_events
+    app.state.turn_events = turn_events_store
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
     from application.pw_service import PwService
     from infrastructure.pw_manager import PwManager
@@ -377,7 +381,7 @@ async def lifespan(app: FastAPI):
     app.state.site_service.start_probe_timer()  # ADR-013:站点探活 60s 循环
     schedule.start()  # 定时任务随服务常驻
     # CC 长驻池(ADR-004 D4):后台清扫空闲会话;开关关时 no-op
-    _claude_runner = process_message._claude
+    _claude_runner = claude_runner
     if hasattr(_claude_runner, "start_sweeper"):
         _claude_runner.start_sweeper()
     # 启动自动迁移(2026-10-17 事故教训:代码带新列而库停在旧版,turn_event

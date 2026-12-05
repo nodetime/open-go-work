@@ -23,6 +23,7 @@ from api.schemas import (
     GitStatusItem,
     GitSyncIn,
 )
+from api.state import state  # 类型化服务定位器(12-05)
 from application.ports import ProjectStore
 
 router = APIRouter()
@@ -33,24 +34,24 @@ async def projects_import(request: Request, body: GitImportIn) -> object:
     """git 远端导入建项目:检出到 work/p{id}(项目即仓库根),三流目录
     与仓库共存。fetch 失败回滚项目行(purge),不留半截壳。"""
     _admin(request)
-    store: ProjectStore = request.app.state.projects
+    store: ProjectStore = state(request).projects
     sender = body.sender.strip() or "admin"  # 网页导入无 wxid,归 admin
-    name = (body.name.strip() or request.app.state.repo_name(body.url))[:32]
+    name = (body.name.strip() or state(request).repo_name(body.url))[:32]
     if store.find_by_name(sender, name):
         raise HTTPException(409, f"同名项目「{name}」已存在")
     p = store.create(sender, name)  # create 内播种三流,clone 兼容非空目录
     try:
-        branch = await request.app.state.gitops.clone(
+        branch = await state(request).gitops.clone(
             body.url.strip(), p.cwd, body.branch.strip() or None
         )
-    except request.app.state.git_error as e:
+    except state(request).git_error as e:
         store.purge(p.id)
         raise HTTPException(502, f"导入失败:{e}") from e
     return {"ok": True, "project": {"id": p.id, "name": p.name, "branch": branch}}
 
 
 def _git_project(request: Request, project_id: int):
-    projects: ProjectStore = request.app.state.projects
+    projects: ProjectStore = state(request).projects
     project = next((p for p in projects.list_all() if p.id == project_id), None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
@@ -85,7 +86,7 @@ async def git_repos(request: Request, project_id: int) -> GitRepoList:
     """
     _admin(request)
     project = _git_project(request, project_id)
-    gitops = request.app.state.gitops
+    gitops = state(request).gitops
 
     async def is_repo_root(p: Path) -> bool:
         root = await gitops.repo_root(str(p))
@@ -109,7 +110,7 @@ async def git_status(
     """工作区状态:分支/领先落后/改动清单(mark 语义同 Cursor SCM)。"""
     _admin(request)
     project = _git_project(request, project_id)
-    gitops = request.app.state.gitops
+    gitops = state(request).gitops
     cwd = str(_repo_dir(project, repo))
     root = await gitops.repo_root(cwd)
     if root is None:
@@ -122,7 +123,7 @@ async def git_status(
         )
     try:
         st = await gitops.status(cwd)
-    except request.app.state.git_error as e:
+    except state(request).git_error as e:
         raise HTTPException(502, str(e)) from e
     return GitStatusItem(
         is_repo=True,
@@ -141,8 +142,8 @@ async def git_diff(
     _admin(request)
     project = _git_project(request, project_id)
     try:
-        d = await request.app.state.gitops.diff(str(_repo_dir(project, repo)), path or None)
-    except request.app.state.git_error as e:
+        d = await state(request).gitops.diff(str(_repo_dir(project, repo)), path or None)
+    except state(request).git_error as e:
         raise HTTPException(502, str(e)) from e
     return GitDiffItem(diff=d)
 
@@ -155,10 +156,10 @@ async def git_commit(
     _admin(request)
     project = _git_project(request, project_id)
     try:
-        summary = await request.app.state.gitops.commit(
+        summary = await state(request).gitops.commit(
             str(_repo_dir(project, repo)), body.message, body.paths or None
         )
-    except request.app.state.git_error as e:
+    except state(request).git_error as e:
         raise HTTPException(400, str(e)) from e
     return GitResultItem(summary=summary)
 
@@ -171,8 +172,8 @@ async def git_discard(
     _admin(request)
     project = _git_project(request, project_id)
     try:
-        await request.app.state.gitops.discard(str(_repo_dir(project, repo)), body.paths)
-    except request.app.state.git_error as e:
+        await state(request).gitops.discard(str(_repo_dir(project, repo)), body.paths)
+    except state(request).git_error as e:
         raise HTTPException(400, str(e)) from e
     return {"ok": True}
 
@@ -185,8 +186,8 @@ async def git_sync(
     _admin(request)
     project = _git_project(request, project_id)
     try:
-        summary = await request.app.state.gitops.sync(
+        summary = await state(request).gitops.sync(
             str(_repo_dir(project, repo)), body.op)
-    except request.app.state.git_error as e:
+    except state(request).git_error as e:
         raise HTTPException(502, str(e)) from e
     return GitResultItem(summary=summary)
