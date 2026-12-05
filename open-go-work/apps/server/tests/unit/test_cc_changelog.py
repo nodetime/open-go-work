@@ -71,7 +71,11 @@ def test_端点_空正文不静默_给出error(monkeypatch):
     app.state.cc_changelog = cc
 
     class _Gw:
-        state = "running"
+        # 12-05 修正:真实 ModelGateway.state 是方法(def state(self) -> str)。
+        # 原 stub 把 state 写成字符串属性,恰好掩盖了 routes 里
+        # gw.state == "running"(方法与串比较恒 False)的真 bug——两个错凑成绿。
+        def state(self):
+            return "running"
         def base_url(self):
             return "http://gw"
         def api_key(self):
@@ -100,7 +104,11 @@ def test_端点_解读成功与网关降级(monkeypatch):
     app.state.cc_changelog = cc
 
     class _Gw:
-        state = "running"
+        # 12-05 修正:真实 ModelGateway.state 是方法(def state(self) -> str)。
+        # 原 stub 把 state 写成字符串属性,恰好掩盖了 routes 里
+        # gw.state == "running"(方法与串比较恒 False)的真 bug——两个错凑成绿。
+        def state(self):
+            return "running"
         def base_url(self):
             return "http://gw"
         def api_key(self):
@@ -130,7 +138,7 @@ def test_端点_解读成功与网关降级(monkeypatch):
 
     monkeypatch.setattr(cc, "interpret_direct",
                         lambda section, **kw: "## 直连解读 OK")
-    app.state.gateway.state = "failed"  # 网关挂 → 直连通道
+    app.state.gateway.state = lambda: "failed"  # 网关挂 → 直连通道(state 方法,实例覆盖同语义)
     b2 = c.get("/api/cc/changelog-interpret?version=2.1.300",
                headers={"X-Admin-Key": "k"}).json()
     assert b2["report"] == "## 直连解读 OK" and b2["raw"]

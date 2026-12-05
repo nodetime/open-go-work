@@ -79,7 +79,10 @@ def describe_cron(expr: str) -> str:
         if hour.isdigit() and minute.isdigit():
             return f"每天 {int(hour):02d}:{int(minute):02d}"
         return expr
-    if dom == "*" and dow != "*" and dow.isdigit():
+    if dom == "*" and dow != "*" and dow.isdigit() and hour.isdigit() and minute.isdigit():
+        # 12-05 审计修复:周分支缺 isdigit 守卫——合法 cron(如 0 * * * 1)在
+        # hour="*" 时 int() 崩 ValueError:create 报 422 但行已入库,GET /api/schedule
+        # 持续 500。补守卫,不满足回退原样返回(与月分支同纪律)。
         n = int(dow) % 7
         week = "日" if n == 0 else _WEEK_ZH[n - 1]  # 0/7=周日,1-6=周一~六
         return f"每周{week} {int(hour):02d}:{int(minute):02d}"

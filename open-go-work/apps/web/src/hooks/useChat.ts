@@ -1125,7 +1125,16 @@ export function useChat({
       })
       void loadSessions(projectId) // 新线/锚点可能刚建,刷新左侧树
     } catch (e) {
+      // 12-05 审计修复:失败只闪错——乐观 /plan 气泡残留呈「已发出」假象,
+      // 输入文本也丢了。补对称回滚:文本回输入框,按内容摘掉刚追加的乐观轮。
       flashMsg(errText(e, "出方案失败"))
+      setInput(`/plan ${task}`)
+      setTurns((t) => {
+        const last = t[t.length - 1]
+        return last?.role === "user" && last.turnNo == null && last.text === `/plan ${task}`
+          ? t.slice(0, -1)
+          : t
+      })
     } finally {
       setInflight((n) => Math.max(0, n - 1))
     }

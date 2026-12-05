@@ -65,10 +65,19 @@ class SafeFileBrowser:
             mime = mimetypes.guess_type(p.name)[0] or "image/png"
             b64 = base64.b64encode(p.read_bytes()).decode()
             return FileContent("image", f"data:{mime};base64,{b64}", False, size)
-        raw = p.read_bytes()
-        if b"\x00" in raw[:4096]:  # NUL 在头块即判二进制
+        # 12-05 审计修复:原实现全量 read_bytes()——大文件(实测工作区有
+        # 91.5MB 转录、GB 级文件)点击即整文件进内存。判定/截断都只需要
+        # 头部:流式读 TEXT_LIMIT 与 4KB 探针,size 已由 stat 拿到。
+        with p.open("rb") as fh:
+            head = fh.read(TEXT_LIMIT)
+            probe = head[:4096]
+            if b"\x00" not in probe and len(head) == TEXT_LIMIT:
+                # 头部全读满且非二进制:再确认紧后 4KB 有无 NUL(跨界判定)
+                fh.seek(TEXT_LIMIT)
+                probe = fh.read(4096)
+        if b"\x00" in probe:  # NUL 在头块即判二进制
             return FileContent("binary", "", False, size)
-        head = raw[:TEXT_LIMIT]
+        head = head[:TEXT_LIMIT]
         try:
             text = head.decode("utf-8")
         except UnicodeDecodeError as e:

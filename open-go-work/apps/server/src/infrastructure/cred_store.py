@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 _KNOWN = {"zhihu_zc0", "zhipu_key", "oss_ak", "oss_secret"}
@@ -77,7 +78,12 @@ def write_credential(name: str, value: str) -> None:
         data.pop(name, None)
     _path().parent.mkdir(parents=True, exist_ok=True)
     tmp = _path().with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    # 12-05 审计修复:凭证文件写入从不 chmod,生产实测 0664——知乎登录态/
+    # 智谱 key/OSS AK 对同机任意用户可读。安全模式创建后再原子替换
+    # (与 litellm.yaml 的 0600 纪律对齐)。
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, ensure_ascii=False))
+        os.chmod(tmp, 0o600)
     tmp.replace(_path())
     _sync_external(name, data.get(name, ""))
 

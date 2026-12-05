@@ -3268,7 +3268,7 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
         raise HTTPException(404, f"changelog 无版本 {version} 段")
     gw = request.app.state.gateway
     report, error = "", ""
-    if gw.state == "running":
+    if gw.state() == "running":  # 12-05 审计修复:原为绑定方法与串比较恒 False
         try:
             report = await asyncio.to_thread(
                 ch.interpret, section,

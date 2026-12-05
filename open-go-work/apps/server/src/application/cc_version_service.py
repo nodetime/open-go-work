@@ -41,15 +41,27 @@ class CCVersionService:
         """
         if self._busy:
             return False, "busy", "已有版本操作在进行中"
-        target = version or _safe(self._mgr.latest)
+        # 12-05 审计修复:latest 探测走 npm view(最坏 300s),原在事件循环上
+        # 同步跑——移进 _do 的线程语境外解析,这里只校验显式版本串。
+        target = version
         if not target or not valid_version(target):
-            return False, "bad_version", f"版本号非法或缺 latest: {target!r}"
+            if version:
+                return False, "bad_version", f"版本号非法: {version!r}"
+            target = ""  # 空=装最新,latest 在 _do 线程里解析
         self._busy = True
         self._bg.append(asyncio.create_task(self._do(target)))
-        return True, "started", target
+        return True, "started", target or "latest"
 
     async def _do(self, target: str) -> None:
-        frm = _safe(self._mgr.current)
+        if not target:  # 空=装最新:npm view 在线程里解析,不冻事件循环
+            target = await asyncio.to_thread(_safe, self._mgr.latest)
+            if not target or not valid_version(target):
+                self._last = {"action": "install", "from": "", "to": "",
+                              "at": to_display(now_utc()),
+                              "result": "failed", "error": f"缺 latest: {target!r}"}
+                self._busy = False
+                return
+        frm = await asyncio.to_thread(_safe, self._mgr.current)
         base = {"action": "install", "from": frm, "to": target,
                 "at": to_display(now_utc())}
         try:
@@ -60,7 +72,7 @@ class CCVersionService:
             self._last = {**base, "result": "ok", "error": ""}
             logger.info("cc-version install ok: %s -> %s", frm, target)
         except Exception as e:
-            rolled = self._rollback(frm, target)
+            rolled = await self._rollback(frm, target)
             self._last = {**base, "result": rolled["result"],
                           "error": str(e)[:300], "rollback": rolled}
             logger.error("cc-version install failed: %s -> %s (%s) rollback=%s",
@@ -68,13 +80,14 @@ class CCVersionService:
         finally:
             self._busy = False
 
-    def _rollback(self, frm: str, target: str) -> dict:
-        """装失败后回退到操作前版本;同步(已在后台任务线程语境外)。"""
+    async def _rollback(self, frm: str, target: str) -> dict:
+        """装失败后回退到操作前版本。12-05 审计修复:_do 是事件循环上的协程,
+        原同步实现里 npm install(timeout=300)直接冻整个服务数分钟。"""
         if not frm or frm == target:
             return {"result": "skipped", "to": frm, "error": "无起始版本或本就是目标版"}
         try:
-            self._mgr.install(frm)
-            back = _safe(self._mgr.current)
+            await asyncio.to_thread(self._mgr.install, frm)
+            back = await asyncio.to_thread(_safe, self._mgr.current)
             if back == frm:
                 return {"result": "ok", "to": frm, "error": ""}
             return {"result": "failed", "to": back, "error": f"回退后版本 {back} ≠ {frm}"}

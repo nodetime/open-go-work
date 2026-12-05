@@ -18,7 +18,12 @@ import {
   Upload,
   X,
 } from "lucide-react"
-import { TerminalView } from "@/components/TerminalView"
+import { lazy, Suspense } from "react"
+// 12-05 审计修复:xterm 全家 324KB(主 chunk 15.7%)静态进首屏,却只服务低频
+// 终端覆盖层——懒加载,打开覆盖层才拉 chunk
+const TerminalView = lazy(() =>
+  import("@/components/TerminalView").then((m) => ({ default: m.TerminalView })),
+)
 import { panelHandleCls, usePanelWidth } from "@/hooks/usePanelWidth"
 import { SitesCard } from "@/features/site/SitesCard"
 import { cn } from "@/lib/utils"
@@ -137,10 +142,12 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
       {fp.tab === "terminal" && source?.projectId != null ? (
         /* 终端 tab:全屏视图挂这里(fixed 层不占侧栏布局),X/退出回文件 tab */
         <>
+          <Suspense fallback={<p className="p-3 text-[11px] text-muted-foreground">终端组件加载中…</p>}>
           <TerminalView
             projectId={source.projectId}
             onExit={() => fp.setTab("files")}
           />
+          </Suspense>
           <p className="p-3 text-[11px] text-muted-foreground">终端已全屏打开,关闭后回到这里</p>
         </>
       ) : fp.tab === "git" && source?.projectId != null ? (

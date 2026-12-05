@@ -27,6 +27,7 @@ import {
   PendingChips,
   CtxGauge,
   Daybreak,
+  QueuePausedBar,
   turnDayKey,
   CtxNum,
 } from "./shared"
@@ -38,6 +39,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     session, ccLink, copiedAnchor, filesOpen, setFilesOpen,
     scrollRef, handleScroll, loadingEarlier, turns, planAction, rewindTo,
     busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
+    queuePaused, resumePausedQueue,
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
     inputRef, handleInputChange, handleInputPaste,
     handleInputKeyDown, sessionMode, cycleMode, planActive, inputBaseH, setInputBaseH,
@@ -211,6 +213,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
             它本就是对话的一环——AI 问→你答;空队列不出场 */}
         <ApprovalCard sessionId={session?.cc_session_id ?? null} />
+        {/* P1 失败闸门黄条(12-05 审计接线):上一轮失败,排队暂停——可恢复 */}
+        {queuePaused && <QueuePausedBar onResume={() => void resumePausedQueue()} busyResume={busy} />}
         {error && <p className="text-center text-xs text-destructive">出错了:{error}</p>}
         <DispatchCopy />
         <div ref={endRef} />
