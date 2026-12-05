@@ -344,7 +344,7 @@ export function HtmlAnnotate({
     setDraft(
       drawTool === "pen"
         ? { kind: "pen", x, y, points: [x, y], color }
-        : { kind: drawTool, x, y, w: 0, h: 0, color },
+        : { kind: drawTool, x, y, w: 0, h: 0, color, sx: x, sy: y },
     )
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
@@ -446,6 +446,14 @@ export function HtmlAnnotate({
       >
         {shapes.map((s, i) => <ShapeView key={i} s={s.shape} />)}
         {draft != null && <ShapeView s={draft} />}
+        {/* 拖拽中:按下原点画十字准星(Orca 同款——向左/向上拖时矩形/圆的
+            x/y 已被归一化,真实起点在 sx/sy;松手 commit 后十字消失只留形状) */}
+        {draft?.sx != null && draft.sy != null && (
+          <g stroke={draft.color ?? "#E5484D"} strokeWidth={1.5} pointerEvents="none">
+            <line x1={draft.sx - 7} y1={draft.sy} x2={draft.sx + 7} y2={draft.sy} />
+            <line x1={draft.sx} y1={draft.sy - 7} x2={draft.sx} y2={draft.sy + 7} />
+          </g>
+        )}
       </svg>
 
       {/* 可拖动浮动工具条(六点手柄,默认底部居中;拖到哪停哪)。

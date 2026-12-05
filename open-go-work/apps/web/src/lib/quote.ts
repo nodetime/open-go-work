@@ -27,6 +27,8 @@ export interface DrawShape {
   points?: number[] // pen:扁平坐标 [x0,y0,x1,y1,…]
   label?: string // text:文字内容
   color?: string // 显示层笔色(不进序列化,CC 改样式不需要)
+  sx?: number // 显示层:拖拽锚点十字(按下原点,矩形/圆归一化后 x/y 已非
+  sy?: number // 起点故另存;不序列化,draft 期专用,commit 后无视觉)
 }
 
 /** 引用变体:判别字段,缺省按 from 回退(旧数据兼容)。 */
