@@ -62,6 +62,7 @@ import {
   type Turn,
 } from "@/lib/turns"
 import { clipboardFiles } from "@/lib/clipboard"
+import { serializeQuotes, type FileQuote } from "@/lib/quote"
 
 export function useChat({
   projects,
@@ -745,9 +746,22 @@ export function useChat({
   const fileInputRef = useRef<HTMLInputElement>(null)
   // 并发期各请求自带 controller;急停全掐——服务端 abort 才是停止的真源
   const abortsRef = useRef(new Set<AbortController>())
-  // 切项目清暂存:还没上传,清掉零残留
+  // 选中引用暂存(附件同族的草稿,未发送):QuotePopover 广播 ogw:quote-add
+  // 这里攒批(原则四:反馈攒批发),send 时序列化进 text、失败还原(§4.1/§4.2)
+  const [quotes, setQuotes] = useState<FileQuote[]>([])
+  // 挂载期监听选中引用入批(照 ogw:new-session 先例,事件桥进 hook)
+  useEffect(() => {
+    const onQuoteAdd = (ev: Event) => {
+      const q = (ev as CustomEvent<FileQuote>).detail
+      if (q != null) setQuotes((qs) => [...qs, q])
+    }
+    window.addEventListener("ogw:quote-add", onQuoteAdd)
+    return () => window.removeEventListener("ogw:quote-add", onQuoteAdd)
+  }, [])
+  // 切项目清暂存:还没上传,清掉零残留;引用是项目内文件的坐标,跟着清
   useEffect(() => {
     setPending([])
+    setQuotes([])
   }, [projectId])
 
   /** 附件暂存(纯本地,不落服务器);同名同大小去重。
@@ -926,18 +940,23 @@ export function useChat({
   useEffect(() => setCmdIdx(0), [input])
 
   async function send(textArg?: string) {
-    const text = (textArg ?? input).trim()
-    if (!text || !project) return // busy 不再拦截:进行中发送=池内排队
-    const planTask = text.match(/^\/plan\s+([\s\S]+)$/)
+    const raw = (textArg ?? input).trim()
+    if (!raw || !project) return // busy 不再拦截:进行中发送=池内排队
+    const planTask = raw.match(/^\/plan\s+([\s\S]+)$/) // 从 raw 提取,勿用序列化后文本
     if (planTask) {
-      const task = planTask ? planTask[1].trim() : text
+      const task = planTask ? planTask[1].trim() : raw
       await sendPlan(project.id, sessionId ?? undefined, task)
       return
     }
+    // 引用只属于输入框草稿(原则三):跟随按钮的 followUp(send(textArg))不带
+    const qs = textArg == null ? quotes : []
+    const text = serializeQuotes(raw, qs) // 引用块追加在正文后,后端零改动(D1-A)
     const files = pending
     setInput("")
     setPending([])
+    setQuotes([]) // 与 setPending 同位置清空;失败在 catch 还原
     setError("")
+    // 乐观 user 气泡存序列化后全文:轮询去重/移除/回显反解都按全文匹配(§4.2)
     setTurns((t) => [...t, { role: "user", text, at: new Date().toISOString() }])
     nearBottomRef.current = true // 自己发的消息:无条件跟随到底
     setInflight((n) => n + 1)
@@ -980,8 +999,9 @@ export function useChat({
         void loadSessions(project.id)
       }
     } catch (e) {
-      setInput(text) // 失败还原输入:长指令不许丢
+      setInput(raw) // 失败还原输入(草稿原文):引用块由 setQuotes 还原成 chips,不进输入框
       setPending(files) // 暂存附件还原:File 还在内存,零丢失零重传
+      setQuotes(qs) // 引用还原:重发时重新序列化
       // 乐观 user 移除:残留会呈"已发出"假象,重发后还会双份
       setTurns((prev) => {
         const i = prev.findIndex(
@@ -1351,6 +1371,9 @@ export function useChat({
     stageFiles,
     stageFromDataTransfer,
     fileInputRef,
+    // 选中引用(B4 chips 消费)
+    quotes,
+    setQuotes,
     // 指令面板
     cmdOpen,
     cmdMatches,

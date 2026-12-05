@@ -18,7 +18,7 @@ import {
   Upload,
   X,
 } from "lucide-react"
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, useEffect } from "react"
 // 12-05 审计修复:xterm 全家 324KB(主 chunk 15.7%)静态进首屏,却只服务低频
 // 终端覆盖层——懒加载,打开覆盖层才拉 chunk
 const TerminalView = lazy(() =>
@@ -46,11 +46,20 @@ import {
 /** 文件栏桌面版:宿主页 flex 行尾的窄侧栏;tab 条(文件 [+ 仓库])+ 浏览/预览。
  *  侧栏宽度可拖(左缘把手,288~640px,localStorage 记忆)——文件名与
  *  源码行太宽截断的解法(2026-12-04 用户实报)。 */
-export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
+export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProps) {
   const fp = useFilePanel(source)
   const panel = usePanelWidth({
     storageKey: "ogw_filepanel_w", def: 288, min: 288, max: 640, anchor: "right",
   })
+
+  // 事件桥落点(B5,§5.2):chat 页下传的待跳转目标,挂载/变化即 openAt
+  // (拉文件 → 源码态 → 滚到行居中 + 高亮;文件已删/改名走 msg 错误路径
+  // 不炸)。fp.openAt 每渲染新建 identity,只随 pendingOpen 触发,不入 deps
+  useEffect(() => {
+    if (pendingOpen == null) return
+    fp.openAt(pendingOpen.path, pendingOpen.line)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上注释
+  }, [pendingOpen])
 
   return (
     <aside
@@ -305,6 +314,9 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
                   content={fp.preview.content.content}
                   viewMode={fp.viewMode}
                   diffText={fp.diffText}
+                  projectId={source?.projectId}
+                  highlight={fp.highlight}
+                  syncTag={fp.fsOpen ? "fs" : "side"}
                 />
               )}
             </div>
@@ -371,6 +383,8 @@ export function FilePanelDesktop({ source, onClose }: FilePanelProps) {
           viewMode={fp.viewMode}
           setViewMode={fp.setViewMode}
           diffText={fp.diffText}
+          projectId={source?.projectId}
+          highlight={fp.highlight}
           onClose={() => fp.setFsOpen(false)}
         />
       ) : null}

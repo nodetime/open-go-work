@@ -1,7 +1,11 @@
 /** 文件栏/仓库面板共享逻辑(desktop/mobile 同源,只分皮):
  *  目录浏览/预览编辑/增删上传的状态机 + git 状态/差异/提交/同步全链路;
- *  两版 UI 只做渲染,禁止复制逻辑。 */
-import { useCallback, useEffect, useRef, useState } from "react"
+ *  两版 UI 只做渲染,禁止复制逻辑。
+ *  选中引用链的前半段(2026-12-05 P0)也在这层:源码态 CodeLines 行号化
+ *  渲染(data-line 锚)、selectionLines 选区坐标 DOM 胶水、FilePreviewBody
+ *  各态外包 QuotePopover 选中浮层(侧栏/全屏两处共用)、useFilePanel.openAt
+ *  跳转接口、预览滚动位置会话级记忆(source/md 态)。 */
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref, type UIEventHandler } from "react"
 import { Md } from "@/components/Md"
 import type { FileContent, FileEntry } from "@/lib/filesApi"
 import {
@@ -15,7 +19,9 @@ import {
   type GitRepo,
   type GitStatus,
 } from "@/lib/gitApi"
+import { lineRange, parseDataLine } from "@/lib/quote"
 import { cn } from "@/lib/utils"
+import { QuotePopover } from "@/components/QuotePopover"
 
 /** 文件栏(Codex 风):数据源注入(项目工作区 / 插件目录同一套 UI)。
  *  浏览态 = 面包屑 + 目录列表,预览态 = 文件内容(文本可编辑/图片直显)。 */
@@ -34,6 +40,12 @@ export interface FileSource {
 export interface FilePanelProps {
   source: FileSource | null
   onClose?: () => void
+  /** 事件桥待跳转目标(B5,§5.2):chat 页监听 ogw:open-file(Md 链接/
+   *  引用 chip 点击)后以 state+prop 下传,面板挂载/目标变化时消费并调
+   *  fp.openAt(源码态 + 滚到行居中 + 行高亮)。必须在页面级监听再下传,
+   *  不能面板内监听——面板是 filesOpen 条件挂载,事件派发时面板可能
+   *  还没挂,面板内监听会错过。null = 无待跳转。 */
+  pendingOpen?: { path: string; line?: number } | null
 }
 
 /** 仓库面板 Props 契约:两版共用。 */
@@ -51,6 +63,9 @@ export function useFilePanel(source: FileSource | null) {
   const [viewMode, setViewMode] = useState<"preview" | "source" | "diff">("preview")
   const [diffText, setDiffText] = useState<string | null>(null) // null=未拉,=""=无改动
   const [fsOpen, setFsOpen] = useState(false)
+  // 跳转高亮行(openAt 设置;null=无)。CodeLines 按 highlight===行号 加高亮类,
+  // 同时压制滚动记忆恢复一次——跳转定位优先于回到上次读到的位置
+  const [highlight, setHighlight] = useState<number | null>(null)
 
   /** 切换预览模式;切 diff 时懒拉该文件相对 HEAD 的改动(缓存到换文件)。 */
   function switchView(m: "preview" | "source" | "diff") {
@@ -91,6 +106,33 @@ export function useFilePanel(source: FileSource | null) {
         setViewMode("preview") // html/md 打开即预览渲染
         setDiffText(null)
         setFsOpen(false)
+        setHighlight(null) // 普通打开不跳行,滚动记忆接管位置
+      })
+      .catch((e) => setMsg(e instanceof Error ? e.message : "读取失败"))
+  }
+
+  /** 事件桥跳转入口(§5.2,ogw:open-file 的落点):拉文件 → 源码态(行号化
+   *  渲染才有 data-line 落点)→ 渲染后滚到目标行居中并高亮。
+   *  本批只产出接口,B5 在 Desktop/Mobile 接事件闭环。 */
+  function openAt(p: string, line?: number) {
+    if (source == null) return
+    setMsg("")
+    source
+      .file(p)
+      .then((content) => {
+        setPreview({ path: p, content })
+        setEditing(false)
+        setViewMode("source") // data-line 只在源码态渲染
+        setDiffText(null)
+        setFsOpen(false) // 与 open() 同族:换文件收全屏,querySelector 只剩侧栏一处落点
+        setHighlight(line ?? null)
+        if (line == null) return
+        // 渲染后定位:React 提交先于 rAF 回调执行,此时 data-line 已挂出来
+        requestAnimationFrame(() => {
+          document
+            .querySelector(`[data-line="${line}"]`)
+            ?.scrollIntoView({ block: "center" })
+        })
       })
       .catch((e) => setMsg(e instanceof Error ? e.message : "读取失败"))
   }
@@ -167,6 +209,7 @@ export function useFilePanel(source: FileSource | null) {
     path, setPath, tab, setTab, entries, preview, setPreview,
     viewMode, setViewMode: switchView, fsOpen, setFsOpen, diffText,
     editing, setEditing, draft, setDraft, msg, setMsg, fileInput,
+    highlight, openAt,
     load, full, open, save, remove, doUpload, newFolder, newFile, startEdit, crumbs,
   }
 }
@@ -178,6 +221,23 @@ export function previewKind(path: string): "html" | "md" | null {
   if (ext === "html" || ext === "htm") return "html"
   if (ext === "md" || ext === "markdown") return "md"
   return null
+}
+
+/** 选区 → 行段(§2.3 DOM 胶水层,供 QuotePopover 用):锚点/焦点节点各自
+ *  向上找最近的 [data-line],解析与 min/max 合并走 quote.ts 纯函数(可直测);
+ *  选区为空、任一端落在预览容器外或无行号(md 态渲染 DOM/行号列外)返回 null。 */
+export function selectionLines(root: HTMLElement): { from: number; to: number } | null {
+  const sel = window.getSelection()
+  if (sel == null || sel.isCollapsed) return null
+  return lineRange(lineOfNode(sel.anchorNode, root), lineOfNode(sel.focusNode, root))
+}
+
+/** 单端节点 → 行号:文本节点取宿主元素,再 closest 找行容器;越出 root 不认。 */
+function lineOfNode(node: Node | null, root: HTMLElement): number | null {
+  const el = node instanceof Element ? node : (node?.parentElement ?? null)
+  const hit = el?.closest("[data-line]") ?? null
+  if (hit == null || !root.contains(hit)) return null
+  return parseDataLine(hit.getAttribute("data-line"))
 }
 
 /** 仓库面板主逻辑(Cursor SCM / Codex Review 的公共集,砍到微信管理台能扛的粒度):
@@ -386,6 +446,106 @@ export function ImageFullscreen({
   )
 }
 
+/** 滚动位置会话级记忆(P0-5,原则二的降级面:像素态只做缓存不做真相):
+ *  key = ogw_scroll:{projectId}:{path},全屏层与侧栏共用(同一文件同一位置);
+ *  滚动停 500ms 才落 sessionStorage;restoreTag 变化(换文件/换渲染态/全屏层
+ *  开关)后 rAF 一帧恢复 scrollTop(等渲染完);跳转定位期(restore=false)
+ *  不恢复,滚到的位置由防抖写回兜底。sessionStorage 读写全兜 try(隐私模式)。 */
+function useScrollRemember(key: string | null, restoreTag: string, restore: boolean) {
+  const ref = useRef<HTMLDivElement | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const lastTop = useRef(0)
+
+  // 写入:onScroll 防抖 500ms;元素与 key 都在闭包里捕获——换文件后旧计时器
+  // 不会把新容器的 scrollTop 串写到旧 key 下
+  const onScroll = useCallback(() => {
+    const el = ref.current
+    if (el == null) return
+    lastTop.current = el.scrollTop
+    if (key == null) return
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      try {
+        sessionStorage.setItem(key, String(el.scrollTop))
+      } catch {
+        // 隐私模式/配额满:记忆是降级面,失败静默
+      }
+    }, 500)
+  }, [key])
+
+  // 换 key / 卸载:清防抖并把旧容器最后位置立即落盘——全屏层收起时侧栏要接得上
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(timer.current)
+      if (key != null && lastTop.current > 0) {
+        try {
+          sessionStorage.setItem(key, String(lastTop.current))
+        } catch {
+          // 同上,静默
+        }
+      }
+      lastTop.current = 0
+    }
+  }, [key])
+
+  // 恢复:restoreTag 变化后 rAF 一帧再写 scrollTop(React 提交先于 rAF,内容已挂)
+  useEffect(() => {
+    if (key == null || !restore) return
+    const raf = requestAnimationFrame(() => {
+      const el = ref.current
+      if (el == null) return
+      let saved: number | null = null
+      try {
+        const raw = sessionStorage.getItem(key)
+        saved = raw == null ? null : Number(raw)
+      } catch {
+        return
+      }
+      if (saved != null && Number.isFinite(saved)) el.scrollTop = saved
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [key, restoreTag, restore])
+
+  // 整组透传给滚动容器(展开挂 ref/onScroll)
+  return { ref, onScroll }
+}
+
+/** 行号化源码渲染(P0-1):每行 div 带 data-line=1-based 行号,行号列
+ *  select-none(鼠标拖选不把行号混进引用文本);选中计算(selectionLines)与
+ *  跳转高亮(openAt)都以 data-line 为锚(原则二)。跳转高亮行加 bg-primary/10。
+ *  性能:P0 直渲染,64KB 截断 ≈ 数千行可扛,实测卡顿再上分块(§7 兜底)。 */
+function CodeLines({
+  content,
+  highlight,
+  scrollProps,
+}: {
+  content: string
+  highlight?: number | null
+  /** 滚动记忆容器 props(useScrollRemember 整组透传) */
+  scrollProps?: { ref?: Ref<HTMLDivElement>; onScroll?: UIEventHandler<HTMLDivElement> }
+}) {
+  const lines = content.split("\n")
+  return (
+    <div
+      {...scrollProps}
+      className="min-h-0 flex-1 overflow-auto font-mono text-[11px] leading-relaxed"
+    >
+      {lines.map((l, i) => (
+        <div
+          key={i}
+          data-line={i + 1}
+          className={cn("flex px-1", highlight === i + 1 && "bg-primary/10")}
+        >
+          <span className="w-9 shrink-0 select-none pr-2 text-right text-muted-foreground/50">
+            {i + 1}
+          </span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">{l || " "}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** 全屏预览层(两版共用):从文件栏弹出,html/md 认真看的地方——
  *  侧栏 w-72 放不下宽屏大屏(2026-12-04 用户截图实报)。
  *  对话区不被顶掉(Orca split-panes 哲学:产物是旁路,对话是主干,
@@ -396,6 +556,8 @@ export function FileFullscreenPreview({
   viewMode,
   setViewMode,
   diffText,
+  projectId,
+  highlight,
   onClose,
 }: {
   path: string
@@ -403,6 +565,10 @@ export function FileFullscreenPreview({
   viewMode: "preview" | "source" | "diff"
   setViewMode: (m: "preview" | "source" | "diff") => void
   diffText?: string | null
+  /** 滚动记忆的项目归属(key 的一段);缺省不记 */
+  projectId?: number
+  /** 跳转高亮行(openAt 传入,全屏层与侧栏同享) */
+  highlight?: number | null
   onClose: () => void
 }) {
   return (
@@ -447,7 +613,14 @@ export function FileFullscreenPreview({
           ✕
         </button>
       </div>
-      <FilePreviewBody path={path} content={content} viewMode={viewMode} diffText={diffText} />
+      <FilePreviewBody
+        path={path}
+        content={content}
+        viewMode={viewMode}
+        diffText={diffText}
+        projectId={projectId}
+        highlight={highlight}
+      />
     </div>
   )
 }
@@ -455,36 +628,62 @@ export function FileFullscreenPreview({
 /** 预览正文(两版共用):html=沙箱 iframe 渲染 / md=富文本 / 其他文本=源码。
  *  viewMode 切预览↔源码(html/md 专属;其他文本只有源码态)。
  *  iframe 沙箱给 allow-scripts 不给 same-origin:大屏类 HTML 的 JS 能跑,
- *  但拿不到父页面 cookie/storage/引用——srcdoc 内容天然跨源隔离。 */
+ *  但拿不到父页面 cookie/storage/引用——srcdoc 内容天然跨源隔离。
+ *  源码态走 CodeLines 行号化渲染(引用坐标与跳转的锚);source/md 态滚动
+ *  位置会话级记忆(§6),html iframe 与 diff 不记。
+ *  各态外包 QuotePopover 选中浮层(§3):挂进本组件即侧栏与全屏层
+ *  (FileFullscreenPreview 内也走这里)两处共用;启用面与滚动记忆同款
+ *  (diff 态只读视图、html 沙箱选不中,均不启用;编辑态在调用方
+ *  textarea 分支外,天然不出现)。 */
 export function FilePreviewBody({
   path,
   content,
   viewMode,
   diffText,
+  projectId,
+  highlight,
+  syncTag,
 }: {
   path: string
   content: string
   viewMode: "preview" | "source" | "diff"
   diffText?: string | null
+  /** 滚动记忆的项目归属(key = ogw_scroll:{projectId}:{path});缺省不记 */
+  projectId?: number
+  /** 跳转高亮行(openAt 设置;非空时压制滚动恢复,跳转优先) */
+  highlight?: number | null
+  /** 触发重恢复的外部信号(如全屏层开合):变一次就从 storage 重恢复一次,
+   *  侧栏据此接上全屏层最后看的位置(同一文件同一位置) */
+  syncTag?: string | number
 }) {
   const kind = previewKind(path)
+  // 记忆面:source 态(含非 html/md 的默认态)与 md 预览态;html iframe/diff 不记
+  const scrollable = viewMode !== "diff" && !(kind === "html" && viewMode === "preview")
+  const scrollKey =
+    scrollable && projectId != null ? `ogw_scroll:${projectId}:${path}` : null
+  const scroll = useScrollRemember(
+    scrollKey,
+    `${viewMode}|${syncTag ?? ""}`,
+    highlight == null,
+  )
+  let body: ReactNode
   if (viewMode === "diff") {
-    if (diffText == null) return <p className="p-3 text-[11px] text-muted-foreground">diff 载入中…</p>
-    if (!diffText) {
-      return (
+    if (diffText == null) body = <p className="p-3 text-[11px] text-muted-foreground">diff 载入中…</p>
+    else if (!diffText) {
+      body = (
         <p className="p-3 text-[11px] text-muted-foreground">
           无未提交改动(未被 git 追踪或与 HEAD 一致)
         </p>
       )
+    } else {
+      body = (
+        <div className="min-h-0 flex-1 overflow-auto p-1">
+          <DiffView diff={diffText} />
+        </div>
+      )
     }
-    return (
-      <div className="min-h-0 flex-1 overflow-auto p-1">
-        <DiffView diff={diffText} />
-      </div>
-    )
-  }
-  if (kind === "html" && viewMode === "preview") {
-    return (
+  } else if (kind === "html" && viewMode === "preview") {
+    body = (
       <iframe
         title={path}
         srcDoc={content}
@@ -492,17 +691,26 @@ export function FilePreviewBody({
         className="min-h-0 w-full flex-1 border-0 bg-white"
       />
     )
-  }
-  if (kind === "md" && viewMode === "preview") {
+  } else if (kind === "md" && viewMode === "preview") {
     // Orca 同构:文件预览与聊天正文共用 streamdown 渲染器(方案 A),
-    // 窄栏字号收紧一档;宽读区(全屏层)由调用侧覆盖 className 放宽
-    return (
-      <Md text={content} className="min-h-0 flex-1 overflow-auto p-4 text-[13px] leading-relaxed" />
+    // 窄栏字号收紧一档;宽读区(全屏层)由调用侧覆盖 className 放宽。
+    // 外层滚动容器接会话级记忆(§6),与源码态共用同 key
+    body = (
+      <div {...scroll} className="min-h-0 flex-1 overflow-auto">
+        <Md text={content} className="p-4 text-[13px] leading-relaxed" />
+      </div>
+    )
+  } else {
+    // 源码态(含非 html/md 文件的默认态):CodeLines 行号化渲染
+    body = content ? (
+      <CodeLines content={content} highlight={highlight} scrollProps={scroll} />
+    ) : (
+      <p className="p-3 text-[11px] text-muted-foreground">(空文件)</p>
     )
   }
   return (
-    <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-2 font-mono text-[11px] leading-relaxed">
-      {content || "(空文件)"}
-    </pre>
+    <QuotePopover path={path} enabled={scrollable} linesOf={selectionLines}>
+      {body}
+    </QuotePopover>
   )
 }

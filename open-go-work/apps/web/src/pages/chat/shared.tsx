@@ -19,6 +19,7 @@ import { fetchFile } from "@/lib/filesApi"
 import type { Turn } from "@/lib/turns"
 import { cn } from "@/lib/utils"
 import { extractAttach, stripAttachInjection } from "@/lib/attach"
+import { extractQuotes, quoteLabel, type FileQuote } from "@/lib/quote"
 import { DocViewer } from "@/components/DocViewer"
 import { Brain, CheckCircle2, Cog, FilePen, FileText, Gauge, Maximize2, XCircle } from "lucide-react"
 import { cmdPrefix } from "@/hooks/useChat"
@@ -515,10 +516,21 @@ function TurnBubble({
     }
   }
   if (user) {
+    // 两层还原(§4.4 顺序):先剥附件注入段、再反解引用块——正文渲染 clean,
+    // 引用 chips 渲染 quotes(点击同回跳)。数据不动,仅渲染层还原。
+    const { clean, quotes } = extractQuotes(stripAttachInjection(turn.text))
     return (
       <div className="relative flex flex-col items-end">
-        {/* 消息还原保真:附件条在上(先发图)、文字气泡在下(后打字),
-            气泡文本剥注入段——只显示用户当时说的话(数据不动,仅渲染层) */}
+        {/* 消息还原保真:引用 chips 与附件条在上(输入卡同款顺序)、
+            文字气泡在下(后打字),气泡文本经两层还原——只显示用户当时
+            说的话(数据不动,仅渲染层) */}
+        {quotes.length > 0 && (
+          <div className="mt-1.5 flex animate-pop flex-wrap justify-end gap-1.5">
+            {quotes.map((q, i) => (
+              <QuoteChip key={`${q.path}#${i}`} q={q} />
+            ))}
+          </div>
+        )}
         <AttachRow prompt={turn.text} attachments={turn.attachments} />
         <p
           className="max-w-[85%] select-none whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-[15px] leading-relaxed text-primary-foreground"
@@ -533,7 +545,7 @@ function TurnBubble({
             setMenuOpen(true)
           }}
         >
-          {stripAttachInjection(turn.text)}
+          {clean}
         </p>
         {menuOpen && (
           <div
@@ -562,7 +574,8 @@ function TurnBubble({
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted active:bg-muted"
                 onClick={() => {
                   setMenuOpen(false)
-                  onEdit(stripAttachInjection(turn.text))
+                  // 回填两层还原后的净文本(§4.2):引用/附件不进输入框,重发由用户重新圈
+                  onEdit(clean)
                 }}
               >
                 ✏ 修改后重发
@@ -584,7 +597,7 @@ function TurnBubble({
           <button
             title="复制文本"
             className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
-            onClick={() => void copyText(stripAttachInjection(turn.text), setCopied)}
+            onClick={() => void copyText(turn.text, setCopied)}
           >
             {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           </button>
@@ -594,7 +607,8 @@ function TurnBubble({
               className="rounded p-1 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:bg-muted"
               onClick={() => {
                 setMenuOpen(false)
-                onEdit(stripAttachInjection(turn.text))
+                // 与菜单「修改后重发」同源:回填两层还原后的净文本(§4.2)
+                onEdit(clean)
               }}
             >
               <Pencil className="size-3.5" />
@@ -1205,6 +1219,66 @@ export function PendingChips({ files, onRemove }: {
           {/\.png|\.jpe?g|\.gif|\.webp|\.bmp$/i.test(f.name) ? "🖼" : f.name.endsWith(".txt") ? "📄" : "📎"} {f.name}
           <button className="px-0.5 opacity-60 hover:opacity-100 active:opacity-100" onClick={() => onRemove(f)}>×</button>
         </span>
+      ))}
+    </div>
+  )
+}
+
+/** 引用 chip 回跳(原则五:定位是一等公民):广播 ogw:open-file,负载
+ *  {path, line: from};监听接线在 B5(桌面/移动输入卡),本批只保证事件
+ *  负载正确。预览态引用 from=0:落地端找不到该行即不高亮,自然降级为
+ *  只打开文件。 */
+function openQuote(q: FileQuote) {
+  window.dispatchEvent(
+    new CustomEvent("ogw:open-file", { detail: { path: q.path, line: q.from } }),
+  )
+}
+
+/** 单个引用 chip(输入卡 QuoteChips 与 user 气泡回显共用):短显 quoteLabel
+ *  (文件名优先,原则五),title 放全路径+来源说明(小白体验整改:两个卡片
+ *  长得一样分不清来源,12-05 实弹走查);点击回跳打开文件定位。
+ *  onRemove 只在输入卡草稿传(× 移除,评审 must-fix:反悔要有手段),
+ *  气泡回显是已发送历史,不可移除不传。 */
+function QuoteChip({ q, onRemove }: { q: FileQuote; onRemove?: (q: FileQuote) => void }) {
+  const src = q.from === 0 && q.to === 0 ? "预览中选中的文字段落" : `源码第 ${q.from}-${q.to} 行`
+  return (
+    <span
+      title={`${q.path}(${src}),点击打开定位`}
+      className="flex shrink-0 items-center gap-1 rounded-full bg-muted py-0.5 pl-2 text-[11px] text-muted-foreground transition-colors hover:bg-border hover:text-foreground"
+    >
+      <button type="button" onClick={() => openQuote(q)} className="pr-0.5">
+        📄 {quoteLabel(q)}
+      </button>
+      {onRemove != null && (
+        <button
+          type="button"
+          title="移除这条引用"
+          onClick={() => onRemove(q)}
+          className="pr-1.5 opacity-60 hover:opacity-100 active:opacity-100"
+        >
+          ×
+        </button>
+      )}
+    </span>
+  )
+}
+
+/** 待发送引用 chips(输入卡上方,两版共用,PendingChips 同族):选中引用
+ *  攒批暂存、随下一条消息一起发出(原则四);无引用零渲染(与
+ *  PendingChips 空手返回同款);onRemove 由输入卡传入(setQuotes 过滤,
+ *  引用对象是同一引用,按引用相等剔除)。 */
+export function QuoteChips({
+  quotes,
+  onRemove,
+}: {
+  quotes: FileQuote[]
+  onRemove?: (q: FileQuote) => void
+}) {
+  if (quotes.length === 0) return null
+  return (
+    <div className="mb-1.5 flex animate-pop items-center gap-1.5 overflow-x-auto">
+      {quotes.map((q, i) => (
+        <QuoteChip key={`${q.path}#${i}`} q={q} onRemove={onRemove} />
       ))}
     </div>
   )

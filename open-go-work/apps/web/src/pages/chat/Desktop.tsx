@@ -3,7 +3,7 @@
  *  项目详情态)。树组件同时存在于全局左栏的版本已回退(ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
 import { Activity, ArrowUp, ChevronDown, FolderOpen, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
@@ -25,6 +25,7 @@ import {
   MTurnBubble,
   NewMsgsPill,
   PendingChips,
+  QuoteChips,
   CtxGauge,
   Daybreak,
   QueuePausedBar,
@@ -41,6 +42,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
     queuePaused, resumePausedQueue,
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
+    quotes, setQuotes,
     inputRef, handleInputChange, handleInputPaste,
     handleInputKeyDown, sessionMode, cycleMode, planActive, inputBaseH, setInputBaseH,
     modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, enabledModels,
@@ -50,6 +52,26 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
   } = chat
 
   const [projMenu, setProjMenu] = useState(false)
+  // 事件桥接线(B5,§5.2):消息流 file:line 链接 / 引用 chip 广播
+  // ogw:open-file → 开文件面板 + 目标暂存下传(FilePanel 挂载后 openAt
+  // 跳转)。必须在页面级监听再以 props 下传——面板是 filesOpen 条件挂载,
+  // 事件派发时面板可能还没挂,面板内监听会错过
+  const [pendingOpen, setPendingOpen] = useState<{ path: string; line?: number } | null>(null)
+  useEffect(() => {
+    const onOpenFile = (ev: Event) => {
+      const d = (ev as CustomEvent<{ path: string; line?: number }>).detail
+      if (d?.path == null) return
+      setPendingOpen({ path: d.path, line: d.line })
+      setFilesOpen(true)
+    }
+    window.addEventListener("ogw:open-file", onOpenFile)
+    return () => window.removeEventListener("ogw:open-file", onOpenFile)
+  }, [setFilesOpen])
+  // 收面板即清待跳转:重开(文件图标)不重放旧目标(两个收口:头部切换钮/面板 onClose)
+  const closeFiles = () => {
+    setPendingOpen(null)
+    setFilesOpen(false)
+  }
   /** 快切项目(输入条项目区):切项目 + 落到该项目当前/首条会话线;
    *  无线则置空——发消息即新建线。 */
   const pickProject = (pid: number) => {
@@ -146,7 +168,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           {/* 模型入口统一收进输入框右下角(⚡当前档 ▾);此处只留文件面板钮 */}
           <button
             title="项目工作区文件"
-            onClick={() => setFilesOpen((v) => !v)}
+            onClick={() => (filesOpen ? closeFiles() : setFilesOpen(true))}
             className={cn(
               "shrink-0 rounded-md p-1.5 transition-colors",
               filesOpen
@@ -226,6 +248,9 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
 
       <div className="min-w-0 pt-2">
         <div className="mx-auto w-full max-w-3xl">
+        {/* 引用 chips 在附件 chips 正上方(§4.3 输入卡图):选中引用攒批,
+            随下一条消息发出;chip 点击回跳文件定位(监听接线在 B5) */}
+        <QuoteChips quotes={quotes} onRemove={(q) => setQuotes((qs) => qs.filter((x) => x !== q))} />
         <PendingChips files={pending} onRemove={(f) => setPending((p) => p.filter((x) => x !== f))} />
         {/* 输入卡片分两层(学 Claude app):层1 textarea 独占整行,层2 工具条左右分区。
             水平 padding 下放各层自持(卡只留 py)——工具栏 border-t 才能
@@ -473,7 +498,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         <FilePanel
           key={project?.id ?? "none"}
           source={projectFileSource}
-          onClose={() => setFilesOpen(false)}
+          onClose={closeFiles}
+          pendingOpen={pendingOpen}
         />
       )}
         </>
