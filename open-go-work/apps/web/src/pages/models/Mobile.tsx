@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { BarList, Heatmap, LineChart } from "@/components/charts"
-import { fmtTokens } from "@/lib/usageApi"
+import { fmtTokens, fmtMs, fetchUsageQuality, type QualityResponse } from "@/lib/usageApi"
 import { fetchModelKey } from "@/lib/modelsApi"
 import { Check as CheckIcon, Copy, Eye, EyeOff } from "lucide-react"
 import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
@@ -261,6 +261,11 @@ export function ModelsMobile({ onChanged, breadcrumb, tab, onTabChange }: Models
 /** 用量视图·移动版:统计卡 2 列、图表共用公共件(自适应宽)、会话改纵排列表。 */
 function UsageView() {
   const { data, projects, total, daily, cacheRate, picked, setPicked, active } = useUsageData()
+  const [quality, setQuality] = useState<QualityResponse | null>(null)
+  useEffect(() => {
+    fetchUsageQuality().then(setQuality).catch(() => setQuality(null))
+  }, [])
+  const q = quality?.overall
 
   return (
     <div className="space-y-4">
@@ -278,6 +283,18 @@ function UsageView() {
           value={String(projects.length)}
           sub={active ? `下钻:${active.name}` : "点条形下钻会话"}
         />
+
+      {/* token 质量指标(P1.5):移动版 2 列紧凑 */}
+      <div className="grid grid-cols-2 gap-2">
+        <Stat
+          label="首 token P50"
+          value={q ? fmtMs(q.ttft_p50_ms) : "—"}
+          sub={q ? `P95 ${fmtMs(q.ttft_p95_ms)}` : "turn_event 时序"}
+        />
+        <Stat label="输出吞吐 P50" value={q && q.tps_p50 > 0 ? `${q.tps_p50} tok/s` : "—"} sub={q ? `${q.samples} 轮` : ""} />
+        <Stat label="排队 P50" value={q ? fmtMs(q.queue_p50_ms) : "—"} sub="收到→开跑" />
+        <Stat label="生成 P50" value={q ? fmtMs(q.gen_p50_ms) : "—"} sub="首token→完成" />
+      </div>
       </div>
 
       {/* 折线:30 天趋势 */}

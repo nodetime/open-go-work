@@ -82,3 +82,44 @@ export function fmtTokens(n: number): string {
   if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`
   return `${(n / 1_000_000).toFixed(1)}m`
 }
+
+// ---------------- token 质量指标(P1.5,2026-12-06) ----------------
+
+/** 一组轮次的时序分布(服务端 domain.usage.quality_stat 同构)。 */
+export interface QualityStat {
+  samples: number
+  ttft_p50_ms: number
+  ttft_p95_ms: number
+  queue_p50_ms: number
+  gen_p50_ms: number
+  tps_p50: number
+  output_p50: number
+}
+
+export interface QualityDaily {
+  date: string
+  samples: number
+  ttft_p50_ms: number
+}
+
+export interface QualityResponse {
+  overall: QualityStat
+  models: Record<string, QualityStat>
+  daily: QualityDaily[]
+}
+
+/** 近 30 天 token 质量:首 token 延迟/排队/生成/吞吐(turn_event 时序口径)。 */
+export async function fetchUsageQuality(): Promise<QualityResponse> {
+  const res = await fetch("/api/usage/quality", { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as QualityResponse
+}
+
+/** 毫秒 → 人话(秒级保留 1 位;超分钟带分)。 */
+export function fmtMs(ms: number): string {
+  if (ms <= 0) return "—"
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
+  return `${Math.floor(ms / 60_000)}分${Math.round((ms % 60_000) / 1000)}秒`
+}

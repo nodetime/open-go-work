@@ -348,6 +348,40 @@ class UsageResponse(BaseModel):
     heatmap: list[HeatCell] = []
 
 
+class QualityStat(BaseModel):
+    """一组轮次的时序分布(token 质量指标,P1.5 2026-12-06)。
+
+    ttft=首 token 延迟(start→首个 text/thinking);queue=排队(prompt→start);
+    gen=纯生成时长(首 token→result);tps=输出吞吐(output_tokens/gen,
+    排除 <200ms 零头轮)。api_ms 不出:duration_api_ms 实测为会话累计,
+    非单轮值,展示会误导。
+    """
+
+    samples: int
+    ttft_p50_ms: int
+    ttft_p95_ms: int
+    queue_p50_ms: int
+    gen_p50_ms: int
+    tps_p50: int
+    output_p50: int
+
+
+class QualityDaily(BaseModel):
+    """日趋势点:首 token P50(质量折线)。"""
+
+    date: str
+    samples: int
+    ttft_p50_ms: int
+
+
+class QualityResponse(BaseModel):
+    """近 30 天 token 质量:整体 + 按模型 + 日趋势。"""
+
+    overall: QualityStat
+    models: dict[str, QualityStat]
+    daily: list[QualityDaily]
+
+
 class ContextPartItem(BaseModel):
     """上下文构成条目:轮次摘要 + 估算 token(弹卡明细列表用)。"""
 

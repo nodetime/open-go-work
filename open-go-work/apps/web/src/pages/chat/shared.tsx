@@ -756,7 +756,7 @@ function TurnBubble({
               steps={turn.steps!}
               duration={turn.duration}
               live={turn.executing}
-              endAt={turn.at}
+              endAt={turn.endedAt ?? turn.at}
             />
           )}
         </div>

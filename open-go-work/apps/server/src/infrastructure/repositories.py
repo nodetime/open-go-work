@@ -5,6 +5,8 @@ message_record 表 = 全量双向流水:入站(in)与出站(out)各一行,
 """
 from __future__ import annotations
 
+import json
+
 import logging
 import shutil
 from collections.abc import Sequence
@@ -27,6 +29,7 @@ from domain.session import ChatSession
 from domain.skill_router import SkillPack
 from domain.timeutil import to_display
 from domain.turn_event import TurnEvent
+from domain.usage import QualityTurn
 from infrastructure.db_base import (
     Base,  # Base 已抽 db_base(2026-11-23 解环);re-export 保旧
 )
@@ -1010,6 +1013,14 @@ class TurnEventRow(Base):
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
+def _ms_between(a: datetime | None, b: datetime | None) -> int | None:
+    """两时刻差(毫秒);任一缺失或乱序为 None——乱序(时钟回拨)不进样本。"""
+    if a is None or b is None:
+        return None
+    d = (b - a).total_seconds() * 1000
+    return int(d) if d >= 0 else None
+
+
 class SqliteTurnEventStore:
     """实现 TurnRecorder 协议:append 由库分配 seq(单写者进程内天然原子)。"""
 
@@ -1041,6 +1052,75 @@ class SqliteTurnEventStore:
                 .order_by(TurnEventRow.turn_no.desc())
                 .limit(1)
             ).first()
+
+    def quality_turns(self, days: int = 30, tz: int = 8) -> list[QualityTurn]:
+        """近 N 天轮次时序样本(token 质量指标数据源,2 万行 150ms 级)。
+
+        按 (session_id, turn_no) 组装四点时序:prompt(收到)→start(开跑,
+        旧数据可能缺)→首个 text/thinking(首 token)→result(终态);用量取
+        result payload 的 usage/modelUsage/duration_api_ms(单表全量,无需
+        转录 join)。日分组键按 +8 折算(库存 naive UTC 纪律)。
+        """
+        from datetime import timedelta
+
+        cutoff = datetime.now(UTC) - timedelta(days=days)
+        turns: list[QualityTurn] = []
+        cur: dict[tuple[int, int], dict] = {}
+        with Session(self._engine) as s:
+            rows = s.execute(
+                select(
+                    TurnEventRow.session_id,
+                    TurnEventRow.turn_no,
+                    TurnEventRow.kind,
+                    TurnEventRow.created_at,
+                    TurnEventRow.payload,
+                )
+                .where(TurnEventRow.created_at >= cutoff)
+                .order_by(TurnEventRow.id)
+            ).all()
+        for session_id, turn_no, kind, at, payload in rows:
+            key = (session_id, turn_no)
+            g = cur.setdefault(key, {"prompt": None, "start": None, "first": None, "result": None})
+            if kind == "prompt" and g["prompt"] is None:
+                g["prompt"] = at
+            elif kind == "start" and g["start"] is None:
+                g["start"] = at
+            elif kind in ("text", "thinking") and g["first"] is None:
+                g["first"] = at
+            elif kind == "result" and g["result"] is None:
+                g["result"] = (at, payload or "")
+        for g in cur.values():
+            res_at, res_payload = g["result"] or (None, "")
+            first, prompt, start = g["first"], g["prompt"], g["start"]
+            if res_at is None or (first is None and prompt is None):
+                continue  # 断头轮/无锚点:不进样本
+            base = start or prompt
+            usage: dict = {}
+            api_ms: int | None = None
+            model = "unknown"
+            if res_payload:
+                try:
+                    d = json.loads(res_payload)
+                    usage = d.get("usage") or {}
+                    api_ms = d.get("duration_api_ms")
+                    mu = d.get("modelUsage") or {}
+                    if mu:
+                        model = max(mu, key=lambda k: (mu[k] or {}).get("input_tokens", 0) or 0)
+                except (json.JSONDecodeError, AttributeError):
+                    pass
+            ttft = _ms_between(base, first)
+            turns.append(
+                QualityTurn(
+                    ts=(res_at + timedelta(hours=tz)).strftime("%Y-%m-%d"),
+                    model=model,
+                    queue_ms=_ms_between(prompt, start),
+                    ttft_ms=ttft if ttft is not None and ttft >= 0 else None,
+                    gen_ms=_ms_between(first, res_at),
+                    api_ms=api_ms,
+                    output_tokens=int(usage.get("output_tokens") or 0),
+                )
+            )
+        return turns
 
     def max_seq(self, session_id: int) -> int | None:
         """该会话当前最大 seq(无事件为 None)——P2 WS tick 的便宜指纹探针:

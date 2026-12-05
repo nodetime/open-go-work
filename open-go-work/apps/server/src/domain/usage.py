@@ -211,3 +211,75 @@ def context_breakdown(history: list[dict]) -> tuple[int, list[tuple[str, int]]]:
     if cur_tokens:
         turns.append((cur_label, cur_tokens))
     return sum(t for _, t in turns), sorted(turns, key=lambda x: -x[1])[:5]
+
+
+# ---------------- token 质量指标(P1.5,2026-12-06) ----------------
+# 数据源 turn_event 时序(prompt→start→首 text/thinking→result)+ result
+# payload 的 usage/duration_api_ms/modelUsage(单表全量,无需转录 join)。
+
+
+@dataclass(frozen=True, slots=True)
+class QualityTurn:
+    """一轮的时序样本:排队/首 token/生成/总时长 + 输出量与吞吐原料。"""
+
+    ts: str  # 本轮日(北京时区日期串,日趋势分组键)
+    model: str
+    queue_ms: int | None = None  # prompt→start(无 start 行为 None,旧数据)
+    ttft_ms: int | None = None  # start(缺则 prompt)→首个 text/thinking
+    gen_ms: int | None = None  # 首 text/thinking→result
+    api_ms: int | None = None  # CC 自记 duration_api_ms(result payload)
+    output_tokens: int = 0  # result payload usage.output_tokens
+
+
+def _pct(sorted_vals: list[float], pct: float) -> int:
+    """分位(输入须升序;空返回 0)。最近邻法,样本少时稳定。"""
+    if not sorted_vals:
+        return 0
+    i = min(len(sorted_vals) - 1, round(pct * (len(sorted_vals) - 1)))
+    return int(sorted_vals[i])
+
+
+def quality_stat(turns: list[QualityTurn]) -> dict[str, int]:
+    """一组轮次的时序分布:P50/P95 首token、排队、生成、吞吐、输出量。"""
+
+    def vals(f) -> list[float]:
+        return sorted(v for v in (f(t) for t in turns) if v is not None and v >= 0)
+
+    ttft = vals(lambda t: t.ttft_ms)
+    queue = vals(lambda t: t.queue_ms)
+    gen = vals(lambda t: t.gen_ms)
+    api = vals(lambda t: t.api_ms)
+    out = vals(lambda t: float(t.output_tokens) if t.output_tokens > 0 else None)
+    # 吞吐:输出 tokens / 生成时长(排除 <200ms 的零头轮,除数太小放大噪声)
+    tps = sorted(
+        float(round(t.output_tokens / (t.gen_ms / 1000)))
+        for t in turns
+        if t.output_tokens > 0 and t.gen_ms is not None and t.gen_ms >= 200
+    )
+    return {
+        "samples": len(turns),
+        "ttft_p50_ms": _pct(ttft, 0.5),
+        "ttft_p95_ms": _pct(ttft, 0.95),
+        "queue_p50_ms": _pct(queue, 0.5),
+        "gen_p50_ms": _pct(gen, 0.5),
+        "api_p50_ms": _pct(api, 0.5),
+        "tps_p50": _pct(tps, 0.5),
+        "output_p50": _pct(out, 0.5),
+    }
+
+
+def aggregate_quality(turns: list[QualityTurn]) -> dict:
+    """整体 + 按模型 + 按日(首token P50 趋势)三层聚合。"""
+    by_model: dict[str, list[QualityTurn]] = {}
+    by_day: dict[str, list[QualityTurn]] = {}
+    for t in turns:
+        by_model.setdefault(t.model, []).append(t)
+        by_day.setdefault(t.ts, []).append(t)
+    return {
+        "overall": quality_stat(turns),
+        "models": {m: quality_stat(ts) for m, ts in sorted(by_model.items())},
+        "daily": [
+            {"date": d, **{k: v for k, v in quality_stat(ts).items() if k in ("samples", "ttft_p50_ms")}}
+            for d, ts in sorted(by_day.items())
+        ],
+    }

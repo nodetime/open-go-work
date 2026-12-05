@@ -67,6 +67,9 @@ from api.schemas import (
     PlanDirIn,
     PlanItem,
     ProjectItem,
+    QualityDaily,
+    QualityResponse,
+    QualityStat,
     RewindIn,
     SessionItem,
     SessionPatchIn,
@@ -1322,6 +1325,26 @@ async def usage(request: Request) -> UsageResponse:
         projects=rows,
         total=_usage_row("total", None, "合计", grand),
         heatmap=heat,
+    )
+
+
+@router.get("/api/usage/quality", response_model=QualityResponse)
+async def usage_quality(request: Request) -> QualityResponse:
+    """token 质量指标(P1.5):首 token 延迟/排队/生成/吞吐,近 30 天。
+
+    数据源 turn_event 四点时序(prompt→start→首 text/thinking→result)+
+    result payload 的 usage/modelUsage;聚合纯函数在 domain.usage(可测)。
+    2 万行 150ms 级,但仍是全量扫,离循环。
+    """
+    _admin(request)
+    from domain.usage import aggregate_quality
+
+    turns = await asyncio.to_thread(state(request).turn_events.quality_turns, 30)
+    q = aggregate_quality(turns)
+    return QualityResponse(
+        overall=QualityStat(**q["overall"]),
+        models={m: QualityStat(**v) for m, v in q["models"].items()},
+        daily=[QualityDaily(**d) for d in q["daily"]],
     )
 
 

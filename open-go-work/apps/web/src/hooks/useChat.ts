@@ -749,14 +749,41 @@ export function useChat({
   // 选中引用暂存(附件同族的草稿,未发送):QuotePopover 广播 ogw:quote-add
   // 这里攒批(原则四:反馈攒批发),send 时序列化进 text、失败还原(§4.1/§4.2)
   const [quotes, setQuotes] = useState<FileQuote[]>([])
-  // 挂载期监听选中引用入批(照 ogw:new-session 先例,事件桥进 hook)
+  // 挂载期监听选中引用入批(照 ogw:new-session 先例,事件桥进 hook);
+  // remove/clear 服务绘制的撤销/重做/垃圾桶——页面笔划与 chips 双向同步
   useEffect(() => {
     const onQuoteAdd = (ev: Event) => {
       const q = (ev as CustomEvent<FileQuote>).detail
       if (q != null) setQuotes((qs) => [...qs, q])
     }
+    const onQuoteRemove = (ev: Event) => {
+      const d = (ev as CustomEvent<{ path: string; variant?: string }>).detail
+      if (d?.path == null) return
+      setQuotes((qs) => {
+        for (let i = qs.length - 1; i >= 0; i--) {
+          if (qs[i].path === d.path && (qs[i].variant ?? (qs[i].from > 0 ? "lines" : "text")) === (d.variant ?? "draw")) {
+            return [...qs.slice(0, i), ...qs.slice(i + 1)]
+          }
+        }
+        return qs
+      })
+    }
+    const onQuoteClear = (ev: Event) => {
+      const d = (ev as CustomEvent<{ path: string; variant?: string }>).detail
+      if (d?.path == null) return
+      const v = d.variant ?? "draw"
+      setQuotes((qs) =>
+        qs.filter((q) => !(q.path === d.path && (q.variant ?? (q.from > 0 ? "lines" : "text")) === v)),
+      )
+    }
     window.addEventListener("ogw:quote-add", onQuoteAdd)
-    return () => window.removeEventListener("ogw:quote-add", onQuoteAdd)
+    window.addEventListener("ogw:quote-remove", onQuoteRemove)
+    window.addEventListener("ogw:quote-clear", onQuoteClear)
+    return () => {
+      window.removeEventListener("ogw:quote-add", onQuoteAdd)
+      window.removeEventListener("ogw:quote-remove", onQuoteRemove)
+      window.removeEventListener("ogw:quote-clear", onQuoteClear)
+    }
   }, [])
   // 切项目清暂存:还没上传,清掉零残留;引用是项目内文件的坐标,跟着清
   useEffect(() => {

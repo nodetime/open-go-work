@@ -12,7 +12,9 @@ export interface Turn {
   role: "user" | "assistant"
   text: string
   duration?: number
-  at?: string // 发生时刻(ISO):署名行显示;历史带转录 ts,本地发送取本机
+  at?: string // 发生时刻(ISO):署名行显示;assistant 轮取发起时刻(插队
+  // 长任务下时间线不倒挂,2026-12-06 用户实报),完成时刻进 endedAt
+  endedAt?: string
   plan?: PlanItem // 方案卡片(/plan):状态随轮询更新
   deliveries?: { channel: string; status: string; delivered_at?: string | null }[] // IM 送达回执(历史注入)
   steps?: TurnStep[] // 中间过程(事件流):折叠条展开(duration 兼轮耗时)
@@ -226,7 +228,8 @@ export function turnsFromBlocks(
         text: "",
         turnNo: b.turn_no,
         mergedInto: b.merged_into,
-        at: b.reply_at ?? undefined,
+        at: b.prompt_at ?? b.reply_at ?? undefined,
+        endedAt: b.reply_at ?? undefined,
       })
       return
     }
@@ -234,7 +237,8 @@ export function turnsFromBlocks(
     out.push({
       role: "assistant",
       text,
-      at: b.reply_at ?? undefined,
+      at: b.prompt_at ?? b.reply_at ?? undefined, // 署名=发起时刻(排序观感)
+      endedAt: b.reply_at ?? undefined,
       deliveries: !open && b.deliveries.length ? b.deliveries : undefined,
       steps: steps.length ? steps : undefined,
       changedFiles: b.changed_files?.length ? b.changed_files : undefined,

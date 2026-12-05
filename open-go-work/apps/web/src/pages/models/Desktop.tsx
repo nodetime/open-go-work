@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { BarList, Heatmap, LineChart } from "@/components/charts"
-import { fmtTokens } from "@/lib/usageApi"
+import { fmtTokens, fmtMs, fetchUsageQuality, type QualityResponse } from "@/lib/usageApi"
 import { fetchModelKey } from "@/lib/modelsApi"
 import { Check as CheckIcon, Copy, Eye, EyeOff } from "lucide-react"
 import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
@@ -289,6 +289,11 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
 /** 用量视图:统计头卡 + 30 天折线 + 项目条形(点选下钻会话)+ 天x小时热力。 */
 function UsageView() {
   const { data, projects, total, daily, cacheRate, picked, setPicked, active } = useUsageData()
+  const [quality, setQuality] = useState<QualityResponse | null>(null)
+  useEffect(() => {
+    fetchUsageQuality().then(setQuality).catch(() => setQuality(null))
+  }, [])
+  const q = quality?.overall
 
   return (
     <div className="space-y-6">
@@ -308,6 +313,32 @@ function UsageView() {
         />
       </div>
 
+      {/* token 质量指标(P1.5):首token/排队/吞吐——turn_event 时序口径 */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Stat
+          label="首 token 延迟 P50"
+          value={q ? fmtMs(q.ttft_p50_ms) : "—"}
+          sub={q ? `P95 ${fmtMs(q.ttft_p95_ms)} · ${q.samples} 轮` : "turn_event 时序"}
+        />
+        <Stat
+          label="输出吞吐 P50"
+          value={q && q.tps_p50 > 0 ? `${q.tps_p50} tok/s` : "—"}
+          sub={q ? `输出中位 ${fmtTokens(q.output_p50)} tokens` : "输出tokens/生成时长"}
+        />
+        <Stat
+          label="排队时长 P50"
+          value={q ? fmtMs(q.queue_p50_ms) : "—"}
+          sub="消息收到→开始执行"
+        />
+        <Stat
+          label="纯生成时长 P50"
+          value={q ? fmtMs(q.gen_p50_ms) : "—"}
+          sub={quality && Object.keys(quality.models).length > 1
+            ? Object.entries(quality.models).map(([m, v]) => `${m.split("/").pop()} ${fmtMs(v.ttft_p50_ms)}`).join(" · ")
+            : "首token→回复完成"}
+        />
+      </div>
+
       {/* 折线:30 天趋势 */}
       <section className="rounded-lg border border-border bg-card p-4">
         <h3 className="mb-2 text-sm font-medium">每日消耗四维(近 30 天,北京时区)</h3>
@@ -324,6 +355,21 @@ function UsageView() {
         ) : (
           <p className="py-10 text-center text-sm text-muted-foreground">
             记录不足两天,发起对话后可看趋势
+          </p>
+        )}
+      </section>
+
+      {/* 折线:首 token 延迟日趋势(质量口径,秒) */}
+      <section className="rounded-lg border border-border bg-card p-4">
+        <h3 className="mb-2 text-sm font-medium">首 token 延迟 P50 趋势(近 30 天,秒)</h3>
+        {quality && quality.daily.length > 1 ? (
+          <LineChart
+            points={quality.daily.map((d) => ({ date: d.date, ttft_s: +(d.ttft_p50_ms / 1000).toFixed(1) }))}
+            series={[{ key: "ttft_s", label: "首token P50(秒)" }]}
+          />
+        ) : (
+          <p className="py-10 text-center text-sm text-muted-foreground">
+            质量样本不足(turn_event 时序,新会话生效)
           </p>
         )}
       </section>

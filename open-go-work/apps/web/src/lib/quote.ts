@@ -19,12 +19,14 @@ function clipText(text: string): string {
 
 /** 圈选绘制形状(父层 SVG overlay 坐标,px,相对预览容器左上角)。 */
 export interface DrawShape {
-  kind: "rect" | "arrow" | "pen"
+  kind: "rect" | "arrow" | "pen" | "ellipse" | "text"
   x: number
   y: number
-  w?: number // rect/arrow:宽(arrow 为 dx)
-  h?: number // rect/arrow:高(arrow 为 dy)
+  w?: number // rect/arrow/ellipse:宽(arrow 为 dx)
+  h?: number // rect/arrow/ellipse:高(arrow 为 dy)
   points?: number[] // pen:扁平坐标 [x0,y0,x1,y1,…]
+  label?: string // text:文字内容
+  color?: string // 显示层笔色(不进序列化,CC 改样式不需要)
 }
 
 /** 引用变体:判别字段,缺省按 from 回退(旧数据兼容)。 */
@@ -70,6 +72,8 @@ export function serializeQuotes(text: string, quotes: FileQuote[]): string {
   }
   const shapeLine = (s: DrawShape): string => {
     if (s.kind === "pen") return `手绘(${Math.round(s.x)},${Math.round(s.y)},${(s.points ?? []).length} 点)`
+    if (s.kind === "ellipse") return `圆(左 ${Math.round(s.x)},上 ${Math.round(s.y)},宽 ${Math.round(s.w ?? 0)},高 ${Math.round(s.h ?? 0)})`
+    if (s.kind === "text") return `文字(${Math.round(s.x)},${Math.round(s.y)}):${s.label ?? ""}`
     return `${s.kind === "rect" ? "矩形" : "箭头"}(左 ${Math.round(s.x)},上 ${Math.round(s.y)},宽 ${Math.round(s.w ?? 0)},高 ${Math.round(s.h ?? 0)})`
   }
   const flushDraw = () => {

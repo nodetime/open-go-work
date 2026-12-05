@@ -1,13 +1,15 @@
 /** HTML 预览三件套容器:抓取/注释/绘制(2026-12-06,Orca「Annotate 箭头菜单」
- *  移植,spec docs/specs/2026-12-06-html-annotate-spec.md)。
+ *  移植,spec docs/specs/2026-12-06-html-annotate-spec.md;绘制 v2 当日重做——
+ *  照 Orca 实拍补齐子工具全量:画笔/箭头/矩形/圆形/文字/颜色选择/撤销/重做/
+ *  垃圾桶删除,单行胶囊内嵌展开不换行)。
  *
  *  结构:iframe(沙箱,注入只读 inspect 桥)+ 父层 SVG 绘制 overlay + 可拖动
- *  浮动工具条(六点手柄,仿 Orca 实拍:深色胶囊、激活态高亮、拖到哪停哪)。
+ *  浮动工具条(六点手柄)。
  *  - 抓取(grab):iframe 内 hover 高亮+元素信息条(tag "文本" WxH),click →
  *    elementQuote(html+computed 摘要)入输入卡引用队列(ogw:quote-add)
  *  - 注释(note):同款选中,click 后父层行内输入框写注释 → noteQuote 攒批
- *  - 绘制(draw):overlay 接管指针画矩形/箭头/手绘(红 #E5484D),松手配一句
- *    说明(可空)→ drawQuote;发送时同 path 聚簇成「(圈选 … N 处)」一块
+ *  - 绘制(draw):五笔型(笔/箭头/矩形/圆/文字)+五色笔;撤销/重做双向同步
+ *    输入卡 chips(ogw:quote-remove / ogw:quote-clear);垃圾桶清本页全部
  *  沙箱边界不变:allow-scripts 不给 same-origin,桥脚本只读 DOM 零写;
  *  父监听 message 按 ev.source === iframe.contentWindow 过滤。 */
 import {
@@ -16,6 +18,7 @@ import {
   useRef,
   useState,
   type PointerEvent as RPointerEvent,
+  type ReactNode,
 } from "react"
 import { cn } from "@/lib/utils"
 import {
@@ -27,7 +30,16 @@ import {
 } from "@/lib/quote"
 
 type Mode = "browse" | "grab" | "note" | "draw"
-type DrawTool = "rect" | "arrow" | "pen"
+type DrawTool = "pen" | "arrow" | "rect" | "ellipse" | "text"
+
+/** 笔色板(标注五色;color 是显示层信息,不进序列化)。 */
+const COLORS = [
+  { name: "红", hex: "#E5484D" },
+  { name: "黄", hex: "#F5A524" },
+  { name: "绿", hex: "#30A46C" },
+  { name: "蓝", hex: "#0091FF" },
+  { name: "黑", hex: "#1D1D1D" },
+]
 
 /** 桥脚本(注入 iframe head):拾取开关经 postMessage 下发;hover 高亮+
  *  信息条;click 抓元素外发。只读 DOM,零写(除高亮 outline 与信息条样式)。 */
@@ -77,7 +89,7 @@ function ToolBtn({
   active?: boolean
   onClick: () => void
   title: string
-  children: React.ReactNode
+  children: ReactNode
   disabled?: boolean
 }) {
   return (
@@ -90,6 +102,37 @@ function ToolBtn({
         "flex items-center gap-1 rounded-full px-2.5 py-1.5 transition-colors",
         active ? "bg-[#7CB342] font-medium text-white" : "text-white/80 hover:bg-white/10 hover:text-white",
         disabled && "cursor-not-allowed opacity-35 hover:bg-transparent",
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** 图标型子工具(无文字,触控目标收紧;激活白底反色——Orca 同款突出)。 */
+function IconBtn({
+  active,
+  onClick,
+  title,
+  children,
+  disabled,
+}: {
+  active?: boolean
+  onClick: () => void
+  title: string
+  children: ReactNode
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "flex size-8 items-center justify-center rounded-full text-[15px] leading-none transition-colors",
+        active ? "bg-white/90 text-neutral-900" : "text-white/75 hover:bg-white/10 hover:text-white",
+        disabled && "cursor-not-allowed opacity-30 hover:bg-transparent",
       )}
     >
       {children}
@@ -127,16 +170,51 @@ function InlineInput({
   )
 }
 
-/** 单个形状的 SVG 渲染(红 #E5484D,仿用户实拍圈选笔触)。 */
+/** 单个形状的 SVG 渲染(按 shape 自带笔色,缺省红;文字白描边增可读)。 */
 function ShapeView({ s }: { s: DrawShape }) {
-  const C = "#E5484D"
+  const C = s.color ?? "#E5484D"
   if (s.kind === "rect")
     return <rect x={s.x} y={s.y} width={s.w ?? 0} height={s.h ?? 0} rx={4} fill="none" stroke={C} strokeWidth={2.5} />
+  if (s.kind === "ellipse")
+    return (
+      <ellipse
+        cx={s.x + (s.w ?? 0) / 2}
+        cy={s.y + (s.h ?? 0) / 2}
+        rx={(s.w ?? 0) / 2}
+        ry={(s.h ?? 0) / 2}
+        fill="none"
+        stroke={C}
+        strokeWidth={2.5}
+      />
+    )
+  if (s.kind === "text")
+    return (
+      <text
+        x={s.x}
+        y={s.y}
+        fontSize={16}
+        fontWeight={700}
+        fill={C}
+        stroke="#fff"
+        strokeWidth={3}
+        paintOrder="stroke"
+        style={{ pointerEvents: "none" }}
+      >
+        {s.label ?? ""}
+      </text>
+    )
   if (s.kind === "pen")
     return (
       <polyline
-        points={(s.points ?? []).filter((_, i) => i < 400).map((n, i) => (i % 2 === 0 ? `${n},${(s.points ?? [])[i + 1] ?? n}` : "")).filter(Boolean).join(" ")}
-        fill="none" stroke={C} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"
+        points={(s.points ?? [])
+          .filter((_, i) => i % 2 === 0)
+          .map((x, i) => `${x},${(s.points ?? [])[i * 2 + 1] ?? x}`)
+          .join(" ")}
+        fill="none"
+        stroke={C}
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
     )
   // arrow:主线 + 三角头(按方向自动)
@@ -151,6 +229,12 @@ function ShapeView({ s }: { s: DrawShape }) {
   )
 }
 
+/** 撤销栈条目:shape+它的说明(重做时原样回放,包括发回输入卡的 note)。 */
+interface Stroke {
+  shape: DrawShape
+  note: string
+}
+
 export function HtmlAnnotate({
   path,
   content,
@@ -162,11 +246,15 @@ export function HtmlAnnotate({
 }) {
   const [mode, setMode] = useState<Mode>("browse")
   const [drawTool, setDrawTool] = useState<DrawTool>("rect")
-  const [shapes, setShapes] = useState<DrawShape[]>([])
+  const [color, setColor] = useState(COLORS[0].hex)
+  const [colorOpen, setColorOpen] = useState(false)
+  const [shapes, setShapes] = useState<Stroke[]>([])
+  const [redo, setRedo] = useState<Stroke[]>([])
   const [draft, setDraft] = useState<DrawShape | null>(null)
   const [noteAt, setNoteAt] = useState<{ x: number; y: number; cls: string } | null>(null)
   const [drawDone, setDrawDone] = useState<DrawShape | null>(null)
   const [drawNoteAt, setDrawNoteAt] = useState<{ x: number; y: number } | null>(null)
+  const [textAt, setTextAt] = useState<{ x: number; y: number } | null>(null)
   const [lastGrab, setLastGrab] = useState<FileQuote | null>(null)
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -176,7 +264,6 @@ export function HtmlAnnotate({
   const [copied, setCopied] = useState(false)
 
   // 模式下发到 iframe 桥(grab/note 开拾取);iframe onload 后补发一次
-  // (桥脚本可能晚于父侧 postMessage 就绪)
   const postMode = useCallback(() => {
     iframeRef.current?.contentWindow?.postMessage(
       { type: "ogw-mode", on: mode === "grab" || mode === "note" },
@@ -213,30 +300,55 @@ export function HtmlAnnotate({
     if (wrap == null || bar0 == null) return
     dragBar.current = { x: e.clientX - bar0.left, y: e.clientY - bar0.top }
     setBar({ x: bar0.left - wrap.left, y: bar0.top - wrap.top })
-    e.currentTarget.setPointerCapture(e.pointerId)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // 合成事件(自动化)无真实指针映射,capture 失败不致命:move/up 仍冒泡到容器
+    }
   }
   function onBarMove(e: RPointerEvent<HTMLSpanElement>) {
     const d = dragBar.current
     const wrap = wrapRef.current?.getBoundingClientRect()
     if (d == null || wrap == null) return
-    // 夹在容器内(留把手余量,拖不丢)
     setBar({
       x: Math.min(Math.max(e.clientX - d.x - wrap.left, 4), Math.max(wrap.width - 80, 4)),
       y: Math.min(Math.max(e.clientY - d.y - wrap.top, 4), Math.max(wrap.height - 40, 4)),
     })
   }
-  function onBarUp() {
-    dragBar.current = null
-  }
 
-  // 绘制 overlay 指针三段
+  /** 一笔完成:页面上冻结 + 发回输入卡;清重做栈(编辑器标准语义)。 */
+  const commit = useCallback(
+    (shape: DrawShape, note: string) => {
+      setShapes((ss) => [...ss, { shape, note }])
+      setRedo([])
+      window.dispatchEvent(
+        new CustomEvent("ogw:quote-add", { detail: drawQuote(path, [shape], note) }),
+      )
+    },
+    [path],
+  )
+
+  // 绘制 overlay 指针三段(text 工具走点击弹输入,不拖拽)
   function onDrawDown(e: RPointerEvent<SVGSVGElement>) {
     if (mode !== "draw" || e.button !== 0) return
     const r = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - r.left, y = e.clientY - r.top
+    if (drawTool === "text") {
+      const wr = wrapRef.current?.getBoundingClientRect()
+      if (wr != null) setTextAt({ x: wr.left + x, y: wr.top + y - 10 })
+      return
+    }
     drawStart.current = { x, y }
-    setDraft(drawTool === "pen" ? { kind: "pen", x, y, points: [x, y] } : { kind: drawTool, x, y, w: 0, h: 0 })
-    e.currentTarget.setPointerCapture(e.pointerId)
+    setDraft(
+      drawTool === "pen"
+        ? { kind: "pen", x, y, points: [x, y], color }
+        : { kind: drawTool, x, y, w: 0, h: 0, color },
+    )
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // 同上:合成事件容错
+    }
   }
   function onDrawMove(e: RPointerEvent<SVGSVGElement>) {
     if (drawStart.current == null || draft == null) return
@@ -263,9 +375,40 @@ export function HtmlAnnotate({
     setDrawNoteAt(r != null ? { x: r.left + draft.x + 8, y: r.top + draft.y + 8 } : { x: 200, y: 200 })
   }
 
+  /** 撤销:页面 pop 尾笔 → 通知输入卡移除该 path 最后一条圈选。 */
+  function undo() {
+    setShapes((ss) => {
+      if (ss.length === 0) return ss
+      const last = ss[ss.length - 1]
+      setRedo((rr) => [...rr, last])
+      window.dispatchEvent(new CustomEvent("ogw:quote-remove", { detail: { path, variant: "draw" } }))
+      return ss.slice(0, -1)
+    })
+  }
+  /** 重做:重放尾笔(含原说明)回页面与输入卡。 */
+  function redoOne() {
+    setRedo((rr) => {
+      if (rr.length === 0) return rr
+      const last = rr[rr.length - 1]
+      setShapes((ss) => [...ss, last])
+      window.dispatchEvent(
+        new CustomEvent("ogw:quote-add", { detail: drawQuote(path, [last.shape], last.note) }),
+      )
+      return rr.slice(0, -1)
+    })
+  }
+  /** 垃圾桶:清本页全部笔划与输入卡上该 path 的全部圈选。 */
+  function clearAll() {
+    if (shapes.length === 0 && redo.length === 0) return
+    setShapes([])
+    setRedo([])
+    window.dispatchEvent(new CustomEvent("ogw:quote-clear", { detail: { path, variant: "draw" } }))
+  }
+
   function pickMode(m: Mode) {
     setMode((cur) => (cur === m ? "browse" : m))
     setNoteAt(null)
+    setColorOpen(false)
   }
 
   const drawing = mode === "draw"
@@ -288,11 +431,12 @@ export function HtmlAnnotate({
         onPointerMove={onDrawMove}
         onPointerUp={onDrawUp}
       >
-        {shapes.map((s, i) => <ShapeView key={i} s={s} />)}
+        {shapes.map((s, i) => <ShapeView key={i} s={s.shape} />)}
         {draft != null && <ShapeView s={draft} />}
       </svg>
 
-      {/* 可拖动浮动工具条(六点手柄,默认底部居中;拖到哪停哪) */}
+      {/* 可拖动浮动工具条(六点手柄,默认底部居中;拖到哪停哪)。
+          绘制激活时中段内嵌展开子工具(Orca 同款单行不换行)。 */}
       <div
         data-ogw-bar=""
         className="absolute z-20 flex select-none items-center gap-0.5 rounded-full bg-neutral-900/95 p-1 text-[12px] text-white shadow-xl backdrop-blur"
@@ -307,7 +451,7 @@ export function HtmlAnnotate({
           className="cursor-grab touch-none rounded-full px-1.5 py-1.5 leading-none text-white/60 hover:text-white active:cursor-grabbing"
           onPointerDown={onBarDown}
           onPointerMove={onBarMove}
-          onPointerUp={onBarUp}
+          onPointerUp={() => (dragBar.current = null)}
         >
           ⠿
         </span>
@@ -317,26 +461,70 @@ export function HtmlAnnotate({
         <ToolBtn active={mode === "note"} onClick={() => pickMode("note")} title="点元素写注释,攒批随消息发">
           📝 注释
         </ToolBtn>
-        <ToolBtn active={drawing} onClick={() => pickMode("draw")} title="在页面上画矩形/箭头/手绘圈出问题">
+        <ToolBtn active={drawing} onClick={() => pickMode("draw")} title="在页面上画标注圈出问题">
           ✏️ 绘制
         </ToolBtn>
         {drawing && (
-          <span className="ml-0.5 flex items-center gap-0.5 rounded-full border border-white/25 p-0.5">
-            {([["rect", "▭"], ["arrow", "➚"], ["pen", "✎"]] as const).map(([t, ic]) => (
+          <>
+            <span className="mx-0.5 h-5 w-px shrink-0 bg-white/20" />
+            <span className="flex items-center gap-0.5">
+              <IconBtn active={drawTool === "pen"} onClick={() => setDrawTool("pen")} title="画笔(自由手绘)">
+                ✎
+              </IconBtn>
+              <IconBtn active={drawTool === "arrow"} onClick={() => setDrawTool("arrow")} title="箭头">
+                ➚
+              </IconBtn>
+              <IconBtn active={drawTool === "rect"} onClick={() => setDrawTool("rect")} title="矩形">
+                ▭
+              </IconBtn>
+              <IconBtn active={drawTool === "ellipse"} onClick={() => setDrawTool("ellipse")} title="圆形/椭圆">
+                ◯
+              </IconBtn>
+              <IconBtn active={drawTool === "text"} onClick={() => setDrawTool("text")} title="文字(点页面位置输入)">
+                T
+              </IconBtn>
+            </span>
+            {/* 颜色选择:当前色圆点,点开五色迷你板 */}
+            <span className="relative flex items-center">
               <button
-                key={t}
                 type="button"
-                title={t === "rect" ? "矩形" : t === "arrow" ? "箭头" : "手绘"}
-                onClick={() => setDrawTool(t)}
-                className={cn(
-                  "rounded-full px-2 py-1 leading-none transition-colors",
-                  drawTool === t ? "bg-white/90 text-neutral-900" : "text-white/75 hover:bg-white/10",
-                )}
-              >
-                {ic}
-              </button>
-            ))}
-          </span>
+                title={`笔色:${COLORS.find((c) => c.hex === color)?.name ?? ""}(点开换色)`}
+                onClick={() => setColorOpen((v) => !v)}
+                className="mx-1 size-5 rounded-full border-2 border-white/70 transition-transform hover:scale-110"
+                style={{ background: color }}
+              />
+              {colorOpen && (
+                <span className="absolute left-1/2 top-full z-30 mt-1.5 flex -translate-x-1/2 items-center gap-1 rounded-full bg-neutral-900/95 p-1 shadow-xl">
+                  {COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      title={c.name}
+                      onClick={() => {
+                        setColor(c.hex)
+                        setColorOpen(false)
+                      }}
+                      className={cn(
+                        "size-5 rounded-full border transition-transform hover:scale-110",
+                        color === c.hex ? "border-white" : "border-white/40",
+                      )}
+                      style={{ background: c.hex }}
+                    />
+                  ))}
+                </span>
+              )}
+            </span>
+            <span className="mx-0.5 h-5 w-px shrink-0 bg-white/20" />
+            <IconBtn onClick={undo} title="撤销上一笔" disabled={shapes.length === 0}>
+              ↶
+            </IconBtn>
+            <IconBtn onClick={redoOne} title="重做" disabled={redo.length === 0}>
+              ↷
+            </IconBtn>
+            <IconBtn onClick={clearAll} title="清空本页全部标注" disabled={shapes.length === 0 && redo.length === 0}>
+              🗑
+            </IconBtn>
+          </>
         )}
         <span className="mx-0.5 h-4 w-px bg-white/20" />
         <ToolBtn
@@ -358,10 +546,10 @@ export function HtmlAnnotate({
         </ToolBtn>
         <button
           type="button"
-          title="收起工具条(清除本页圈选痕迹)"
+          title="收起工具条(清除本页标注痕迹)"
           onClick={() => {
             setMode("browse")
-            setShapes([])
+            clearAll()
           }}
           className="rounded-full px-2 py-1.5 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
         >
@@ -387,8 +575,7 @@ export function HtmlAnnotate({
           at={drawNoteAt}
           placeholder="这处圈选的问题是…(可空)"
           onCommit={(v) => {
-            setShapes((ss) => [...ss, drawDone])
-            window.dispatchEvent(new CustomEvent("ogw:quote-add", { detail: drawQuote(path, [drawDone], v) }))
+            commit(drawDone, v)
             setDrawDone(null)
             setDrawNoteAt(null)
           }}
@@ -396,6 +583,18 @@ export function HtmlAnnotate({
             setDrawDone(null)
             setDrawNoteAt(null)
           }}
+        />
+      )}
+      {/* 文字工具输入:内容即标注 */}
+      {textAt != null && (
+        <InlineInput
+          at={textAt}
+          placeholder="要写在页面上的文字…"
+          onCommit={(v) => {
+            if (v) commit({ kind: "text", x: textAt.x - (wrapRef.current?.getBoundingClientRect().left ?? 0), y: textAt.y - (wrapRef.current?.getBoundingClientRect().top ?? 0) + 10, label: v, color }, "")
+            setTextAt(null)
+          }}
+          onCancel={() => setTextAt(null)}
         />
       )}
     </div>
