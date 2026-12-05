@@ -199,7 +199,7 @@ test("draw 聚簇:shapes 逐行+说明,反解逐条拆回", () => {
   assert.equal(quotes[0].variant, "draw")
   // text 语义=圈选说明(显示/CC 理解优先;坐标行在说明缺位时兜底为 text)
   assert.equal(quotes[0].text, "按钮和文字重叠")
-  assert.equal(quotes[1].text, "箭头(左 10,上 20,宽 120,高 60)")
+  assert.equal(quotes[1].text, "箭头(10,20 → 130,80)")
 })
 
 test("旧格式(P0)回归:无 variant 消息反解不回归", () => {

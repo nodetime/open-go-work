@@ -356,7 +356,13 @@ export function HtmlAnnotate({
     const x = e.clientX - r.left, y = e.clientY - r.top
     if (draft.kind === "pen") {
       setDraft({ ...draft, points: [...(draft.points ?? []).slice(-400), x, y] })
+    } else if (draft.kind === "arrow") {
+      // 箭头保持拖拽方向:按下=尾,当前=头(不归一化——向左/向上拖时翻转成
+      // 左上出发就是「起点落点奇怪」的根因;atan2 用带符号差值头自动朝对)
+      const s = drawStart.current
+      setDraft({ ...draft, w: x - s.x, h: y - s.y })
     } else {
+      // 矩形/圆:任意方向拖拽都归一成正框(与 Orca 同款无方向语义)
       const s = drawStart.current
       setDraft({ ...draft, x: Math.min(s.x, x), y: Math.min(s.y, y), w: Math.abs(x - s.x), h: Math.abs(y - s.y) })
     }

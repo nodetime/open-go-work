@@ -74,7 +74,8 @@ export function serializeQuotes(text: string, quotes: FileQuote[]): string {
     if (s.kind === "pen") return `手绘(${Math.round(s.x)},${Math.round(s.y)},${(s.points ?? []).length} 点)`
     if (s.kind === "ellipse") return `圆(左 ${Math.round(s.x)},上 ${Math.round(s.y)},宽 ${Math.round(s.w ?? 0)},高 ${Math.round(s.h ?? 0)})`
     if (s.kind === "text") return `文字(${Math.round(s.x)},${Math.round(s.y)}):${s.label ?? ""}`
-    return `${s.kind === "rect" ? "矩形" : "箭头"}(左 ${Math.round(s.x)},上 ${Math.round(s.y)},宽 ${Math.round(s.w ?? 0)},高 ${Math.round(s.h ?? 0)})`
+    if (s.kind === "arrow") return `箭头(${Math.round(s.x)},${Math.round(s.y)} → ${Math.round(s.x + (s.w ?? 0))},${Math.round(s.y + (s.h ?? 0))})`
+    return `矩形(左 ${Math.round(s.x)},上 ${Math.round(s.y)},宽 ${Math.round(s.w ?? 0)},高 ${Math.round(s.h ?? 0)})`
   }
   const flushDraw = () => {
     if (drawBuf.length === 0) return

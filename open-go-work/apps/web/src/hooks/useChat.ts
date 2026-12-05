@@ -137,6 +137,8 @@ export function useChat({
   const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
+  // 首屏贴底标记:每会话一次(值=已跳的 sessionId),详见首屏 effect 注释
+  const initJumpRef = useRef<number | "none" | null>(null)
   const lastSessionRef = useRef<number | null>(null) // 区分切会话与翻页(翻页不清屏)
   // /plan 未选会话发起:后端建新线,锚定后首载走 adopt(不清屏不替换,
   // 保住乐观 plan 卡)——否则卡被顶掉,批准按钮与 running 轮询全丢
@@ -528,8 +530,21 @@ export function useChat({
   }, [turns, busy])
   useEffect(() => {
     nearBottomRef.current = true
+    initJumpRef.current = null // 换会话重置首跳标记
     endRef.current?.scrollIntoView()
   }, [sessionId])
+  // 首屏贴底(用户实报:刷新后总停在半路,2026-12-06):历史首次填充即「即时」
+  // 跳底(不走 smooth——长会话 smooth 要滚一秒多,期间 shiki 着色/图片异步
+  // 撑高把目标顶走,且滚动中途触顶会把 nearBottomRef 探测置 false 关掉跟随)
+  // + 600ms 补偿二跳,吃掉首波异步撑高;之后新消息仍走上面的 smooth 跟随
+  useEffect(() => {
+    const key = sessionId ?? "none"
+    if (turns.length === 0 || initJumpRef.current === key) return
+    initJumpRef.current = key
+    endRef.current?.scrollIntoView()
+    const t = window.setTimeout(() => endRef.current?.scrollIntoView(), 600)
+    return () => window.clearTimeout(t)
+  }, [turns, sessionId])
 
   // 会话三模式(docs/specs/2026-11-11-session-modes-design):auto/plan/bypass
   // 持久挂在会话上(CC Shift+Tab 同款循环,见 cycleMode);取代旧 ephemeral
