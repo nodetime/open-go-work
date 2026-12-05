@@ -34,7 +34,9 @@ class HotClaude:
         self.last_prompt = prompt
         # 模拟桥:ExitPlanMode 提交后用户点批准
         if approval and self.approve_in_bridge and self.approvals:
-            aid = self.approvals.create("ExitPlanMode", {"plan": "# 计划"})
+            # 12-05 对齐生产:桥提交带会话归属(生产走 OGW_CC_SID 注入)
+            aid = self.approvals.create(
+                "ExitPlanMode", {"plan": "# 计划"}, session_id=self.new_sid)
             self.approvals.decide(aid, "allow")
         text = "执行完毕:已创建文件" if self.approve_in_bridge else "计划:第一步…"
         return ClaudeResult(text=text, session_id=self.new_sid or session_id)

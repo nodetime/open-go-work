@@ -6,6 +6,7 @@ oss 复用 oss-share check(读的正是同步后的 .env,天然闭环)。"""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from pathlib import Path
@@ -76,6 +77,12 @@ async def _oss() -> dict:
         )
         out, _ = await asyncio.wait_for(p.communicate(), timeout=25)
         text = (out or b"").decode(errors="replace")
+    except TimeoutError:
+        # 12-05 审计修复:超时后子进程不 kill 不 wait,反复测活累积孤儿进程
+        p.kill()
+        with contextlib.suppress(Exception):
+            await p.wait()
+        return {"state": "blocked", "detail": "探测超时(25s)"}
     except Exception as e:
         return {"state": "blocked", "detail": f"探测失败:{type(e).__name__}"}
     if re.search(r"ok|正常|通过|✓", text, re.I) and p.returncode == 0:

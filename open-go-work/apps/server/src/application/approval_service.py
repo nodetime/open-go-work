@@ -64,7 +64,9 @@ class ApprovalService:
         self._window = window_sec
         self._auto_window = auto_window_sec
         self._ledger = ledger  # ADR-016 D3:None=不落库(测试/旧装配兼容)
-        self._auto_until = 0.0  # 计划获批后的执行段自动放行窗口
+        # 计划获批后的执行段自动放行窗(12-05 修复:原全局单值,任一会话获批
+        # 即给全平台开窗——改为按 session_id 各自开,跨会话不再串放行)
+        self._auto_until: dict[str, float] = {}
         self._ids = itertools.count(1)
         self._items: dict[int, dict] = {}
         self._events: dict[int, asyncio.Event] = {}
@@ -101,7 +103,8 @@ class ApprovalService:
         # 计划获批后的执行段放行窗内:白名单执行工具自动批(等效两段式的
         # acceptEdits;plan/question/未知工具永不自动),留痕不弹卡
         if (kind == "permission"
-                and tool_name in _AUTO_TOOLS and time.time() < self._auto_until):
+                and tool_name in _AUTO_TOOLS
+                and time.time() < self._auto_until.get(session_id or "", 0.0)):
             self._settle(aid, "allow", "计划已获批,执行段自动放行",
                          source="auto_plan_window")
         return aid
@@ -156,8 +159,10 @@ class ApprovalService:
         if verdict == "allow":
             self._settle(aid, "allow", message or "用户已批准")
             if item["tool_name"] == "ExitPlanMode":
-                # 批准计划 = 授权执行该计划:开执行段自动放行窗
-                self._auto_until = time.time() + self._auto_window
+                # 批准计划 = 授权执行该计划:开执行段自动放行窗(记到该会话
+                # 名下;空 session_id 归 "" 键——无会话上下文的调用方同键自洽)
+                sid = str(item.get("session_id") or "")
+                self._auto_until[sid] = time.time() + self._auto_window
         elif verdict == "deny":
             self._settle(aid, "deny", message or "用户已拒绝")
         elif verdict == "answer":
@@ -166,11 +171,16 @@ class ApprovalService:
             return None
         return self._items[aid]["verdict"]
 
-    def last_verdict(self, tool_name: str) -> dict | None:
-        """该工具最近一次裁决(plan 热路径收尾判定「桥内批没批过」)。"""
+    def last_verdict(self, tool_name: str, *, session_id: str | None = None) -> dict | None:
+        """该工具最近一次裁决(plan 热路径收尾判定「桥内批没批过」)。
+        session_id 带上则只在名下找(12-05 修复:原全局取值,多会话并行
+        时会串到别家的裁决)。"""
         for a in sorted(self._items.values(), key=lambda x: -x["id"]):
-            if a["tool_name"] == tool_name and a["verdict"] is not None:
-                return a["verdict"]
+            if a["tool_name"] != tool_name or a["verdict"] is None:
+                continue
+            if session_id is not None and str(a.get("session_id") or "") != session_id:
+                continue
+            return a["verdict"]
         return None
 
     # ---- 内部 ------------------------------------------------------------

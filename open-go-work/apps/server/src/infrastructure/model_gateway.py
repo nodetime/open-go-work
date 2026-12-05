@@ -35,6 +35,9 @@ class LitellmGateway:
         self._models = models
         self._proc: asyncio.subprocess.Process | None = None
         self._state = "off"  # off | starting | running | failed
+        # 12-05 审计修复:start/stop/restart 并发可达且无锁,双 spawn
+        # 交错可留孤儿 litellm 占死端口——操作串行化
+        self._op_lock = asyncio.Lock()
         self._master_key = ""
 
     def _is_external(self) -> bool:
@@ -88,6 +91,10 @@ class LitellmGateway:
         )
 
     async def start(self) -> None:
+        async with self._op_lock:  # 12-05 审计修复:操作串行化防双 spawn
+            await self._start()
+
+    async def _start(self) -> None:
         if self._is_external():  # ADR-014:外部端点只 probe,不托管子进程
             await self._start_external()
             return
@@ -166,10 +173,17 @@ class LitellmGateway:
         return False
 
     async def restart(self) -> None:
-        await self.stop()
-        await self.start()
+        # 12-05 审计修复:start/stop/restart 并发可达(多路由触发)且无锁,
+        # 双 spawn 交错可留孤儿 litellm 占死端口——操作串行化
+        async with self._op_lock:
+            await self._stop()
+            await self._start()
 
     async def stop(self) -> None:
+        async with self._op_lock:  # 12-05 审计修复:操作串行化
+            await self._stop()
+
+    async def _stop(self) -> None:
         if self._proc is not None:
             # 子进程可能已秒退(端口被占/yaml 无效,watcher 收割后句柄僵尸化):
             # terminate 会抛 ProcessLookupError——容错吞掉,失守也必须降级不炸穿

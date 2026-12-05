@@ -124,7 +124,8 @@ class PlanService:
             return
         if result.session_id:
             self._plans.update_session(pid, result.session_id)  # 降级 resume 兜底锚点
-        verdict = self._approvals.last_verdict("ExitPlanMode") or {}
+        verdict = self._approvals.last_verdict(
+            "ExitPlanMode", session_id=result.session_id) or {}
         if verdict.get("behavior") == "allow":
             self._plans.update_status(pid, "done", result.text)
         else:

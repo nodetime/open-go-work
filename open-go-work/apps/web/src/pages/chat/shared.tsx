@@ -901,6 +901,7 @@ function useAssetBlob(path: string): { url: string | null; source: string; miss:
   const [miss, setMiss] = useState(false)
   useEffect(() => {
     let alive = true
+    let created: string | null = null
     fetch(`/api/asset?path=${encodeURIComponent(path)}`, {
       headers: { "X-Admin-Key": getKey() },
     })
@@ -909,12 +910,16 @@ function useAssetBlob(path: string): { url: string | null; source: string; miss:
              : Promise.reject(new Error(`HTTP ${r.status}`)))
       .then(({ b, src }) => {
         if (!alive) return
-        setUrl(URL.createObjectURL(b))
+        created = URL.createObjectURL(b)
+        setUrl(created)
         setSource(src)
       })
       .catch(() => alive && setMiss(true))
     return () => {
       alive = false
+      // 12-05 审计修复:blob URL 永不 revoke,附件图片内存只进不出——
+      // path 变更/卸载时释放;竞态窗口内(未 setState)新建的也兜底释放
+      if (created) URL.revokeObjectURL(created)
     }
   }, [path])
   return { url, source, miss }

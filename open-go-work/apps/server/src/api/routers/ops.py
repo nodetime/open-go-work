@@ -4,6 +4,7 @@
 共享符号 _admin 单向引自 api/auth;由主路由 include(测试零改动)。
 """
 import asyncio
+import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -165,11 +166,16 @@ async def skill_backup_run(request: Request) -> dict:
 async def skill_restore_plan(request: Request) -> dict:
     """拉最新备份并与本地逐文件比对:backup_only/differs/same/local_only。"""
     _admin(request)
+    archive = None
     try:
         archive = await state(request).skill_fetch()
         plan = state(request).skill_plan(archive)
     except Exception as e:
         raise HTTPException(502, f"比对失败:{e}") from e
+    finally:
+        # 12-05 审计修复:restore 下载目录零清理——比对/恢复完连目录清掉
+        if archive is not None:
+            shutil.rmtree(archive.parent, ignore_errors=True)
     return plan
 
 
@@ -180,11 +186,15 @@ async def skill_restore(request: Request, body: dict) -> dict:
     paths = body.get("paths") or []
     if not paths:
         raise HTTPException(400, "未选择要恢复的文件")
+    archive = None
     try:
         archive = await state(request).skill_fetch()
         done = state(request).skill_restore(archive, paths)
     except Exception as e:
         raise HTTPException(502, f"恢复失败:{e}") from e
+    finally:
+        if archive is not None:
+            shutil.rmtree(archive.parent, ignore_errors=True)
     return {"ok": True, "restored": done}
 
 

@@ -46,7 +46,12 @@ class SafeFileBrowser:
         for c in sorted(d.iterdir(), key=lambda x: (not x.is_dir(), x.name)):
             # .claude 现在承载项目级 hooks 配置(ADR-003),放开显示:
             # 用户要能亲眼核对,不为运行时产物搞黑箱
-            st = c.stat()
+            try:
+                st = c.stat()
+            except OSError:
+                # 12-05 审计修复:悬空 symlink/失权项 stat 炸 FileNotFoundError,
+                # 原样冒泡会让整目录列表 404(实验已复现)——降级为跳过该条
+                continue
             out.append(FileEntry(c.name, c.is_dir(), st.st_size, st.st_mtime))
             if len(out) >= LIST_LIMIT:
                 break

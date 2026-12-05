@@ -425,6 +425,10 @@ class SqliteSessionStore:
                 MessageRecordRow.session_id == session_id).delete()
             session.query(TurnEventRow).filter(
                 TurnEventRow.session_id == session_id).delete()
+            # 12-05 审计修复:漏清 message_submission(P5 记账行),生产库
+            # 已有指向已删会话的孤儿实证——补进同事务
+            session.query(MessageSubmissionRow).filter(
+                MessageSubmissionRow.session_id == session_id).delete()
             session.delete(row)
             session.query(ProjectRow).filter(
                 ProjectRow.current_session_id == session_id
@@ -434,6 +438,10 @@ class SqliteSessionStore:
 
     def clear_all(self) -> None:
         with Session(self._engine) as session:
+            # 12-05 审计修复:原只删会话行,三族子表全悬——同事务清齐
+            session.query(MessageRecordRow).delete()
+            session.query(TurnEventRow).delete()
+            session.query(MessageSubmissionRow).delete()
             session.query(ChatSessionRow).delete()
             session.query(ProjectRow).update({"current_session_id": None})
             session.commit()

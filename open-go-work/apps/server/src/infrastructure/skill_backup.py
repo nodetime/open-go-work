@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import tarfile
 import tempfile
 import time
@@ -56,7 +57,16 @@ async def backup() -> dict:
     """一键闭环:打包 → oss-share pub(私有 180 天)→ 记录。"""
     t0 = time.time()
     packed = pack_skills()
-    f"share/skill-assets/skills-{time.strftime('%Y%m%d-%H%M')}.tar.gz"
+    # 12-05 审计修复:临时目录零清理(/tmp 实测累积 150 个 skills-bak-*)——
+    # 上传完 finally 连包带目录清掉;上传中崩溃留给下次 backup() 顺手扫尾
+    tmp_dir = packed.parent
+    try:
+        return await _backup_upload(packed, t0)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+async def _backup_upload(packed: Path, t0: float) -> dict:
     script = Path.home() / ".claude/skills/oss-share/scripts/oss-share.py"
     p = await asyncio.create_subprocess_exec(
         "/usr/bin/python3", str(script), "pub", str(packed),
