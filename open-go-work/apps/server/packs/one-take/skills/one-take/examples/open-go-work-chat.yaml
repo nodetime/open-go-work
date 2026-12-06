@@ -1,0 +1,31 @@
+# open-go-work 对话页演示样片(约 40 秒;录前把 init_js 里的 key 占位换成真实值)
+title: open-go-work · 数字员工
+url: http://127.0.0.1:8300/
+width: 1280
+height: 720
+voice: zh-CN-YunxiNeural
+init_js: |
+  // 管理台 key:本地见 open-go-work/deploy/local/.state/secrets.env 的 OGW_ADMIN_KEY
+  localStorage.setItem('open-go-work_key','<OGW_ADMIN_KEY>');
+steps:
+  - say: 这是 open-go-work,你微信背后的数字员工控制台。
+    action: load
+    pause: 0.6
+  - say: 你说的话是绿色气泡,它交付的报告和代码,像文档一样铺开,好读也好复制。
+    action: wait
+    pause: 0.5
+  - say: 在输入框敲一个斜杠,唤醒它的全部指令能力。
+    action: type
+    target: "textarea"
+    text: "/"
+    pause: 2.2
+  - say: 指令、技能、连接器,一次看全,键盘上下键就能选。
+    action: wait
+    pause: 1.2
+  - say: 点开右侧文件面板,项目工作区的文件随手可查。
+    action: click
+    target: "button[title='项目工作区文件']"
+    pause: 1.6
+  - say: 派活、追踪、交付,一条线走完。这就是今天的样子。
+    action: wait
+    pause: 1.2

@@ -51,7 +51,7 @@ PAYLOAD_CAP = 256 * 1024
 # 平台内置包:不经项目授权、对所有会话常驻挂载(平台能力的智能体侧说明书)。
 # 代码相对定位(不随 OGW_PACK_ROOT 漂移):内置包与平台代码同版本发布
 BUILTIN_PACK_ROOT = Path(__file__).resolve().parents[2] / "packs"
-PLATFORM_PACKS: tuple[str, ...] = ("oss-share",)
+PLATFORM_PACKS: tuple[str, ...] = ("oss-share", "one-take", "zhihu-read")
 
 
 def _cap_payload(s: str) -> str:

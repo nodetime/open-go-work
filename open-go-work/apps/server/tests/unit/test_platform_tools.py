@@ -30,3 +30,13 @@ def test_should_run_bundled_oss_share_when_invoked_by_name():
                             text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert "pub" in result.stdout
+
+
+def test_should_export_skill_python_and_packs_dir_when_exposing_tools():
+    """内置插件的 SKILL.md 只认这两个变量:技能脚本解释器 + 内置插件根目录。"""
+    from infrastructure.platform_tools import BUILTIN_PACKS_DIR
+
+    env = {"PATH": "/usr/bin"}
+    expose_platform_tools(env, skill_python="/opt/py/bin/python3")
+    assert env["OGW_SKILL_PYTHON"] == "/opt/py/bin/python3"
+    assert env["OGW_PACKS_DIR"] == str(BUILTIN_PACKS_DIR)

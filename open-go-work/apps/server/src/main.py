@@ -92,7 +92,7 @@ def _is_control_message(m) -> bool:
 async def lifespan(app: FastAPI):
     settings = Settings()
     # 平台内置命令(oss-share 等)对 CC 子进程可见:bin 前置 PATH + 服务解释器
-    expose_platform_tools(os.environ)
+    expose_platform_tools(os.environ, skill_python=settings.skill_python)
     engine = make_engine(f"sqlite:///{settings.db_path}")
     ledger = SqliteMessageLedger(engine)
     # 启动清扫:上次进程中途崩溃/被杀留下的 sending 占位行终态化,

@@ -7,5 +7,7 @@ packs/*
 !packs/web-search/
 !packs/zhipu-mcp/
 !packs/oss-share/
+!packs/one-take/
+!packs/zhihu-read/
 # 内置包里永不入库的密钥文件(平台配置统一在 ~/.config/oss-share/env)
 packs/oss-share/skills/oss-share/scripts/.env

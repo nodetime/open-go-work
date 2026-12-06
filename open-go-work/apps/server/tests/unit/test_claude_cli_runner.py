@@ -899,8 +899,10 @@ async def test_should_mount_platform_pack_after_granted_packs_when_spawning(monk
     r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=root))
     await r.run("写标题", packs=("copywriting",))
     argv = calls[0]
-    dirs = [argv[i + 1] for i, a in enumerate(argv) if a == "--plugin-dir"]
-    assert dirs[0].endswith("copywriting") and dirs[-1].endswith("oss-share")
+    dirs = [Path(argv[i + 1]).name for i, a in enumerate(argv) if a == "--plugin-dir"]
+    from infrastructure.claude_runner import PLATFORM_PACKS
+
+    assert dirs == ["copywriting", *PLATFORM_PACKS]  # 授权包在前,平台包按序常驻追加
 
 
 async def test_should_skip_platform_pack_when_missing(monkeypatch, tmp_path):
