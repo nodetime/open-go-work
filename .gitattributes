@@ -1,0 +1,7 @@
+# 工作区统一 LF,不受个人 core.autocrlf 影响(2026-12-07)。
+# 背景:Windows/WSL 常见全局 autocrlf=true,克隆后脚本 shebang 变成 "python3\r",
+# 项目 hook(hooks/wf_event.py)与 ./ogw 直接跑不起来。
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
