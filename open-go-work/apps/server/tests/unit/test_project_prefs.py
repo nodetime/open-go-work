@@ -86,6 +86,7 @@ def test_api_项目计划目录_读写():
 
 
 def test_最新计划文件_按mtime取且相对路径():
+    import os
     import time
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as d:
@@ -96,9 +97,12 @@ def test_最新计划文件_按mtime取且相对路径():
         dd.mkdir(parents=True)
         old = dd / "old.md"
         old.write_text("old", encoding="utf-8")
-        time.sleep(0.05)
         new = dd / "new.md"
         new.write_text("new", encoding="utf-8")
+        # 显式拉开 mtime:sleep 制造时间差在满载全量跑时会撞同一 mtime 粒度(偶发红)
+        stamp = time.time()
+        os.utime(old, (stamp - 60, stamp - 60))
+        os.utime(new, (stamp, stamp))
         # 项目级 plansDirectory 指到 docs/plans 才会被扫到
         write_plan_dir(d, "docs/plans")
         assert latest_plan_file(d) == "docs/plans/new.md"
