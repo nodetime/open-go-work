@@ -1,0 +1,30 @@
+# 模型清单 —— 本地启动唯一需要你填的文件
+#
+# 用法:cp models.example.toml models.toml,填好 base_url / api_key 后 `./ogw up`
+# models.toml 已 gitignore,密钥不会入库。改完再跑 `./ogw models` 即热更新(不用重启)。
+#
+# 字段:
+#   alias          会话里选的模型名(= CC 的 --model 值),全局唯一
+#   litellm_model  LiteLLM 的 provider/模型名。Claude Code 只说 Anthropic 协议,
+#                  上游是 Anthropic 兼容端点时写 anthropic/<上游模型名>
+#   base_url       上游地址
+#   api_key        上游密钥(只进本地 SQLite 与网关 DB)
+#   default        全局默认模型(至多一个 true)
+#   vision         带附件时自动切换的视觉模型(至多一个 true)
+#
+# 下面两条是线上在用的同款示例(智谱 GLM 编码套餐 / DeepSeek),填 key 即可用;
+# 不用的整段删掉。api_key 留空的条目会被跳过。
+
+[[model]]
+alias = "glm-5.4"
+litellm_model = "anthropic/glm-5.4"
+base_url = "https://open.bigmodel.cn/api/anthropic"
+api_key = ""
+default = true
+vision = true
+
+[[model]]
+alias = "deepseek-flash"
+litellm_model = "anthropic/deepseek-flash"
+base_url = "https://api.deepseek.com/anthropic"
+api_key = ""

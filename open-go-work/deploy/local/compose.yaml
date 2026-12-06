@@ -1,0 +1,52 @@
+# open-go-work 本地开发栈:模型网关(LiteLLM)+ 网关库(PostgreSQL)
+#
+# 复刻线上 ali-prod 形态(2026-12-07 实查):
+#   ~/services/litellm/compose.yaml  -> ogw-litellm(STORE_MODEL_IN_DB=True,仅回环 4000)
+#   wxrot-gw-pg(postgres:17)          -> 本地改名 ogw-gw-pg,同栈管理
+# 应用(FastAPI)不进容器:本地直接 uv 跑,改代码即生效;由 ogw.py 拉起。
+#
+# 由 ogw.py 调用:docker compose -p ogw-local --env-file .state/secrets.env -f compose.yaml ...
+# 不建议手跑;要手跑也必须带上 --env-file(密钥只在 .state/ 里)。
+
+name: ogw-local
+
+services:
+  gw-pg:
+    image: postgres:17
+    container_name: ogw-gw-pg
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_DB: litellm
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?run ogw.py setup first}
+    volumes:
+      - gw-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  litellm:
+    # 与线上同一镜像 digest(main-stable,LITELLM_RELEASE_TAG=v1.111.0):
+    # gateway_sync.py 的 /model/new 语义是按 v1.111.0 实测写的,换版本先跑同步验证
+    image: ${LITELLM_IMAGE:-ghcr.io/berriai/litellm@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46}
+    # 容器名固定:应用体检(/api/system/doctor)按 ogw-litellm 查容器状态
+    container_name: ogw-litellm
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--host", "0.0.0.0"]
+    environment:
+      # 表驱动:模型由应用 model_config 表经 /model/new 写进网关 DB,改模型零重启
+      STORE_MODEL_IN_DB: "True"
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?run ogw.py setup first}
+      DATABASE_URL: postgresql://litellm:${PG_PASSWORD}@gw-pg:5432/litellm
+    ports:
+      - "127.0.0.1:${GW_PORT:-4000}:4000"   # 仅宿主回环,应用经此访问
+    volumes:
+      - ./litellm.config.yaml:/app/config.yaml:ro
+    depends_on:
+      gw-pg:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  gw-pg-data:

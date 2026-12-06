@@ -105,6 +105,8 @@ open-go-work/
 
 ## 快速开始
 
+> **本地一键启动**(推荐):仓库根目录 `./ogw up`,只需填模型地址与 key,详见 **[deploy/local/](deploy/local/)**。
+
 > **生产单机部署**:三条命令一站式(新机/升级/体检),见 **[deploy/](deploy/)**——
 > systemd unit 模板、全量 env 样例、验证关卡全在那里。以下为开发姿势。
 

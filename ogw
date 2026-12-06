@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# open-go-work 本地一键启动入口(真身:open-go-work/deploy/local/ogw.py)
+#   ./ogw up        一键启动(首次会生成 models.toml,填好 api_key 再跑一次)
+#   ./ogw help      全部子命令
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${1:-}" == "help" || $# -eq 0 ]]; then set -- --help; fi
+exec python3 -u "$ROOT/open-go-work/deploy/local/ogw.py" "$@"

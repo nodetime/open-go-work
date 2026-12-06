@@ -3,6 +3,8 @@
 > 全部脚本 **Python 标准库实现**:裸机有 python3 即可跑,无 shell 方言依赖。
 > 数字员工视角的部署技能在 `.claude/skills/open-go-work-deploy/`(指挥层,复用本目录脚本)。
 
+> **本地开发一键启动**见 [local/](local/)——仓库根 `./ogw up`,只填 `models.toml`。
+
 ## 命令
 
 **第 0 步(前置)**:`python3 deploy/deps.py` —— 依赖检查+自动安装(缺则装,幂等;`--check` 只报告)

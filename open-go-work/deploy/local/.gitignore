@@ -1,0 +1,4 @@
+# 本地运行态:随机生成的密钥、pid、日志
+.state/
+# 你填了真实 api_key 的模型清单
+models.toml
