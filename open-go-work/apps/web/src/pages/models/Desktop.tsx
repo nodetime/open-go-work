@@ -2,12 +2,14 @@ import { useEffect, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { BarList, Heatmap, LineChart } from "@/components/charts"
+import { fmtCompact } from "@/lib/chartData"
 import { fmtTokens, fmtMs, fetchUsageQuality, type QualityResponse } from "@/lib/usageApi"
 import { fetchModelKey } from "@/lib/modelsApi"
 import { Check as CheckIcon, Copy, Eye, EyeOff } from "lucide-react"
 import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
 import { CloudDownload, Cpu, Plus, X } from "lucide-react"
+import { ChartsSection } from "@/pages/models/ChartsSection"
 import {
   gatewayInfo,
   syncDot,
@@ -331,8 +333,8 @@ function UsageView() {
         />
         <Stat
           label="输出吞吐 P50"
-          value={q && q.tps_p50 > 0 ? `${q.tps_p50} tok/s` : "—"}
-          sub={q ? `输出中位 ${fmtTokens(q.output_p50)} tokens` : "输出tokens/生成时长"}
+          value={q && q.tps_p50 != null && q.tps_p50 > 0 ? `${q.tps_p50} tok/s` : "—"}
+          sub={q ? `输出中位 ${q.output_p50 != null ? fmtTokens(q.output_p50) : "—"} tokens` : "输出tokens/生成时长"}
         />
         <Stat
           label="排队时长 P50"
@@ -374,7 +376,7 @@ function UsageView() {
                 )
                 return [
                   chip("", "全部(聚合)"),
-                  ...vendors.map((v) => chip(`vendor:${v.name}`, `${v.name} ${(v.total / 1000).toFixed(v.total >= 10000 ? 0 : 1)}k`)),
+                  ...vendors.map((v) => chip(`vendor:${v.name}`, `${v.name} ${fmtCompact(v.total)}`)),
                   ...modelRows.map((m) => chip(`model:${m.name}`, m.name)),
                 ]
               })()}
@@ -427,6 +429,9 @@ function UsageView() {
           />
         </section>
       ) : null}
+
+      {/* 图表分析(2026-12-06 丰富化):分位对比表 + 直方图 + 构成图 */}
+      <ChartsSection quality={quality} modelOrder={modelRows.map((m) => m.name)} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         {/* 条形:项目对比(点选下钻) */}

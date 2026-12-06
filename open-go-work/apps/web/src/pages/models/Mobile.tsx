@@ -2,12 +2,14 @@ import { useEffect, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { BarList, Heatmap, LineChart } from "@/components/charts"
+import { fmtCompact } from "@/lib/chartData"
 import { fmtTokens, fmtMs, fetchUsageQuality, type QualityResponse } from "@/lib/usageApi"
 import { fetchModelKey } from "@/lib/modelsApi"
 import { Check as CheckIcon, Copy, Eye, EyeOff } from "lucide-react"
 import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
 import { Activity, CloudDownload, Cpu, Pencil, Plus, Trash2, X } from "lucide-react"
+import { ChartsSection } from "@/pages/models/ChartsSection"
 import {
   gatewayInfo,
   syncDot,
@@ -300,7 +302,7 @@ function UsageView() {
           value={q ? fmtMs(q.ttft_p50_ms) : "—"}
           sub={q ? `P95 ${fmtMs(q.ttft_p95_ms)}` : "turn_event 时序"}
         />
-        <Stat label="输出吞吐 P50" value={q && q.tps_p50 > 0 ? `${q.tps_p50} tok/s` : "—"} sub={q ? `${q.samples} 轮` : ""} />
+        <Stat label="输出吞吐 P50" value={q && q.tps_p50 != null && q.tps_p50 > 0 ? `${q.tps_p50} tok/s` : "—"} sub={q ? `${q.samples} 轮` : ""} />
         <Stat label="排队 P50" value={q ? fmtMs(q.queue_p50_ms) : "—"} sub="收到→开跑" />
         <Stat label="生成 P50" value={q ? fmtMs(q.gen_p50_ms) : "—"} sub="首token→完成" />
       </div>
@@ -332,7 +334,7 @@ function UsageView() {
                 )
                 return [
                   chip("", "全部(聚合)"),
-                  ...vendors.map((v) => chip(`vendor:${v.name}`, `${v.name} ${(v.total / 1000).toFixed(v.total >= 10000 ? 0 : 1)}k`)),
+                  ...vendors.map((v) => chip(`vendor:${v.name}`, `${v.name} ${fmtCompact(v.total)}`)),
                   ...modelRows.map((m) => chip(`model:${m.name}`, m.name)),
                 ]
               })()}
@@ -372,7 +374,10 @@ function UsageView() {
         </section>
       ) : null}
 
-{/* 条形:项目对比(点选下钻) */}
+      {/* 图表分析(2026-12-06 丰富化):分位对比表 + 直方图 + 构成图 */}
+      <ChartsSection quality={quality} modelOrder={modelRows.map((m) => m.name)} />
+
+      {/* 条形:项目对比(点选下钻) */}
       <section className="rounded-lg border border-border bg-card p-3.5">
         <h3 className="mb-2.5 text-[13px] font-medium">项目对比(点条下钻会话)</h3>
         {projects.length > 0 ? (

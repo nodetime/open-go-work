@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 
@@ -261,40 +262,138 @@ class QualityTurn:
     output_tokens: int = 0  # result payload usage.output_tokens
 
 
-def _pct(sorted_vals: list[float], pct: float) -> int:
-    """分位(输入须升序;空返回 0)。最近邻法,样本少时稳定。"""
+def _pct(sorted_vals: Sequence[float], pct: float) -> int | None:
+    """分位(输入须升序;无样本返回 None)。最近邻法,样本少时稳定。
+
+    无样本返回 None 而非 0(2026-12-06):「没有有效样本」≠「真 0ms」。
+    生产实测 glm-5.3 的 59 轮全无 start 事件(排队值 100% 缺失),旧实现
+    返回 0 → 界面上和「排队 0ms」无法区分;None 让前端如实显示「—」。
+
+    Sequence 而非 list:list 不变型,直方图这边的 list[int] 喂不进
+    list[float](mypy 报 arg-type);Sequence 协变,两个调用方都过。
+    """
     if not sorted_vals:
-        return 0
+        return None
     i = min(len(sorted_vals) - 1, round(pct * (len(sorted_vals) - 1)))
     return int(sorted_vals[i])
 
 
-def quality_stat(turns: list[QualityTurn]) -> dict[str, int]:
-    """一组轮次的时序分布:P50/P95 首token、排队、生成、吞吐、输出量。"""
+def quality_stat(turns: list[QualityTurn]) -> dict[str, int | None]:
+    """一组轮次的时序分布:首token/排队/纯生成 三指标乘 (P50/P95/P99/均值) + 吞吐/输出 P50。
 
-    def vals(f) -> list[float]:
+    - 每个指标四个统计量齐备(2026-12-06 图表丰富化):P99 看长尾,均值与 P50
+      并看偏态(均值 ≫ P50 = 有长尾拖累)。
+    - 无有效样本的统计量为 None(不是 0):glm-5.3 等模型部分链路不记 start
+      事件,排队值 100% 缺失,必须与「排队 0ms」区分开。
+    - api_ms 不对外(duration_api_ms 实测为会话累计,非单轮值,展示会误导),
+      仅为兼容旧调用方保留 api_p50_ms。
+    """
+
+    def vals(f: Callable[[QualityTurn], int | None]) -> list[int]:
         return sorted(v for v in (f(t) for t in turns) if v is not None and v >= 0)
 
-    ttft = vals(lambda t: t.ttft_ms)
-    queue = vals(lambda t: t.queue_ms)
-    gen = vals(lambda t: t.gen_ms)
+    def block(v: list[int]) -> dict[str, int | None]:
+        return {
+            "p50": _pct(v, 0.5), "p95": _pct(v, 0.95),
+            "p99": _pct(v, 0.99), "avg": round(sum(v) / len(v)) if v else None,
+        }
+
+    ttft = block(vals(lambda t: t.ttft_ms))
+    queue = block(vals(lambda t: t.queue_ms))
+    gen = block(vals(lambda t: t.gen_ms))
     api = vals(lambda t: t.api_ms)
-    out = vals(lambda t: float(t.output_tokens) if t.output_tokens > 0 else None)
+    out = vals(lambda t: t.output_tokens if t.output_tokens > 0 else None)
     # 吞吐:输出 tokens / 生成时长(排除 <200ms 的零头轮,除数太小放大噪声)
     tps = sorted(
-        float(round(t.output_tokens / (t.gen_ms / 1000)))
+        round(t.output_tokens / (t.gen_ms / 1000))
         for t in turns
         if t.output_tokens > 0 and t.gen_ms is not None and t.gen_ms >= 200
     )
-    return {
-        "samples": len(turns),
-        "ttft_p50_ms": _pct(ttft, 0.5),
-        "ttft_p95_ms": _pct(ttft, 0.95),
-        "queue_p50_ms": _pct(queue, 0.5),
-        "gen_p50_ms": _pct(gen, 0.5),
+    flat: dict[str, int | None] = {"samples": len(turns)}
+    for name, b in (("ttft", ttft), ("queue", queue), ("gen", gen)):
+        for k, v in b.items():
+            flat[f"{name}_{k}_ms"] = v
+    flat.update({
         "api_p50_ms": _pct(api, 0.5),
         "tps_p50": _pct(tps, 0.5),
         "output_p50": _pct(out, 0.5),
+    })
+    return flat
+
+
+# ---------------------------------------------------------------- 图表数据(2026-12-06 丰富化)
+# 直方图与饼图的纯函数数据源:输出即「前端拿去直接画」的形状。
+
+# 时序直方图桶(上界秒,左闭右开;最后一桶兜超长尾)。
+# 对数等宽:线性桶会被长尾压成一根柱,主体才看得清形状。
+# 尾部必须拉到 30 分钟——2026-12-06 生产实测(n=407):首 token P99=1401s,
+# 尾部截在 30s 时 94 轮 TTFT / 230 轮生成时长(56%)全糊进末桶,直方图等于白画;
+# 拉长后 P99 落进「10-30m」桶,长尾形状才出得来。
+_HIST_EDGES: list[tuple[float, str]] = [
+    (0.1, "<0.1s"), (0.3, "0.1-0.3s"), (1.0, "0.3-1s"), (3.0, "1-3s"),
+    (10.0, "3-10s"), (30.0, "10-30s"),
+    (60.0, "30s-1m"), (180.0, "1-3m"), (600.0, "3-10m"), (1800.0, "10-30m"),
+    (float("inf"), "≥30m"),
+]
+
+def latency_histogram(
+    turns: list[QualityTurn],
+    pick: Callable[[QualityTurn], int | None],
+    edges: list[tuple[float, str]] | None = None,
+) -> dict[str, object]:
+    """时序样本的对数分桶直方图 + P50/P95/P99 参考线。
+
+    pick 取样本值(None/负值剔除);各档固定顺序输出(空桶也出,前端 x 轴
+    不跳档)。返回 {buckets:[{label,lo_ms,count}], p50_ms,p95_ms,p99_ms,samples};
+    无样本时分位为 None(与 quality_stat 同语义:「没有」≠「零」)。
+    """
+    es = edges or _HIST_EDGES
+    vals = sorted(v for v in (pick(t) for t in turns) if v is not None and v >= 0)
+    buckets: list[dict] = []
+    prev = 0.0
+    for hi, label in es:
+        n = sum(1 for v in vals if prev <= v / 1000 < hi)
+        buckets.append({"label": label, "lo_ms": int(prev * 1000), "count": n})
+        prev = hi
+    return {
+        "buckets": buckets,
+        "p50_ms": _pct(vals, 0.5),
+        "p95_ms": _pct(vals, 0.95),
+        "p99_ms": _pct(vals, 0.99),
+        "samples": len(vals),
+    }
+
+
+def usage_breakdown(records: list[UsageRecord], vendor_of) -> dict:
+    """饼图构成三视角:按供应商 / 按模型 / 四维(token 类型)。按量降序,
+    零值维度不出(0 扇区无意义);vendor_of 是 model 别名 → 供应商标签的函数。
+    """
+    by_model: dict[str, dict] = {}
+    dims = {"输入": 0, "缓存读": 0, "输出": 0, "缓存写": 0}
+    for r in records:
+        m = by_model.setdefault(r.model, {"value": 0, "requests": 0})
+        m["value"] += r.input_tokens + r.output_tokens + r.cache_read + r.cache_creation
+        m["requests"] += 1
+        dims["输入"] += r.input_tokens
+        dims["缓存读"] += r.cache_read
+        dims["输出"] += r.output_tokens
+        dims["缓存写"] += r.cache_creation
+    by_vendor: dict[str, dict] = {}
+    for model, m in by_model.items():
+        v = by_vendor.setdefault(vendor_of(model), {"value": 0, "requests": 0})
+        v["value"] += m["value"]
+        v["requests"] += m["requests"]
+    return {
+        "by_vendor": [
+            {"name": k, **v} for k, v in sorted(by_vendor.items(), key=lambda kv: -kv[1]["value"])
+        ],
+        "by_model": [
+            {"name": k, **v, "vendor": vendor_of(k)}
+            for k, v in sorted(by_model.items(), key=lambda kv: -kv[1]["value"])
+        ],
+        "by_dim": [
+            {"name": k, "value": v} for k, v in dims.items() if v > 0
+        ],
     }
 
 

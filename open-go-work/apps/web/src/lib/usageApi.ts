@@ -87,15 +87,26 @@ export function fmtTokens(n: number): string {
 
 // ---------------- token 质量指标(P1.5,2026-12-06) ----------------
 
-/** 一组轮次的时序分布(服务端 domain.usage.quality_stat 同构)。 */
+/** 一组轮次的时序分布(服务端 domain.usage.quality_stat 同构)。
+ *  p99/avg 为 2026-12-06 丰富化新增;旧服务端不返回时 undefined,展示层要兜。 */
 export interface QualityStat {
   samples: number
-  ttft_p50_ms: number
-  ttft_p95_ms: number
-  queue_p50_ms: number
-  gen_p50_ms: number
-  tps_p50: number
-  output_p50: number
+  /** 三指标 × 四统计量;null = 无有效样本(不是 0——glm-5.3 等模型部分链路
+   *  不记 start 事件,排队值 100% 缺失),界面显示「—」 */
+  ttft_p50_ms: number | null
+  ttft_p95_ms: number | null
+  ttft_p99_ms: number | null
+  ttft_avg_ms: number | null
+  queue_p50_ms: number | null
+  queue_p95_ms: number | null
+  queue_p99_ms: number | null
+  queue_avg_ms: number | null
+  gen_p50_ms: number | null
+  gen_p95_ms: number | null
+  gen_p99_ms: number | null
+  gen_avg_ms: number | null
+  tps_p50: number | null
+  output_p50: number | null
 }
 
 export interface QualityDaily {
@@ -104,10 +115,43 @@ export interface QualityDaily {
   ttft_p50_ms: number
 }
 
+export interface HistBucket {
+  label: string
+  lo_ms: number
+  count: number
+}
+
+/** 时序直方图:对数分桶 + P50/P95/P99 参考线(服务端已算好,前端只画)。 */
+export interface LatencyHistogram {
+  buckets: HistBucket[]
+  /** null = 该组无有效样本(不画参考线) */
+  p50_ms: number | null
+  p95_ms: number | null
+  p99_ms: number | null
+  samples: number
+}
+
+export interface BreakdownSlice {
+  name: string
+  value: number
+  requests?: number
+  vendor?: string
+}
+
 export interface QualityResponse {
   overall: QualityStat
   models: Record<string, QualityStat>
   daily: QualityDaily[]
+  hist_ttft?: LatencyHistogram
+  hist_ttft_by_model?: Record<string, LatencyHistogram>
+  hist_gen?: LatencyHistogram
+  hist_gen_by_model?: Record<string, LatencyHistogram>
+  /** 饼图构成三视角(按量降序,零值不出) */
+  breakdown?: {
+    by_vendor: BreakdownSlice[]
+    by_model: BreakdownSlice[]
+    by_dim: BreakdownSlice[]
+  }
 }
 
 /** 近 30 天 token 质量:首 token 延迟/排队/生成/吞吐(turn_event 时序口径)。 */
@@ -119,8 +163,10 @@ export async function fetchUsageQuality(): Promise<QualityResponse> {
 }
 
 /** 毫秒 → 人话(秒级保留 1 位;超分钟带分)。 */
-export function fmtMs(ms: number): string {
-  if (ms <= 0) return "—"
+export function fmtMs(ms: number | null | undefined): string {
+  // null/undefined = 无有效样本(服务端「没有」≠「零」语义)→ 「—」;
+  // 0 同样显示「—」(0ms 的时延物理上不存在,不必与缺失区分)
+  if (ms == null || ms <= 0) return "—"
   if (ms < 1000) return `${Math.round(ms)}ms`
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
   return `${Math.floor(ms / 60_000)}分${Math.round((ms % 60_000) / 1000)}秒`

@@ -375,21 +375,71 @@ class UsageResponse(BaseModel):
 
 
 class QualityStat(BaseModel):
-    """一组轮次的时序分布(token 质量指标,P1.5 2026-12-06)。
+    """一组轮次的时序分布(token 质量指标)。
 
     ttft=首 token 延迟(start→首个 text/thinking);queue=排队(prompt→start);
-    gen=纯生成时长(首 token→result);tps=输出吞吐(output_tokens/gen,
-    排除 <200ms 零头轮)。api_ms 不出:duration_api_ms 实测为会话累计,
-    非单轮值,展示会误导。
+    gen=纯生成时长(首 token→result)。三指标各带 P50/P95/P99/均值
+    (2026-12-06 丰富化)。tps=输出吞吐(output_tokens/gen,排除 <200ms
+    零头轮)。
+
+    None = 无有效样本(不是 0):glm-5.3 等模型部分链路不记 start 事件,
+    排队值 100% 缺失——界面如实显示「—」。api_ms 不出(duration_api_ms
+    实测为会话累计,非单轮值,展示会误导)。
     """
 
     samples: int
-    ttft_p50_ms: int
-    ttft_p95_ms: int
-    queue_p50_ms: int
-    gen_p50_ms: int
-    tps_p50: int
-    output_p50: int
+    ttft_p50_ms: int | None
+    ttft_p95_ms: int | None
+    ttft_p99_ms: int | None = None
+    ttft_avg_ms: int | None = None
+    queue_p50_ms: int | None = None
+    queue_p95_ms: int | None = None
+    queue_p99_ms: int | None = None
+    queue_avg_ms: int | None = None
+    gen_p50_ms: int | None = None
+    gen_p95_ms: int | None = None
+    gen_p99_ms: int | None = None
+    gen_avg_ms: int | None = None
+    tps_p50: int | None = None
+    output_p50: int | None = None
+
+
+class HistBucket(BaseModel):
+    """直方图一桶:label 档位文案;lo_ms 桶下界(前端画参考线定位用)。"""
+
+    label: str
+    lo_ms: int
+    count: int
+
+
+class LatencyHistogram(BaseModel):
+    """时序直方图(对数分档,尾部到 30 分钟)+ P50/P95/P99 参考线。
+
+    分位为 None = 该组无有效样本(前端不画参考线)。
+    """
+
+    buckets: list[HistBucket]
+    p50_ms: int | None
+    p95_ms: int | None
+    p99_ms: int | None
+    samples: int
+
+
+class BreakdownSlice(BaseModel):
+    """饼图扇区:name + value + 请求数(供应商/模型视角带;四维视角不带)。"""
+
+    name: str
+    value: int
+    requests: int = 0
+    vendor: str = ""
+
+
+class UsageBreakdown(BaseModel):
+    """用量构成三视角饼图(按供应商/按模型/四维),按量降序,零值不出。"""
+
+    by_vendor: list[BreakdownSlice]
+    by_model: list[BreakdownSlice]
+    by_dim: list[BreakdownSlice]
 
 
 class QualityDaily(BaseModel):
@@ -406,6 +456,12 @@ class QualityResponse(BaseModel):
     overall: QualityStat
     models: dict[str, QualityStat]
     daily: list[QualityDaily]
+    # 2026-12-06 丰富化:直方图(整体 + 逐模型)+ 饼图构成
+    hist_ttft: LatencyHistogram | None = None
+    hist_ttft_by_model: dict[str, LatencyHistogram] = {}
+    hist_gen: LatencyHistogram | None = None
+    hist_gen_by_model: dict[str, LatencyHistogram] = {}
+    breakdown: UsageBreakdown | None = None
 
 
 class ContextPartItem(BaseModel):

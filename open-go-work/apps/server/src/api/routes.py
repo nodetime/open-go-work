@@ -46,6 +46,7 @@ from api.routers.ops import router as _ops_router  # 运维域(定时/版本/OSS
 from api.schemas import (
     ApprovalCreateIn,
     ApprovalDecideIn,
+    BreakdownSlice,
     CcLinkItem,
     ChangedFileItem,
     ChatIn,
@@ -59,6 +60,7 @@ from api.schemas import (
     FileEntryItem,
     FileSaveIn,
     HeatCell,
+    LatencyHistogram,
     MessageRecordItem,
     MkdirIn,
     PackDetailItem,
@@ -79,6 +81,7 @@ from api.schemas import (
     TurnBlockItem,
     TurnsResponse,
     TurnStepItem,
+    UsageBreakdown,
     UsageContextResponse,
     UsageResponse,
     UsageRow,
@@ -1359,14 +1362,48 @@ async def usage_quality(request: Request) -> QualityResponse:
     2 万行 150ms 级,但仍是全量扫,离循环。
     """
     _admin(request)
-    from domain.usage import aggregate_quality
+    from domain.usage import (
+        aggregate_quality,
+        latency_histogram,
+        usage_breakdown,
+        vendor_of,
+    )
 
     turns = await asyncio.to_thread(state(request).turn_events.quality_turns, 30)
     q = aggregate_quality(turns)
+
+    # 2026-12-06 丰富化:直方图(整体 + 逐模型,首token 与纯生成各一)
+    def _hist(h: dict) -> LatencyHistogram:
+        return LatencyHistogram(**h)
+
+    by_model_turns: dict[str, list] = {}
+    for t in turns:
+        by_model_turns.setdefault(t.model, []).append(t)
+    hist_ttft = latency_histogram(turns, lambda t: t.ttft_ms)  # type: ignore[arg-type]
+    hist_gen = latency_histogram(turns, lambda t: t.gen_ms)
+    # 饼图:与 /api/usage 同源同口径(CC jsonl 的 assistant usage,已去重)
+    records = await asyncio.to_thread(state(request).scan_usage)
+    vendor_by_alias = {e.alias: vendor_of(e.base_url) for e in state(request).models.list_all()}
+    bd = usage_breakdown(records, lambda m: vendor_by_alias.get(m, "其他"))
     return QualityResponse(
         overall=QualityStat(**q["overall"]),
         models={m: QualityStat(**v) for m, v in q["models"].items()},
         daily=[QualityDaily(**d) for d in q["daily"]],
+        hist_ttft=_hist(hist_ttft),
+        hist_ttft_by_model={
+            m: _hist(latency_histogram(ts, lambda t: t.ttft_ms))
+            for m, ts in sorted(by_model_turns.items())
+        },
+        hist_gen=_hist(hist_gen),
+        hist_gen_by_model={
+            m: _hist(latency_histogram(ts, lambda t: t.gen_ms))
+            for m, ts in sorted(by_model_turns.items())
+        },
+        breakdown=UsageBreakdown(
+            by_vendor=[BreakdownSlice(**s) for s in bd["by_vendor"]],
+            by_model=[BreakdownSlice(**s) for s in bd["by_model"]],
+            by_dim=[BreakdownSlice(**s) for s in bd["by_dim"]],
+        ),
     )
 
 
