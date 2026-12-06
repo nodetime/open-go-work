@@ -1,0 +1,8 @@
+
+# 技能包目录 = 产品内置包(白名单入库)+ 用户自建包(运行时数据,不入库)。
+# 界面新建/上传的包落在 pack_root(默认本目录),不能混进代码仓库。
+# 新增内置包:在下面补一行 !packs/<name>/
+packs/*
+!packs/genui/
+!packs/web-search/
+!packs/zhipu-mcp/
