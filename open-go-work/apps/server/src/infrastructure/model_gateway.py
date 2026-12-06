@@ -4,8 +4,10 @@ local(默认):server 托管子进程,CC 经 127.0.0.1 端口访问。设计稿 �
 无启用条目不启动(升级零变化);CRUD 后 restart;随 server 生命周期退出;
 master key 随 yaml 落盘(0600,同文件本就含 provider key)。
 external:外部 LiteLLM 端点(OGW_GATEWAY_URL/KEY)——不 spawn 子进程、
-不写 yaml,启动只做 /health/liveliness probe(3 次指数退避),别名路由
-在外部 LiteLLM 侧配置;local 即回滚开关,两路径互不侵扰。
+不写 yaml,启动做 /health/liveliness probe(3 次指数退避)+ 一次模型
+对账(2026-12-06 表驱动:probe 通过后把 model_config 表投影进网关 DB,
+GatewaySync;CRUD 路由的 restart() 即「同步」——别名路由不再靠手工配置
+外部侧,config.yaml 降级为种子兜底层);local 即回滚开关,两路径互不侵扰。
 """
 from __future__ import annotations
 
@@ -21,6 +23,8 @@ from urllib.parse import urlparse
 
 import httpx
 import yaml
+
+from infrastructure.gateway_sync import GatewaySync, SyncReport
 
 if TYPE_CHECKING:
     from application.ports import ModelStore
@@ -39,6 +43,11 @@ class LitellmGateway:
         # 交错可留孤儿 litellm 占死端口——操作串行化
         self._op_lock = asyncio.Lock()
         self._master_key = ""
+        # 2026-12-06 表驱动:external 形态的表→网关 DB 同步器(与最近一次
+        # 对账结果;local 形态不用,sync_status 恒 None)
+        self._sync = GatewaySync(
+            self._s.gateway_url.rstrip("/"), self._s.gateway_key)
+        self.last_sync: SyncReport | None = None
 
     def _is_external(self) -> bool:
         return self._s.gateway_mode == "external"
@@ -146,11 +155,45 @@ class LitellmGateway:
         if await self._probe_external():
             self._state = "running"
             logger.info("外部 LiteLLM 网关就绪 %s", self.base_url())
+            # 2026-12-06 表驱动(决策 D3 c):启动即对账一次——服务重启/网关
+            # 重建后的漂移自愈;同步失败不影响网关状态(表已落账,黄点自愈)
+            await self.reconcile_models()
         else:
             self._state = "failed"
             logger.error(
                 "外部 LiteLLM 网关探测失败(3 次指数退避):%s;网关标记 failed,"
                 "CC 会话将不可用直至恢复", self.base_url())
+
+    async def reconcile_models(self) -> SyncReport:
+        """把 model_config 表的 enabled 条目全量投影进网关 DB(external 专用)。
+
+        local 形态的同步通道是 _render_yaml 渲染子进程,不走这里。
+        """
+        if not self._is_external():
+            return SyncReport()
+        self.last_sync = await self._sync.reconcile(self.enabled_entries())
+        r = self.last_sync
+        if r.ok():
+            logger.info(
+                "网关对账完成:写入 %d 条,下架 %d 条(%s)",
+                len(r.synced), len(r.removed),
+                ",".join(r.synced) or "-")
+        else:
+            logger.warning(
+                "网关对账有失败(D1 b 落账自愈):失败 %s", ",".join(r.failed))
+        return r
+
+    async def sync_status(self) -> dict[str, bool] | None:
+        """各别名是否已在网关名单(公开视角 GET /v1/models,种子+DB 合并)。
+
+        网关不可达/local 形态返回 None——界面灰点「未知」,不猜。
+        """
+        if not self._is_external():
+            return None
+        names = await self._sync.gateway_model_names()
+        if names is None:
+            return None
+        return {e.alias: e.alias in names for e in self._models.list_all()}
 
     async def _probe_external(self) -> bool:
         """外部端点健康探测:GET /health/liveliness,3 次指数退避共 <10s。

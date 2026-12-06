@@ -6,7 +6,6 @@ message_record 表 = 全量双向流水:入站(in)与出站(out)各一行,
 from __future__ import annotations
 
 import json
-
 import logging
 import shutil
 from collections.abc import Sequence

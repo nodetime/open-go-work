@@ -129,7 +129,12 @@ class GatewayStatus(BaseModel):
 
 
 class ModelItem(BaseModel):
-    """模型目录条目:api_key 永不回传,has_key 仅表示已配置(三不原则)。"""
+    """模型目录条目:api_key 永不回传,has_key 仅表示已配置(三不原则)。
+
+    synced(2026-12-06 表驱动):该别名当前是否在网关名单里(external 形态
+    实时查 /v1/models);True=绿点已生效,False=黄点已落账未同步,
+    None=未知(网关不可达)或不适用(local 形态走 yaml 渲染,无此概念)。
+    """
 
     id: int
     alias: str
@@ -141,6 +146,7 @@ class ModelItem(BaseModel):
     enabled: bool
     remark: str
     context_window: int = 0  # 上下文窗口(token);0 = 自动映射
+    synced: bool | None = None
 
 
 class ModelCreateIn(BaseModel):
@@ -190,6 +196,16 @@ class ModelsResponse(BaseModel):
 
     gateway: GatewayStatus
     models: list[ModelItem]
+
+
+class GatewaySyncResponse(BaseModel):
+    """手动对账结果(2026-12-06 表驱动,决策 D3 c 的手动兜底)。"""
+
+    state: str
+    port: int
+    synced: list[str]
+    removed: list[str]
+    failed: list[str]
 
 
 class ProbeResultOut(BaseModel):

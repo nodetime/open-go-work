@@ -279,7 +279,8 @@ def aggregate_quality(turns: list[QualityTurn]) -> dict:
         "overall": quality_stat(turns),
         "models": {m: quality_stat(ts) for m, ts in sorted(by_model.items())},
         "daily": [
-            {"date": d, **{k: v for k, v in quality_stat(ts).items() if k in ("samples", "ttft_p50_ms")}}
+            {"date": d, **{k: v for k, v in quality_stat(ts).items()
+                            if k in ("samples", "ttft_p50_ms")}}
             for d, ts in sorted(by_day.items())
         ],
     }

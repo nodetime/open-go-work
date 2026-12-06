@@ -141,10 +141,17 @@ def test_external模式_is_running只看state(tmp_path):
 async def test_external模式_start成功_probe通过_不spawn不落yaml(tmp_path, monkeypatch):
     g = ext_gw(tmp_path, entries=[ModelEntry(alias="on", litellm_model="x")])
     probed: list[str] = []
+    reconciled: list[str] = []
 
     async def fake_probe(gw_self) -> bool:
         probed.append("ok")
         return True
+
+    async def fake_reconcile(gw_self):
+        from infrastructure.gateway_sync import SyncReport
+
+        reconciled.append("ok")
+        return SyncReport(synced=["on"])
 
     async def fail_spawn(gw_self, args):
         raise AssertionError("external 模式不得 spawn 本地子进程")
@@ -153,14 +160,39 @@ async def test_external模式_start成功_probe通过_不spawn不落yaml(tmp_pat
         raise AssertionError("external 模式不得渲染/落盘 yaml")
 
     monkeypatch.setattr(LitellmGateway, "_probe_external", fake_probe)
+    monkeypatch.setattr(LitellmGateway, "reconcile_models", fake_reconcile)
     monkeypatch.setattr(LitellmGateway, "_spawn", fail_spawn)
     monkeypatch.setattr(LitellmGateway, "_render_yaml", fail_render)
     await g.start()
     assert g.state() == "running" and g.is_running() is True
     assert probed == ["ok"]
+    assert reconciled == ["ok"]  # 2026-12-06 表驱动:probe 通过即对账一次(D3 c)
     assert not (tmp_path / "litellm.yaml").exists()
     await g.stop()  # external 收口:running → off,无子进程可杀
     assert g.state() == "off"
+
+
+async def test_external对账失败不影响网关状态(tmp_path, monkeypatch, caplog):
+    """D1 b:表已落账,同步失败只 WARNING,网关照常 running(黄点自愈)。"""
+    from infrastructure.gateway_sync import GatewaySync, SyncReport
+
+    g = ext_gw(tmp_path, entries=[ModelEntry(alias="on", litellm_model="x")])
+
+    async def fake_probe(gw_self) -> bool:
+        return True
+
+    async def failing_reconcile(sync_self, entries):
+        return SyncReport(failed=["on"])
+
+    monkeypatch.setattr(LitellmGateway, "_probe_external", fake_probe)
+    # patch 同步器内层:让 reconcile_models 本体真跑(打 WARNING、存 last_sync)
+    monkeypatch.setattr(GatewaySync, "reconcile", failing_reconcile)
+    _revive_module_logger(caplog)
+    with caplog.at_level("WARNING"):
+        await g.start()
+    assert g.state() == "running"  # 同步失败不打 failed
+    assert any("自愈" in rec.getMessage() for rec in caplog.records)
+    assert g.last_sync is not None and g.last_sync.failed == ["on"]
 
 
 def _revive_module_logger(caplog) -> None:

@@ -10,6 +10,7 @@ from httpx import HTTPError as HttpxHTTPError
 from api.auth import require_admin as _admin  # 薄代理同源(api/routes._admin 的本体)
 from api.schemas import (
     GatewayStatus,
+    GatewaySyncResponse,
     ModelCreateIn,
     ModelDraftProbeIn,
     ModelItem,
@@ -66,7 +67,7 @@ async def packs_delete(request: Request, name: str) -> object:
 
 
 # ---------------------------------------------------------------- 模型(网关目录)
-def _model_item(e: ModelEntry) -> ModelItem:
+def _model_item(e: ModelEntry, synced: bool | None = None) -> ModelItem:
     return ModelItem(
         id=e.id,
         alias=e.alias,
@@ -78,18 +79,25 @@ def _model_item(e: ModelEntry) -> ModelItem:
         enabled=e.enabled,
         remark=e.remark,
         context_window=e.context_window,
+        synced=synced,
     )
 
 
 @router.get("/api/models", response_model=ModelsResponse)
 async def models_list(request: Request) -> ModelsResponse:
-    """模型目录 + 网关状态(管理台模型页一屏取全;密钥不回传)。"""
+    """模型目录 + 网关状态(管理台模型页一屏取全;密钥不回传)。
+
+    synced(2026-12-06 表驱动):external 形态实时查一次网关 /v1/models
+    对比得出(本地毫秒级);网关不可达 → None(灰点),不因此报错。
+    """
     _admin(request)
     store: ModelStore = state(request).models
     gateway = state(request).gateway
+    synced_map = await gateway.sync_status()  # local 形态/不可达 → None
     return ModelsResponse(
         gateway=GatewayStatus(state=gateway.state(), port=gateway.port()),
-        models=[_model_item(e) for e in store.list_all()],
+        models=[_model_item(e, synced_map.get(e.alias) if synced_map else None)
+                for e in store.list_all()],
     )
 
 
@@ -115,6 +123,21 @@ async def gateway_stop(request: Request) -> GatewayStatus:
     _admin(request)
     await state(request).gateway.stop()
     return _gateway_status(request)
+
+
+@router.post("/api/gateway/sync", response_model=GatewaySyncResponse)
+async def gateway_sync(request: Request) -> GatewaySyncResponse:
+    """手动对账(2026-12-06 表驱动,决策 D3 c 的手动兜底):把 model_config
+    表的 enabled 条目全量投影进网关 DB(external 形态;local 形态的同步
+    通道是 yaml 渲染,此端点返回三张空清单)。失败清单不掩——前端照实展示。
+    """
+    _admin(request)
+    gw = state(request).gateway
+    r = await gw.reconcile_models()
+    return GatewaySyncResponse(
+        state=gw.state(), port=gw.port(),
+        synced=r.synced, removed=r.removed, failed=r.failed,
+    )
 
 
 @router.get("/api/models/{model_id}/key")

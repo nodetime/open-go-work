@@ -8,6 +8,7 @@ import {
   fetchUpstream,
   gatewayStart,
   gatewayStop,
+  gatewaySync,
   probeModel,
   probeModelDraft,
   updateModel,
@@ -72,6 +73,20 @@ export function gatewayInfo(gateway: ModelsResponse["gateway"] | undefined): {
     default:
       return { state, dot: "var(--muted-foreground)", text: state }
   }
+}
+
+/** 同步状态点(2026-12-06 表驱动):enabled 条目看网关名单三态,停用条目无点。
+ *  synced=true 绿(已生效)/ false 黄(已落账未同步,对账自愈)/ null 灰(未知)。 */
+export function syncDot(m: ModelEntryItem): {
+  dot: string
+  title: string
+} | null {
+  if (!m.enabled) return null
+  if (m.synced === true)
+    return { dot: "var(--primary)", title: "已在网关生效" }
+  if (m.synced === false)
+    return { dot: "var(--accent)", title: "已保存未同步网关——点「同步」或等下次对账" }
+  return { dot: "var(--muted-foreground)", title: "同步状态未知(local 模式或网关不可达)" }
 }
 
 /** 模型页主逻辑:tab 切换、目录加载、增删改、探测、上游同步。
@@ -194,6 +209,28 @@ export function useModelsCatalog(
     }
   }
 
+  /** 手动对账(2026-12-06 表驱动,D3 c):目录投影进网关 DB,结果照实提示。 */
+  async function gwSyncNow() {
+    setGwBusy(true)
+    setGwMsg("")
+    try {
+      const r = await gatewaySync()
+      const parts: string[] = []
+      if (r.synced.length) parts.push(`写入 ${r.synced.length}`)
+      if (r.removed.length) parts.push(`下架 ${r.removed.length}`)
+      setGwMsg(
+        r.failed.length
+          ? `对账完成(${parts.join(" · ") || "无变化"});失败:${r.failed.join("、")}`
+          : `对账完成:${parts.join(" · ") || "网关已是最新"}`,
+      )
+    } catch (e) {
+      setGwMsg(e instanceof Error ? e.message : "对账失败")
+    } finally {
+      setGwBusy(false)
+      load()
+    }
+  }
+
   return {
     tab,
     setTab,
@@ -217,6 +254,7 @@ export function useModelsCatalog(
     syncUpstream,
     importFromUpstream,
     gwPower,
+    gwSyncNow,
   }
 }
 

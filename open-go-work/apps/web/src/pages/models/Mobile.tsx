@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils"
 import { Activity, CloudDownload, Cpu, Pencil, Plus, Trash2, X } from "lucide-react"
 import {
   gatewayInfo,
+  syncDot,
   useModelsCatalog,
   useModelForm,
   useUsageData,
@@ -100,7 +101,8 @@ export function ModelsMobile({ onChanged, breadcrumb, tab, onTabChange }: Models
         ) : (
           <>
             <GatewayBar gateway={ctl.data?.gateway} hasEnabled={ctl.hasEnabled}
-                        busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower} />
+                        busy={ctl.gwBusy} msg={ctl.gwMsg} onPower={ctl.gwPower}
+                        onSync={ctl.gwSyncNow} />
 
             {ctl.formOpen && (
               <ModelForm
@@ -179,8 +181,14 @@ export function ModelsMobile({ onChanged, breadcrumb, tab, onTabChange }: Models
                       !m.enabled && "opacity-60",
                     )}
                   >
-                    {/* 首行:别名 + 徽标 */}
+                    {/* 首行:同步状态点 + 别名 + 徽标 */}
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {(() => {
+                        const s = syncDot(m)
+                        return s ? (
+                          <span className="inline-block size-1.5 shrink-0 rounded-full" style={{ background: s.dot }} title={s.title} />
+                        ) : null
+                      })()}
                       <span className="min-w-0 flex-1 break-all text-sm font-medium">{m.alias}</span>
                       {m.is_default && <Tag tone="primary">默认</Tag>}
                       {m.is_vision && <Tag>视觉</Tag>}
@@ -404,12 +412,14 @@ function GatewayBar({
   busy,
   msg,
   onPower,
+  onSync,
 }: {
   gateway: ModelsResponse["gateway"] | undefined
   hasEnabled: boolean
   busy: boolean
   msg: string
   onPower: (on: boolean) => void
+  onSync: () => void
 }) {
   const { state, dot, text } = gatewayInfo(gateway)
   const canStart = state === "off" ? hasEnabled : state === "failed"
@@ -440,6 +450,15 @@ function GatewayBar({
             {busy ? "处理中…" : state === "running" ? "停止" : "启动"}
           </button>
         )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onSync}
+          title="把模型目录投影进网关 DB(热生效零重启);表里没有的回落 config 种子"
+          className="shrink-0 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+        >
+          {busy ? "处理中…" : "同步"}
+        </button>
         <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
           <Cpu className="size-3" strokeWidth={1.75} />
           LiteLLM

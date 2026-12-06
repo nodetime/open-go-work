@@ -12,6 +12,7 @@ export interface ModelEntryItem {
   enabled: boolean
   remark: string
   context_window: number // 上下文窗口(token);0 = 自动映射
+  synced?: boolean | null // 2026-12-06 表驱动:是否已在网关名单(null=未知/local 不适用)
 }
 
 export interface ModelsResponse {
@@ -138,6 +139,20 @@ export function gatewayStart(): Promise<GatewayStatusDto> {
 /** 手动停止网关:CC 链路降级直连,解读类功能走直连通道。 */
 export function gatewayStop(): Promise<GatewayStatusDto> {
   return sendJson<GatewayStatusDto>("POST", "/api/gateway/stop", {})
+}
+
+/** 手动对账结果(2026-12-06 表驱动):三张名单照实展示,失败不掩。 */
+export interface GatewaySyncDto {
+  state: string
+  port: number
+  synced: string[]
+  removed: string[]
+  failed: string[]
+}
+
+/** 手动对账:把模型目录(enabled)全量投影进网关 DB,热生效零重启。 */
+export function gatewaySync(): Promise<GatewaySyncDto> {
+  return sendJson<GatewaySyncDto>("POST", "/api/gateway/sync", {})
 }
 
 /** 拉上游最新模型列表:凭据取首个带凭据的启用条目;in_catalog 标注是否已入库。 */

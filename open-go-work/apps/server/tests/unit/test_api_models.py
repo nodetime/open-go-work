@@ -42,13 +42,19 @@ class FakeProber:
 
 
 class FakeGateway:
-    """网关替身:记录 restart/start/stop 次数;state 可切换(初始 running)。"""
+    """网关替身:记录 restart/start/stop 次数;state 可切换(初始 running)。
+
+    2026-12-06 表驱动:补 sync_status/reconcile_models(路由列表与手动
+    对账端点要调);synced_map 可编程,None=网关不可达/local 形态。
+    """
 
     def __init__(self) -> None:
         self.restarts = 0
         self.starts = 0
         self.stops = 0
+        self.syncs = 0
         self._state = "running"
+        self.synced_map: dict[str, bool] | None = None
 
     def state(self) -> str:
         return self._state
@@ -69,6 +75,15 @@ class FakeGateway:
 
     async def restart(self) -> None:
         self.restarts += 1
+
+    async def sync_status(self) -> dict[str, bool] | None:
+        return self.synced_map
+
+    async def reconcile_models(self):
+        from infrastructure.gateway_sync import SyncReport
+
+        self.syncs += 1
+        return SyncReport(synced=["glm"], removed=[], failed=[])
 
 
 @pytest.fixture()
