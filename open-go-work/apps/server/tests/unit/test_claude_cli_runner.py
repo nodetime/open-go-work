@@ -891,3 +891,24 @@ def test_pool_link_如实报告三态():
     assert runner.pool_link("sid-1")["busy"] is True
     s.closed = True  # 已收
     assert runner.pool_link("sid-1") is None
+
+
+async def test_should_mount_platform_pack_after_granted_packs_when_spawning(monkeypatch, tmp_path):
+    root = make_pack(tmp_path, "copywriting")
+    calls, _ = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=root))
+    await r.run("写标题", packs=("copywriting",))
+    argv = calls[0]
+    dirs = [argv[i + 1] for i, a in enumerate(argv) if a == "--plugin-dir"]
+    assert dirs[0].endswith("copywriting") and dirs[-1].endswith("oss-share")
+
+
+async def test_should_skip_platform_pack_when_missing(monkeypatch, tmp_path):
+    import infrastructure.claude_runner as cr
+
+    monkeypatch.setattr(cr, "BUILTIN_PACK_ROOT", tmp_path / "nowhere")
+    calls, _ = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(Settings(claude_cwd=Path("."), claude_timeout=5,
+                                 pack_root=tmp_path / "packs"))
+    await r.run("hi")
+    assert "--plugin-dir" not in calls[0]

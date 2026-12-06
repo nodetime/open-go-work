@@ -2,14 +2,16 @@
 
 三态语义:ok(绿)/ invalid(红,凭证失效)/ blocked(黄,网络或风控受限,
 凭证本身未必坏)。zhihu 走 members/self,zhipu 走一发 1-token 补全,
-oss 复用 oss-share check(读的正是同步后的 .env,天然闭环)。"""
+oss 走 OssAdmin.run_cli("check"):与设置页测通路、业务分享同一脚本同一配置源。"""
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import json
 import re
-from pathlib import Path
+
+from infrastructure.oss_admin import OssAdmin
+
+_OSS_PROBE_TIMEOUT_SEC = 25.0
+_OSS_DENIED_MARKERS = ("401", "Sign", "AccessDen")
 
 
 async def probe(name: str) -> dict:
@@ -64,29 +66,19 @@ async def _zhipu(key: str) -> dict:
 
 
 async def _oss() -> dict:
-    """复用 oss-share check(用户级 python + 它自己的 .env,同步闭环)。"""
-    envp = Path.home() / ".claude/skills/oss-share/scripts/.env"
-    if not envp.exists():
-        return {"state": "unset", "detail": "oss-share 未配置"}
+    """OSS 测活:统一入口 run_cli("check"),超时/拒绝/通过三态映射。"""
+    admin = OssAdmin()
+    if not admin.configured():
+        return {"state": "unset", "detail": "OSS 未配置(设置页 OSS 卡片填写)"}
     try:
-        p = await asyncio.create_subprocess_exec(
-            "/usr/bin/python3",
-            str(Path.home() / ".claude/skills/oss-share/scripts/oss-share.py"),
-            "check",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        )
-        out, _ = await asyncio.wait_for(p.communicate(), timeout=25)
-        text = (out or b"").decode(errors="replace")
-    except TimeoutError:
-        # 12-05 审计修复:超时后子进程不 kill 不 wait,反复测活累积孤儿进程
-        p.kill()
-        with contextlib.suppress(Exception):
-            await p.wait()
-        return {"state": "blocked", "detail": "探测超时(25s)"}
-    except Exception as e:
-        return {"state": "blocked", "detail": f"探测失败:{type(e).__name__}"}
-    if re.search(r"ok|正常|通过|✓", text, re.I) and p.returncode == 0:
+        text = await admin.run_cli("check", timeout=_OSS_PROBE_TIMEOUT_SEC)
+    except RuntimeError as e:  # 非零退出 / 超时(run_cli 内已收尸)
+        message = str(e)
+        if "超时" in message:
+            return {"state": "blocked", "detail": message[-160:]}
+        if any(marker in message for marker in _OSS_DENIED_MARKERS):
+            return {"state": "invalid", "detail": "AK/SK 被拒,建议轮换"}
+        return {"state": "blocked", "detail": message[-160:] or "未知结果"}
+    if re.search(r"ok|正常|通过|✓", text, re.I):
         return {"state": "ok", "detail": "bucket 可访问(oss-share check 通过)"}
-    if "401" in text or "Sign" in text or "AccessDen" in text:
-        return {"state": "invalid", "detail": "AK/SK 被拒,建议轮换"}
     return {"state": "blocked", "detail": text.strip()[-160:] or "未知结果"}

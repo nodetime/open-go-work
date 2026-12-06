@@ -61,10 +61,10 @@ def test_zhipu读兼容server_env(tmp_path, monkeypatch):
     assert "OGW_ZHIPU_API_KEY=newkey456" in server_env.read_text(encoding="utf-8")
 
 
-def test_oss读兼容oss_share_env(tmp_path, monkeypatch):
-    """存量 OSS AK 在 oss-share scripts/.env:读序兼容(改值才进 credentials.json)。"""
+def test_oss读兼容oss_share托管env(tmp_path, monkeypatch):
+    """存量 OSS AK 在 ~/.config/oss-share/env(设置页 OSS 卡片写的唯一配置源)。"""
     monkeypatch.setenv("HOME", str(tmp_path))
-    envp = tmp_path / ".claude/skills/oss-share/scripts/.env"
+    envp = tmp_path / ".config/oss-share/env"
     envp.parent.mkdir(parents=True)
     envp.write_text(
         "OSS_ACCESS_KEY_ID=LTAIlegacy\nOSS_SECRET_ACCESS_KEY=sklegacy\n",
@@ -91,3 +91,31 @@ def test_langfuse动态键_读写清除(tmp_path, monkeypatch):
         cs.write_credential("langfuse:3:other", "x")   # 族内只认 pk/sk 尾缀
     with pytest.raises(KeyError):
         cs.write_credential("foo:3:pk", "x")           # 非 langfuse 前缀拒绝
+
+
+def test_should_sync_oss_pair_into_managed_env_when_rotated(tmp_path, monkeypatch):
+    """凭证中心轮换 AK 必须落到实际生效的配置(此前写 skill 内 .env,被托管 env 遮住不生效)。"""
+    from infrastructure.cred_store import write_credential
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    envp = tmp_path / ".config/oss-share/env"
+    envp.parent.mkdir(parents=True)
+    envp.write_text("OSS_ACCESS_KEY_ID=old\nOSS_SECRET_ACCESS_KEY=old\n"
+                    "OSS_BUCKET=b\nOSS_ENDPOINT=e\n", encoding="utf-8")
+    write_credential("oss_ak", "LTAInew")
+    write_credential("oss_secret", "sknew")
+    text = envp.read_text(encoding="utf-8")
+    assert "OSS_ACCESS_KEY_ID=LTAInew" in text and "OSS_SECRET_ACCESS_KEY=sknew" in text
+    assert "OSS_BUCKET=b" in text and "OSS_ENDPOINT=e" in text
+    assert envp.stat().st_mode & 0o777 == 0o600
+
+
+def test_should_append_oss_pair_when_managed_env_missing(tmp_path, monkeypatch):
+    """目标文件不存在时要追加键,不能写出空文件。"""
+    from infrastructure.cred_store import write_credential
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    write_credential("oss_ak", "LTAInew")
+    write_credential("oss_secret", "sknew")
+    text = (tmp_path / ".config/oss-share/env").read_text(encoding="utf-8")
+    assert "OSS_ACCESS_KEY_ID=LTAInew" in text and "OSS_SECRET_ACCESS_KEY=sknew" in text

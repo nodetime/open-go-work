@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from infrastructure.model_probe import HttpProber
 from infrastructure.oss_admin import OssAdmin
 from infrastructure.oss_share import OssShareSharer
 from infrastructure.packs import read_dir_commands, read_pack_detail
+from infrastructure.platform_tools import expose_platform_tools
 from infrastructure.project_layout import ProjectAssetManager
 from infrastructure.repositories import (
     SqliteContactStore,
@@ -89,6 +91,8 @@ def _is_control_message(m) -> bool:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = Settings()
+    # 平台内置命令(oss-share 等)对 CC 子进程可见:bin 前置 PATH + 服务解释器
+    expose_platform_tools(os.environ)
     engine = make_engine(f"sqlite:///{settings.db_path}")
     ledger = SqliteMessageLedger(engine)
     # 启动清扫:上次进程中途崩溃/被杀留下的 sending 占位行终态化,
@@ -317,7 +321,7 @@ async def lifespan(app: FastAPI):
     app.state.cc_version = CCVersionService(NpmCCVersionManager())
     from application.pw_service import PwService
     from infrastructure.pw_manager import PwManager
-    app.state.pw = PwService(PwManager())
+    app.state.pw = PwService(PwManager(python=settings.skill_python))
     import infrastructure.cred_store as _cs
     from infrastructure.cred_probe import probe as _probe
     app.state.creds = _cs  # 凭证配置中心(ADR-005):api 层经组装根取用

@@ -48,6 +48,10 @@ ERR_BUF_CAP = 256 * 1024
 # 超限截断保头并加标记,防 turn_event 表无界膨胀(result 终态例外——
 # 它是超长回复全文的唯一载体)
 PAYLOAD_CAP = 256 * 1024
+# 平台内置包:不经项目授权、对所有会话常驻挂载(平台能力的智能体侧说明书)。
+# 代码相对定位(不随 OGW_PACK_ROOT 漂移):内置包与平台代码同版本发布
+BUILTIN_PACK_ROOT = Path(__file__).resolve().parents[2] / "packs"
+PLATFORM_PACKS: tuple[str, ...] = ("oss-share",)
 
 
 def _cap_payload(s: str) -> str:
@@ -1280,7 +1284,11 @@ class ClaudeCliRunner:
         return ["--settings", str(path)]
 
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
-        """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。"""
+        """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。
+
+        授权包在前、平台内置包常驻追加在后(不经项目授权;目录缺失静默跳过,
+        不因平台包让会话起不来)。
+        """
         root = self._s.pack_root.resolve()
         dirs: list[str] = []
         for name in packs:
@@ -1288,6 +1296,10 @@ class ClaudeCliRunner:
             if not d.is_relative_to(root) or not (d / ".claude-plugin").is_dir():
                 raise ClaudeFatalError(f"非法技能包: {name}")  # 确定性失败,重跑必然复现
             dirs.append(str(d))
+        for name in PLATFORM_PACKS:
+            d = (BUILTIN_PACK_ROOT / name).resolve()
+            if (d / ".claude-plugin").is_dir() and str(d) not in dirs:
+                dirs.append(str(d))
         return dirs
 
     async def _exec(

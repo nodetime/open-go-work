@@ -37,3 +37,12 @@ async def test_push未配置时静默禁用(tmp_path):
     """凭证未配置:push 直接返回(不炸不重试),镜像尽力而为语义。"""
     m = AttachmentMirror(env_path=tmp_path / "nope.env")
     await m.push(tmp_path / "a.png", root=tmp_path, tag="wx")  # 不抛即过
+
+
+def test_should_not_touch_sys_path_when_importing():
+    """oss2 是服务依赖:不能再把用户站点插到 sys.path 首位(会遮住 venv 的锁定版本)。"""
+    from pathlib import Path as _P
+
+    import infrastructure.attachment_mirror as am
+
+    assert "sys.path" not in _P(am.__file__).read_text(encoding="utf-8")

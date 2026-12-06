@@ -100,3 +100,21 @@ def test_恢复_只动选中且先快照(tmp_path, monkeypatch):
     assert snap and snap[0].read_text(encoding="utf-8") == "# one-take"  # 原件已快照
     # 未选中的不被波及
     assert (sk / "oss-share/scripts/.env").exists()
+
+
+async def test_should_upload_via_oss_admin_when_backing_up(tmp_path, monkeypatch):
+    from infrastructure import skill_backup as sb
+
+    calls: list[tuple] = []
+
+    class _FakeAdmin:
+        async def run_cli(self, *args: str, timeout: float = 60.0) -> str:
+            calls.append(args)
+            return "https://bucket.example.com/skills-latest.tar.gz\n"
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sb, "OssAdmin", lambda: _FakeAdmin())
+    packed = tmp_path / "x.tar.gz"
+    packed.write_bytes(b"x")
+    rec = await sb._backup_upload(packed, 0.0)
+    assert rec["url"].startswith("https://") and calls[0][0] == "pub"

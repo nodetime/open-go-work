@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 
+from infrastructure.oss_admin import managed_env_path
+
 _KNOWN = {"zhihu_zc0", "zhipu_key", "oss_ak", "oss_secret"}
 
 
@@ -58,8 +60,7 @@ def read_credential(name: str) -> str:
         key = ("OSS_ACCESS_KEY_ID=" if name == "oss_ak"
                else "OSS_SECRET_ACCESS_KEY=")
         try:
-            for line in (Path.home() / ".claude/skills/oss-share/scripts/.env"
-                         ).read_text(encoding="utf-8").splitlines():
+            for line in managed_env_path().read_text(encoding="utf-8").splitlines():
                 if line.startswith(key):
                     return line.split("=", 1)[1].strip()
         except Exception:
@@ -90,7 +91,7 @@ def write_credential(name: str, value: str) -> None:
 
 def _sync_external(name: str, value: str) -> None:
     """轮换闭环:zhipu 同步 server .env(需重启生效,由 API 层提示);
-    oss_ak/secret 成对写 oss-share 的 .env(它家脚本与测活都读那里)。"""
+    oss_ak/secret 成对写 OSS 托管 env(~/.config/oss-share/env,全平台唯一配置源)。"""
     if name in ("oss_ak", "oss_secret"):
         _sync_oss_share()
         return
@@ -111,26 +112,32 @@ def _sync_external(name: str, value: str) -> None:
 
 
 def _sync_oss_share() -> None:
-    """把 credentials.json 的 oss_ak/oss_secret 透写到 oss-share scripts/.env。"""
+    """把 credentials.json 的 oss_ak/oss_secret 透写进 OSS 托管 env(保留 bucket/endpoint)。
+
+    此前写 skill 目录内 scripts/.env,而实际生效的是托管 env(OSS_SHARE_ENV 显式指向):
+    轮换 AK 后分享仍用旧 key。目标文件缺失或缺键时追加,不能写出空文件。
+    """
     data = _load()
     ak, sk = data.get("oss_ak", ""), data.get("oss_secret", "")
     if not ak or not sk:
         return  # 不成对不动,防半截覆盖
-    envp = Path.home() / ".claude/skills/oss-share/scripts/.env"
+    envp = managed_env_path()
     try:
         lines = envp.read_text(encoding="utf-8").splitlines()
-    except Exception:
+    except FileNotFoundError:
         lines = []
+    wanted = {"OSS_ACCESS_KEY_ID": ak, "OSS_SECRET_ACCESS_KEY": sk}
     out = []
     for line in lines:
-        if line.startswith("OSS_ACCESS_KEY_ID="):
-            out.append(f"OSS_ACCESS_KEY_ID={ak}")
-        elif line.startswith("OSS_SECRET_ACCESS_KEY="):
-            out.append(f"OSS_SECRET_ACCESS_KEY={sk}")
-        else:
-            out.append(line)
+        key = line.split("=", 1)[0]
+        out.append(f"{key}={wanted.pop(key)}" if key in wanted else line)
+    out += [f"{key}={value}" for key, value in wanted.items()]
     envp.parent.mkdir(parents=True, exist_ok=True)
-    envp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    tmp = envp.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # 出生即 600
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out) + "\n")
+    tmp.replace(envp)
 
 
 def mask(v: str) -> str:

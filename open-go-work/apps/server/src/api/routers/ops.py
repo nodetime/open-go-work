@@ -119,7 +119,7 @@ async def oss_config(request: Request, body: OssConfigIn) -> dict:
 
 @router.post("/api/oss/install")
 async def oss_install(request: Request) -> dict:
-    """安装缺失依赖(后台):oss2 走 pip --user,CLI 从 skill 脚本建链接。"""
+    """核对 oss-share 依赖:oss2/markdown 是项目依赖(uv sync)、脚本随仓库,缺了给处理指引。"""
     _admin(request)
     ok, msg = state(request).oss.install()
     if not ok:
@@ -419,7 +419,8 @@ async def pw_uninstall(request: Request, body: PwUninstallIn) -> dict:
 
 @router.post("/api/pw/install-deps")
 async def pw_install_deps(request: Request, body: dict) -> dict:
-    """补齐 one-take 技能依赖(pip 用户级;系统包走 sudo -n,失败给手动命令)。"""
+    """补齐 one-take 技能依赖:pip 类装用户级(缺 pip 先免 sudo 自举);
+    系统类按平台包管理器装(brew/apt-get/dnf,非 root 走 sudo -n),装不了回手动命令。"""
     _admin(request)
     ok, msg = state(request).pw.install_deps(body.get("names") or [])
     if not ok:

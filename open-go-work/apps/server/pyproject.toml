@@ -19,6 +19,9 @@ dependencies = [
     "pyyaml>=6.0",
     "apscheduler>=3.11.3",
     "mcp>=1.30.0",
+    # oss-share 平台内置(packs/oss-share):核心上传签名 + --render(长文分享用)
+    "oss2>=2.19.1",
+    "markdown>=3.10",
 ]
 
 # 网关可选组:litellm 体积大,运行时探测(未装则网关 off,CC 降级直连)。

@@ -5,13 +5,17 @@
 恢复无 UI:下载对象 tar 解回即可(文档一行命令)。"""
 from __future__ import annotations
 
-import asyncio
 import json
 import shutil
 import tarfile
 import tempfile
 import time
 from pathlib import Path
+
+from infrastructure.oss_admin import OssAdmin
+
+_UPLOAD_TIMEOUT_SEC = 120.0
+_BACKUP_TTL_SEC = "15552000"  # 180 天
 
 _EXCLUDE_DIRS = {"__pycache__", "node_modules", ".git"}
 _EXCLUDE_FILES = {".env"}
@@ -67,15 +71,12 @@ async def backup() -> dict:
 
 
 async def _backup_upload(packed: Path, t0: float) -> dict:
-    script = Path.home() / ".claude/skills/oss-share/scripts/oss-share.py"
-    p = await asyncio.create_subprocess_exec(
-        "/usr/bin/python3", str(script), "pub", str(packed),
-        "--name", "skills-latest.tar.gz", "--ttl", "15552000",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-    out, _ = await asyncio.wait_for(p.communicate(), timeout=120)
-    text = (out or b"").decode(errors="replace")
-    if p.returncode != 0:
-        raise RuntimeError(f"上传失败:{text[-300:]}")
+    try:
+        text = await OssAdmin().run_cli(
+            "pub", str(packed), "--name", "skills-latest.tar.gz", "--ttl", _BACKUP_TTL_SEC,
+            timeout=_UPLOAD_TIMEOUT_SEC)
+    except RuntimeError as e:
+        raise RuntimeError(f"上传失败:{str(e)[-300:]}") from e
     url = ""
     for line in text.splitlines():
         if "https://" in line:

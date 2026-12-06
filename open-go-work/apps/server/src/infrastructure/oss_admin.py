@@ -1,26 +1,29 @@
 """OSS 能力管理:设置页的检测/配置/测通路闭环(SaaS 化基建)。
 
+oss-share 是平台内置能力(2026-12-07 纳入本体):脚本在仓库 packs/oss-share,
+依赖 oss2/markdown 是服务的项目依赖(uv sync 即齐),不再借用户级 skill、
+~/.local/bin 链接与 pip --user。全平台调 oss-share 只走 run_cli 一个入口
+(业务分享 / 测通路 / 凭证测活 / 技能备份),同一脚本、同一解释器、同一配置源。
+
 配置真源:~/.config/oss-share/env(AK/SK/bucket/endpoint 四变量,600 权限)。
-Sharer 调 oss-share 时显式传 OSS_SHARE_ENV 指向它——优先级确定,
-不被 skill 目录内嵌 .env 掩盖;接管前若 skill 侧已有配置,status
-如实显示来源,首次保存即完成接管。
+run_cli 显式传 OSS_SHARE_ENV 指向它——优先级确定,不被 skill 目录内嵌 .env 掩盖。
 """
 from __future__ import annotations
 
 import asyncio
-import logging
+import contextlib
+import importlib.metadata
 import os
 import re
-import site
-import subprocess
+import sys
 from pathlib import Path
 
 from domain.timeutil import now_utc, to_display
 
-logger = logging.getLogger(__name__)
-
-# oss2 依赖所在的用户站点:动态取(升级 python 不再多处齐漏),oss_share 同源引用
-USER_SITE = Path(site.getusersitepackages())
+# 仓库内脚本(代码相对定位:不随 OGW_PACK_ROOT 漂移,平台代码与内置包同版本发布)
+OSS_SHARE_SCRIPT = (Path(__file__).resolve().parents[2] / "packs" / "oss-share"
+                    / "skills" / "oss-share" / "scripts" / "oss-share.py")
+_CLI_TIMEOUT_SEC = 60.0
 
 _KEYS = ("OSS_ACCESS_KEY_ID", "OSS_SECRET_ACCESS_KEY", "OSS_BUCKET", "OSS_ENDPOINT")
 
@@ -28,16 +31,18 @@ _KEYS = ("OSS_ACCESS_KEY_ID", "OSS_SECRET_ACCESS_KEY", "OSS_BUCKET", "OSS_ENDPOI
 _VALUE_RE = re.compile(r"^[A-Za-z0-9_.:+/-]{1,512}$")
 
 
+def managed_env_path() -> Path:
+    """托管配置文件位置(调用时取 HOME:测试与多用户部署都按当前用户解析)。"""
+    return Path.home() / ".config" / "oss-share" / "env"
+
+
 class OssAdmin:
-    def __init__(self, managed_env: Path | None = None, cli: str = "oss-share") -> None:
-        self._managed = managed_env or (
-            Path.home() / ".config" / "oss-share" / "env"
-        )
-        self._cli = cli
+    def __init__(self, managed_env: Path | None = None, script: Path | None = None) -> None:
+        self._managed = managed_env or managed_env_path()
+        self._script = script or OSS_SHARE_SCRIPT
         self.last_test: dict | None = None
         self.last_install: dict | None = None
-        self.installing = False
-        self._bg: list[asyncio.Task] = []  # 后台任务强引用,防 GC(对齐 CCVersionService)
+        self.installing = False  # 接口形状保留:依赖随 uv sync 安装后不再有后台安装
         self._deps: dict | None = None  # 探测缓存(路径/版本不变进程生命周期)
 
     # ---- 检测 ----
@@ -46,7 +51,7 @@ class OssAdmin:
         return {
             "deps": self._probe_deps(),
             "config": {
-                "configured": all(cfg.get(k) for k in _KEYS),
+                "configured": self.configured(),
                 "key_id": _mask(cfg.get("OSS_ACCESS_KEY_ID", "")),
                 "bucket": cfg.get("OSS_BUCKET", ""),
                 "endpoint": cfg.get("OSS_ENDPOINT", ""),
@@ -56,6 +61,10 @@ class OssAdmin:
             "installing": self.installing,
             "last_install": self.last_install,
         }
+
+    def configured(self) -> bool:
+        cfg = self._read_effective()
+        return all(cfg.get(k) for k in _KEYS)
 
     # ---- 配置 ----
     def save(self, access_key_id: str, secret: str, bucket: str, endpoint: str) -> None:
@@ -98,145 +107,60 @@ class OssAdmin:
 
     # ---- 安装 ----
     def install(self) -> tuple[bool, str]:
-        """启动后台安装缺失依赖;进行中拒绝并发。"""
+        """依赖随服务环境安装(oss2/markdown 是项目依赖,脚本随仓库):这里只核对,不再 pip。"""
         if self.installing:
             return False, "安装进行中"
+        self._deps = None  # 重新探测:uv sync 后无需重启即可在设置页看到结果
         deps = self._probe_deps()
-        if deps["cli"] and deps["oss2"]:
-            self.last_install = {"ok": True, "at": to_display(now_utc()),
-                                 "detail": "依赖已齐,无需安装"}
-            return True, "依赖已齐"
-        self.installing = True
-        self._bg.append(asyncio.get_running_loop().create_task(self._do_install()))
-        return True, "安装已启动"
-
-    async def _do_install(self) -> None:
-        """编排:补缺(oss2/CLI 各自抛错)→ 重验 → 步骤与结果全留痕。"""
-        steps: list[str] = []
-        try:
-            if not self._probe_deps()["oss2"]:
-                await self._install_oss2(steps)
-            if not self._probe_deps()["cli"]:
-                self._link_cli(steps)
-            final = self._probe_deps()
-            ok = final["cli"] and bool(final["oss2"])
-            self.last_install = {
-                "ok": ok, "at": to_display(now_utc()),
-                "detail": "; ".join(steps) + (
-                    f" → 验证: cli={'✓' if final['cli'] else '✗'} "
-                    f"oss2={final['oss2'] or '✗'}"
-                ),
-            }
-        except Exception as e:
-            self.last_install = {"ok": False, "at": to_display(now_utc()),
-                                 "detail": "; ".join(steps) + f" 失败: {str(e)[:200]}"}
-        finally:
-            self.installing = False
-
-    async def _install_oss2(self, steps: list[str]) -> None:
-        """pip 装进用户站点(--user,不动系统;PEP 668 管制已绕)。
-
-        异步子进程:同步 subprocess.run 在事件循环里执行,pip 下载分钟级
-        会冻结整个服务(全部端点 + 微信入口停摆)。
-        """
-        proc = await asyncio.create_subprocess_exec(
-            "pip3", "install", "--user", "--break-system-packages",
-            "--quiet", "oss2",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            _, err = await asyncio.wait_for(proc.communicate(), timeout=300)
-        except TimeoutError:
-            proc.kill()
-            raise RuntimeError("pip 安装 oss2 超时(300s),已终止") from None
-        err_text = err.decode(errors="replace")
-        steps.append(f"pip oss2: {'ok' if proc.returncode == 0 else err_text[:150]}")
-        if proc.returncode != 0:
-            raise RuntimeError(f"pip 安装 oss2 失败: {err_text[:200]}")
-        self._deps = None  # 清探测缓存,重探生效
-
-    def _link_cli(self, steps: list[str]) -> None:
-        """从 skill 脚本源建符号链接到 ~/.local/bin。"""
-        src = Path.home() / ".claude" / "skills" / "oss-share" / "scripts" / "oss-share.py"
-        if not src.is_file():
-            raise RuntimeError(
-                "CLI 源不存在:~/.claude/skills/oss-share/scripts/oss-share.py "
-                "(请先安装 oss-share skill 或联系管理员)"
-            )
-        dst_dir = Path.home() / ".local" / "bin"
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        dst = dst_dir / "oss-share"
-        if dst.exists() or dst.is_symlink():
-            dst.unlink()
-        dst.symlink_to(src)
-        src.chmod(0o755)
-        steps.append(f"CLI 链接: {dst} -> {src}")
-        self._deps = None
+        ready = deps["cli"] and bool(deps["oss2"])
+        detail = ("依赖已齐,无需安装" if ready else
+                  "依赖缺失:在 apps/server 执行 uv sync 后重启服务(oss2 为项目依赖,脚本随仓库)")
+        self.last_install = {"ok": ready, "at": to_display(now_utc()), "detail": detail}
+        return ready, ("依赖已齐" if ready else detail)
 
     # ---- 内部 ----
     def resolve_cli(self) -> str | None:
-        """CLI 绝对路径:服务进程 PATH 不含 ~/.local/bin(systemd 注入的
-        PATH 很短),裸名必炸——按常见落点显式解析。"""
-        candidates = [
-            Path.home() / ".local" / "bin" / self._cli,
-            Path("/usr/local/bin") / self._cli,
-            Path("/usr/bin") / self._cli,
-        ]
-        for c in candidates:
-            if c.is_file():
-                return str(c)
-        try:
-            r = subprocess.run(["which", self._cli], capture_output=True,
-                               text=True, timeout=5)
-            return r.stdout.strip() or None
-        except (TimeoutError, FileNotFoundError):
-            return None
+        """仓库内 oss-share 脚本路径;缺失(仓库不完整)返回 None。"""
+        return str(self._script) if self._script.is_file() else None
 
     def _probe_deps(self) -> dict:
-        """依赖指纹:CLI 绝对路径 + oss2 库版本(文件系统探测,零子进程)。"""
+        """依赖指纹:脚本路径 + 服务环境里的 oss2 版本(零子进程)。"""
         if self._deps is None:
-            import re as _re
+            try:
+                oss2_version = importlib.metadata.version("oss2")
+            except importlib.metadata.PackageNotFoundError:
+                oss2_version = ""
             cli = self.resolve_cli()
-            oss2 = ""
-            for d in USER_SITE.glob("oss2-*.dist-info"):
-                m = _re.search(r"oss2-(.+)\.dist-info", d.name)
-                if m:
-                    oss2 = m.group(1)
-            self._deps = {"cli": bool(cli), "cli_path": cli or "", "oss2": oss2}
+            self._deps = {"cli": bool(cli), "cli_path": cli or "", "oss2": oss2_version}
         return self._deps
 
     def _read_effective(self) -> dict:
-        """与 oss-share 同优先级:管理文件 → skill 内嵌 → 全局兜底。"""
-        skill_env = Path.home() / ".claude" / "skills" / "oss-share" / "scripts" / ".env"
-        for p in (self._managed, skill_env):
-            if p.exists():
-                return _parse_env(p)
-        return {}
+        return _parse_env(self._managed) if self._managed.exists() else {}
 
-    async def run_cli(self, *args: str) -> str:
-        """CLI 统一执行口:OSS_SHARE_ENV 指向管理文件 + PYTHONPATH 前置注入。
+    async def run_cli(self, *args: str, timeout: float = _CLI_TIMEOUT_SEC) -> str:
+        """CLI 统一执行口:服务解释器跑仓库内脚本 + OSS_SHARE_ENV 指向托管文件。
 
-        sharer(业务分享)与 test(控制台测通路)共用此口——两处各自拼
-        env 会漂移:控制台改配/轮换 AK 后测试照绿、业务还在用旧配置,
-        旧 AK 失效即静默降级截断且无告警(账本 B1)。
+        全平台只此一处拼 env:各调用方各自拼会漂移——控制台改配/轮换 AK 后
+        测试照绿、业务还在用旧配置,旧 AK 失效即静默降级(账本 B1)。
         """
         cli = self.resolve_cli()
         if not cli:
-            raise RuntimeError(f"找不到 {self._cli} CLI(已按 ~/.local/bin 等落点解析)")
-        env_add: dict[str, str] = {}
-        if self._managed.exists():
-            env_add["OSS_SHARE_ENV"] = str(self._managed)  # 显式指路,优先级确定
-        # 系统 python 默认不认 ~/.local/lib(用户站点被禁):oss2 依赖必须显式注入
-        if USER_SITE.is_dir():
-            env_add["PYTHONPATH"] = (
-                f"{USER_SITE}:{os.environ.get('PYTHONPATH', '')}".rstrip(":")
-            )
+            raise RuntimeError(f"oss-share 脚本缺失:{self._script}(仓库不完整?)")
+        env_add = {"OSS_SHARE_ENV": str(self._managed)} if self._managed.exists() else {}
         proc = await asyncio.create_subprocess_exec(
-            cli, *args,
+            sys.executable, cli, *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             env={**os.environ, **env_add},
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except TimeoutError:
+            # 超时必须收尸:不 kill 不 wait 会累积孤儿进程
+            proc.kill()
+            with contextlib.suppress(Exception):
+                await proc.wait()
+            raise RuntimeError(
+                f"oss-share {args[0] if args else ''} 超时({timeout:g}s)") from None
         text = out.decode(errors="replace")
         if proc.returncode != 0:
             raise RuntimeError(text.strip()[:300] or f"退出码 {proc.returncode}")
@@ -254,4 +178,3 @@ def _parse_env(p: Path) -> dict:
 
 def _mask(v: str) -> str:
     return f"{v[:6]}***{v[-4:]}" if len(v) > 12 else (v[:3] + "***" if v else "")
-

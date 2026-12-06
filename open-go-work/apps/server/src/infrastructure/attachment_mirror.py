@@ -11,13 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 from pathlib import Path
-
-from infrastructure.oss_admin import USER_SITE
-
-if str(USER_SITE) not in sys.path:
-    sys.path.insert(0, str(USER_SITE))
 
 logger = logging.getLogger(__name__)
 
