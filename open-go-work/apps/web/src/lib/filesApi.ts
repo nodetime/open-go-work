@@ -1,4 +1,4 @@
-/** 项目工作区文件管理 API 客户端:浏览/读/编辑/上传/删除/建目录。 */
+/** 项目工作区文件管理 API 客户端:浏览/读/编辑/上传/删除/建目录/搜索。 */
 import { getKey, NeedKeyError } from "@/lib/api"
 
 export interface FileEntry {
@@ -13,6 +13,33 @@ export interface FileContent {
   content: string
   truncated: boolean
   size: number
+}
+
+export interface FileSearchItem {
+  /** 项目相对路径(含目录) */
+  path: string
+  is_dir: boolean
+  size: number
+}
+
+export interface FileSearchResponse {
+  items: FileSearchItem[]
+  /** 命中超上限(还有更多) */
+  truncated: boolean
+  /** 目录树没走完(「无结果」不可信) */
+  partial: boolean
+}
+
+export interface GrepHit {
+  path: string
+  /** 1-based 行号(openAt 跳转直接可用) */
+  line: number
+  text: string
+}
+
+export interface GrepResponse {
+  hits: GrepHit[]
+  truncated: boolean
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -81,6 +108,20 @@ export function removeEntry(projectId: number, path: string): Promise<void> {
   return send(`/api/projects/${projectId}/entry?path=${encodeURIComponent(path)}`, "DELETE")
 }
 
+/** 按文件名递归搜索(快链路:打字即走,零文件 IO;学 Orca #56404)。 */
+export function fetchFileSearch(projectId: number, q: string): Promise<FileSearchResponse> {
+  return getJson<FileSearchResponse>(
+    `/api/projects/${projectId}/file-search?q=${encodeURIComponent(q)}`
+  )
+}
+
+/** 全文搜索(慢链路:显式触发——Enter 才调;命中带行号)。 */
+export function fetchFileGrep(projectId: number, q: string): Promise<GrepResponse> {
+  return getJson<GrepResponse>(
+    `/api/projects/${projectId}/file-grep?q=${encodeURIComponent(q)}`
+  )
+}
+
 
 // ---------------- 插件维度(packs/<name>):与项目版同一能力,root 锁插件内 ----------------
 
@@ -127,5 +168,19 @@ export function mkdirPack(name: string, path: string): Promise<void> {
 export function removePackEntry(name: string, path: string): Promise<void> {
   return send(
     `/api/packs/${encodeURIComponent(name)}/entry?path=${encodeURIComponent(path)}`, "DELETE"
+  )
+}
+
+/** 插件目录按文件名搜索(root 锁插件内)。 */
+export function fetchPackFileSearch(name: string, q: string): Promise<FileSearchResponse> {
+  return getJson<FileSearchResponse>(
+    `/api/packs/${encodeURIComponent(name)}/file-search?q=${encodeURIComponent(q)}`
+  )
+}
+
+/** 插件目录全文搜索(root 锁插件内)。 */
+export function fetchPackFileGrep(name: string, q: string): Promise<GrepResponse> {
+  return getJson<GrepResponse>(
+    `/api/packs/${encodeURIComponent(name)}/file-grep?q=${encodeURIComponent(q)}`
   )
 }

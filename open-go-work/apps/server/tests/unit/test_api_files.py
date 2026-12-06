@@ -143,3 +143,34 @@ def test_asset_derive_key_派生与白名单同源(tmp_path):
     f = root / "uploads" / "x.png"
     assert derive_key(f, root=root, tag="p1") == "attach/p1/uploads/x.png"
     assert derive_key(tmp_path / "elsewhere", root=root, tag="p1") is None
+
+
+# ------------------------------------------------------------ 搜索(2026-12-06)
+
+
+def test_文件名搜索与全文搜索(env):
+    """双链路:file-search 打字即走(零 IO);file-grep 显式触发带行号。"""
+    client, project, sample = env
+    (sample / "src").mkdir()
+    (sample / "src" / "app.py").write_text("a\nTODO fix\n", encoding="utf-8")
+    r = client.get(f"/api/projects/{project.id}/file-search", params={"q": "app"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["truncated"] is False and body["partial"] is False
+    assert "src/app.py" in [i["path"] for i in body["items"]]
+    hit = next(i for i in body["items"] if i["path"] == "src/app.py")
+    assert hit["is_dir"] is False
+    r2 = client.get(f"/api/projects/{project.id}/file-grep", params={"q": "TODO"})
+    assert r2.status_code == 200
+    hits = r2.json()["hits"]
+    assert {"path": "src/app.py", "line": 2, "text": "TODO fix"} in hits
+
+
+def test_搜索鉴权与短查询(env):
+    client, project, _sample = env
+    nokey = TestClient(client.app)  # 无鉴权头
+    assert nokey.get(f"/api/projects/{project.id}/file-search", params={"q": "x"}).status_code == 401
+    assert client.get("/api/projects/999/file-search", params={"q": "x"}).status_code == 404
+    assert client.get(f"/api/projects/{project.id}/file-grep", params={"q": "x"}).json()["hits"] == []
+    empty = client.get(f"/api/projects/{project.id}/file-search", params={"q": ""}).json()
+    assert empty["items"] == [] and empty["partial"] is False

@@ -305,6 +305,37 @@ class FileSaveIn(BaseModel):
     content: str
 
 
+class FileSearchItemItem(BaseModel):
+    """按文件名搜索的一行命中:path 为项目相对路径。"""
+
+    path: str
+    is_dir: bool
+    size: int
+
+
+class FileSearchResponse(BaseModel):
+    """文件名搜索结果:truncated=命中超上限;partial=树没走完(无结果不可信)。"""
+
+    items: list[FileSearchItemItem]
+    truncated: bool
+    partial: bool
+
+
+class GrepHitItem(BaseModel):
+    """全文搜索一行命中:line 为 1-based 行号(openAt 跳转直接可用)。"""
+
+    path: str
+    line: int
+    text: str
+
+
+class GrepResponse(BaseModel):
+    """全文搜索结果:truncated=命中超上限(「太多匹配」而非「无匹配」)。"""
+
+    hits: list[GrepHitItem]
+    truncated: bool
+
+
 class MkdirIn(BaseModel):
     """新建目录(parents 语义)。"""
 

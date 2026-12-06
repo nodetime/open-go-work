@@ -13,6 +13,8 @@ import {
 import type { FileSource } from "@/pages/FilePanel"
 import {
   fetchPackFile,
+  fetchPackFileGrep,
+  fetchPackFileSearch,
   fetchPackFiles,
   mkdirPack,
   removePackEntry,
@@ -95,6 +97,8 @@ export function packFileSource(name: string): FileSource {
   return {
     files: (path: string) => fetchPackFiles(name, path),
     file: (path: string) => fetchPackFile(name, path),
+    search: (q: string) => fetchPackFileSearch(name, q),
+    grep: (q: string) => fetchPackFileGrep(name, q),
     save: (path: string, content: string) => savePackFile(name, path, content),
     upload: (path: string, f: File) => uploadPackFile(name, path, f),
     mkdir: (path: string) => mkdirPack(name, path),

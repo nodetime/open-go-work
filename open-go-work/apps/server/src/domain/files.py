@@ -22,3 +22,42 @@ class FileContent:
     content: str
     truncated: bool
     size: int
+
+
+@dataclass(frozen=True, slots=True)
+class FileSearchItem:
+    """按文件名搜索的一行命中:path 为项目相对路径(含目录)。"""
+
+    path: str
+    is_dir: bool
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class GrepHit:
+    """全文搜索的一行命中:1-based 行号(跳转 openAt 直接可用)。"""
+
+    path: str
+    line: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class FileSearchResult:
+    """按文件名搜索的结果与可信度标志(学 Orca #55647:未搜完≠无匹配)。
+
+    truncated:命中多于上限被截断(「还有更多」);
+    partial:目录树没走完(条目预算耗尽,「无结果」不可信)。
+    """
+
+    items: tuple[FileSearchItem, ...]
+    truncated: bool
+    partial: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GrepResult:
+    """全文搜索的结果:上限截断如实报(「太多匹配」而非「无匹配」)。"""
+
+    hits: tuple[GrepHit, ...]
+    truncated: bool

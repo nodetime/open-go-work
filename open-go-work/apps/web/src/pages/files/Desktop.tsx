@@ -12,13 +12,14 @@ import {
   Maximize2,
   Pencil,
   RefreshCw,
+  Search,
   TerminalSquare,
   Trash2,
   Undo2,
   Upload,
   X,
 } from "lucide-react"
-import { lazy, Suspense, useEffect } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 // 12-05 审计修复:xterm 全家 324KB(主 chunk 15.7%)静态进首屏,却只服务低频
 // 终端覆盖层——懒加载,打开覆盖层才拉 chunk
 const TerminalView = lazy(() =>
@@ -33,6 +34,7 @@ import {
   ImageFullscreen,
   FilePreviewBody,
   MARK_STYLE,
+  SearchResultsList,
   fmtSize,
   markBadge,
   nestedRootShort,
@@ -51,6 +53,13 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
   const panel = usePanelWidth({
     storageKey: "ogw_filepanel_w", def: 288, min: 288, max: 640, anchor: "right",
   })
+  // 搜索框开合(本地 UI 态):点图标展开,Esc/× 收起并清词;query 非空时
+  // 列表区换 SearchResultsList(目录浏览暂避,清词即回)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const closeSearch = () => {
+    fp.clearSearch()
+    setSearchOpen(false)
+  }
 
   // 事件桥落点(B5,§5.2):chat 页下传的待跳转目标,挂载/变化即 openAt
   // (拉文件 → 源码态 → 滚到行居中 + 高亮;文件已删/改名走 msg 错误路径
@@ -168,7 +177,7 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
         </div>
       ) : (
         <>
-          {/* 工具行:面包屑(预览态换「返回」)+ 增改图标 */}
+          {/* 工具行:面包屑(预览态换「返回」)+ 增改图标;搜索态整行换输入框 */}
           <div className="flex items-center gap-0.5 px-1 py-1.5">
             {fp.preview ? (
               <button
@@ -177,6 +186,29 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
               >
                 <ArrowLeft className="size-3" /> 返回
               </button>
+            ) : searchOpen ? (
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <Search className="size-3 shrink-0 text-muted-foreground/60" />
+                <input
+                  autoFocus
+                  value={fp.query}
+                  onChange={(e) => fp.setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      fp.runGrep()
+                    } else if (e.key === "Escape") {
+                      e.preventDefault()
+                      closeSearch()
+                    }
+                  }}
+                  placeholder={source?.grep ? "搜文件名,Enter 搜内容" : "搜文件名"}
+                  className="min-w-0 flex-1 rounded-md border border-input bg-transparent px-1.5 py-0.5 text-[11px] outline-none focus:border-primary/50"
+                />
+                <IconBtn title="收起搜索" onClick={closeSearch}>
+                  <X className="size-3" />
+                </IconBtn>
+              </div>
             ) : (
               <div className="scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[11px]">
                 <button
@@ -198,8 +230,8 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
                 ))}
               </div>
             )}
-            <div className={cn("flex items-center gap-0.5", !fp.preview && "ml-auto")}>
-              {!fp.preview && (
+            <div className={cn("flex items-center gap-0.5", !fp.preview && !searchOpen && "ml-auto")}>
+              {!fp.preview && !searchOpen && (
                 <>
                   {source?.upload != null && (
                     <IconBtn title="上传" onClick={() => fp.fileInput.current?.click()}>
@@ -217,6 +249,11 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
                   <IconBtn title="刷新" onClick={fp.load}>
                     <RefreshCw className="size-3" />
                   </IconBtn>
+                  {source?.search != null && (
+                    <IconBtn title="搜索文件(跨目录)" onClick={() => setSearchOpen(true)}>
+                      <Search className="size-3" />
+                    </IconBtn>
+                  )}
                 </>
               )}
             </div>
@@ -320,6 +357,14 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
                 />
               )}
             </div>
+          ) : searchOpen && fp.query.trim() ? (
+            <SearchResultsList
+              fp={fp}
+              onOpenDir={(p) => {
+                fp.setPath(p)
+                closeSearch()
+              }}
+            />
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto py-1">
               {fp.entries.length === 0 && (

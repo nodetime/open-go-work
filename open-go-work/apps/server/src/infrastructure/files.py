@@ -8,13 +8,50 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import os
 from pathlib import Path
 
-from domain.files import FileContent, FileEntry
+from domain.files import (
+    FileContent,
+    FileEntry,
+    FileSearchItem,
+    FileSearchResult,
+    GrepHit,
+    GrepResult,
+)
 
 TEXT_LIMIT = 64 * 1024
 IMAGE_LIMIT = 2 * 1024 * 1024
 LIST_LIMIT = 500
+
+# 搜索的预算与上限(2026-12-06 文件搜索,学 Orca #56404 的性能红线:
+# 打字只走文件名、全文必须显式,两条链路各自有界,超限如实上报)
+SEARCH_ITEM_LIMIT = 100          # 文件名命中上限
+SEARCH_WALK_BUDGET = 50_000      # 目录树条目预算(超了→partial,「无结果」不可信)
+GREP_TOTAL_LIMIT = 200           # 全文命中全局上限
+GREP_PER_FILE_LIMIT = 20         # 单文件命中上限
+GREP_FILE_LIMIT = 512 * 1024     # 全文只扫 <512KB 的文件
+GREP_LINE_LIMIT = 200            # 命中行截断长度(字符)
+
+# 递归搜索跳过的目录:.claude 特意不在名单(ADR-003:hooks 配置用户要能核对)
+_SKIP_DIRS = {
+    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+    ".next", ".nuxt", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".vite",
+    "target", ".idea", ".vscode", ".turbo", "coverage", ".cache", ".gradle",
+    ".terraform", ".sass-cache", ".parcel-cache",
+}
+
+# 全文搜索跳过的后缀(明摆着的二进制/图片/压缩包,先按后缀免读)
+_GREP_SKIP_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svgz", ".tif", ".tiff",
+    ".mp3", ".mp4", ".wav", ".flac", ".ogg", ".webm", ".mov", ".avi", ".mkv",
+    ".zip", ".gz", ".tar", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".zst",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt",
+    ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".class", ".jar",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot", ".wasm", ".pyc", ".lock",
+    ".db", ".sqlite", ".sqlite3", ".parquet", ".arrow", ".feather", ".npy", ".npz",
+    ".ckpt", ".pt", ".pth", ".onnx", ".gguf",
+}
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 
@@ -122,3 +159,110 @@ class SafeFileBrowser:
             p.unlink()
         else:
             raise FileNotFoundError(rel)
+
+    # ------------------------------------------------------------ 搜索(2026-12-06)
+    # 学 Orca #56404 的两条性能红线:文件名链路(打字即走)只做 os.walk +
+    # 名字匹配,零文件 IO;全文链路(显式触发)才有逐文件读取,处处有上限。
+    # walk 从 self._root 起且 followlinks=False:穿越/symlink 出逃在结构上
+    # 不可能,不需要逐路径 _resolve(5 万条目预算下逐条 resolve 也太贵)。
+
+    def search_names(self, q: str) -> FileSearchResult:
+        """递归按文件名/路径匹配(不区分大小写)。
+
+        排序:basename 前缀命中 < basename 包含 < 路径包含(更准的在前),
+        同级按路径字典序稳定。目录也返回(前端可跳入);.claude 保留。
+        """
+        needle = q.strip().lower()
+        if not needle:
+            return FileSearchResult((), False, False)
+
+        ranked: list[tuple[int, str, bool, int]] = []  # (档, path, is_dir, size)
+        budget = SEARCH_WALK_BUDGET
+        truncated = False
+        for dirpath, dirnames, filenames in os.walk(self._root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+            for name in [*dirnames, *filenames]:
+                budget -= 1
+                if budget < 0:
+                    # 预算耗尽:树没走完——已有的命中照返回,partial 标「无结果不可信」
+                    return _finish_names(ranked, truncated, SEARCH_ITEM_LIMIT, partial=True)
+                rel = os.path.relpath(os.path.join(dirpath, name), self._root)
+                low = rel.lower()
+                base = name.lower()
+                if base.startswith(needle):
+                    tier = 0
+                elif needle in base:
+                    tier = 1
+                elif needle in low:
+                    tier = 2
+                else:
+                    continue
+                try:
+                    p = Path(dirpath) / name
+                    st = p.stat()
+                except OSError:
+                    continue  # 悬空 symlink/失权项:与 list_dir 同策,跳过
+                if len(ranked) >= SEARCH_ITEM_LIMIT:
+                    truncated = True
+                    continue  # 继续走完树以判定 partial,但不再收
+                ranked.append((tier, rel, p.is_dir(), st.st_size))
+        return _finish_names(ranked, truncated, SEARCH_ITEM_LIMIT, partial=False)
+
+    def search_text(self, q: str) -> GrepResult:
+        """全文搜索(不区分大小写,UTF-8):后缀黑名单 + NUL 探针判二进制,
+        单文件/全局双上限,命中带 1-based 行号(前端 openAt 直接跳)。"""
+        needle = q.strip()
+        if len(needle) < 2:
+            return GrepResult((), False)
+        low = needle.lower()
+        hits: list[GrepHit] = []
+        truncated = False
+        budget = SEARCH_WALK_BUDGET
+        for dirpath, dirnames, filenames in os.walk(self._root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+            budget -= len(dirnames) + len(filenames)
+            if budget < 0:
+                break  # 树太大:扫到哪算哪,截断标志兜底(不再标 partial,匹配已出的都真实)
+            for name in filenames:
+                if Path(name).suffix.lower() in _GREP_SKIP_EXTS:
+                    continue
+                p = Path(dirpath) / name
+                try:
+                    if p.stat().st_size > GREP_FILE_LIMIT:
+                        continue
+                    with p.open("rb") as fh:
+                        probe = fh.read(4096)
+                        if b"\x00" in probe:
+                            continue
+                        data = probe + fh.read()
+                except OSError:
+                    continue
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue  # 非 UTF-8 文本(GBK 等):跳过不炸
+                rel = os.path.relpath(p, self._root)
+                per_file = 0
+                for i, line in enumerate(text.splitlines(), 1):
+                    if low in line.lower():
+                        hits.append(GrepHit(rel, i, line.strip()[:GREP_LINE_LIMIT]))
+                        per_file += 1
+                        if per_file >= GREP_PER_FILE_LIMIT or len(hits) >= GREP_TOTAL_LIMIT:
+                            truncated = True
+                            break
+                if len(hits) >= GREP_TOTAL_LIMIT:
+                    return GrepResult(tuple(hits), truncated)
+        return GrepResult(tuple(hits), truncated)
+
+
+def _finish_names(
+    ranked: list[tuple[int, str, bool, int]], truncated: bool, limit: int, *, partial: bool
+) -> FileSearchResult:
+    """排序收尾:档位升序 → 路径字典序;truncated 只在真超限时保留。"""
+    ranked.sort(key=lambda r: (r[0], r[1]))
+    real_truncated = truncated and len(ranked) >= limit
+    return FileSearchResult(
+        tuple(FileSearchItem(p, d, s) for _, p, d, s in ranked[:limit]),
+        real_truncated,
+        partial,
+    )

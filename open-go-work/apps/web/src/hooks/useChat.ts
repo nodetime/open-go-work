@@ -36,6 +36,8 @@ import {
 import type { Project } from "@/lib/projectsApi"
 import {
   fetchFile,
+  fetchFileGrep,
+  fetchFileSearch,
   fetchFiles,
   mkdir,
   removeEntry,
@@ -567,6 +569,8 @@ export function useChat({
             projectId, // 有它文件栏才出「仓库」tab(人类 git 操作)
             files: (path: string) => fetchFiles(projectId, path),
             file: (path: string) => fetchFile(projectId, path),
+            search: (q: string) => fetchFileSearch(projectId, q),
+            grep: (q: string) => fetchFileGrep(projectId, q),
             save: (path: string, content: string) => saveFile(projectId, path, content),
             upload: (path: string, f: File) => uploadFile(projectId, path, f),
             mkdir: (path: string) => mkdir(projectId, path),

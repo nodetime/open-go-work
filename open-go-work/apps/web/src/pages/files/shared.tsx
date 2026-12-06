@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref, type UIEventHandler } from "react"
 import { Md } from "@/components/Md"
 import { HtmlAnnotate } from "@/components/HtmlAnnotate"
-import type { FileContent, FileEntry } from "@/lib/filesApi"
+import type { FileContent, FileEntry, FileSearchItem, FileSearchResponse, GrepHit, GrepResponse } from "@/lib/filesApi"
 import {
   fetchGitDiff,
   fetchGitRepos,
@@ -21,6 +21,7 @@ import {
   type GitStatus,
 } from "@/lib/gitApi"
 import { lineRange, parseDataLine } from "@/lib/quote"
+import { hlSegments } from "@/lib/searchHl"
 import { cn } from "@/lib/utils"
 import { QuotePopover } from "@/components/QuotePopover"
 
@@ -33,6 +34,10 @@ export interface FileSource {
   upload?: (path: string, f: File) => Promise<void>
   mkdir?: (path: string) => Promise<void>
   remove?: (path: string) => Promise<void>
+  /** 按文件名递归搜索(快链路:打字即走)。缺省 = 该源不支持搜索。 */
+  search?: (q: string) => Promise<FileSearchResponse>
+  /** 全文搜索(慢链路:显式触发)。缺省 = 不支持。 */
+  grep?: (q: string) => Promise<GrepResponse>
   /** 有值 = 项目工作区:文件 tab 旁出「仓库」tab(人类 git 操作)。 */
   projectId?: number
 }
@@ -97,12 +102,17 @@ export function useFilePanel(source: FileSource | null) {
 
   /** 点文件:拉内容进预览态。 */
   function open(name: string) {
+    openFull(full(name))
+  }
+
+  /** 全路径版 open(搜索结果点击用:path 来自搜索,不拼当前目录)。 */
+  function openFull(p: string) {
     if (source == null) return
     setMsg("")
     source
-      .file(full(name))
+      .file(p)
       .then((content) => {
-        setPreview({ path: full(name), content })
+        setPreview({ path: p, content })
         setEditing(false)
         setViewMode("preview") // html/md 打开即预览渲染
         setDiffText(null)
@@ -204,6 +214,84 @@ export function useFilePanel(source: FileSource | null) {
     setEditing(true)
   }
 
+  // ------------------------------------------------------------ 搜索(2026-12-06)
+  // 双链路(学 Orca #56404 的性能红线):query 打字只走文件名快链路
+  // (250ms 防抖,零文件 IO);全文是慢链路,Enter/按钮显式触发才有逐文件
+  // 读取。query 换词时旧全文结果立即作废(grepHits 回 null)。
+  const [query, setQuery] = useState("")
+  const [results, setResults] = useState<FileSearchItem[]>([])
+  const [resMeta, setResMeta] = useState<{ truncated: boolean; partial: boolean } | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [grepHits, setGrepHits] = useState<GrepHit[] | null>(null)
+  const [grepTruncated, setGrepTruncated] = useState(false)
+  const [grepLoading, setGrepLoading] = useState(false)
+  const searchSeq = useRef(0)
+  const grepSeq = useRef(0)
+
+  // 快链路:query 变化 → 防抖 250ms → search_names;过期响应丢弃(seq)
+  useEffect(() => {
+    const q = query.trim()
+    const doSearch = source?.search // 局部收窄:闭包里 TS 不跟 source?.search 的判空
+    setGrepHits(null) // 换词:旧全文结果作废,回到「Enter 搜内容」初始态
+    setGrepTruncated(false)
+    if (!q || doSearch == null) {
+      searchSeq.current++
+      setSearching(false)
+      setResults([])
+      setResMeta(null)
+      return
+    }
+    setSearching(true)
+    const seq = ++searchSeq.current
+    const t = window.setTimeout(() => {
+      doSearch(q)
+        .then((r) => {
+          if (seq !== searchSeq.current) return // 过期响应(用户已继续输入)
+          setResults(r.items)
+          setResMeta({ truncated: r.truncated, partial: r.partial })
+        })
+        .catch(() => {
+          if (seq !== searchSeq.current) return
+          setResults([])
+          setResMeta(null)
+          setMsg("搜索失败")
+        })
+        .finally(() => {
+          if (seq === searchSeq.current) setSearching(false)
+        })
+    }, 250)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- source 引用稳定(页面级 useMemo)
+  }, [query, source])
+
+  /** 慢链路:全文搜索(显式触发)。 */
+  function runGrep() {
+    const q = query.trim()
+    if (!q || source?.grep == null || grepLoading) return
+    const seq = ++grepSeq.current
+    setGrepLoading(true)
+    source
+      .grep(q)
+      .then((r) => {
+        if (seq !== grepSeq.current) return
+        setGrepHits(r.hits)
+        setGrepTruncated(r.truncated)
+      })
+      .catch(() => {
+        if (seq !== grepSeq.current) return
+        setGrepHits([])
+        setMsg("内容搜索失败")
+      })
+      .finally(() => {
+        if (seq === grepSeq.current) setGrepLoading(false)
+      })
+  }
+
+  /** 清搜索回目录浏览(点目录结果跳入 / Esc / ×)。 */
+  function clearSearch() {
+    setQuery("")
+  }
+
   const crumbs = path ? path.split("/") : []
 
   return {
@@ -211,7 +299,9 @@ export function useFilePanel(source: FileSource | null) {
     viewMode, setViewMode: switchView, fsOpen, setFsOpen, diffText,
     editing, setEditing, draft, setDraft, msg, setMsg, fileInput,
     highlight, openAt,
-    load, full, open, save, remove, doUpload, newFolder, newFile, startEdit, crumbs,
+    query, setQuery, results, resMeta, searching,
+    grepHits, grepTruncated, grepLoading, runGrep, clearSearch,
+    load, full, open, openFull, save, remove, doUpload, newFolder, newFile, startEdit, crumbs,
   }
 }
 
@@ -408,6 +498,135 @@ export function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** 搜索结果列表(2026-12-06,两版共用渲染):文件名组在上、全文组在下
+ *  (学 Orca #49637/#56404:文件名答案短、一眼可扫,放上面;文本匹配带
+ *  行号,点开直接落到那一行——openAt 的行号跳转链路)。
+ *  目录部分淡化、命中段高亮;超限/未走完如实标注,不假装「无结果」。 */
+export function SearchResultsList({
+  fp,
+  onOpenDir,
+}: {
+  fp: ReturnType<typeof useFilePanel>
+  /** 目录结果点击(跳入目录并清搜索;两版各自接 setPath) */
+  onOpenDir: (path: string) => void
+}) {
+  const q = fp.query.trim()
+  const hl = (t: string, hitCls = "bg-yellow-200/60 dark:bg-yellow-500/30 rounded-[2px] px-0.5") =>
+    hlSegments(t, q).map((s, i) =>
+      s.hit ? (
+        <mark key={i} className={cn("text-inherit", hitCls)}>
+          {s.t}
+        </mark>
+      ) : (
+        <span key={i}>{s.t}</span>
+      ),
+    )
+  const resMeta = fp.resMeta
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto py-1">
+      {/* 文件名组 */}
+      <p className="px-3 pb-1 pt-1.5 text-[10px] font-medium text-muted-foreground">
+        文件 {fp.searching ? "…" : fp.results.length ? `(${fp.results.length})` : ""}
+        {resMeta?.truncated && <span className="font-normal"> · 超 100 条,已截断</span>}
+        {resMeta?.partial && <span className="font-normal"> · 目录太大未走完,可能不全</span>}
+      </p>
+      {!fp.searching && fp.results.length === 0 && (
+        <p className="px-3 py-1.5 text-[11px] text-muted-foreground">
+          {resMeta ? (resMeta.partial ? "已搜到的范围内无匹配" : "无匹配文件") : "输入即搜文件名"}
+        </p>
+      )}
+      {fp.results.map((r) => {
+        const slash = r.path.lastIndexOf("/")
+        const dir = slash >= 0 ? r.path.slice(0, slash + 1) : ""
+        const base = slash >= 0 ? r.path.slice(slash + 1) : r.path
+        return (
+          <button
+            key={r.path}
+            className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left hover:bg-muted/50"
+            onClick={() => (r.is_dir ? onOpenDir(r.path) : fp.openFull(r.path))}
+            title={r.path}
+          >
+            {r.is_dir ? (
+              <FolderIcon />
+            ) : (
+              <FileIcon />
+            )}
+            <span className="min-w-0 flex-1 truncate text-xs">
+              {dir && <span className="text-muted-foreground/60">{hl(dir)}</span>}
+              <span className={r.is_dir ? "font-medium" : ""}>{hl(base)}</span>
+            </span>
+            {!r.is_dir && (
+              <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/50">
+                {fmtSize(r.size)}
+              </span>
+            )}
+          </button>
+        )
+      })}
+
+      {/* 全文组:显式触发(Enter / 按钮) */}
+      <div className="mt-2 border-t border-border/60 pt-1.5">
+        {fp.grepHits == null ? (
+          fp.grepLoading ? (
+            <p className="px-3 py-1 text-[11px] text-muted-foreground">内容搜索中…</p>
+          ) : (
+            <button
+              className="mx-2 my-1 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+              onClick={fp.runGrep}
+            >
+              在文件内容中搜索「{q.slice(0, 20)}」(Enter)
+            </button>
+          )
+        ) : (
+          <>
+            <p className="px-3 pb-1 text-[10px] font-medium text-muted-foreground">
+              内容 ({fp.grepHits.length})
+              {fp.grepTruncated && <span className="font-normal"> · 超上限,已截断</span>}
+            </p>
+            {fp.grepHits.length === 0 && (
+              <p className="px-3 py-1 text-[11px] text-muted-foreground">内容无匹配</p>
+            )}
+            {fp.grepHits.map((h, i) => (
+              <button
+                key={`${h.path}:${h.line}:${i}`}
+                className="block w-full rounded-sm px-2 py-1 text-left hover:bg-muted/50"
+                onClick={() => fp.openAt(h.path, h.line)}
+                title={`${h.path}:${h.line}`}
+              >
+                <span className="block truncate font-mono text-[10px] text-muted-foreground/70">
+                  {h.path}:{h.line}
+                </span>
+                <span className="block truncate font-mono text-[11px] text-foreground/80">
+                  {hl(h.text, "bg-yellow-200/70 dark:bg-yellow-500/35 rounded-[2px]")}
+                </span>
+              </button>
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** 搜索行的小图标(不引 lucide,shared 无图标依赖;两版视觉一致)。 */
+function FolderIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="size-3.5 shrink-0 text-primary/70">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+    </svg>
+  )
+}
+
+function FileIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="size-3.5 shrink-0 text-muted-foreground">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z" />
+      <path d="M14 3v5h5" />
+    </svg>
+  )
 }
 
 /** 全屏看图层(两版共用):黑底居中,点图切换 适应/原尺寸。 */

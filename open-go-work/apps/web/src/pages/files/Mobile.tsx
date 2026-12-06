@@ -13,13 +13,14 @@ import {
   Maximize2,
   Pencil,
   RefreshCw,
+  Search,
   TerminalSquare,
   Trash2,
   Undo2,
   Upload,
   X,
 } from "lucide-react"
-import { lazy, Suspense, useEffect } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 // 12-05 审计修复:xterm 全家 324KB(主 chunk 15.7%)静态进首屏,却只服务低频
 // 终端覆盖层——懒加载,打开覆盖层才拉 chunk
 const TerminalView = lazy(() =>
@@ -33,6 +34,7 @@ import {
   ImageFullscreen,
   FilePreviewBody,
   MARK_STYLE,
+  SearchResultsList,
   fmtSize,
   markBadge,
   nestedRootShort,
@@ -46,6 +48,12 @@ import {
 /** 文件栏移动版:顶部 tab + 关闭,主体浏览/预览,操作按钮全收底部工具条。 */
 export function FilePanelMobile({ source, onClose, pendingOpen }: FilePanelProps) {
   const fp = useFilePanel(source)
+  // 搜索框开合(与 Desktop 同款本地 UI 态):导航行换输入框,Esc/× 收起清词
+  const [searchOpen, setSearchOpen] = useState(false)
+  const closeSearch = () => {
+    fp.clearSearch()
+    setSearchOpen(false)
+  }
 
   // 事件桥落点(B5,§5.2,与 Desktop 同款):chat 页下传的待跳转目标,
   // 挂载/变化即 openAt(源码态 + 滚到行 + 高亮;目标不存在走 msg 错误路径)。
@@ -188,25 +196,65 @@ export function FilePanelMobile({ source, onClose, pendingOpen }: FilePanelProps
                   </div>
                 )}
             </div>
-          ) : (
-            <div className="scrollbar-none flex h-10 items-center gap-0.5 overflow-x-auto px-1 text-[11px]">
+          ) : searchOpen ? (
+            /* 搜索态:导航行整行换输入框(触控高度 40) */
+            <div className="flex h-10 items-center gap-1 px-1 py-1.5">
+              <Search className="size-4 shrink-0 text-muted-foreground/60" strokeWidth={1.75} />
+              <input
+                autoFocus
+                value={fp.query}
+                onChange={(e) => fp.setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    fp.runGrep()
+                  } else if (e.key === "Escape") {
+                    e.preventDefault()
+                    closeSearch()
+                  }
+                }}
+                placeholder={source?.grep ? "搜文件名,Enter 搜内容" : "搜文件名"}
+                className="h-9 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-[13px] outline-none focus:border-primary/50"
+              />
               <button
-                className="flex h-10 shrink-0 items-center rounded px-1 text-muted-foreground active:text-foreground"
-                onClick={() => fp.setPath("")}
+                aria-label="收起搜索"
+                onClick={closeSearch}
+                className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted active:text-foreground"
               >
-                根
+                <X className="size-4" strokeWidth={1.75} />
               </button>
-              {fp.crumbs.map((c, i) => (
-                <span key={i} className="flex shrink-0 items-center">
-                  <ChevronRight className="size-2.5 text-muted-foreground/50" />
-                  <button
-                    className="flex h-10 items-center rounded px-1 text-muted-foreground active:text-foreground"
-                    onClick={() => fp.setPath(fp.crumbs.slice(0, i + 1).join("/"))}
-                  >
-                    {c}
-                  </button>
-                </span>
-              ))}
+            </div>
+          ) : (
+            <div className="flex h-10 items-center gap-0.5 px-1">
+              <div className="scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[11px]">
+                <button
+                  className="flex h-10 shrink-0 items-center rounded px-1 text-muted-foreground active:text-foreground"
+                  onClick={() => fp.setPath("")}
+                >
+                  根
+                </button>
+                {fp.crumbs.map((c, i) => (
+                  <span key={i} className="flex shrink-0 items-center">
+                    <ChevronRight className="size-2.5 text-muted-foreground/50" />
+                    <button
+                      className="flex h-10 items-center rounded px-1 text-muted-foreground active:text-foreground"
+                      onClick={() => fp.setPath(fp.crumbs.slice(0, i + 1).join("/"))}
+                    >
+                      {c}
+                    </button>
+                  </span>
+                ))}
+              </div>
+              {source?.search != null && (
+                <button
+                  aria-label="搜索文件"
+                  title="搜索文件(跨目录)"
+                  onClick={() => setSearchOpen(true)}
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted active:text-foreground"
+                >
+                  <Search className="size-4" strokeWidth={1.75} />
+                </button>
+              )}
             </div>
           )}
 
@@ -243,6 +291,14 @@ export function FilePanelMobile({ source, onClose, pendingOpen }: FilePanelProps
                 />
               )}
             </div>
+          ) : searchOpen && fp.query.trim() ? (
+            <SearchResultsList
+              fp={fp}
+              onOpenDir={(p) => {
+                fp.setPath(p)
+                closeSearch()
+              }}
+            />
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto py-1">
               {fp.entries.length === 0 && (

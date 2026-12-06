@@ -59,6 +59,10 @@ from api.schemas import (
     FileContentItem,
     FileEntryItem,
     FileSaveIn,
+    FileSearchItemItem,
+    FileSearchResponse,
+    GrepHitItem,
+    GrepResponse,
     HeatCell,
     LatencyHistogram,
     MessageRecordItem,
@@ -861,6 +865,68 @@ async def files_list(request: Request, project_id: int, path: str = "") -> list[
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return [FileEntryItem(**asdict(e)) for e in entries]
+
+
+@router.get("/api/projects/{project_id}/file-search", response_model=FileSearchResponse)
+async def file_search(
+    request: Request, project_id: int, q: str
+) -> FileSearchResponse:
+    """按文件名递归搜索(打字即走,零文件 IO;学 Orca #56404 的快链路)。
+
+    q 空 = 空结果;truncated/partial 语义见 schema——超限与未搜完都如实报。
+    """
+    _admin(request)
+    projects: ProjectStore = state(request).projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    r = _browser_of(request, project).search_names(q)
+    return FileSearchResponse(
+        items=[FileSearchItemItem(path=i.path, is_dir=i.is_dir, size=i.size) for i in r.items],
+        truncated=r.truncated,
+        partial=r.partial,
+    )
+
+
+@router.get("/api/projects/{project_id}/file-grep", response_model=GrepResponse)
+async def file_grep(request: Request, project_id: int, q: str) -> GrepResponse:
+    """全文搜索(显式触发:前端 Enter 才调;慢链路处处有上限)。
+
+    q <2 字符 = 空结果(与 Orca 同阈:短查询噪音大且扫描贵)。
+    """
+    _admin(request)
+    projects: ProjectStore = state(request).projects
+    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    r = _browser_of(request, project).search_text(q)
+    return GrepResponse(
+        hits=[GrepHitItem(path=h.path, line=h.line, text=h.text) for h in r.hits],
+        truncated=r.truncated,
+    )
+
+
+@router.get("/api/packs/{name}/file-search", response_model=FileSearchResponse)
+async def pack_file_search(request: Request, name: str, q: str) -> FileSearchResponse:
+    """插件目录按文件名搜索(同一 UI 能力,root 锁插件内)。"""
+    _admin(request)
+    r = _pack_browser(request, name).search_names(q)
+    return FileSearchResponse(
+        items=[FileSearchItemItem(path=i.path, is_dir=i.is_dir, size=i.size) for i in r.items],
+        truncated=r.truncated,
+        partial=r.partial,
+    )
+
+
+@router.get("/api/packs/{name}/file-grep", response_model=GrepResponse)
+async def pack_file_grep(request: Request, name: str, q: str) -> GrepResponse:
+    """插件目录全文搜索(root 锁插件内)。"""
+    _admin(request)
+    r = _pack_browser(request, name).search_text(q)
+    return GrepResponse(
+        hits=[GrepHitItem(path=h.path, line=h.line, text=h.text) for h in r.hits],
+        truncated=r.truncated,
+    )
 
 
 @router.get("/api/projects/{project_id}/file", response_model=FileContentItem)
