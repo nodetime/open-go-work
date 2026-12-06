@@ -237,3 +237,16 @@ def test_should_use_playwright_browsers_path_when_env_set(monkeypatch, tmp_path)
     monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH")
     monkeypatch.setattr(pwm, "_platform", lambda: "darwin")
     assert pwm.default_browsers_dir() == Path.home() / "Library" / "Caches" / "ms-playwright"
+
+
+async def test_should_silence_root_and_version_notices_when_installing(monkeypatch, mgr):
+    """root 装到用户目录(--user)不碰系统包,pip 的 root 警告与新版本提示只会让人误以为失败。"""
+    rec = _Recorder()
+    monkeypatch.setattr(pwm, "_run_async", rec)
+    _pip_probe(monkeypatch, [True])
+    monkeypatch.setattr(mgr, "deps_status", lambda: [
+        {"name": "edge_tts", "kind": "pip", "ok": False, "label": "", "hint": ""}])
+    await mgr.install_deps(["edge_tts"])
+    env = rec.calls[-1][1]
+    assert env["PIP_ROOT_USER_ACTION"] == "ignore"
+    assert env["PIP_DISABLE_PIP_VERSION_CHECK"] == "1"

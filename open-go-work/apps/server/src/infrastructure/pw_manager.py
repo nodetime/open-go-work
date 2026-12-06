@@ -1,6 +1,6 @@
 """Playwright 运行时管理:库版本(pip 用户级)+ 浏览器缓存(ms-playwright)。
 
-技能脚本(one-take/wxshot 等)的运行形态:系统 python3 + 用户级 site-packages
+技能脚本(one-take 等)的运行形态:系统 python3 + 用户级 site-packages
 + ms-playwright 浏览器缓存(与线上一致,不做隔离)。本管理器只做纯工程操作,
 不做 AI;subprocess 全部异步,网络动作(装库/装浏览器)由上层 pw_service 包成后台任务。
 
@@ -36,7 +36,12 @@ _GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
 _GET_PIP_TIMEOUT_SEC = 60
 # PEP 668(externally-managed)放行:环境变量而非参数——老 pip 不认识参数会报错,
 # 不认识的环境变量则被忽略(Mac 自带 Python 3.9 的 pip 21 即如此)
-_PIP_ENV = {"PIP_BREAK_SYSTEM_PACKAGES": "1"}
+# root 装进自己的用户目录(--user)不碰系统包:pip 的 root 警告与新版本提示只会让人误以为失败
+_PIP_ENV = {
+    "PIP_BREAK_SYSTEM_PACKAGES": "1",
+    "PIP_ROOT_USER_ACTION": "ignore",
+    "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+}
 _PIP_PACKAGES = {"playwright": "playwright", "edge_tts": "edge-tts", "yaml": "pyyaml"}
 # macOS 自带中文字体(fc-list 在 Mac 上常不存在)
 _MAC_CJK_FONTS = (
