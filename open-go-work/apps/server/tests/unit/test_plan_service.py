@@ -23,7 +23,8 @@ class FakeClaude:
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None,
                   model=None, permission_mode=None,
-                  recorder=None, approval=False):
+                  recorder=None, approval=False,
+                  new_session_id=None, msg_uuid=None, interrupt=False):
         self.calls.append({
             "prompt": prompt, "session_id": session_id, "packs": packs,
             "cwd": cwd, "model": model, "mode": permission_mode,

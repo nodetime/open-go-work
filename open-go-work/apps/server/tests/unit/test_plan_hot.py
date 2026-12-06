@@ -28,7 +28,8 @@ class HotClaude:
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None,
                   model=None, permission_mode=None,
-                  recorder=None, approval=False):
+                  recorder=None, approval=False,
+                  new_session_id=None, interrupt=False):
         self.calls.append({"mode": permission_mode, "approval": approval,
                            "session_id": session_id})
         self.last_prompt = prompt

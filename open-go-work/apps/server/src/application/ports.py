@@ -212,6 +212,7 @@ class ClaudeRunner(Protocol):
         approval: bool = False,
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
+        interrupt: bool = False,
     ) -> ClaudeResult:
         """执行并等待完成;失败语义由实现兜底,调用方不重试。
 
@@ -227,6 +228,9 @@ class ClaudeRunner(Protocol):
           result 的 user_message_uuids 回显由实现落 recorder;one-shot 路径
           prompt 走 argv 无法随行,留空即可(对账退回旧行为);
         - approval:挂审批桥(仅 supports_approval=True 的实现认此参);
+        - interrupt(Interrupt & send):忙会话打断转向——SIGTERM 杀进程、
+          排队轮偷渡、--resume 重起、本消息直写 stdin 即跑;不忙/不在池
+          自然降级为普通发送。只对池路径生效;
         - 超时抛 ClaudeTimeoutError(等待即惩罚,不重试)。
         """
         ...

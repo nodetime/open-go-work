@@ -541,7 +541,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         recorder=recorder, msg_uuid=msg_uuid, new_sid=new_sid,
         body_text=body.text, sessions_store=sessions_store,
         plans=state(request).plans, wf_ctx=wf_ctx,
-        subs=subs, sub_id=sub_id,
+        subs=subs, sub_id=sub_id, interrupt=body.interrupt,
     ))
     # 后台任务必须持引用(RUF006):set 持有、done 自摘
     bg: set[asyncio.Task] = getattr(request.app.state, "chat_turns", None)  # type: ignore[assignment]
@@ -563,6 +563,7 @@ async def _chat_turn(
     body_text: str, sessions_store: SessionStore, plans: PlanStore,
     wf_ctx: AbstractAsyncContextManager[None],
     subs: MessageSubmissionStore | None, sub_id: int | None,
+    interrupt: bool = False,
 ) -> None:
     """chat 端点的后台整轮(P4):跑完即弃——回复走事件账本,不回 HTTP。
 
@@ -589,6 +590,7 @@ async def _chat_turn(
                 new_session_id=new_sid,  # None=不带:与 kwargs 条件展开等价,mypy 全量口径可过
                 approval=True,  # 审批桥常驻(Orca 姿势):bypassPermissions 下仅交互类递卡,
                 # 网页链路与微信 _run_with_heartbeat 同语义——漏传即不挂桥(06:49 实报根因)
+                interrupt=interrupt,  # Interrupt & send:忙会话打断转向
             )
     except asyncio.CancelledError:
         # 服务关停/任务取消:半途轮诚实标记,不留"发了没下文"的僵尸轮;

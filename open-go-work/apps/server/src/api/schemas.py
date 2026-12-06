@@ -86,6 +86,9 @@ class ChatIn(BaseModel):
     text: str
     session_id: int | None = None
     attachments: list[str] = []  # 项目内相对路径(经 /upload 上传),拼进 prompt
+    # Interrupt & send:忙会话打断转向(当前工作被放弃,上下文保留,新指令
+    # 立即跑)。缺省 False=不打断(并入当前轮/排下一轮,由 CC 决定)
+    interrupt: bool = False
 
 
 class ChatOut(BaseModel):

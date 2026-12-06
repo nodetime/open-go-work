@@ -43,10 +43,11 @@ class FakeClaude:
 
     async def run(self, prompt, session_id=None, *, packs=(), cwd=None, model=None,
                   permission_mode=None, new_session_id=None, recorder=None,
-                  msg_uuid=None, approval=False) -> ClaudeResult:
+                  msg_uuid=None, approval=False, interrupt=False) -> ClaudeResult:
         self.loop = asyncio.get_running_loop()
         self.calls.append({"prompt": prompt, "session_id": session_id,
-                           "msg_uuid": msg_uuid, "recorder": recorder})
+                           "msg_uuid": msg_uuid, "recorder": recorder,
+                           "interrupt": interrupt})
         if self.gate is not None:
             await self.gate.wait()
         if self.error is not None:
@@ -291,3 +292,19 @@ def test_chat兼容分支仍是同步形态(env):
     r = client.post("/api/chat", json={"project_id": project.id, "text": "/compact"})
     assert "已压缩" in r.json()["reply"]
     assert fake.calls == []
+
+
+def test_chat_interrupt透传_缺省False_显式True(env):
+    """Interrupt & send(2026-12-06):/api/chat 的 interrupt 字段透传到
+    runner——缺省 False(不打断),显式 True(打断转向)。"""
+    client, st, fake, project = env
+    r1 = client.post("/api/chat", json={"project_id": project.id, "text": "普通"})
+    assert r1.status_code == 200
+    _wait_calls(fake, 1)
+    r2 = client.post("/api/chat", json={
+        "project_id": project.id, "text": "停下,改做这个", "interrupt": True})
+    assert r2.status_code == 200
+    _wait_calls(fake, 2)
+    _drain(st)
+    assert fake.calls[0]["interrupt"] is False
+    assert fake.calls[1]["interrupt"] is True

@@ -117,7 +117,7 @@ class PlanService:
                 prompt + HOT_TAIL, session_id=None, packs=packs, cwd=cwd,
                 model=model, permission_mode="plan",
                 recorder=recorder, approval=True,
-                **({"new_session_id": new_session_id} if new_session_id else {}),
+                new_session_id=new_session_id,
             )
         except Exception as e:
             self._plans.update_status(pid, "failed", f"{type(e).__name__}: {e}")

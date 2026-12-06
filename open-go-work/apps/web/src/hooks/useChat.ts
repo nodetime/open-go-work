@@ -985,7 +985,7 @@ export function useChat({
   const cmdSel = cmdMatches.length ? cmdMatches[Math.min(cmdIdx, cmdMatches.length - 1)] : null
   useEffect(() => setCmdIdx(0), [input])
 
-  async function send(textArg?: string) {
+  async function send(textArg?: string, opts?: { interrupt?: boolean }) {
     const raw = (textArg ?? input).trim()
     if (!raw || !project) return // busy 不再拦截:进行中发送=池内排队
     const planTask = raw.match(/^\/plan\s+([\s\S]+)$/) // 从 raw 提取,勿用序列化后文本
@@ -1020,6 +1020,7 @@ export function useChat({
         text,
         attachments,
         ...(sessionId != null ? { session_id: sessionId } : {}),
+        ...(opts?.interrupt ? { interrupt: true } : {}),
       }, ctrl.signal)
       if (data.async_) {
         // 受理即回:乐观气泡补上服务端派的轮号——轮询接回按轮号去重,

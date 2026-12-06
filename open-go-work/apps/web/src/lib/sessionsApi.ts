@@ -209,9 +209,17 @@ export interface ChatSendResult {
   state?: string | null
 }
 
-/** 发送消息:几百毫秒内返回受理句柄;急停经 signal 掐断本地请求。 */
+/** 发送消息:几百毫秒内返回受理句柄;急停经 signal 掐断本地请求。
+ *  interrupt=true(Interrupt & send):忙会话打断转向——当前工作被放弃、
+ *  上下文保留、本消息立即跑(Orca #55298:破坏性动作,入口须显式)。 */
 export async function sendChat(
-  body: { project_id: number; text: string; attachments?: string[]; session_id?: number },
+  body: {
+    project_id: number
+    text: string
+    attachments?: string[]
+    session_id?: number
+    interrupt?: boolean
+  },
   signal?: AbortSignal,
 ): Promise<ChatSendResult> {
   const res = await fetch("/api/chat", {

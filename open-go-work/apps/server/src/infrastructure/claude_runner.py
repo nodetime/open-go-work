@@ -131,6 +131,11 @@ class _PendingTurn:
     # P1 真插队:这轮的 user 行已经写进 stdin(忙时直写/已被喂过)——
     # _advance 再轮到它时不重写(CC 已收到,重写=同一条消息执行两遍)
     stdin_sent: bool = False
+    # Interrupt & send(2026-12-06):从被转向的旧会话偷渡来的轮——
+    # 它的 stdin 行在旧进程里,transcript 有,resume 后上下文在,但新
+    # 进程的 result 对不了它的账(实验七 B 段:resume 首轮回显
+    # uuids=None)。首个 result 到达时与转向轮一并结算。
+    steered: bool = False
 
 
 def _record_result(recorder, ev: dict) -> None:
@@ -276,12 +281,14 @@ class _PooledSession:
         turn.stdin_sent = True
         _mark_started(turn.recorder)
 
-    async def close(self, *, grace: float = 15.0, fatal: bool = False) -> None:
+    async def close(self, *, grace: float = 15.0, fatal: bool = False,
+                    msg: str | None = None) -> None:
         """SIGTERM → wait(grace) → kill 兜底;未完成轮全部报错。幂等。
 
         fatal=True(急停)报 ClaudeFatalError——顶层分级不降级重跑,
         否则急停完又自动重跑,违背急停意图;其余回收(指纹切换/TTL/
         超时)报可降级的 ClaudeExecutionError,调用方走 one-shot 自愈。
+        msg 显式覆盖终态文案(Interrupt & send 的转向文案)。
         """
         if self.closed:
             return
@@ -298,17 +305,75 @@ class _PooledSession:
         # 文案分叉(急停温和化补漏):急停是用户动作,报「已停止」不许吓人
         # (此前复用回收文案,用户实报误以为系统乱杀);非急停回收是可降级
         # 中断,上游 run() 会自愈重跑,用户侧至多看到温和的 ⏹ 提示
-        msg = (
+        final = msg or (
             "⏹ 本轮已停止(停止按钮或服务重启)——对话历史已保存,重发任务即可继续"
             if fatal else
             "⏹ 本轮被中断(会话回收/切换)——已自动重试,若未续上重发即可"
         )
         self._fail_all(
-            msg, fatal=ClaudeFatalError if fatal else ClaudeExecutionError)
+            final, fatal=ClaudeFatalError if fatal else ClaudeExecutionError)
         for t in (self._reader_task, self._err_task):
             if t is not None:
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(t, timeout=5)
+
+    # ---- Interrupt & send(2026-12-06,学 Orca #53791/#55298/#56669) ----
+    # CC 无头模式没有 turn-only 温和打断(实验四/七双验:interrupt 一发
+    # 进程即退)——转向的实现 = SIGTERM 杀进程 + 调用方立即 --resume 带新
+    # 指令重起。语义分三条(Orca 同款):
+    #   ① 在途轮结算「⏹ 已打断,转向新指令」——Fatal 级(不降级重跑),
+    #     不是 error(不触发失败闸门,#56669 交接语义);
+    #   ② 排队轮不牺牲:偷渡给重起的新会话(它们的 stdin 行已在旧进程
+    #     transcript 里,resume 后上下文仍在),首个 result 一并结算;
+    #   ③ 转向消息本身由调用方随重起 submit(忙时直写,stdin 到达即跑)。
+
+    async def steal_and_seal(self) -> list[_PendingTurn]:
+        """(持池锁调用)转向收口的同步段:毫秒级,不许有进程等待。
+
+        在途轮立即结算转向文案;排队轮偷出返回(连同 future——不结算,
+        由重起会话的 steer 机制接手);封门;SIGTERM 已发但**不等退出**
+        ——等退在 graceful_exit(锁外),期间池层不得 spawn 新进程
+        (新旧进程同开一份 transcript 会交错写坏,resume 接不回)。
+        """
+        async with self._lock:
+            if self.closed:
+                return list(self._pending)
+            cur = self._current
+            self._current = None
+            stolen = list(self._pending)
+            self._pending.clear()
+            self.closed = True  # 封门:submit/advance 不再进入
+            if cur is not None and not cur.future.done():
+                cur.future.set_exception(ClaudeFatalError(
+                    "⏹ 本轮已打断,转向新指令——对话历史已保存,新指令的回复见下一条"))
+        with contextlib.suppress(ProcessLookupError, OSError):
+            self._proc.send_signal(signal.SIGTERM)
+        return stolen
+
+    async def graceful_exit(self, *, grace: float = 15.0) -> None:
+        """(锁外)等转向封存的进程退出:SIGTERM 宽限 → kill 兜底 → 收 reader。"""
+        try:
+            await asyncio.wait_for(self._proc.wait(), timeout=grace)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError, OSError):
+                self._proc.kill()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._proc.wait(), timeout=5)
+        for t in (self._reader_task, self._err_task):
+            if t is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(t, timeout=5)
+
+    def adopt_stolen(self, stolen: list[_PendingTurn]) -> None:
+        """收留偷渡轮(须在新会话起进程后、submit 转向消息前调用)。
+
+        标 steered:首个 result 到达时这些轮(含转向消息轮)一并结算——
+        resume 后的回显不可依赖(实验七 B 段 uuids=None),对账机制对
+        它们失效,转向语义收口:一条新回答覆盖上下文里所有未回消息。
+        """
+        for t in stolen:
+            t.steered = True
+        self._pending.extend(stolen)
 
     # ---- 内部 ----------------------------------------------------------
     async def _reader(self) -> None:
@@ -332,7 +397,14 @@ class _PooledSession:
                 if isinstance(got, dict):  # result:本轮终态
                     self.touch()
                     echoed = self._echoed_uuids(got)
-                    if cur is not None and not cur.future.done():
+                    if (cur is None and self._pending
+                            and any(p.steered and not p.future.done()
+                                    for p in self._pending)):
+                        # Interrupt & send 转向收口:重起后首个 result——
+                        # 偷渡轮的回显不可依赖(实验七 B 段 resume 后
+                        # uuids=None),转向语义一条新回答覆盖全部未回消息
+                        await self._settle_steered(got)
+                    elif cur is not None and not cur.future.done():
                         if (echoed
                                 and (cur.msg_uuid is None
                                      or cur.msg_uuid not in echoed)
@@ -406,6 +478,25 @@ class _PooledSession:
         got = ClaudeCliRunner._consume(raw, turn.recorder)
         if isinstance(got, dict):
             await self._settle(turn, got)
+
+    async def _settle_steered(self, got: dict) -> None:
+        """转向收口结算:重起后的首个 result 把偷渡轮(含转向消息轮)
+        一并唤醒——同一条回答覆盖上下文里所有未回消息(#56669 交接语义)。
+
+        result 事件只往一个 recorder 落一次(偷渡轮共用会话 recorder;
+        无 recorder 的脚本轮跳过)。之后 _advance 正常推进残余队列
+        (闸门场景等 resume,这里没有闸门:转向不是 error)。
+        """
+        rec = next((p.recorder for p in self._pending
+                    if p.recorder is not None), None)
+        if rec is not None:
+            _record_result(rec, got)
+        victims = [p for p in self._pending if not p.future.done()]
+        self._pending.clear()
+        for p in victims:
+            p.future.set_result(got)
+        self._current = None
+        await self._advance()
 
     async def _settle(self, turn: _PendingTurn, got: dict) -> None:
         self._drop_held(turn)
@@ -505,6 +596,11 @@ class _PooledSession:
                 nxt = self._pending.popleft()
                 if nxt.msg_uuid and nxt.msg_uuid in self._absorbed:
                     continue  # 已被并入轮吸收(future 已醒):不喂不占位
+                if nxt.steered and not nxt.future.done():
+                    # 偷渡轮只由转向收口结算(首 result 的
+                    # _settle_steered);置 current 会干等到超时——塞回原位
+                    self._pending.appendleft(nxt)
+                    break
                 self._current = nxt
                 if not nxt.stdin_sent:
                     # 断管:close 已把在途/排队轮全部报错,reader 不外抛
@@ -777,6 +873,7 @@ class ClaudeCliRunner:
         approval: bool = False,
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
+        interrupt: bool = False,
     ) -> ClaudeResult:
         """执行入口,唯一带重试语义的一层(参数契约见 ports.ClaudeRunner)。
 
@@ -787,12 +884,15 @@ class ClaudeCliRunner:
         - 新会话失败:负载本身的问题,重试无意义,抛给上游走用户可见报错;
         - 网关不可用:GatewayUnavailableError 属确定性失败,直抛不重跑
           (ADR-014 D2:修复入口在网关侧,重跑必然再撞)。
+
+        interrupt(Interrupt & send):忙会话打断转向(见 _pooled_exec);
+        只影响首 dispatch——降级重跑轮不携带(转向语义已消费完)。
         """
         kw = dict(packs=packs, cwd=cwd, model=model,
                   permission_mode=permission_mode,
                   recorder=recorder,
                   approval=approval, new_session_id=new_session_id,
-                  msg_uuid=msg_uuid)
+                  msg_uuid=msg_uuid, interrupt=interrupt)
         try:
             return await self._dispatch(prompt, session_id, **kw)
         except ClaudeTimeoutError:
@@ -811,6 +911,7 @@ class ClaudeCliRunner:
                 recorder.begin()
                 recorder.append(kind="prompt", text=prompt[:4000], payload=prompt,
                                 msg_uuid=msg_uuid)
+            kw.pop("interrupt", None)  # 降级 one-shot:转向语义已消费完
             return await self._exec(prompt, None, **kw)
 
     async def _dispatch(self, prompt: str, session_id: str | None, *,
@@ -819,11 +920,13 @@ class ClaudeCliRunner:
 
         降级重跑(顶层 except 分支)显式走 _exec(None):新会话 one-shot,
         永不回池——降级链的终点必须是行为完全已知的路径。
+        interrupt 只对池路径生效(one-shot 无「忙」概念,无处转向)。
         """
         sid = session_id or new_session_id  # 首建:平台派的 id 也是池键
         if self._s.cc_persistent and sid:
             return await self._pooled_exec(
                 prompt, sid, resuming=session_id is not None, **kw)
+        kw.pop("interrupt", None)  # one-shot 无忙会话可打断:剥掉防脏参数
         return await self._exec(prompt, session_id,
                                 new_session_id=new_session_id, **kw)
 
@@ -914,6 +1017,7 @@ class ClaudeCliRunner:
         recorder=None,
         approval: bool = False,
         msg_uuid: str | None = None,
+        interrupt: bool = False,
     ) -> ClaudeResult:
         """池路径(ADR-004):复用长驻进程,写 stdin + FIFO 等 result。
 
@@ -922,6 +1026,11 @@ class ClaudeCliRunner:
         不同即换进程:空闲回收重起;忙时打断
         当前轮——被打断的调用方走顶层"带会话失败 → one-shot 降级"自愈。
         首喂失败(进程立即退)同样上抛交顶层降级(D1)。
+
+        interrupt=True(Interrupt & send,2026-12-06):会话忙则打断转向
+        ——SIGTERM 杀进程(等退,防新旧进程同写一份 transcript)、偷渡
+        排队轮、--resume 重起、新消息忙时直写(stdin 到达即跑)。不忙/
+        不在池 = 普通发送(interrupt 无处发力,自然降级)。
         """
         if not (prompt or "").strip():
             raise ClaudeFatalError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
@@ -930,10 +1039,23 @@ class ClaudeCliRunner:
         workdir = cwd or str(self._s.claude_cwd)
         fingerprint = (workdir, tuple(model_argv), permission_mode or "",
                        tuple(pack_dirs), approval, resuming)
+        # ---- interrupt 第一段(锁内):偷轮封门发 SIGTERM,出锁等退 ----
+        old: _PooledSession | None = None
+        stolen: list[_PendingTurn] = []
+        if interrupt:
+            async with self._pool_lock:
+                session = self._pool.get(session_id)
+                if session is not None and not session.closed and session.busy:
+                    stolen = await session.steal_and_seal()
+                    self._pool.pop(session_id, None)
+                    old = session
+            if old is not None:
+                await old.graceful_exit()  # 锁外等退(≤15s):transcript 落盘
         # P1-4:锁只护「查池+占位+起进程」(毫秒级);旧会话收口(最坏
         # 15-30s)与 submit(管道拥塞可长挂)一律出锁——单会话的收尾
         # 不得串行化其他 sender 的消息分派
         stale: _PooledSession | None = None
+        adopted = False
         async with self._pool_lock:
             session = self._pool.get(session_id)
             if session is not None and (session.closed or session.fingerprint != fingerprint):
@@ -962,6 +1084,17 @@ class ClaudeCliRunner:
                 session = _PooledSession(session_id, fingerprint, proc)
                 await session.start()
                 self._pool[session_id] = session
+            if stolen and not session.closed:
+                # 偷渡轮挂进(重起的或窗口期别的 sender 起的)现役会话
+                session.adopt_stolen(stolen)
+                adopted = True
+        if not adopted and stolen:
+            # 极端:窗口期会话又被摘了(指纹切换)——偷渡轮如实报转向,
+            # 不许挂着 4 小时等一个不会来的回显
+            for p in stolen:
+                if not p.future.done():
+                    p.future.set_exception(ClaudeFatalError(
+                        "⏹ 排队消息已随打断转向失效,请重发(对话历史已保存)"))
         if stale is not None:
             # 旧会话后台收口(不挡新轮):持引用防 GC,done 自摘(RUF006)
             _t = asyncio.create_task(stale.close())

@@ -3,7 +3,7 @@
  *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
  *  点按)、长文本 truncate/break-all、密度收紧(延续 open-go-work 设计语言)。 */
 import { useEffect, useState } from "react"
-import { Activity, ArrowUp, CheckCircle2, ChevronDown, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import { Activity, ArrowUp, CheckCircle2, ChevronDown, FastForward, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { NewProjectCard } from "@/components/NewProjectCard"
 import { FilePanel } from "@/pages/FilePanel"
@@ -377,6 +377,18 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           >
             <Zap className="size-4.5" strokeWidth={1.75} />
           </button>
+          {/* Interrupt & send(2026-12-06):busy 且有输入才出(触屏误触面
+              考量:图标+短文案,红色系=破坏性);与「排队(Enter)」「停止」三分 */}
+          {busy && input.trim() && (
+            <button
+              title="打断并发送:放弃当前工作,立即执行这条(上下文保留)"
+              aria-label="打断并发送"
+              onClick={() => void send(undefined, { interrupt: true })}
+              className="flex size-11 shrink-0 items-center justify-center rounded-full border border-destructive/50 text-destructive transition-colors active:bg-destructive active:text-destructive-foreground active:scale-95"
+            >
+              <FastForward className="size-4.5" strokeWidth={2} />
+            </button>
+          )}
           {/* 主按钮合一(2026-11-26):空闲=发送(↑)/ busy=停止(■),任何时刻只有一个;
               busy 时排队发送走 Enter;按钮态只看 busy 不看输入内容(防误触歧义) */}
           <button

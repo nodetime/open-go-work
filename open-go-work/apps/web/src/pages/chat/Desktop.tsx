@@ -395,6 +395,20 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
               </button>
             </div>
           )}
+          {/* Interrupt & send(2026-12-06,学 Orca #55298 的诚实分层):busy
+              且有输入才出——打断转向是破坏性动作(当前工作被放弃),入口
+              显式+图标带电,与「排队发送(Enter)」和「停止」三者语义分明 */}
+          {busy && input.trim() && (
+            <button
+              title="打断并发送:放弃当前工作,立即执行这条(对话上下文保留)"
+              aria-label="打断并发送"
+              onClick={() => void send(undefined, { interrupt: true })}
+              className="flex h-9 shrink-0 items-center gap-1 rounded-full border border-destructive/50 px-2.5 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground active:scale-95"
+            >
+              <Zap className="size-3.5" strokeWidth={2.25} />
+              打断并发送
+            </button>
+          )}
           {/* 主按钮合一(2026-11-26):空闲=发送(↑)/ busy=停止(■)——输入条任何
               时刻只有一个主按钮;busy 时排队发送走 Enter(提示行明示)。
               按钮态只看 busy,不看输入框内容,杜绝"看着像发送点了却是停止"的歧义 */}
