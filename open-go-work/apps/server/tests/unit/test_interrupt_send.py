@@ -14,13 +14,11 @@ import json
 import signal
 
 import pytest
-
-from application.ports import ClaudeFatalError
-from infrastructure.claude_runner import _PooledSession
 from test_claude_cli_runner import FakeGateway
 
+from application.ports import ClaudeFatalError
 from config import Settings
-from infrastructure.claude_runner import ClaudeCliRunner
+from infrastructure.claude_runner import ClaudeCliRunner, _PooledSession
 
 
 class _Rec:
@@ -99,7 +97,7 @@ async def test_转向_在途轮Fatal文案_排队轮偷渡():
         await s.start()
         fA = await s.submit("问A", _Rec(), msg_uuid="ua")     # 在途
         fC = await s.submit("问C", _Rec(), msg_uuid="uc")     # 忙时直写(P1)
-        assert fC in [fA] or True  # C 的 future 独立
+        assert fC is not fA  # C 的 future 独立
         stolen = await s.steal_and_seal()
         await s.graceful_exit()
         # 在途轮:Fatal 级(不降级重跑)+ 转向文案(⏹ 开头,上层温和直用)

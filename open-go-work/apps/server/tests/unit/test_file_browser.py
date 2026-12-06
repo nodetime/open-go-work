@@ -122,6 +122,11 @@ def test_项目内hook链接可读_穿越仍拒_写入被只读兜底(tmp_path):
         fb._resolve("../etc/passwd")
     with _pytest.raises(PermissionError):
         fb._resolve(".claude/../../../etc/passwd")
-    # 写入:本体 555 无写位,OS 物理拒绝
+    # 写入:本体 555 无写位,OS 物理拒绝。root 无视权限位会真写穿到仓库里的
+    # hooks/wf_event.py(2026-12-07 本地 root 跑全量实案),故 root 下跳过此断言
+    import os as _os
+
+    if _os.geteuid() == 0:
+        return
     with _pytest.raises(PermissionError):
         fb.write_text(".claude/hooks/wf_event.py", "改我试试")

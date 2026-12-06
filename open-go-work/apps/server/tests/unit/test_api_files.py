@@ -169,8 +169,10 @@ def test_文件名搜索与全文搜索(env):
 def test_搜索鉴权与短查询(env):
     client, project, _sample = env
     nokey = TestClient(client.app)  # 无鉴权头
-    assert nokey.get(f"/api/projects/{project.id}/file-search", params={"q": "x"}).status_code == 401
+    search = f"/api/projects/{project.id}/file-search"
+    assert nokey.get(search, params={"q": "x"}).status_code == 401
     assert client.get("/api/projects/999/file-search", params={"q": "x"}).status_code == 404
-    assert client.get(f"/api/projects/{project.id}/file-grep", params={"q": "x"}).json()["hits"] == []
+    grep = f"/api/projects/{project.id}/file-grep"
+    assert client.get(grep, params={"q": "x"}).json()["hits"] == []
     empty = client.get(f"/api/projects/{project.id}/file-search", params={"q": ""}).json()
     assert empty["items"] == [] and empty["partial"] is False
