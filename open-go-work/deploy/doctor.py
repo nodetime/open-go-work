@@ -49,10 +49,10 @@ def main() -> None:
     check("后端 venv", (SERVER / ".venv" / "bin" / "python").exists(),
           "uv sync 产物")
     check(".env 配置", (SERVER / ".env").exists(),
-          "有" if (SERVER / ".env").exists() else "缺(bootstrap 起草)")
+          "有" if (SERVER / ".env").exists() else "缺(./ogw up 生成)")
     # 6-7 服务
     check("systemd unit", unit_path().exists(),
-          str(unit_path()) if unit_path().exists() else "缺(bootstrap 安装)")
+          str(unit_path()) if unit_path().exists() else "缺(./ogw up 安装)")
     active = sysctl("is-active")
     check("服务状态", active == "active", active)
     # 8-10 在线

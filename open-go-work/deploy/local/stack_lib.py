@@ -55,6 +55,41 @@ def parse_version(text: str) -> tuple[int, ...]:
 
 def format_version(version: tuple[int, ...]) -> str:
     return ".".join(str(part) for part in version)
+
+
+# ---------------------------------------------------------------- 应用托管
+SUPERVISOR_CHOICES = ("auto", "systemd", "process")
+_SYSTEM_PATH_DIRS = ("/usr/local/bin", "/usr/bin", "/bin")
+_PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
+
+
+def choose_supervisor(requested: str, *, systemd_available: bool) -> str:
+    """auto:systemd user 实例可用即装成服务(开机自启、崩溃自拉),否则后台进程。"""
+    if requested not in SUPERVISOR_CHOICES:
+        raise ConfigError(f"未知托管方式 {requested}(可选:{', '.join(SUPERVISOR_CHOICES)})")
+    if requested == "auto":
+        return "systemd" if systemd_available else "process"
+    if requested == "systemd" and not systemd_available:
+        raise ConfigError("本机没有可用的 systemd user 实例(容器 / 未开 systemd 的 WSL):"
+                          "改用 --supervisor process,或在 /etc/wsl.conf 的 [boot] 段设 systemd=true")
+    return requested
+
+
+def unit_path_dirs(tool_paths: list[str | None]) -> list[str]:
+    """systemd 干净环境的 PATH:各工具实际所在目录(保序去重)+ 系统目录。"""
+    dirs: list[str] = []
+    for tool in tool_paths:
+        if tool and str(Path(tool).parent) not in dirs:
+            dirs.append(str(Path(tool).parent))
+    return dirs + [d for d in _SYSTEM_PATH_DIRS if d not in dirs]
+
+
+def render_unit(template: str, values: dict[str, str]) -> str:
+    """{{KEY}} 占位替换;有占位没给值即报错(半渲染的 unit 起不来且难排查)。"""
+    missing = sorted({key for key in _PLACEHOLDER.findall(template) if key not in values})
+    if missing:
+        raise ConfigError(f"systemd 模板缺少取值:{', '.join(missing)}")
+    return _PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
 URL_SCHEMES = ("http://", "https://")
 
 

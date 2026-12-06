@@ -31,6 +31,10 @@ jobs:
         run: uv run mypy src
       - name: pytest(全量)
         run: uv run pytest -q
+      - name: 部署脚本(ruff + 单测:含根 README「环境要求」与检查清单一致性)
+        run: |
+          uv run ruff check --line-length 120 ../../deploy/local
+          uv run pytest ../../deploy/local/tests -c /dev/null -q
 
   frontend:
     name: 前端构建 + 测试(tsc / vite / node --test)

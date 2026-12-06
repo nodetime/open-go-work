@@ -61,8 +61,10 @@ git clone git@github.com:nodetime/open-go-work.git && cd open-go-work
 ```
 
 浏览器打开 `http://localhost:8300`,种子账号 `admin / admin1234`(公网部署务必在 `open-go-work/apps/server/.env` 里改掉)。
+开发机与服务器是同一套:机器有 systemd 时自动装成 user 服务 `open-go-work`(开机自启、崩溃自拉),
+服务器上再执行一次 `sudo loginctl enable-linger <用户>`,否则退出登录服务即停;没有 systemd 时以后台进程运行。
 其余命令(`models` / `restart` / `down` / `status` / `logs`)见 [open-go-work/deploy/local/](./open-go-work/deploy/local/);
-生产单机部署(systemd 托管)见 [open-go-work/deploy/](./open-go-work/deploy/)。
+服务器发版(带验证关卡)与体检见 [open-go-work/deploy/](./open-go-work/deploy/)。
 
 ### 对标:企业级 Agent Runtime(如实盘点)
 

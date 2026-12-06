@@ -114,3 +114,51 @@ def test_should_list_every_requirement_in_root_readme_when_constraints_change() 
     for req in REQUIREMENTS:
         assert f"{format_version(req.minimum)}+" in readme, req.tool
         assert req.install in readme, req.tool
+
+
+# ---- 托管策略(部署合并:./ogw 一套,systemd 可用即装成服务,否则后台进程) ----
+from stack_lib import choose_supervisor, render_unit, unit_path_dirs  # noqa: E402
+
+UNIT_TEMPLATE = Path(__file__).resolve().parents[2] / "systemd" / "open-go-work.service"
+
+
+@pytest.mark.parametrize(("requested", "available", "expected"), [
+    ("auto", True, "systemd"),
+    ("auto", False, "process"),
+    ("process", True, "process"),
+    ("systemd", True, "systemd"),
+])
+def test_should_pick_supervisor_when_requested(requested: str, available: bool,
+                                               expected: str) -> None:
+    assert choose_supervisor(requested, systemd_available=available) == expected
+
+
+def test_should_reject_systemd_when_user_manager_unavailable() -> None:
+    with pytest.raises(ConfigError, match="systemd"):
+        choose_supervisor("systemd", systemd_available=False)
+
+
+def test_should_reject_unknown_supervisor_when_requested() -> None:
+    with pytest.raises(ConfigError):
+        choose_supervisor("docker", systemd_available=True)
+
+
+def test_should_build_unit_path_from_tool_dirs_when_rendering() -> None:
+    """claude 可能装在 pnpm/npm 全局目录而不在 nvm 下:PATH 按每个工具实际所在目录拼。"""
+    dirs = unit_path_dirs(["/home/u/.local/bin/uv", "/opt/nvm/v22/bin/node",
+                           "/opt/pnpm/bin/claude", None, "/usr/bin/docker"])
+    assert dirs[:3] == ["/home/u/.local/bin", "/opt/nvm/v22/bin", "/opt/pnpm/bin"]
+    assert dirs.count("/usr/bin") == 1 and "/bin" in dirs
+
+
+def test_should_fill_every_placeholder_when_rendering_real_template() -> None:
+    values = {"SERVER_DIR": "/srv/app", "UV_BIN": "/u/uv", "PATH": "/a:/b", "PORT": "8300",
+              "HOST": "0.0.0.0", "HOME": "/home/u"}
+    unit = render_unit(UNIT_TEMPLATE.read_text(encoding="utf-8"), values)
+    assert "{{" not in unit and "ExecStart=/u/uv run uvicorn" in unit
+    assert 'Environment="PATH=/a:/b"' in unit and "Restart=always" in unit
+
+
+def test_should_reject_leftover_placeholder_when_rendering() -> None:
+    with pytest.raises(ConfigError, match="MISSING"):
+        render_unit("ExecStart={{MISSING}}", {})

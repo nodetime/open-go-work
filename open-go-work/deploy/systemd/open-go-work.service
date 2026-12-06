@@ -1,21 +1,23 @@
-# open-go-work systemd user unit 模板
-# 占位符由 deploy/bootstrap.py 实例化后写入 ~/.config/systemd/user/open-go-work.service
-#   {{SERVER_DIR}}  绝对路径,如 /home/admin/workspace/tech-research/open-go-work/apps/server
-#   {{UV_BIN}}      uv 绝对路径,如 /home/admin/.local/bin/uv
-#   {{NODE_BIN}}    node/nvm bin 目录(claude CLI 挂在 nvm 下,systemd 干净环境需显式给 PATH)
-#   {{PORT}}        服务端口(默认 8300)
+# open-go-work systemd user unit 模板(唯一来源)
+# 由 ./ogw up 实例化写入 ~/.config/systemd/user/open-go-work.service(deploy/bootstrap.py 亦经 ./ogw)
+#   {{SERVER_DIR}}  apps/server 绝对路径
+#   {{UV_BIN}}      uv 绝对路径
+#   {{PATH}}        uv / node / claude / docker / git 实际所在目录 + 系统目录
+#                   (systemd 是干净环境;claude 可能在 nvm、npm 或 pnpm 全局目录,按实际位置拼)
+#   {{HOST}} {{PORT}} {{HOME}}
+# unit 名固定 open-go-work:deploy/update.py、deploy/doctor.py 与设置页「重启服务」都按此名操作
 
 [Unit]
-Description=open-go-work 微信数字员工 (iLink bridge + CC 池)
+Description=open-go-work 云端智能体工作台(FastAPI + CC 池)
 After=network.target
 
 [Service]
 WorkingDirectory={{SERVER_DIR}}
-ExecStart={{UV_BIN}} run uvicorn --app-dir src main:app --host 0.0.0.0 --port {{PORT}} --timeout-graceful-shutdown 120 --log-config uvicorn-logcfg.json
+ExecStart={{UV_BIN}} run uvicorn --app-dir src main:app --host {{HOST}} --port {{PORT}} --timeout-graceful-shutdown 120 --log-config uvicorn-logcfg.json
 # 崩溃自动拉起;优雅关停 120s = 在途轮排干窗口(CC 是子进程,不许秒杀)
 Restart=always
 RestartSec=3
-Environment="PATH={{NODE_BIN}}:/usr/local/bin:/usr/bin:/bin"
+Environment="PATH={{PATH}}"
 Environment="HOME={{HOME}}"
 
 [Install]
