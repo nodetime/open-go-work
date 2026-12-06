@@ -332,7 +332,11 @@ class SessionUsage(BaseModel):
 
 
 class UsageRow(BaseModel):
-    """一个项目(或合计)的 token 消耗;project_id 空 = 工作区在项目已删。"""
+    """一个项目(或合计/模型)的 token 消耗;project_id 空 = 工作区在项目已删。
+
+    模型行(2026-12-06 用量细化):project_key/name = 模型别名,
+    vendor = 供应商标签(model_config.base_url 域名推导,如「智谱/DeepSeek」)。
+    """
 
     project_key: str
     project_id: int | None
@@ -344,6 +348,7 @@ class UsageRow(BaseModel):
     cache_creation: int
     total: int
     models: dict[str, int]
+    vendor: str = ""
     daily: list[DailyPoint] = []
     sessions: list[SessionUsage] = []
 
@@ -357,10 +362,15 @@ class HeatCell(BaseModel):
 
 
 class UsageResponse(BaseModel):
-    """全局用量:各项目 + 合计 + 全局热力(天x小时)。"""
+    """全局用量:各项目 + 合计 + 全局热力(天x小时)。
+
+    models(2026-12-06 细化):按模型聚合的行(daily 四维逐日 + vendor 标签),
+    供「聚合/单模型/供应商」曲线筛选与模型对比。
+    """
 
     projects: list[UsageRow]
     total: UsageRow
+    models: list[UsageRow] = []
     heatmap: list[HeatCell] = []
 
 

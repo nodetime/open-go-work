@@ -28,6 +28,7 @@ export interface UsageRow {
   cache_creation: number
   total: number
   models: Record<string, number>
+  vendor?: string // 模型行的供应商标签(model_config.base_url 域名推导)
   daily?: DailyPoint[]
   sessions?: SessionUsage[]
 }
@@ -41,6 +42,7 @@ export interface HeatCell {
 export interface UsageResponse {
   projects: UsageRow[]
   total: UsageRow
+  models?: UsageRow[] // 2026-12-06 细化:按模型聚合(带 vendor + daily 四维)
   heatmap?: HeatCell[]
 }
 

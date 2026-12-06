@@ -1262,10 +1262,12 @@ async def usage(request: Request) -> UsageResponse:
     _admin(request)
     from domain.usage import (
         UsageTotal,
+        aggregate_by_model,
         aggregate_by_project,
         aggregate_by_session,
         daily_full,
         heatmap_cells,
+        vendor_of,
     )
 
     tz = 8
@@ -1321,9 +1323,29 @@ async def usage(request: Request) -> UsageResponse:
             grand.models[m] = grand.models.get(m, 0) + n
     heat = [HeatCell(date=d, hour=h, total=v)
             for (d, h), v in heatmap_cells(records, tz_shift=tz).items()]
+    # 2026-12-06 用量细化:模型维度行(daily 四维逐日 + 供应商标签)——
+    # 供应商从 model_config.base_url 推;转录 model 名即网关别名,对不上
+    # 的(手工直连等)vendor 落「其他」,曲线筛选照样可用
+    vendor_by_alias = {
+        e.alias: vendor_of(e.base_url) for e in state(request).models.list_all()}
+    model_rows: list[UsageRow] = []
+    for model, mt in sorted(aggregate_by_model(records).items(),
+                            key=lambda kv: -kv[1].total):
+        mrow = _usage_row(model, None, model, mt)
+        mrow.vendor = vendor_by_alias.get(model, "其他")
+        mrow.daily = [
+            DailyPoint(date=d, input_tokens=i, output_tokens=o,
+                       cache_read=cr, cache_creation=cc,
+                       total=i + o + cr + cc)
+            for d, i, o, cr, cc in daily_full(
+                [r for r in records if r.model == model],
+                end=today, tz_shift=tz)
+        ]
+        model_rows.append(mrow)
     return UsageResponse(
         projects=rows,
         total=_usage_row("total", None, "合计", grand),
+        models=model_rows,
         heatmap=heat,
     )
 

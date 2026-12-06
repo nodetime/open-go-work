@@ -163,3 +163,35 @@ def test_模型窗口映射_命中与默认():
     assert model_window("glm-5.3") == 1_000_000  # glm-5 系百万(用户实情 12-05)
     assert model_window("glm-4.6-flash") == 200_000
     assert model_window("") == 1_000_000  # 无模型走默认档(全系 glm-5.3+)
+
+
+def test_模型维度聚合():
+    """2026-12-06 用量细化:按 model 分组,各组四维与请求数独立累计。"""
+    from domain.usage import aggregate_by_model
+    recs = [
+        UsageRecord(session_id="s", project_key="p1", model="glm-5.3",
+                    ts="2026-12-06T01:00:00Z", req_id="a",
+                    input_tokens=100, output_tokens=10, cache_read=0, cache_creation=0),
+        UsageRecord(session_id="s", project_key="p1", model="deepseek-flash",
+                    ts="2026-12-06T02:00:00Z", req_id="b",
+                    input_tokens=7, output_tokens=3, cache_read=0, cache_creation=0),
+        UsageRecord(session_id="s2", project_key="p2", model="glm-5.3",
+                    ts="2026-12-06T03:00:00Z", req_id="c",
+                    input_tokens=1, output_tokens=0, cache_read=0, cache_creation=0),
+    ]
+    by = aggregate_by_model(recs)
+    assert set(by) == {"glm-5.3", "deepseek-flash"}
+    assert by["glm-5.3"].requests == 2 and by["glm-5.3"].input_tokens == 101
+    assert by["deepseek-flash"].requests == 1 and by["deepseek-flash"].total == 10
+
+
+def test_供应商标签_域名推导与未知():
+    """vendor_of:已知域名 → 友好名;子域名命中;未知 → 域名原样;空/畸形 → 其他。"""
+    from domain.usage import vendor_of
+    assert vendor_of("https://open.bigmodel.cn/api/anthropic") == "智谱"
+    assert vendor_of("https://api.deepseek.com/anthropic") == "DeepSeek"
+    assert vendor_of("https://api.anthropic.com") == "Anthropic"
+    assert vendor_of("https://cn.api.deepseek.com") == "DeepSeek"  # 子域名
+    assert vendor_of("https://example.com/v1") == "example.com"  # 未知域名原样
+    assert vendor_of("") == "其他"
+    assert vendor_of("not a url") == "not a url"

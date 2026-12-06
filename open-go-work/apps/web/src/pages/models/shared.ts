@@ -258,22 +258,43 @@ export function useModelsCatalog(
   }
 }
 
-/** 用量视图逻辑:拉取 + 全局折线四维逐日聚合 + 项目下钻选中态。 */
+/** 用量视图逻辑:拉取 + 全局折线四维逐日聚合 + 项目下钻选中态
+ *  + 模型/供应商筛选(2026-12-06 细化:聚合与单模型曲线切换)。 */
 export function useUsageData() {
   const [data, setData] = useState<UsageResponse | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
+  /** 曲线筛选:""=全部聚合 | "vendor:智谱" | "model:glm-5.3" */
+  const [pickedModel, setPickedModel] = useState("")
   const load = useCallback(() => {
     fetchUsage().then(setData).catch(() => {})
   }, [])
   useEffect(load, [load])
 
   const projects = data?.projects ?? []
+  const modelRows = useMemo(
+    () => [...(data?.models ?? [])].sort((a, b) => b.total - a.total),
+    [data],
+  )
   const total = data?.total
-  // 全局折线 = 各项目 daily 四维逐日求和(输入/输出/缓存读/缓存写各一线)
-  const daily = useMemo(() => {
+  /** 供应商聚合(按模型行的 vendor 分组):标签 + 总量,供应商 chips 的数据源。 */
+  const vendors = useMemo(() => {
+    const by = new Map<string, { name: string; total: number; requests: number }>()
+    for (const m of modelRows) {
+      const name = m.vendor || "其他"
+      const v = by.get(name) ?? { name, total: 0, requests: 0 }
+      v.total += m.total
+      v.requests += m.requests
+      by.set(name, v)
+    }
+    return [...by.values()].sort((a, b) => b.total - a.total)
+  }, [modelRows])
+  /** 行列表的 daily 四维逐日求和(projects 聚合/供应商聚合/单模型共用)。 */
+  const sumDaily = (
+    rows: { daily?: { date: string; input_tokens?: number; output_tokens?: number; cache_read?: number; cache_creation?: number; total: number }[] }[],
+  ) => {
     const dims = ["input_tokens", "output_tokens", "cache_read", "cache_creation"] as const
     const byDate = new Map<string, Record<string, number>>()
-    for (const p of projects)
+    for (const p of rows)
       for (const d of p.daily ?? []) {
         const row = byDate.get(d.date) ?? { total: 0 }
         for (const dim of dims) row[dim] = (row[dim] ?? 0) + (d[dim] ?? 0)
@@ -283,12 +304,32 @@ export function useUsageData() {
     return [...byDate.entries()]
       .sort((a, b) => (a[0] < b[0] ? -1 : 1))
       .map(([date, v]) => ({ date, ...v }))
-  }, [projects])
+  }
+  const daily = useMemo(() => {
+    if (pickedModel.startsWith("vendor:")) {
+      const name = pickedModel.slice(7)
+      return sumDaily(modelRows.filter((m) => (m.vendor || "其他") === name))
+    }
+    if (pickedModel.startsWith("model:")) {
+      return sumDaily(modelRows.filter((m) => m.name === pickedModel.slice(6)))
+    }
+    return sumDaily(projects)
+  }, [pickedModel, modelRows, projects])
   const cacheRate =
     total && total.total > 0 ? Math.round((total.cache_read / total.total) * 100) : 0
   const active = projects.find((p) => p.project_key === picked) ?? null
+  /** 当前筛选的展示名(折线标题用)。 */
+  const pickedLabel = pickedModel.startsWith("vendor:")
+    ? `${pickedModel.slice(7)}(供应商聚合)`
+    : pickedModel.startsWith("model:")
+      ? pickedModel.slice(6)
+      : "全部(聚合)"
 
-  return { data, projects, total, daily, cacheRate, picked, setPicked, active }
+  return {
+    data, projects, modelRows, vendors, total, daily, cacheRate,
+    picked, setPicked, active,
+    pickedModel, setPickedModel, pickedLabel,
+  }
 }
 
 /** 新增/编辑表单逻辑:字段状态 + 校验 + 提交(编辑态 api_key 留空=保持不变)。 */

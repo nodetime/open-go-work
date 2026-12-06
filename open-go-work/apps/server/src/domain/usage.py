@@ -70,6 +70,36 @@ def aggregate_by_session(records: list[UsageRecord]) -> dict[str, UsageTotal]:
     return out
 
 
+def aggregate_by_model(records: list[UsageRecord]) -> dict[str, UsageTotal]:
+    """按模型聚合(2026-12-06 用量页细化:模型/供应商维度的曲线与对比)。"""
+    out: dict[str, UsageTotal] = {}
+    for r in records:
+        out.setdefault(r.model, UsageTotal()).add(r)
+    return out
+
+
+_VENDOR_LABELS: dict[str, str] = {
+    "open.bigmodel.cn": "智谱",
+    "api.deepseek.com": "DeepSeek",
+    "api.anthropic.com": "Anthropic",
+    "api.moonshot.cn": "Moonshot",
+}
+
+
+def vendor_of(base_url: str) -> str:
+    """base_url 域名 → 供应商标签(用量页分组维度;未知域名原样展示)。"""
+    try:
+        host = base_url.split("//", 1)[-1].split("/", 1)[0].lower()
+    except (ValueError, IndexError):
+        return "其他"
+    if not host:
+        return "其他"
+    for domain, label in _VENDOR_LABELS.items():
+        if host == domain or host.endswith("." + domain):
+            return label
+    return host
+
+
 def daily_series(
     records: list[UsageRecord], *, end: str, days: int = 30, tz_shift: int = 0
 ) -> list[tuple[str, int]]:

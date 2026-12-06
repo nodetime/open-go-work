@@ -296,7 +296,8 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
 
 /** 用量视图:统计头卡 + 30 天折线 + 项目条形(点选下钻会话)+ 天x小时热力。 */
 function UsageView() {
-  const { data, projects, total, daily, cacheRate, picked, setPicked, active } = useUsageData()
+  const { data, projects, total, daily, cacheRate, picked, setPicked, active,
+    modelRows, vendors, pickedModel, setPickedModel, pickedLabel } = useUsageData()
   const [quality, setQuality] = useState<QualityResponse | null>(null)
   useEffect(() => {
     fetchUsageQuality().then(setQuality).catch(() => setQuality(null))
@@ -349,7 +350,35 @@ function UsageView() {
 
       {/* 折线:30 天趋势 */}
       <section className="rounded-lg border border-border bg-card p-4">
-        <h3 className="mb-2 text-sm font-medium">每日消耗四维(近 30 天,北京时区)</h3>
+        <h3 className="mb-2 text-sm font-medium">
+          每日消耗四维(近 30 天,北京时区)· {pickedLabel}
+        </h3>
+            {/* 模型/供应商筛选(2026-12-06 细化):点选切换折线口径 */}
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground">口径:</span>
+              {(() => {
+                const chip = (val: string, label: string) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setPickedModel((prev) => (prev === val ? "" : val))}
+                    className={cn(
+                      "rounded-md border px-2 py-0.5 text-[11px] transition-colors",
+                      pickedModel === val
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border text-muted-foreground hover:border-primary hover:text-primary",
+                    )}
+                  >
+                    {label}
+                  </button>
+                )
+                return [
+                  chip("", "全部(聚合)"),
+                  ...vendors.map((v) => chip(`vendor:${v.name}`, `${v.name} ${(v.total / 1000).toFixed(v.total >= 10000 ? 0 : 1)}k`)),
+                  ...modelRows.map((m) => chip(`model:${m.name}`, m.name)),
+                ]
+              })()}
+            </div>
         {daily.length > 1 ? (
           <LineChart
             points={daily}
@@ -381,6 +410,23 @@ function UsageView() {
           </p>
         )}
       </section>
+
+      {/* 条形:模型对比(2026-12-06 细化,点选联动折线口径) */}
+      {modelRows.length > 1 ? (
+        <section className="rounded-lg border border-border bg-card p-4">
+          <h3 className="mb-3 text-sm font-medium">模型对比(点击切换上方曲线)</h3>
+          <BarList
+            items={modelRows.map((m) => ({
+              key: m.name,
+              label: `${m.vendor ? m.vendor + " · " : ""}${m.name}`,
+              value: m.total,
+            }))}
+            activeKey={pickedModel.startsWith("model:") ? pickedModel.slice(6) : undefined}
+            onPick={(k) => setPickedModel((prev) =>
+              prev === `model:${k}` ? "" : `model:${k}`)}
+          />
+        </section>
+      ) : null}
 
       <div className="grid gap-6 xl:grid-cols-2">
         {/* 条形:项目对比(点选下钻) */}
