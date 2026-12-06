@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     gateway_key: str = ""
     # external 网关的容器名:体检查状态、设置页「重启网关」用(线上与 deploy/local 同名)
     gateway_container: str = "ogw-litellm"
+    # 技能脚本(one-take 等)的 python 解释器;空 = PATH 上第一个不属于本服务 venv 的 python3
+    skill_python: str = ""
 
     # 进程托管(设置页「重启服务」):默认 systemd user unit(线上形态);
     # restart_cmd 非空 = 非 systemd 托管(本地 ./ogw 写入),脱离会话延迟执行它
