@@ -10,6 +10,60 @@
 
 IM(微信 iLink 已通,飞书/钉钉在路)+ Web 工作台,背后是同一群云端智能体:双通道对话、/plan 方案审批、技能包生态、模型网关、用量统计。完整能力总览与架构见 **[open-go-work/README.md](./open-go-work/README.md)**,决策记录见 [open-go-work/docs/adr/](./open-go-work/docs/adr/)(ADR-001 ~ 008)。
 
+## 环境要求
+
+仓库根目录执行 `./ogw check` 会按下表逐项检查:缺哪项、版本不够,直接给出安装命令。
+检查清单与本表同源(`open-go-work/deploy/local/stack_lib.py` 的 `REQUIREMENTS`),有单测保证两边不漂移。
+
+| 依赖 | 最低版本 | 用途 |
+|---|---|---|
+| uv | 0.11+ | Python 依赖与解释器管理 |
+| Python | 3.12+ | 服务运行时。**无需手动安装**:由 uv 自动下载;机器上已有 3.12+ 会直接复用 |
+| Node.js | 22.12+ | 前端构建、Claude Code 运行时(Vite 8 与前端测试的硬性要求) |
+| Claude Code CLI | 2.1+ | 智能体执行核心 |
+| Git | 2.0+ | 项目导入与 git 操作 |
+| Docker(含 Compose v2) | `docker compose` 可用 | 模型网关:LiteLLM + PostgreSQL 两个容器 |
+
+支持平台:Linux(x86_64 / arm64)、macOS(Apple Silicon / Intel);Windows 请用 WSL2。
+已实机验证:Ubuntu 24.04(含 WSL2)x86_64。macOS 按设计支持(网关镜像含 arm64),尚未实机验证。
+
+```bash
+# uv(装完重开终端)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Node.js 22(推荐用 nvm 管理:https://github.com/nvm-sh/nvm)
+nvm install 22
+
+# Claude Code CLI
+npm install -g @anthropic-ai/claude-code
+```
+
+- Git:系统包管理器安装 git(macOS 执行 `xcode-select --install` 即自带)。
+- Docker:Linux 装 Docker Engine,确保当前用户能直接执行 `docker`;macOS 用 Docker Desktop 或 OrbStack;WSL2 用 Docker Desktop 的 WSL 集成。
+
+**可选依赖**(按需,不影响启动):
+
+| 功能 | 需要什么 | 怎么配 |
+|---|---|---|
+| 浏览器自动化 / one-take 演示视频 | 系统 python3 与 pip、playwright、edge-tts、ffmpeg、中文字体 | 设置页「浏览器自动化 · Playwright」一键补齐:缺 pip 自动补装(免 sudo),ffmpeg 与字体按平台走 brew / apt-get / dnf |
+| 文件分享(阿里云 OSS) | OSS bucket + AccessKey | 依赖随项目安装;设置页 OSS 卡片填 AK/SK/bucket/endpoint |
+| 项目站点发布 | systemd user 实例(Linux) | WSL 需在 `/etc/wsl.conf` 的 `[boot]` 段设 `systemd=true` |
+| 微信通道 | 微信 iLink 机器人账号 | 管理台「绑定微信」扫码 |
+
+## 快速开始(本地一键)
+
+```bash
+git clone git@github.com:nodetime/open-go-work.git && cd open-go-work
+./ogw check     # 体检前置环境
+./ogw up        # 首次:装依赖、生成密钥、构建前端,生成模型清单后停下
+# 编辑 open-go-work/deploy/local/models.toml,填模型的 base_url 与 api_key
+./ogw up        # 起网关与服务、写入模型、体检,打印访问地址
+```
+
+浏览器打开 `http://localhost:8300`,种子账号 `admin / admin1234`(公网部署务必在 `open-go-work/apps/server/.env` 里改掉)。
+其余命令(`models` / `restart` / `down` / `status` / `logs`)见 [open-go-work/deploy/local/](./open-go-work/deploy/local/);
+生产单机部署(systemd 托管)见 [open-go-work/deploy/](./open-go-work/deploy/)。
+
 ### 对标:企业级 Agent Runtime(如实盘点)
 
 > 标尺:「Agent 运行 30 分钟以上复杂任务,支持 MCP/Skills、长期记忆、任务中断恢复、用户权限隔离,并能量化不同模型与 Harness 的效果」
@@ -31,6 +85,7 @@ IM(微信 iLink 已通,飞书/钉钉在路)+ Web 工作台,背后是同一群云
 | 目录 | 说明 |
 |---|---|
 | `open-go-work/` | 主项目(后端 FastAPI + 前端 React,四层架构 + TDD)——**部署脚本、ADR、e2e 实测报告、调研归档均已归入项目内**(`open-go-work/deploy/`、`open-go-work/docs/{adr,e2e,reports}/`) |
+| `ogw` | 本地一键启动入口(真身 `open-go-work/deploy/local/`,前置环境见上文「环境要求」) |
 | `.claude/skills/` | 仓库级技能:open-go-work-deploy(部署指挥层,复用 `open-go-work/deploy/` 脚本 + 架构/runbook/清单三份参考) |
 
 > 2026-11-18 收拢:原根级 `deploy/`、`docs/`、`e2e/`、`reports/` 全部归入 `open-go-work/`,

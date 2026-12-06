@@ -31,12 +31,17 @@ from typing import NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stack_lib import (
+    MIN_PYTHON,
+    REQUIREMENTS,
     ConfigError,
     ModelSpec,
+    Requirement,
     app_env_defaults,
     ensure_secrets,
+    format_version,
     merge_app_env,
     parse_models,
+    parse_version,
     read_env_file,
     render_env_file,
 )
@@ -56,8 +61,6 @@ GW_PORT = int(os.environ.get("OGW_LOCAL_GW_PORT", "4000"))
 WEB_DEV_PORT = 5199  # vite.config.ts 代理约定
 COMPOSE_PROJECT = "ogw-local"
 CONTAINERS = ("ogw-litellm", "ogw-gw-pg")
-MIN_PYTHON = (3, 12)
-MIN_NODE_MAJOR = 20
 GATEWAY_READY_SEC = 180  # 首次启动 litellm 要跑 prisma 迁移,较慢
 APP_READY_SEC = 60
 Verdict = Callable[[bool, str, str], None]  # (是否通过, 通过文案, 失败文案)
@@ -165,15 +168,11 @@ def cmd_check(_: argparse.Namespace) -> bool:
             problems.append(bad)
 
     verdict(sys.version_info >= MIN_PYTHON, f"python {sys.version.split()[0]}",
-            f"python 需 >= {'.'.join(map(str, MIN_PYTHON))}")
-    for tool, hint in (("uv", "curl -LsSf https://astral.sh/uv/install.sh | sh"),
-                       ("npm", "安装 Node.js 22(推荐 nvm)"),
-                       ("claude", "npm i -g @anthropic-ai/claude-code")):
-        path = find_tool(tool)
-        verdict(bool(path), f"{tool}: {path}", f"缺 {tool}:{hint}")
-    node = find_tool("node")
-    major = int(run([node, "--version"], capture=True).lstrip("v").split(".")[0]) if node else 0
-    verdict(major >= MIN_NODE_MAJOR, f"node v{major}", f"node 需 >= {MIN_NODE_MAJOR}")
+            f"python 需 >= {format_version(MIN_PYTHON)}:请经仓库根 ./ogw 启动(uv 自动提供)")
+    for req in REQUIREMENTS:
+        _check_requirement(req, verdict)
+    npm = find_tool("npm")
+    verdict(bool(npm), f"npm: {npm}", "缺 npm:随 Node.js 一起安装")
     docker_ok = bool(shutil.which("docker")) and subprocess.run(
         ["docker", "info"], capture_output=True, check=False).returncode == 0
     verdict(docker_ok, "docker daemon 可用", "docker 不可用:安装 Docker 并启动 daemon(WSL 可用 Docker Desktop 集成)")
@@ -189,6 +188,24 @@ def cmd_check(_: argparse.Namespace) -> bool:
     else:
         passed("全部通过")
     return not problems
+
+
+def _check_requirement(req: Requirement, verdict: Verdict) -> None:
+    """存在 + 最低版本;不满足时给出用途与安装命令(与根 README「环境要求」同源)。"""
+    path = find_tool(req.tool)
+    if not path:
+        verdict(False, "", f"缺 {req.tool}({req.purpose}):{req.install}")
+        return
+    try:
+        result = subprocess.run([path, "--version"], capture_output=True, text=True,
+                                check=False, timeout=30)
+        version = parse_version(result.stdout + result.stderr)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        verdict(False, "", f"{req.tool} 无法执行({e}):{req.install}")
+        return
+    need = format_version(req.minimum)
+    verdict(version >= req.minimum, f"{req.tool} {format_version(version)}",
+            f"{req.tool} 版本 {format_version(version) or '未知'} 低于 {need}:{req.install}")
 
 
 def _check_foreign_containers(verdict: Verdict) -> None:

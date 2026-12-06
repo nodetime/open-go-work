@@ -2,7 +2,16 @@
 # open-go-work 本地一键启动入口(真身:open-go-work/deploy/local/ogw.py)
 #   ./ogw up        一键启动(首次会生成 models.toml,填好 api_key 再跑一次)
 #   ./ogw help      全部子命令
+# 前置环境见本目录 README「环境要求」。Python 3.12 由 uv 提供,不依赖系统自带 python3
+# (macOS 自带的是 3.9,跑不了)。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${1:-}" == "help" || $# -eq 0 ]]; then set -- --help; fi
-exec python3 -u "$ROOT/open-go-work/deploy/local/ogw.py" "$@"
+UV="$(command -v uv || true)"
+if [[ -z "$UV" && -x "$HOME/.local/bin/uv" ]]; then UV="$HOME/.local/bin/uv"; fi
+if [[ -z "$UV" ]]; then
+  echo "[FAIL] 缺 uv(Python 依赖与解释器管理),前置环境见仓库根 README「环境要求」" >&2
+  echo "       安装:curl -LsSf https://astral.sh/uv/install.sh | sh   装完重开终端再执行 ./ogw" >&2
+  exit 1
+fi
+exec "$UV" run --no-project --python ">=3.12" python -u "$ROOT/open-go-work/deploy/local/ogw.py" "$@"

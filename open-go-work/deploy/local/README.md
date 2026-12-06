@@ -15,7 +15,7 @@ vim open-go-work/deploy/local/models.toml   # 填 api_key
 
 | 命令 | 作用 |
 |---|---|
-| `./ogw check` | 只读体检:python/uv/node/claude、docker+compose、端口、容器名、models.toml(未通过退出码 1) |
+| `./ogw check` | 只读体检:前置环境与最低版本(见仓库根 README「环境要求」)、docker+compose、端口、容器名、models.toml(未通过退出码 1) |
 | `./ogw setup [--rebuild]` | 幂等准备:密钥、应用 `.env` 托管区、`uv sync`、`npm ci`、前端构建、拉镜像 |
 | `./ogw up [--dev] [--rebuild]` | setup + check + 起网关栈 + 起应用 + 写入模型 + 体检;`--dev` 另起 vite 热更新(5199) |
 | `./ogw models` | 改完 models.toml 后热更新(不重启,网关零重启) |

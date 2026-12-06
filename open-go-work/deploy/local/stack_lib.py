@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import re
 import secrets
 import tomllib
 from dataclasses import dataclass
@@ -16,6 +17,44 @@ MANAGED_END = "# <<< ogw-local 托管区 <<<"
 TAKEN_OVER_PREFIX = "# [ogw-local 已接管] "
 
 SECRET_KEYS = ("LITELLM_MASTER_KEY", "PG_PASSWORD", "OGW_ADMIN_KEY")
+
+
+@dataclass(frozen=True)
+class Requirement:
+    """一项前置环境:命令名、最低版本、用途、安装方式。"""
+
+    tool: str
+    minimum: tuple[int, ...]
+    purpose: str
+    install: str
+
+
+# 前置环境唯一清单:./ogw check 按它逐项检查,仓库根 README「环境要求」逐项对齐
+# (test_stack_lib 校验两边不漂移)。Python 不在表里:由 uv 按 MIN_PYTHON 自动提供。
+MIN_PYTHON = (3, 12)  # apps/server/pyproject.toml requires-python
+REQUIREMENTS: tuple[Requirement, ...] = (
+    Requirement("uv", (0, 11), "Python 依赖与解释器管理(自动提供 Python 3.12)",
+                "curl -LsSf https://astral.sh/uv/install.sh | sh"),
+    # Vite 8 要求 ^20.19 || >=22.12;前端测试的 --experimental-strip-types 要求 22.6+
+    Requirement("node", (22, 12), "前端构建与 Claude Code 运行时",
+                "nvm install 22"),
+    Requirement("claude", (2, 1), "智能体执行核心(Claude Code CLI)",
+                "npm install -g @anthropic-ai/claude-code"),
+    Requirement("git", (2, 0), "项目导入与 git 操作",
+                "系统包管理器安装 git"),
+)
+
+
+def parse_version(text: str) -> tuple[int, ...]:
+    """取命令输出里第一个形如 1.2 / 1.2.3 的版本号;取不到返回空元组(比较时视为最低)。"""
+    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text)
+    if not match:
+        return ()
+    return tuple(int(part) for part in match.groups() if part is not None)
+
+
+def format_version(version: tuple[int, ...]) -> str:
+    return ".".join(str(part) for part in version)
 URL_SCHEMES = ("http://", "https://")
 
 

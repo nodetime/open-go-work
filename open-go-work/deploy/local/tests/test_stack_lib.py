@@ -83,3 +83,34 @@ def test_should_replace_managed_block_when_merged_twice() -> None:
 
 def test_should_not_override_password_when_user_set_it() -> None:
     assert app_env_defaults("OGW_ADMIN_PASSWORD=mine\n") == {"OGW_ADMIN_USER": "admin"}
+
+
+# ---- 前置环境:版本解析 + 与仓库根 README「环境要求」不漂移 ----
+from stack_lib import MIN_PYTHON, REQUIREMENTS, format_version, parse_version  # noqa: E402
+
+ROOT_README = Path(__file__).resolve().parents[4] / "README.md"
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("uv 0.11.3 (x86_64-unknown-linux-gnu)", (0, 11, 3)),
+    ("v22.23.2", (22, 23, 2)),
+    ("2.1.322 (Claude Code)", (2, 1, 322)),
+    ("git version 2.43.0", (2, 43, 0)),
+    ("garbage", ()),
+])
+def test_should_parse_version_when_cli_prints_banner(raw: str, expected: tuple[int, ...]) -> None:
+    assert parse_version(raw) == expected
+
+
+def test_should_compare_versions_when_minimum_has_fewer_parts() -> None:
+    assert parse_version("v22.12.0") >= (22, 12)
+    assert not parse_version("v22.11.9") >= (22, 12)
+
+
+def test_should_list_every_requirement_in_root_readme_when_constraints_change() -> None:
+    """改了最低版本必须同步改根 README(反之亦然),否则这条红。"""
+    readme = ROOT_README.read_text(encoding="utf-8")
+    assert f"{format_version(MIN_PYTHON)}+" in readme
+    for req in REQUIREMENTS:
+        assert f"{format_version(req.minimum)}+" in readme, req.tool
+        assert req.install in readme, req.tool
