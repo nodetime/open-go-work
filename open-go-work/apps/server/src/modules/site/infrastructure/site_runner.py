@@ -41,6 +41,9 @@ WantedBy=default.target
 """
 
 _PROBE_TIMEOUT_SEC = 2.0
+_NO_SYSTEMD_HINT = (
+    "本机没有 systemctl:站点发布依赖 systemd user 实例"
+    "(WSL 在 /etc/wsl.conf 的 [boot] 段设 systemd=true 后 wsl --shutdown 重启)")
 
 
 def _subprocess_env() -> dict[str, str]:
@@ -163,7 +166,12 @@ class SystemdSiteRunner:
 
     # ---- systemctl 封装 ----
     def _systemctl(self, *args: str, check: bool = False):
-        return subprocess.run(
-            ["systemctl", "--user", *args],
-            check=check, capture_output=True, text=True, env=_subprocess_env(),
-        )
+        argv = ["systemctl", "--user", *args]
+        try:
+            return subprocess.run(
+                argv, check=check, capture_output=True, text=True, env=_subprocess_env(),
+            )
+        except FileNotFoundError:
+            # 无 systemd 的机器(容器/未开 systemd 的 WSL):折成失败结果走既有
+            # 降级路径——start 抛 SiteStartError 带指引,stop/is_active 不炸
+            return subprocess.CompletedProcess(argv, 127, "", _NO_SYSTEMD_HINT)

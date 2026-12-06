@@ -4,6 +4,7 @@
 共享符号 _admin 单向引自 api/auth;由主路由 include(测试零改动)。
 """
 import asyncio
+import shlex
 import shutil
 from pathlib import Path
 
@@ -207,8 +208,23 @@ async def vitals(request: Request) -> dict:
 
 
 # ---------------------------------------------------------------- 系统运维(设置页)
-_GW_CONTAINER = "ogw-litellm"
 _RESTART_DELAY_SEC = 45
+
+
+def _app_restart_argv(st, unit: str) -> list[str]:
+    """「重启服务」命令(策略二选一,均为延迟 + 与应用进程脱离——自杀式重启
+    会把处理请求的进程杀在半路,响应回不去):
+
+    - restart_cmd 非空(非 systemd 托管,如本地 ./ogw):setsid 新会话后台跑,
+      托管方按进程组收应用时不会连带收掉重启器
+    - 否则 systemd-run 独立 unit 延迟 restart(线上形态,行为不变)
+    """
+    delayed = f"sleep {_RESTART_DELAY_SEC} && "
+    if st.restart_cmd.strip():
+        inner = shlex.quote(delayed + st.restart_cmd.strip())
+        return ["/bin/bash", "-c", f"setsid nohup /bin/bash -c {inner} >/dev/null 2>&1 &"]
+    return ["systemd-run", "--user", "--collect", f"--unit={unit}", "/bin/bash", "-c",
+            delayed + f"systemctl --user restart {shlex.quote(st.systemd_unit)}"]
 
 
 def _sysops(request: Request):
@@ -255,19 +271,23 @@ async def system_doctor(request: Request) -> SystemDoctorOut:
         add(name, bool(w), w or "未找到")
     # 网关:容器状态 + 存活探针
     try:
-        r = _sp.run(["docker", "inspect", "-f", "{{.State.Status}}", _GW_CONTAINER],
+        r = _sp.run(["docker", "inspect", "-f", "{{.State.Status}}", st.gateway_container],
                     capture_output=True, text=True, check=False, timeout=15)
         gw_state = r.stdout.strip()
     except Exception:
         gw_state = ""
     add("网关容器", gw_state == "running", gw_state or "docker 不可用")
+    # 探针地址取网关实际配置(external=OGW_GATEWAY_URL / local=本地端口),不写死端口
+    gateway = getattr(request.app.state, "gateway", None)
+    gw_base = (gateway.base_url() if gateway is not None
+               else f"http://127.0.0.1:{st.gateway_port}").rstrip("/")
     try:
         import urllib.request as _u
 
-        probe = _u.urlopen("http://127.0.0.1:4000/health/liveliness", timeout=5)
-        add("网关探针", probe.status == 200, "liveliness 200")
+        probe = _u.urlopen(f"{gw_base}/health/liveliness", timeout=5)
+        add("网关探针", probe.status == 200, f"{gw_base} liveliness 200")
     except Exception as e:
-        add("网关探针", False, f"不可达:{type(e).__name__}")
+        add("网关探针", False, f"{gw_base} 不可达:{type(e).__name__}")
     bridge = getattr(request.app.state, "bridge", None)
     st_b = bridge.status().get("state", "?") if bridge else "?"
     add("微信通道", st_b == "running", f"状态 {st_b}")
@@ -304,13 +324,11 @@ async def system_restart(request: Request, body: SystemRestartIn) -> dict:
         import time as _t
 
         unit = f"ogw-restart-{int(_t.time())}"
-        rc = run(["systemd-run", "--user", "--collect", f"--unit={unit}",
-                  "/bin/bash", "-c",
-                  f"sleep {_RESTART_DELAY_SEC} && systemctl --user restart open-go-work"])
+        rc = run(_app_restart_argv(state(request).settings, unit))
         out["app"] = {"scheduled": rc == 0, "delayed": True,
                       "delay_sec": _RESTART_DELAY_SEC, "unit": unit}
     if "gateway" in targets:
-        rc = run(["docker", "restart", _GW_CONTAINER])
+        rc = run(["docker", "restart", state(request).settings.gateway_container])
         out["gateway"] = {"restarted": rc == 0}
     if not out:
         raise HTTPException(422, "targets 里没有可识别的目标(app/gateway)")

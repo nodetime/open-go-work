@@ -103,6 +103,13 @@ class Settings(BaseSettings):
     gateway_mode: str = "local"  # local | external
     gateway_url: str = ""
     gateway_key: str = ""
+    # external 网关的容器名:体检查状态、设置页「重启网关」用(线上与 deploy/local 同名)
+    gateway_container: str = "ogw-litellm"
+
+    # 进程托管(设置页「重启服务」):默认 systemd user unit(线上形态);
+    # restart_cmd 非空 = 非 systemd 托管(本地 ./ogw 写入),脱离会话延迟执行它
+    systemd_unit: str = "open-go-work"
+    restart_cmd: str = ""
 
     # 回复超过该长度时,走 oss-share 生成链接
     max_reply_chars: int = 1800
@@ -115,7 +122,7 @@ class Settings(BaseSettings):
 
     # 管理台登录账号/密码(POST /api/auth/login 校验后发放 key)
     admin_user: str = "admin"
-    admin_password: str = "admin123"
+    admin_password: str = "admin1234"  # 种子账号(与线上一致);公网部署必须经 .env 改掉
 
     # Langfuse 观测(可选能力):管理账号/org 全配才可用;空 = 平台不启用
     # 该能力,项目设置页显示离线提示而非报错

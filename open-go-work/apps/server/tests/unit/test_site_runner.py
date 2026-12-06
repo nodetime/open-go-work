@@ -202,3 +202,26 @@ def test_子进程env_XDG已设则不覆盖(runner: SystemdSiteRunner, tmp_path:
 def test_真实subprocess模块仍被引用():
     """防呆:实现必须走 subprocess(测试替身按模块属性替换)。"""
     assert sr.subprocess is subprocess
+
+
+# ---- 去环境硬绑定(2026-12-07):无 systemd 的机器(容器/未开 systemd 的 WSL)----
+def _no_systemctl(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(cmd, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+
+    monkeypatch.setattr(sr.subprocess, "run", fake_run)
+
+
+def test_should_raise_site_start_error_with_hint_when_systemctl_missing(
+        runner: SystemdSiteRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _no_systemctl(monkeypatch)
+    with pytest.raises(SiteStartError) as ei:
+        runner.start(_site(), cwd=str(tmp_path / "p7"))
+    assert "systemd" in str(ei.value)
+
+
+def test_should_report_inactive_without_crash_when_systemctl_missing(
+        runner: SystemdSiteRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _no_systemctl(monkeypatch)
+    runner.stop(_site(), cwd=str(tmp_path / "p7"))
+    assert runner.is_active(_site(), cwd=str(tmp_path / "p7")) is False
