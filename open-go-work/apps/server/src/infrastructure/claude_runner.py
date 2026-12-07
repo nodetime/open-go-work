@@ -1293,8 +1293,13 @@ class ClaudeCliRunner:
         dirs: list[str] = []
         for name in packs:
             d = (self._s.pack_root / name).resolve()
-            if not d.is_relative_to(root) or not (d / ".claude-plugin").is_dir():
-                raise ClaudeFatalError(f"非法技能包: {name}")  # 确定性失败,重跑必然复现
+            if not d.is_relative_to(root):
+                raise ClaudeFatalError(f"非法技能包: {name}")  # 路径穿越:确定性失败,重跑必然复现
+            if not (d / ".claude-plugin").is_dir():
+                # 授权了但目录不在(运行时数据漂移:包被删、迁移漏拷、pull 删掉了改为不入库的包):
+                # 跳过并告警,不让该项目的全部消息失败(2026-12-07 copywriting 移出仓库时的教训)
+                logger.warning("技能包目录缺失,本次跳过: %s(期望 %s)", name, d)
+                continue
             dirs.append(str(d))
         for name in PLATFORM_PACKS:
             d = (BUILTIN_PACK_ROOT / name).resolve()

@@ -265,14 +265,26 @@ async def test_技能包追加plugin_dir参数(monkeypatch, tmp_path):
     assert argv[i + 1].endswith("copywriting")
 
 
-async def test_不存在的包拒止且不起进程(monkeypatch, tmp_path):
+async def test_should_reject_pack_when_name_escapes_pack_root(monkeypatch, tmp_path):
+    """路径穿越仍是确定性失败:不起进程、不重试。"""
     calls, _ = make_runner(monkeypatch, [])
     r = ClaudeCliRunner(
         Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=tmp_path / "packs")
     )
-    with pytest.raises(ClaudeFatalError, match="技能包"):  # 确定性失败,不重试
-        await r.run("写标题", packs=("nosuch",))
+    with pytest.raises(ClaudeFatalError, match="技能包"):
+        await r.run("写标题", packs=("../evil",))
     assert calls == []
+
+
+async def test_should_skip_granted_pack_and_still_run_when_dir_missing(monkeypatch, tmp_path):
+    """授权了但目录不在(运行时数据漂移):跳过该包照常执行,不让整个项目的消息全部失败。"""
+    calls, _ = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(
+        Settings(claude_cwd=Path("."), claude_timeout=5, pack_root=tmp_path / "packs")
+    )
+    await r.run("写标题", packs=("copywriting",))
+    dirs = [Path(calls[0][i + 1]).name for i, a in enumerate(calls[0]) if a == "--plugin-dir"]
+    assert "copywriting" not in dirs
 
 
 async def test_路径穿越拒止(monkeypatch, tmp_path):
