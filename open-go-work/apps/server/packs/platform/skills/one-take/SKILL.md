@@ -12,7 +12,7 @@ TTS 配音 + 页内字幕)。与具体产品零耦合——换站点只换 yaml�
 
 ```bash
 # OGW_SKILL_PYTHON(技能脚本解释器)与 OGW_PACKS_DIR(内置插件根目录)由平台注入
-ONE_TAKE="$OGW_PACKS_DIR/one-take/skills/one-take/scripts/make_demo.py"
+ONE_TAKE="$OGW_PACKS_DIR/platform/skills/one-take/scripts/make_demo.py"
 
 # 先干跑:验选择器(不烧 TTS/录制时间),逐步截图到 out/probe/
 "${OGW_SKILL_PYTHON:-python3}" "$ONE_TAKE" 片.yaml -o /tmp/out --probe
@@ -21,7 +21,7 @@ ONE_TAKE="$OGW_PACKS_DIR/one-take/skills/one-take/scripts/make_demo.py"
 "${OGW_SKILL_PYTHON:-python3}" "$ONE_TAKE" 片.yaml -o /tmp/out
 ```
 
-样片:`$OGW_PACKS_DIR/one-take/skills/one-take/examples/open-go-work-chat.yaml`(录本平台对话页)。
+样片:`$OGW_PACKS_DIR/platform/skills/one-take/examples/open-go-work-chat.yaml`(录本平台对话页)。
 
 ## yaml 全量语法
 

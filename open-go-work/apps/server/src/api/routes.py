@@ -748,11 +748,19 @@ async def plans_get(request: Request, plan_id: int) -> PlanItem:
 
 # ---------------------------------------------------------------- CC 调度全貌
 @router.get("/api/cc-dispatch")
-async def cc_dispatch(request: Request) -> dict:
-    """最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd)——「复制调度全貌」排障用。"""
+async def cc_dispatch(request: Request, full: bool = False) -> dict:
+    """最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd)——「复制调度全貌」排障用。
+
+    默认不含 command(argv 的 shell 拼接版,与 argv 内容重复);要可直接
+    贴 shell 执行的单行命令时带 ?full=1。"""
     _admin(request)
     fn = getattr(request.app.state, "cc_dispatch", None)
-    return {"dispatch": fn() if fn else None}
+    if fn is None:
+        return {"dispatch": None}
+    d = fn()
+    if d is not None and not full:
+        d.pop("command", None)
+    return {"dispatch": d}
 
 
 # ---------------------------------------------------------------- 会话资源

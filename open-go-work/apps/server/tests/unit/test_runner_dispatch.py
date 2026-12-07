@@ -56,3 +56,26 @@ async def test_调度快照_env脱敏(tmp_path, monkeypatch):
         "MCP_TIMEOUT": "600000"})
     assert "sk-secret" not in str(r.last_dispatch()["env"])
     assert r.last_dispatch()["env"]["MCP_TIMEOUT"] == "600000"
+
+
+def test_端点默认精简_full给command(tmp_path):
+    """快照瘦身(2026-12-07):/api/cc-dispatch 默认剔 command(argv 的 shell
+    拼接版,内容重复);?full=1 保留——要可直接贴 shell 的单行时用。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import router
+    from config import Settings
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.cc_dispatch = lambda: {
+        "at": "t", "command": "claude -p x", "argv": ["claude", "-p", "x"],
+        "env": {}, "cwd": "/w", "prompt": "x"}
+    client = TestClient(app, headers={"x-admin-key": "k"})
+    body = client.get("/api/cc-dispatch").json()["dispatch"]
+    assert "command" not in body and body["argv"] == ["claude", "-p", "x"]
+    full = client.get("/api/cc-dispatch", params={"full": True}).json()["dispatch"]
+    assert full["command"] == "claude -p x"
+    assert TestClient(app).get("/api/cc-dispatch").status_code == 401  # 实例级头会带,用裸客户端

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 平台内置 oss-share 命令(供 CC 智能体在 shell 里直接调用;本体在 packs/oss-share)。
+# 平台内置 oss-share 命令(供 CC 智能体在 shell 里直接调用;本体在 packs/platform)。
 # 服务启动时把本目录前置进 PATH,并注入 OGW_PYTHON=服务解释器(自带 oss2/markdown)。
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec "${OGW_PYTHON:-python3}" "$HERE/../packs/oss-share/skills/oss-share/scripts/oss-share.py" "$@"
+exec "${OGW_PYTHON:-python3}" "$HERE/../packs/platform/skills/oss-share/scripts/oss-share.py" "$@"

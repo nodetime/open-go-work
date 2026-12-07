@@ -29,15 +29,21 @@ def _pack_files() -> list[Path]:
             if p.is_file() and "__pycache__" not in p.parts]
 
 
+PLATFORM_SKILLS = ("oss-share", "one-take", "zhihu-read")
+
+
 def test_should_ship_one_take_and_zhihu_read_when_listing_platform_packs():
-    assert {"oss-share", "one-take", "zhihu-read"} <= set(PLATFORM_PACKS)
+    # 单包多技能(2026-12-07 合并):三个平台技能住在 platform 一个包里,
+    # 常驻挂载只占一个 --plugin-dir
+    assert PLATFORM_PACKS == ("platform",)
 
 
 @pytest.mark.parametrize("name", PLATFORM_PACKS)
 def test_should_have_plugin_manifest_and_skill_when_builtin(name: str):
     root = BUILTIN_PACK_ROOT / name
     assert (root / ".claude-plugin" / "plugin.json").is_file()
-    assert (root / "skills" / name / "SKILL.md").is_file()
+    for skill in PLATFORM_SKILLS:
+        assert (root / "skills" / skill / "SKILL.md").is_file(), f"platform 缺技能 {skill}"
 
 
 def test_should_not_bind_any_machine_when_scanning_builtin_packs():
@@ -49,3 +55,24 @@ def test_should_not_bind_any_machine_when_scanning_builtin_packs():
         if _HARDCODED_KEY.search(text):
             hits.append(f"{path.relative_to(BUILTIN_PACK_ROOT)}: 写死的管理台 key")
     assert not hits, "\n".join(hits)
+
+
+def test_should_resolve_every_pack_dir_reference_in_builtin_skills():
+    """交叉断链锁(2026-12-07 实案):platform 合并当天,oss_admin 常量、
+    bin/oss-share 启动器、SKILL.md 里的 $OGW_PACKS_DIR/<名>/ 引用三处
+    全部指向已搬空的旧目录——当时没有任何测试能抓(常量跟测试同步绿)。
+    此后:SKILL.md 里每个 $OGW_PACKS_DIR/… 引用与 bin/oss-share 的目标
+    脚本,必须在仓库里真实存在。"""
+    import re as _re
+
+    root = BUILTIN_PACK_ROOT
+    for md in root.rglob("SKILL.md"):
+        for m in _re.finditer(r"\$OGW_PACKS_DIR/([A-Za-z0-9_./-]+)", md.read_text("utf-8")):
+            rel = m.group(1).rstrip(")`\"',。:")
+            assert (root / rel).exists(), f"{md.relative_to(root)} 引用断链: $OGW_PACKS_DIR/{rel}"
+    bin_ref = _re.search(
+        r"exec \"[^\"]*\" \"\$HERE/(\.\./packs/[^\"]+)\"",
+        (root.parent / "bin" / "oss-share").read_text("utf-8"))
+    assert bin_ref, "bin/oss-share 启动器结构变了,检查目标路径断言"
+    target = (root.parent / "bin" / bin_ref.group(1)).resolve()
+    assert target.is_file(), f"bin/oss-share 目标断链: {target}"

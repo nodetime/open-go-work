@@ -49,9 +49,12 @@ ERR_BUF_CAP = 256 * 1024
 # 它是超长回复全文的唯一载体)
 PAYLOAD_CAP = 256 * 1024
 # 平台内置包:不经项目授权、对所有会话常驻挂载(平台能力的智能体侧说明书)。
-# 代码相对定位(不随 OGW_PACK_ROOT 漂移):内置包与平台代码同版本发布
+# 代码相对定位(不随 OGW_PACK_ROOT 漂移):内置包与平台代码同版本发布。
+# 单包多技能(2026-12-07 合并):oss-share/one-take/zhihu-read 三个技能住在
+# packs/platform/skills/ 下——常驻挂载只占一个 --plugin-dir(此前三个
+# 目录三份长路径,每轮调度重复 ~500 字符);技能名不变,调度/唤醒零影响。
 BUILTIN_PACK_ROOT = Path(__file__).resolve().parents[2] / "packs"
-PLATFORM_PACKS: tuple[str, ...] = ("oss-share", "one-take", "zhihu-read")
+PLATFORM_PACKS: tuple[str, ...] = ("platform",)
 
 
 def _cap_payload(s: str) -> str:
@@ -1286,8 +1289,8 @@ class ClaudeCliRunner:
     def _pack_dirs(self, packs: Sequence[str]) -> list[str]:
         """白名单校验:包名必须在 pack_root 下且带 plugin 元数据,防路径穿越。
 
-        授权包在前、平台内置包常驻追加在后(不经项目授权;目录缺失静默跳过,
-        不因平台包让会话起不来)。
+        授权包在前、平台内置包(platform 单包多技能)常驻追加在后(不经项目
+        授权;目录缺失静默跳过,不因平台包让会话起不来)。
         """
         root = self._s.pack_root.resolve()
         dirs: list[str] = []

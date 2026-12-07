@@ -111,11 +111,16 @@ def test_test通路失败_last_test留痕(tmp_path: Path, monkeypatch):
 
 
 def test_should_report_bundled_deps_when_probing(tmp_path: Path):
-    """oss-share 纳入本体:脚本在仓库 packs/oss-share,oss2 是服务依赖(uv sync 即齐)。"""
+    """oss-share 纳入本体:脚本在仓库 packs/platform,oss2 是服务依赖(uv sync 即齐)。
+
+    末行的存在性断言是 2026-12-07 实案加的:platform 合并当天脚本被搬走而
+    本常量没跟——上面几行跟着常量走全绿,线上测通路才炸(设置页「脚本缺失」)。
+    以后常量指错位置,这条第一时间红。"""
     deps = OssAdmin(managed_env=tmp_path / "env")._probe_deps()
     assert set(deps) == {"cli", "cli_path", "oss2"}
     assert deps["cli"] is True and deps["cli_path"] == str(OSS_SHARE_SCRIPT)
     assert deps["oss2"]
+    assert OSS_SHARE_SCRIPT.is_file(), f"常量漂移:脚本不在 {OSS_SHARE_SCRIPT}"
 
 
 def test_should_report_ready_without_installing_when_deps_bundled(tmp_path: Path):

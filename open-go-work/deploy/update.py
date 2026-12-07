@@ -132,8 +132,12 @@ def smoke() -> None:
     _report(bool(deps.get("cli") and deps.get("oss2")),
             f"oss-share 依赖:脚本{'在' if deps.get('cli') else '缺'},oss2 {deps.get('oss2') or '缺'}")
     for name in platform_packs():
-        manifest = SERVER / "packs" / name / ".claude-plugin" / "plugin.json"
-        _report(manifest.is_file(), f"内置插件 {name}")
+        root = SERVER / "packs" / name
+        manifest = root / ".claude-plugin" / "plugin.json"
+        _report(manifest.is_file(), f"内置插件包 {name}")
+        for skill in sorted(p.name for p in root.glob("skills/*") if p.is_dir()):
+            _report((root / "skills" / skill / "SKILL.md").is_file(),
+                    f"内置插件 {name}/{skill}")
     _report(os.access(SERVER / "bin" / "oss-share", os.X_OK), "平台命令 bin/oss-share 可执行")
     doctor = http_json(f"{base}/api/system/doctor", headers=hdr, timeout=15.0) or {}
     for item in doctor.get("items", []):

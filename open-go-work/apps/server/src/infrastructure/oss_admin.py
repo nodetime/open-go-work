@@ -1,6 +1,7 @@
 """OSS 能力管理:设置页的检测/配置/测通路闭环(SaaS 化基建)。
 
-oss-share 是平台内置能力(2026-12-07 纳入本体):脚本在仓库 packs/oss-share,
+oss-share 是平台内置能力(2026-12-07 纳入本体):脚本在仓库 packs/platform
+(单包多技能,同日合并——见 claude_runner.PLATFORM_PACKS),
 依赖 oss2/markdown 是服务的项目依赖(uv sync 即齐),不再借用户级 skill、
 ~/.local/bin 链接与 pip --user。全平台调 oss-share 只走 run_cli 一个入口
 (业务分享 / 测通路 / 凭证测活 / 技能备份),同一脚本、同一解释器、同一配置源。
@@ -21,7 +22,10 @@ from pathlib import Path
 from domain.timeutil import now_utc, to_display
 
 # 仓库内脚本(代码相对定位:不随 OGW_PACK_ROOT 漂移,平台代码与内置包同版本发布)
-OSS_SHARE_SCRIPT = (Path(__file__).resolve().parents[2] / "packs" / "oss-share"
+# 内置插件根:与 claude_runner.BUILTIN_PACK_ROOT 同一相对定位,但取
+# platform 包下(不 import runner——两模块零耦合,路径漂移由
+# test_builtin_packs 的结构断言锁住)
+OSS_SHARE_SCRIPT = (Path(__file__).resolve().parents[2] / "packs" / "platform"
                     / "skills" / "oss-share" / "scripts" / "oss-share.py")
 _CLI_TIMEOUT_SEC = 60.0
 
