@@ -32,10 +32,16 @@ test("模型并入设置:NAV 不再有 models 项,总数 7→6", () => {
   )
 })
 
-test("移动端底栏 3 格 + 更多:模型撤出「更多」,剩 定时/站点/设置", () => {
-  assert.deepEqual(TAB_BAR, ["projects", "messages", "packs"])
+test("移动端底栏 3 格 + 更多(2026-12-07 用户点名):项目/自动/插件,消息收进「更多」居首", () => {
+  assert.deepEqual(TAB_BAR, ["projects", "schedules", "packs"])
   assert.equal(TAB_BAR.includes("overview"), false)
-  assert.deepEqual(MORE_VIEWS, ["schedules", "sites", "settings"])
+  assert.deepEqual(MORE_VIEWS, ["messages", "sites", "settings"])
+})
+
+test("底栏与「更多」互斥、并集恰为全部视图:换格子时没有视图会丢、也没有重复", () => {
+  const all = [...TAB_BAR, ...MORE_VIEWS]
+  assert.equal(new Set(all).size, all.length, "同一视图不该既在底栏又在「更多」")
+  assert.deepEqual([...all].sort(), NAV.map((n) => n.key).sort())
 })
 
 test("路由表:/overview 与 /models 都不再是视图(URL 兜底为 null,由 savedView 收口)", () => {

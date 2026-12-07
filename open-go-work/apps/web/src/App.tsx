@@ -369,7 +369,7 @@ export default function App() {
         senders={[...new Set(projects.map((p) => p.sender))]}
       />
 
-      {/* 移动端「更多」弹层:低频视图(自动/站点/设置)从底栏唤起;模型已并入设置 */}
+      {/* 移动端「更多」弹层:消息/站点/设置从底栏唤起(2026-12-07 起消息收在这里);模型已并入设置 */}
       {moreOpen && (
         <>
           <div
@@ -414,7 +414,7 @@ export default function App() {
         </>
       )}
 
-      {/* 移动端底部 tab:4 高频直达 + 更多;拇指区,safe-area 撑底 */}
+      {/* 移动端底部 tab:项目/自动/插件 3 格 + 更多,共 4 格;拇指区,safe-area 撑底 */}
       <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-card/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden">
         {TAB_BAR.map((k) => {
           const n = NAV.find((x) => x.key === k)!

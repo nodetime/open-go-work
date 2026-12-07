@@ -1,4 +1,5 @@
-/** 导航纯源(IA 六定稿 2026-11-25:概览退役;IA 七 2026-11-30:模型并入设置、设置二级页面):
+/** 导航纯源(IA 六定稿 2026-11-25:概览退役;IA 七 2026-11-30:模型并入设置、设置二级页面;
+ *  2026-12-07:移动端底栏「自动」换「消息」):
  *  视图枚举/NAV/移动端底栏/路径映射与存量兜底,全部纯数据纯函数——
  *  不 import React,tests/navViews.test.ts 直测。
  *  App.tsx 只做接线(路由 effect/保活集合),不在壳里养逻辑。 */
@@ -34,10 +35,13 @@ export const NAV: { key: View; label: string; icon: typeof Cpu }[] = [
 ]
 
 /** 移动端底部 tab(拇指区,≤4 格):3 个高频直达 + 「更多」收低频。
- *  IA 六定稿:概览退役,统计并入消息头,底栏不再需要概览格。 */
-export const TAB_BAR: View[] = ["projects", "messages", "packs"]
-/** 「更多」弹层。IA 七:「模型」撤出——它属于配置不是每天要去的地方,并入设置二级页。 */
-export const MORE_VIEWS: View[] = ["schedules", "sites", "settings"]
+ *  IA 六定稿:概览退役,统计并入消息头,底栏不再需要概览格。
+ *  2026-12-07 用户点名:「自动」换下「消息」上底栏——项目 / 自动 / 插件 + 更多。
+ *  与 MORE_VIEWS 互斥、并集为全部视图(tests 守着:换格子不丢视图)。 */
+export const TAB_BAR: View[] = ["projects", "schedules", "packs"]
+/** 「更多」弹层。IA 七:「模型」撤出——它属于配置不是每天要去的地方,并入设置二级页。
+ *  2026-12-07 起收「消息」并排首位:刚从底栏换下,是三者里最高频的。 */
+export const MORE_VIEWS: View[] = ["messages", "sites", "settings"]
 
 /** 视图 ↔ 英文路径:URL 首段即视图名,可直书可收藏。 */
 export const VIEW_PATHS: Record<View, string> = {
