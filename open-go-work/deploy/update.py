@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import ast
+import os
 import subprocess
 import sys
 import time
@@ -23,6 +25,9 @@ from _common import (  # noqa: E402
 )
 
 PORT = 8300
+# 重启前等在途任务排空的上限:线上 unit 的优雅关停只有数秒,重启即打断在跑的 CC 轮
+IDLE_WAIT_SEC = int(os.environ.get("OGW_DEPLOY_IDLE_WAIT_SEC", "600"))
+_IDLE_POLL_SEC = 10
 
 
 def target_commit() -> str:
@@ -93,6 +98,52 @@ def gateway_preflight() -> tuple[str, str]:
     return mode, url
 
 
+def platform_packs() -> tuple[str, ...]:
+    """内置常驻插件清单:单一来源是 claude_runner.PLATFORM_PACKS(ast 读源码,不 import 服务代码)。"""
+    src = (SERVER / "src" / "infrastructure" / "claude_runner.py").read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(src)):
+        if (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                and node.target.id == "PLATFORM_PACKS" and node.value is not None):
+            return tuple(ast.literal_eval(node.value))
+    return ()
+
+
+def wait_idle(timeout_sec: int = IDLE_WAIT_SEC, poll_sec: int = _IDLE_POLL_SEC) -> bool:
+    """重启前等在途任务排空;服务不可达视为无任务。超时返回 False,由调用方告警后继续发版。"""
+    hdr = {"X-Admin-Key": admin_key()} if admin_key() else {}
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        status = http_json(f"http://127.0.0.1:{PORT}/api/im-busy", headers=hdr, timeout=5.0)
+        if not status or not status.get("busy"):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        running = sum(1 for r in status.get("running", []) if r.get("running"))
+        warn(f"有 {running} 个在途任务,等待排空(最多 {timeout_sec}s)")
+        time.sleep(poll_sec)
+
+
+def smoke() -> None:
+    """⑧ 功能自检(只报告不拦截):平台能力逐项过一遍,结果进 journal,发版复核直接看这里。"""
+    step("⑧ 功能自检(OSS 依赖 / 内置插件 / 平台命令 / 体检;只报告不拦截)")
+    base = f"http://127.0.0.1:{PORT}"
+    hdr = {"X-Admin-Key": admin_key()} if admin_key() else {}
+    deps = (http_json(f"{base}/api/oss/status", headers=hdr, timeout=8.0) or {}).get("deps", {})
+    _report(bool(deps.get("cli") and deps.get("oss2")),
+            f"oss-share 依赖:脚本{'在' if deps.get('cli') else '缺'},oss2 {deps.get('oss2') or '缺'}")
+    for name in platform_packs():
+        manifest = SERVER / "packs" / name / ".claude-plugin" / "plugin.json"
+        _report(manifest.is_file(), f"内置插件 {name}")
+    _report(os.access(SERVER / "bin" / "oss-share", os.X_OK), "平台命令 bin/oss-share 可执行")
+    doctor = http_json(f"{base}/api/system/doctor", headers=hdr, timeout=15.0) or {}
+    for item in doctor.get("items", []):
+        _report(bool(item.get("ok")), f"体检 {item.get('name')}:{item.get('detail')}")
+
+
+def _report(passed: bool, msg: str) -> None:
+    (ok if passed else warn)(msg)
+
+
 def verify(expected: str, gw_mode: str = "local", gw_url: str = "") -> None:
     step("⑦ 验证关卡(指纹 + health + 网关 state;is-active 不算数)")
     base = f"http://127.0.0.1:{PORT}"
@@ -138,10 +189,15 @@ def main() -> None:
     step("④ 前端构建")
     run(["npm", "run", "build", "--prefix", str(WEB)], check=True)
     migrate()
-    step("⑥ 重启服务(优雅关停 120s:在途轮排干,CC 是子进程)")
+    step("⑥a 等在途任务排空(重启会打断在跑的 CC 轮)")
+    if wait_idle():
+        ok("无在途任务")
+    else:
+        warn(f"{IDLE_WAIT_SEC}s 内未排空,继续发版:被打断的轮次会标为已中断,用户重发即可")
+    step("⑥ 重启服务(优雅关停时长以 unit 的 --timeout-graceful-shutdown 为准)")
     run(["systemctl", "--user", "restart", "open-go-work"])
     verify(expected, gw_mode, gw_url)
-    warn("若在途任务被排干打断,相关轮次会标 ⏹ 已中断——用户重发即可")
+    smoke()
 
 
 if __name__ == "__main__":
