@@ -52,7 +52,7 @@ description: Use when 用户要把文件、HTML、Markdown、报告或截图分�
 
 ## 运行环境与依赖(Agent 自检用)
 
-本 skill 是 open-go-work 平台内置能力(仓库 `apps/server/packs/oss-share/`),随平台安装、对所有会话常驻挂载:
+本 skill 是 open-go-work 平台内置能力(仓库 `apps/server/packs/platform/` 包内的 oss-share 技能),随平台安装、对所有会话常驻挂载:
 
 | 层级 | 依赖 | 影响的功能 | 状态 |
 |---|---|---|---|

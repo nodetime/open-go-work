@@ -21,8 +21,18 @@ update = _load_update()
 
 
 def test_should_read_platform_packs_from_runner_source_when_smoke_checking() -> None:
-    """清单只在 claude_runner.PLATFORM_PACKS 维护一处;发版自检按它逐个核对。"""
-    assert update.platform_packs() == ("oss-share", "one-take", "zhihu-read")
+    """清单只在 claude_runner.PLATFORM_PACKS 维护一处:能解析出来,且每个包与其技能都真实存在。
+
+    不写死包名——包怎么拆合(2026-12-07 三包合并为 platform)是代码的事,这里只守住
+    「发版自检读到的清单不为空、不指向不存在的目录」。
+    """
+    packs = update.platform_packs()
+    assert packs, "未能从 claude_runner.py 解析出 PLATFORM_PACKS"
+    for name in packs:
+        root = update.SERVER / "packs" / name
+        assert (root / ".claude-plugin" / "plugin.json").is_file(), name
+        skills = [p for p in (root / "skills").glob("*") if p.is_dir()]
+        assert skills and all((p / "SKILL.md").is_file() for p in skills), name
 
 
 def test_should_return_true_when_lanes_become_idle(monkeypatch) -> None:
