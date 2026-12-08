@@ -1,7 +1,7 @@
 # deploy/ —— open-go-work 单机部署资产(唯一事实来源)
 
 > 全部脚本 **Python 标准库实现**:裸机有 python3 即可跑,无 shell 方言依赖。
-> 数字员工视角的部署技能在 `.claude/skills/open-go-work-deploy/`(指挥层,复用本目录脚本)。
+> 部署技能(完整 SOP、依赖与版本检查、安装指导)在仓库根 `.claude/skills/open-go-work-deploy/`;它只指挥,可执行逻辑只在本目录与仓库根 `./ogw`。
 
 > **2026-12-07 部署合并**:开发机与服务器只有一套安装/启停入口——仓库根 `./ogw`(本体在 [local/](local/))。
 > 有 systemd user 实例即装成服务(开机自启、崩溃自拉),否则后台进程;网关栈、模型写入一并完成。

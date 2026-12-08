@@ -88,7 +88,7 @@ git clone git@github.com:nodetime/open-go-work.git && cd open-go-work
 |---|---|
 | `open-go-work/` | 主项目(后端 FastAPI + 前端 React,四层架构 + TDD)——**部署脚本、ADR、e2e 实测报告、调研归档均已归入项目内**(`open-go-work/deploy/`、`open-go-work/docs/{adr,e2e,reports}/`) |
 | `ogw` | 本地一键启动入口(真身 `open-go-work/deploy/local/`,前置环境见上文「环境要求」) |
-| `.claude/skills/` | 仓库级技能:open-go-work-deploy(部署指挥层,复用 `open-go-work/deploy/` 脚本 + 架构/runbook/清单三份参考) |
+| `.claude/skills/` | 仓库级技能 open-go-work-deploy:部署 SOP(依赖与版本检查、安装指导、新机部署、发版、回滚、换机器、排障),附变动性说明 |
 
 > 2026-11-18 收拢:原根级 `deploy/`、`docs/`、`e2e/`、`reports/` 全部归入 `open-go-work/`,
 > 根上只留工作区壳(本 README + LICENSE + 仓库级技能配置)。
