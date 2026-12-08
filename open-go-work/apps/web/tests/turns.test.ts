@@ -87,6 +87,25 @@ const blk = (turn_no: number, prompt: string, reply: string) => ({
 })
 const shape = (t: Turn[]) => t.map((x) => [x.role, x.text, x.executing ?? false])
 
+test("should_mark_turn_failed_when_answer_comes_from_error_step", () => {
+  const stopped = { seq: 2, kind: "error", tool: "", text: "已停止", payload: "", at: null }
+  const out = turnsFromBlocks([{ ...blk(1, "问", ""), steps: [stopped] }])
+  const answer = out.find((t) => t.role === "assistant")
+  assert.equal(answer?.text, "已停止")
+  assert.equal(answer?.failed, true)
+})
+
+test("should_mark_turn_failed_when_server_flags_interrupted", () => {
+  // 死轮甄别补的「已中断」回复没有 error 步骤可认,只能靠服务端如实标注
+  const out = turnsFromBlocks([{ ...blk(1, "问", "⏹ 本轮已中断"), interrupted: true }])
+  assert.equal(out.find((t) => t.role === "assistant")?.failed, true)
+})
+
+test("should_not_mark_failed_when_result_present", () => {
+  const answer = turnsFromBlocks([blk(1, "问", "答")]).find((t) => t.role === "assistant")
+  assert.ok(!answer?.failed)
+})
+
 test("完整的一问一答照常拆成两条", () => {
   assert.deepEqual(shape(turnsFromBlocks([blk(1, "问", "答")])), [
     ["user", "问", false],

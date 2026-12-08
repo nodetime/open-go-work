@@ -114,7 +114,7 @@ from domain.permission_mode import cc_arg, normalize
 from domain.project import Project
 from domain.session import ChatSession
 from domain.skill_router import SkillRouter
-from domain.timeutil import now_utc, to_display
+from domain.timeutil import now_utc, to_display, to_display_iso
 
 router = APIRouter()
 router.include_router(_git_router)
@@ -1890,6 +1890,8 @@ def build_turns_view(
                 if e.outbound_id and e.outbound_id not in seen_ob:
                     seen_ob.add(e.outbound_id)
                     b.deliveries.extend(_delivery_items(ds.get(e.outbound_id, [])))
+                # 中途说的话也是过程的一部分:进步骤留住原序,前端据此讲完整过程
+                b.steps.append(_step_item(e))
             elif e.kind == "result":
                 # 终态全文:payload 是原始 result 行(text 列只有 4000 截断摘要),
                 # 超长回复刷新后以它为准,不吃截尾
@@ -1902,12 +1904,7 @@ def build_turns_view(
                 b.absorbed_uuids = _absorbed_uuids(e)
                 absorbed_of[turn_no] = b.absorbed_uuids
             else:
-                b.steps.append(TurnStepItem(
-                    seq=e.seq, kind=e.kind, tool=e.tool, text=e.text,
-                    at=to_display(e.created_at, "%m-%d %H:%M"),
-                    payload=_step_detail(e),
-                    item_class=item_class(e.tool),
-                ))
+                b.steps.append(_step_item(e))
                 # P3 轮级 diff 汇总:file_change 的 tool_use 现算路径与操作
                 # (派生不落库,同 item_class);去重按出现序,后到操作覆盖
                 if e.kind == "tool_use" and item_class(e.tool) == "file_change":
@@ -1979,6 +1976,7 @@ def build_turns_view(
                 continue  # 空壳死轮:不出块
             if not b.reply:
                 b.reply = _INTERRUPTED_REPLY
+                b.interrupted = True
                 interrupted.add(b.turn_no)
         kept.append(b)
     blocks = kept
@@ -2309,9 +2307,65 @@ def _delivery_items(deliveries) -> list[DeliveryItem]:
     ]
 
 
+def _step_item(e) -> TurnStepItem:
+    """事件 -> 步骤项(text 与过程事件同构);时刻到毫秒,前端才算得出秒级时长。"""
+    return TurnStepItem(
+        seq=e.seq, kind=e.kind, tool=e.tool, text=e.text,
+        at=to_display_iso(e.created_at),
+        payload=_step_detail(e),
+        item_class=item_class(e.tool),
+        ref=_step_ref(e),
+        is_error=_step_is_error(e),
+    )
+
+
+# 配对 id 在 CC 原始块 JSON 里排在最前(tool_use 紧跟 type,tool_result 打头):
+# payload 超限被截断成坏 JSON 时,仍能按键名从开头取到
+_REF_KEYS = {"tool_use": "id", "tool_result": "tool_use_id"}
+_REF_PATTERNS = {kind: re.compile(rf'"{key}"\s*:\s*"([^"]+)"') for kind, key in _REF_KEYS.items()}
+_IS_ERROR_PATTERN = re.compile(r'"is_error"\s*:\s*true')
+
+
+def _step_ref(e) -> str:
+    """调用与结果的配对 id:先整段解析;解析不了(截断)再按键名取首个匹配。"""
+    key = _REF_KEYS.get(e.kind)
+    if key is None or not e.payload:
+        return ""
+    try:
+        obj = json.loads(e.payload)
+    except (json.JSONDecodeError, TypeError):
+        match = _REF_PATTERNS[e.kind].search(e.payload)  # 截断的坏 JSON:按设计退到正则
+        return match.group(1) if match else ""
+    return str(obj.get(key) or "") if isinstance(obj, dict) else ""
+
+
+def _step_is_error(e) -> bool:
+    """tool_result 自报失败;截断成坏 JSON 时按键名兜底,被截掉了就按未失败处理。"""
+    if e.kind != "tool_result" or not e.payload:
+        return False
+    try:
+        obj = json.loads(e.payload)
+    except (json.JSONDecodeError, TypeError):
+        return bool(_IS_ERROR_PATTERN.search(e.payload))
+    return isinstance(obj, dict) and obj.get("is_error") is True
+
+
 def _step_detail(e) -> str:
-    """步骤详情:tool_use 美化入参,thinking/tool_result 给原文;截 6k。"""
+    """步骤详情:tool_use 美化入参,thinking/tool_result 给原文;截 6k。
+
+    text 给空:正文已在 text 列,原始块 JSON(回答那条可上万字)不随每次推送重复下发。
+    """
+    if e.kind == "text":
+        return ""
     body = e.payload or ""
+    if e.kind == "thinking" and body:
+        # 思考正文在块的 thinking 字段(落账时 text 列取的是 text 键,为空);签名对人无意义
+        try:
+            thought = (json.loads(body) or {}).get("thinking")
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            thought = None  # 坏 JSON:退回原文展示
+        if isinstance(thought, str) and thought:
+            body = thought
     if e.kind == "tool_use" and body:
         try:
             obj = json.loads(body)

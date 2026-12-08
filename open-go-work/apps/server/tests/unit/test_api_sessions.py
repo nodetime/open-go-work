@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -429,8 +430,9 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
     assert len(blocks) == 1
     b = blocks[0]
     assert b["prompt"] == "查个东西"
+    # 中途的话也进步骤(过程叙事用);回复位规则不变
     assert [(s["kind"], s["tool"]) for s in b["steps"]] == [
-        ("thinking", ""), ("tool_use", "Read"), ("tool_result", "")]
+        ("thinking", ""), ("tool_use", "Read"), ("tool_result", ""), ("text", ""), ("text", "")]
     assert b["reply"] == "补充一句"  # 轮内最后一个 text 胜出
     # H8:多条 text 事件同一 outbound,回执只展示一份(不重复累加)
     assert len(b["deliveries"]) == 1
@@ -1275,7 +1277,100 @@ def test_turns_start只是状态依据_不进步骤(env):
                 [("prompt", "问"), ("start", ""), ("thinking", "想"),
                  ("tool_use", "a.py"), ("text", "答"), ("result", "答")])
     b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
-    assert [s_["kind"] for s_ in b["steps"]] == ["thinking", "tool_use"]
+    assert [s_["kind"] for s_ in b["steps"]] == ["thinking", "tool_use", "text"]
+
+
+def test_turns_should_keep_every_text_as_step_in_order(env):
+    """中途说的话按原序全部进步骤,不再被后一句覆盖;回复位仍是结局。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    # 不落 result:_seed_turns 的 payload 是 "{}",result 会把回复位置空;
+    # 这里要看的是「最后一个 text 胜出」
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问"), ("text", "先复现"), ("tool_use", "ls"),
+                 ("tool_result", "ok"), ("text", "根因确认")])
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert [x["kind"] for x in b["steps"]] == ["text", "tool_use", "tool_result", "text"]
+    assert [x["text"] for x in b["steps"] if x["kind"] == "text"] == ["先复现", "根因确认"]
+    assert b["reply"] == "根因确认"
+
+
+def test_turns_should_not_resend_payload_when_text_step(env):
+    """text 步骤的正文就在 text 里;原始块 JSON(回答那条可上万字)不再随每次推送重复下发。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问"), ("text", "先复现"), ("result", "先复现")])
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert [(x["kind"], x["payload"]) for x in b["steps"]] == [("text", "")]
+
+
+def _seed_raw(rec, *events: tuple[str, str, str]) -> None:
+    """落一轮自定义 payload 的事件 (kind, tool, payload)。
+
+    _seed_turns 一律写 "{}",测不到从 payload 派生的字段。
+    """
+    rec.begin()
+    rec.append(kind="prompt", text="问", payload="{}")
+    for kind, tool, payload in events:
+        rec.append(kind=kind, tool=tool, text="", payload=payload)
+    rec.flush()
+
+
+def test_turns_should_expose_tool_ref_when_payload_has_ids(env):
+    """调用与结果靠 ref 精确配对(并行调用时顺序不可靠)。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    use = {"type": "tool_use", "id": "toolu_A", "name": "Bash", "input": {"command": "ls"}}
+    result = {"tool_use_id": "toolu_A", "type": "tool_result", "content": "out"}
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              ("tool_use", "Bash", json.dumps(use)), ("tool_result", "", json.dumps(result)))
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert [x["ref"] for x in b["steps"]] == ["toolu_A", "toolu_A"]
+
+
+def test_turns_should_extract_result_ref_when_payload_truncated(env):
+    """超长输出落账时被截断成坏 JSON:id 在块开头,截断后仍要取得到。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    cut = ('{"tool_use_id": "toolu_B", "type": "tool_result", "content": "' + "x" * 100
+           + "…(payload 超限截断,原文 99999 字符)")
+    _seed_raw(st.turn_events.recorder_for(s.id), ("tool_result", "", cut))
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert b["steps"][0]["ref"] == "toolu_B"
+
+
+def test_turns_should_flag_error_when_tool_result_failed(env):
+    """失败的调用要能在界面上标出来:取 tool_result 块的 is_error。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    failed = {"tool_use_id": "t1", "type": "tool_result", "content": "boom", "is_error": True}
+    fine = {"tool_use_id": "t2", "type": "tool_result", "content": "ok"}
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              ("tool_result", "", json.dumps(failed)), ("tool_result", "", json.dumps(fine)))
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert [x["is_error"] for x in b["steps"]] == [True, False]
+
+
+def test_turns_should_show_thinking_text_when_detail_requested(env):
+    """思考正文在块的 thinking 字段里(text 列为空):详情给正文,不给带签名的原始 JSON。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    block = {"type": "thinking", "thinking": "先想想内存", "signature": "sig"}
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              ("thinking", "", json.dumps(block, ensure_ascii=False)))
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert b["steps"][0]["payload"] == "先想想内存"
+
+
+def test_turns_should_return_step_at_as_iso_millis(env):
+    """步骤时刻到毫秒且带时区:分钟粒度算不出「思考了 7s」。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "问"), ("thinking", "想"), ("result", "答")])
+    b = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+08:00", b["steps"][0]["at"])
 
 
 def test_turns_有start的轮在执行_只有prompt排在其后是排队中(env):
@@ -1360,6 +1455,18 @@ def test_turns_被死轮甄别补了已中断的轮是done(env):
     _backdate(engine, "-1 hour")
     blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
     assert "⏹" in blocks[0]["reply"] and blocks[0]["state"] == "done"
+
+
+def test_turns_should_flag_interrupted_when_stale_turn_gets_placeholder_reply(env):
+    """死轮被补「已中断」回复时如实标 interrupted:前端过程行据此写「已中断」而不是「已完成」。"""
+    client, st, _fake, project, engine = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_turns(st.turn_events.recorder_for(s.id),
+                [("prompt", "干活到一半被重启"), ("start", ""), ("tool_use", "a.py")],
+                [("prompt", "正常一轮"), ("text", "答")])
+    _backdate(engine, "-1 hour")
+    blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
+    assert [b["interrupted"] for b in blocks] == [True, False]
 
 
 def test_turns_翻页取回的轮一律done(env):

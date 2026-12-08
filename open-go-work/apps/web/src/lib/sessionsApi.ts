@@ -130,11 +130,16 @@ export interface TurnStep {
   tool: string
   text: string
   payload: string
+  /** 展示时区 ISO,毫秒 + 偏移(如 2026-12-09T00:57:55.389+08:00);旧服务端是「MM-DD HH:MM」 */
   at: string | null
   /** 条目类型(词汇表 v1,六类,服务端纯函数派生):file_change /
    *  command_execution / subagent / approval / search / other。
    *  P3 才消费(分级渲染),旧服务端不带回此字段。 */
   item_class?: string
+  /** 调用与结果的配对 id:tool_use 的块 id / tool_result 的 tool_use_id;旧服务端不带回 */
+  ref?: string
+  /** 仅 tool_result:调用失败(块自报 is_error) */
+  is_error?: boolean
 }
 
 /** P3 轮级 diff 汇总条目:该轮 file_change 步骤解析出的文件改动
@@ -168,6 +173,8 @@ export interface TurnBlock {
    *  queued=已收到、排队等前面的轮;done=其余(成功/失败/被停止/历史旧轮)。
    *  旧服务端不带回这个字段——调用方按事件推断。 */
   state?: "running" | "queued" | "done"
+  /** 死轮甄别补了「已中断」回复(没有 error 步骤可认);旧服务端不带回 */
+  interrupted?: boolean
 }
 
 export interface TurnsResponse {

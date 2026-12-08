@@ -29,3 +29,12 @@ def to_display(
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(DISPLAY_TZ).strftime(fmt)
+
+
+def to_display_iso(dt: datetime | None) -> str | None:
+    """展示时区 ISO(毫秒 + 时区偏移):前端要算秒级时长,且 new Date 在各浏览器都能可靠解析。"""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(DISPLAY_TZ).isoformat(timespec="milliseconds")

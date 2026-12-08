@@ -24,6 +24,7 @@ export interface Turn {
   queued?: boolean // 排队中轮(已收到,等前面的轮跑完才执行):不计时,渲染排队提示
   attachments?: string[] // 轮附件路径(结构化,ADR-009):时间线缩略图数据源
   mergedInto?: number // P1 已并入:这轮提问被并进第 N 轮一起回答(回复挂在 N 轮)
+  failed?: boolean // 以错误收场(回答取自 error 步骤:失败/被停止):过程折叠行写「已中断」
 }
 
 interface _Seg {
@@ -246,6 +247,7 @@ export function turnsFromBlocks(
       turnNo: b.turn_no,
       executing: running,
       queued,
+      failed: (errText && text === errText) || b.interrupted ? true : undefined,
     })
   })
   return out

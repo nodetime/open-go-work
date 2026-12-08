@@ -605,14 +605,19 @@ class CCVersionStatus(BaseModel):
 
 class TurnStepItem(BaseModel):
     seq: int
-    kind: str  # prompt/text/thinking/tool_use/tool_result
+    kind: str  # text(中途说的话)/thinking/tool_use/tool_result/error
     tool: str = ""
     text: str = ""
-    payload: str = ""  # 原始事件详情(截断):点击步骤展开看全文
+    payload: str = ""  # 原始事件详情(截断):点击步骤展开看全文;text 步骤为空(正文即 text)
+    # 展示时区 ISO,毫秒 + 偏移(如 2026-12-09T00:57:55.389+08:00):前端算秒级时长
     at: str | None = None
     # 条目类型(P0 词汇表 v1,六类):组装时按工具名纯函数派生,不落库——
     # 词汇表升级即全量生效;P3 前端按此分级渲染(命令卡/文件改动卡/…)
     item_class: str = "other"
+    # 调用与结果的配对 id(派生不落库):tool_use 取块 id,tool_result 取 tool_use_id,其余空串
+    ref: str = ""
+    # 仅 tool_result 有意义:块自报失败(命令非零退出等),界面据此标红
+    is_error: bool = False
 
 
 class ChangedFileItem(BaseModel):
@@ -655,6 +660,8 @@ class TurnBlockItem(BaseModel):
     duration_sec: float = 0.0  # 轮耗时:首末事件时刻差(进行中=到目前)
     deliveries: list[DeliveryItem] = []  # 外键闭环的 IM 回执
     state: Literal["running", "queued", "done"] = "done"
+    # 死轮甄别补了「已中断」回复(没有 error 步骤可认):前端过程行据此写「已中断」
+    interrupted: bool = False
 
 
 class DeliveryItem(BaseModel):
