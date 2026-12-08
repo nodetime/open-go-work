@@ -66,6 +66,48 @@ MIGRATIONS = "open-go-work/apps/server/migrations"
 class Precheck:
     ok: bool = True
     commits: list = field(default_factory=list)
+    plan: ReleasePlan = field(default_factory=lambda: ReleasePlan(False))
+
+
+# 「需要发版」的三种原因。是否要发版不能只看本地相对 GitHub:代码可能已经拉到磁盘,
+# 但线上跑的还是上一个提交(2026-12-08 实案——平台会话先手动 git pull 再发版,旧版脚本
+# 据此判「无需发版」直接退出,服务没被动过)。
+REASON_BEHIND = "behind"            # 本地落后 GitHub,要拉代码
+REASON_NOT_LIVE = "not_live"        # 线上运行的提交不是本地 HEAD,代码没生效
+REASON_UNKNOWN_BUILD = "unknown"    # 读不到线上版本(服务未起/key 不对):不拦,按需要发版处理
+
+
+@dataclass(frozen=True)
+class ReleasePlan:
+    needed: bool
+    reason: str = ""
+
+
+def running_matches_head(running: str | None, head: str) -> bool:
+    """/api/build 给的是短号(7 位),本地 HEAD 是 40 位:按前缀比。
+
+    任一侧为空、或短号不是 HEAD 的前缀,都算不匹配——拿不准时宁可多判一次「需要发版」
+    (多跑一次 update.py 只是多一次重启),也不要漏掉一次没生效的代码。
+    """
+    if not running or not head:
+        return False
+    return head.startswith(running) and len(running) >= 7
+
+
+def plan_release(*, behind: int, running_commit: str | None, head: str) -> ReleasePlan:
+    """是否需要发版(纯逻辑,供 prechecks 调用)。
+
+    behind:本地落后 GitHub 的提交数;running_commit:/api/build 报的线上提交(读不到为 None);
+    head:本地 HEAD 完整提交号。head 故意不给默认值——拿什么当基准必须由调用方明说。
+    「要拉代码」和「代码已在磁盘但没生效」是两个独立的事实,任一成立就要发版。
+    """
+    if behind > 0:
+        return ReleasePlan(True, REASON_BEHIND)
+    if running_commit is None:
+        return ReleasePlan(True, REASON_UNKNOWN_BUILD)
+    if not running_matches_head(running_commit, head):
+        return ReleasePlan(True, REASON_NOT_LIVE)
+    return ReleasePlan(False)
 
 
 def decide_route(in_service: bool, supervisor_mode: str | None, unit_loaded: bool) -> str:
@@ -110,6 +152,19 @@ def prechecks() -> Precheck:
         result.ok = False
         return result
     result.commits = [line for line in _git("log", "--oneline", "HEAD..origin/main")[1].splitlines() if line]
+    head = _git("rev-parse", "HEAD")[1].strip()
+    behind = _git("rev-list", "--count", "HEAD..origin/main")[1].strip()
+    running = running_commit()
+    result.plan = plan_release(behind=int(behind or 0), running_commit=running, head=head)
+    if result.plan.reason == REASON_BEHIND:
+        info(f"本地落后 GitHub {behind} 个提交,线上运行 {running or '未知'}")
+    elif result.plan.reason == REASON_NOT_LIVE:
+        info(f"本地已是 GitHub 最新,但线上运行的还是 {running},不是本地 HEAD {head[:7]}:"
+             "代码已在磁盘、尚未生效,仍需发版")
+    elif result.plan.reason == REASON_UNKNOWN_BUILD:
+        warn("读不到线上运行的版本(服务未起或管理台 key 不对):按需要发版处理")
+    else:
+        info(f"本地与 GitHub 一致,线上运行的已是 {head[:7]}")
     risky = [line for line in _git("diff", "--name-only", "HEAD", "origin/main", "--", *RISKY_PATHS)[1].splitlines()
              if line]
     if any(path.startswith(MIGRATIONS) for path in risky):
@@ -134,6 +189,13 @@ def rollback_prechecks(target: str) -> bool:
         warn("checkout 会用目标版本的入库文件覆盖同路径的被忽略目录(如曾移出仓库、仍被授权的技能包):先复制备份")
     _report_in_flight()
     return clean and exists
+
+
+def running_commit() -> str | None:
+    """线上正在运行的提交(取 /api/build)。读不到返回 None,由调用方决定如何处理。"""
+    status, body = api_json("/api/build")
+    commit = (body or {}).get("commit") if status == 200 else None
+    return str(commit).strip() or None if commit else None
 
 
 def _report_in_flight() -> None:
@@ -202,10 +264,12 @@ def main() -> None:
     check = prechecks()
     if not check.ok:
         sys.exit(1)
-    if not check.commits:
-        passed("已是 GitHub main 最新,无需发版")
+    if not check.plan.needed:
+        passed("本地、GitHub、线上三者一致,无需发版")
         return
-    step(f"发版计划({len(check.commits)} 个提交,方式:{route})")
+    what = f"发版计划({len(check.commits)} 个提交,方式:{route})" if check.commits else \
+        f"发版计划(无新提交;线上未运行当前代码,方式:{route})"
+    step(what)
     for line in check.commits:
         info(line)
     if not args.yes:

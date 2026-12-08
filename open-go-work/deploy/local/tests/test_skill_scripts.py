@@ -84,6 +84,47 @@ def test_should_pull_before_running_new_update_script() -> None:
     assert lines.index("git pull --ff-only") < lines.index("python3 deploy/update.py --skip-pull")
 
 
+# ---- release:发版必要性判定(纯逻辑) ----
+HEAD = "b07103c" + "0" * 33  # 本地 HEAD(40 位);/api/build 只给前 7 位
+# 2026-12-08 实案:平台会话先手动 git pull 再发版,本地与 GitHub 持平,旧版脚本据此判
+# 「无需发版」直接退出——而线上跑的还是上一个提交。有无待发版不能只看本地相对 GitHub,
+# 还要看线上正在运行的版本。
+@pytest.mark.parametrize(("behind", "running", "need", "why"), [
+    (0, "b07103c", False, "代码已在线上,确实无需发版"),
+    (0, "357316b", True, "代码已拉到磁盘但线上还是旧提交(实案)"),
+    (0, None, True, "读不到线上版本:服务可能没起来,正是最需要发版的时候"),
+    (3, "b07103c", True, "本地落后 GitHub,要拉代码"),
+    (3, "357316b", True, "既落后 GitHub,线上也没跟上"),
+])
+def test_should_release_unless_running_build_matches_local(
+    behind: int, running: str | None, need: bool, why: str,
+) -> None:
+    import release
+
+    decision = release.plan_release(behind=behind, running_commit=running, head=HEAD)
+    assert decision.needed is need, why
+
+
+def test_should_distinguish_why_release_is_needed() -> None:
+    """「需要发版」的三种原因要分开报:拉代码、只需重启生效、线上版本未知。"""
+    import release
+
+    assert release.plan_release(behind=0, running_commit="357316b", head=HEAD).reason == release.REASON_NOT_LIVE
+    assert release.plan_release(behind=3, running_commit="b07103c", head=HEAD).reason == release.REASON_BEHIND
+    assert release.plan_release(behind=0, running_commit=None, head=HEAD).reason == release.REASON_UNKNOWN_BUILD
+
+
+def test_should_compare_only_the_short_prefix_of_the_running_commit() -> None:
+    """/api/build 给短号(7 位);本地 HEAD 是 40 位,按前缀比,避免长度不同永远判不等。"""
+    import release
+
+    assert release.running_matches_head("b07103c", HEAD)
+    assert release.running_matches_head("b07103c0" + "0" * 32, HEAD)
+    assert not release.running_matches_head("357316b", HEAD)
+    assert not release.running_matches_head("", HEAD)
+    assert not release.running_matches_head(None, HEAD)
+
+
 # ---- verify:发版后核验 ----
 JOURNAL = "\n".join([
     "\x1b[32m✓\x1b[0m 上线确认:build abc1234 == abc1234,health OK",

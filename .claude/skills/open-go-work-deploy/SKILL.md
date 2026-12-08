@@ -118,6 +118,8 @@ python3 .claude/skills/open-go-work-deploy/scripts/release.py --yes   # 前台�
 
 预检任一项不过(工作区不干净、不在 main、本机领先 GitHub)就停下处理。含数据库迁移或改了 systemd 模板时,脚本会提示。
 
+是否需要发版由三处共同决定:本地 HEAD、GitHub main、线上正在运行的版本(`\/api/build`)。本地与 GitHub 一致不等于不用发版——代码可能已经在磁盘上但服务还跑着旧提交(先手动 `git pull` 再发版、或上次发版中断,都会这样),此时脚本照样发版并说明原因。只有三处一致才报「无需发版」。读不到线上版本(服务未起)时不拦,按需要发版处理。
+
 ### 2B 你是平台会话
 
 1. 只读预检:`python3 .claude/skills/open-go-work-deploy/scripts/release.py`(显示在途任务数,其中一个是你自己)。
