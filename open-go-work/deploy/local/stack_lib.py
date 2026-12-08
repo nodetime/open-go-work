@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -130,6 +129,9 @@ class ModelsFile:
 
 def parse_models(text: str) -> ModelsFile:
     """解析 models.toml;非法即抛 ConfigError(带条目序号与字段名)。"""
+    # 函数内导入:tomllib 是 3.11+ 标准库,本模块还要被部署技能脚本用系统 python3(可能 3.8/3.10)import
+    import tomllib
+
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -251,3 +253,36 @@ def app_env_defaults(current: str) -> dict[str, str]:
     }
     defaults = {"OGW_ADMIN_USER": "admin", "OGW_ADMIN_PASSWORD": "admin1234"}
     return {k: v for k, v in defaults.items() if k not in present}
+
+
+# ---------------------------------------------------------------- 接管保护 / PATH
+# 首次 ./ogw setup 会改写这些键;它们若已由别的方式配好(如线上 ali-prod 手工配置),
+# 改写即事故(管理台 key 被换、网关地址与 key 被换)——拦下,显式 --adopt 才接管
+GUARDED_KEYS = ("OGW_ADMIN_KEY", "OGW_GATEWAY_KEY", "OGW_GATEWAY_URL")
+
+
+def foreign_config_keys(env_text: str) -> list[str]:
+    """托管区之外、未注释、值非空的受保护键(按 GUARDED_KEYS 顺序)。"""
+    found: set[str] = set()
+    inside = False
+    for line in env_text.splitlines():
+        stripped = line.strip()
+        if stripped in (MANAGED_BEGIN, MANAGED_END):
+            inside = stripped == MANAGED_BEGIN
+            continue
+        if inside or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = (part.strip() for part in stripped.split("=", 1))
+        if key in GUARDED_KEYS and value:
+            found.add(key)
+    return [key for key in GUARDED_KEYS if key in found]
+
+
+def prepend_missing_dirs(path_value: str, dirs: list[str]) -> str:
+    """把 PATH 里还没有的目录按序前置(新机刚装 nvm/uv 时当前 shell 的 PATH 还没刷新)。"""
+    existing = [entry for entry in path_value.split(":") if entry]
+    missing: list[str] = []
+    for directory in dirs:
+        if directory and directory not in existing and directory not in missing:
+            missing.append(directory)
+    return ":".join(missing + existing)

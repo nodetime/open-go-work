@@ -162,3 +162,31 @@ def test_should_fill_every_placeholder_when_rendering_real_template() -> None:
 def test_should_reject_leftover_placeholder_when_rendering() -> None:
     with pytest.raises(ConfigError, match="MISSING"):
         render_unit("ExecStart={{MISSING}}", {})
+
+
+# ---- 接管保护 + PATH 补全(部署技能 RED 基线暴露的两个隐患) ----
+from stack_lib import foreign_config_keys, prepend_missing_dirs  # noqa: E402
+
+PROD_LIKE_ENV = """OGW_ADMIN_USER=admin
+OGW_ADMIN_KEY=abc123
+OGW_GATEWAY_MODE=external
+OGW_GATEWAY_URL=http://127.0.0.1:4000
+OGW_GATEWAY_KEY=sk-prod
+"""
+
+
+def test_should_flag_guarded_keys_when_configured_outside_managed_block() -> None:
+    """线上那种「由别的方式配好的 .env」:首次跑 ./ogw 会把这些键改写掉,必须先拦。"""
+    assert foreign_config_keys(PROD_LIKE_ENV) == ["OGW_ADMIN_KEY", "OGW_GATEWAY_KEY", "OGW_GATEWAY_URL"]
+
+
+def test_should_ignore_keys_when_inside_block_commented_or_empty() -> None:
+    managed = merge_app_env("OGW_ADMIN_USER=admin\nOGW_ADMIN_KEY=\n", {"OGW_ADMIN_KEY": "x"})
+    assert foreign_config_keys(managed) == []
+    assert foreign_config_keys(f"{TAKEN_OVER_PREFIX}OGW_ADMIN_KEY=old\n# OGW_GATEWAY_KEY=y\n") == []
+
+
+def test_should_prepend_only_missing_dirs_when_building_path() -> None:
+    """新机刚装完 nvm,node 不在当前 PATH:npm/claude 的 shebang 是 env node,必须补进去。"""
+    result = prepend_missing_dirs("/usr/bin:/bin", ["/home/u/.nvm/v22/bin", "/usr/bin", "/home/u/.local/bin"])
+    assert result == "/home/u/.nvm/v22/bin:/home/u/.local/bin:/usr/bin:/bin"

@@ -49,7 +49,8 @@ def ensure_python() -> bool:
     good = sys.version_info >= (3, 12)
     (ok if good else warn)(
         f"python3 {sys.version.split()[0]}"
-        + ("" if good else "(需 ≥3.12;本体用系统包管理器装,如 apt install python3.12)"))
+        + ("" if good else "(低于 3.12 不影响:服务所需的 Python 3.12 由 uv 自动下载;"
+                           "系统 python3 只用来跑本脚本)"))
     return good
 
 

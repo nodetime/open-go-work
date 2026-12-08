@@ -56,10 +56,12 @@ from stack_lib import (
     Requirement,
     app_env_defaults,
     ensure_secrets,
+    foreign_config_keys,
     format_version,
     merge_app_env,
     parse_models,
     parse_version,
+    prepend_missing_dirs,
     read_env_file,
     render_env_file,
 )
@@ -181,7 +183,19 @@ def _check_models(verdict: Verdict) -> None:
 
 
 # ---------------------------------------------------------------- setup
+def _guard_foreign_machine(args: argparse.Namespace) -> None:
+    """首次接管前的保护:.env 若已由别的方式配好受保护键(如线上),不写任何文件直接拒绝。"""
+    if SECRETS_FILE.exists() or getattr(args, "adopt", False) or not APP_ENV.exists():
+        return
+    foreign = foreign_config_keys(APP_ENV.read_text(encoding="utf-8"))
+    if foreign:
+        die(f"apps/server/.env 已由其他方式配置了 {', '.join(foreign)},这台机器不是 ./ogw 管理的"
+            "(例如线上 ali-prod);继续会改写这些键。服务器发版请用 deploy/update.py;"
+            "确认要让 ./ogw 接管,加 --adopt 重跑")
+
+
 def cmd_setup(args: argparse.Namespace) -> None:
+    _guard_foreign_machine(args)
     mode = _resolve_mode(args)
     STATE.mkdir(exist_ok=True)
     step("密钥(.state/secrets.env,幂等不换)")
@@ -398,6 +412,8 @@ def main() -> None:
         p.add_argument("--rebuild", action="store_true", help="强制重新构建前端")
         p.add_argument("--supervisor", choices=SUPERVISOR_CHOICES, default="auto",
                        help="托管方式:auto(默认,有 systemd 即装成服务)/ systemd / process")
+        p.add_argument("--adopt", action="store_true",
+                       help="接管已由其他方式配置的 .env(会改写管理台 key 与网关配置)")
         if name == "up":
             p.add_argument("--dev", action="store_true", help="同时起 vite 热更新(5199)")
     sub.add_parser("models", help="models.toml 热更新")
@@ -408,6 +424,9 @@ def main() -> None:
     logs = sub.add_parser("logs", help="跟日志")
     logs.add_argument("target", nargs="?", default="app", choices=["app", "gateway", "db", "web"])
     args = parser.parse_args()
+    # 新机刚装完 nvm/uv 时当前 shell 的 PATH 还没刷新:npm、claude 的 shebang 是 env node,补上
+    tool_dirs = [str(Path(tool).parent) for tool in map(find_tool, ("uv", "node")) if tool]
+    os.environ["PATH"] = prepend_missing_dirs(os.environ.get("PATH", ""), tool_dirs)
     handlers = {"check": cmd_check, "setup": cmd_setup, "up": cmd_up, "models": cmd_models,
                 "restart": cmd_restart, "down": cmd_down, "status": cmd_status, "logs": cmd_logs}
     if handlers[args.cmd](args) is False:  # 仅 check 有返回值:未通过时退出码非零,便于脚本串联
