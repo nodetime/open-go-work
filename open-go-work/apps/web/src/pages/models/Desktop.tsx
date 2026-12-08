@@ -10,6 +10,7 @@ import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
 import { CloudDownload, Cpu, Plus, X } from "lucide-react"
 import { ChartsSection } from "@/pages/models/ChartsSection"
+import { ModelIdCell, ProtocolModelFields } from "@/pages/models/ProtocolFields"
 import {
   gatewayInfo,
   syncDot,
@@ -171,13 +172,13 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-border text-[11px] text-muted-foreground">
-                      <th className="px-4 py-2.5 font-medium">别名</th>
-                      <th className="px-4 py-2.5 font-medium">litellm_model</th>
-                      <th className="px-4 py-2.5 font-medium">Base URL</th>
-                      <th className="px-4 py-2.5 font-medium">密钥</th>
-                      <th className="px-4 py-2.5 font-medium">状态</th>
-                      <th className="px-4 py-2.5 font-medium">备注</th>
-                      <th className="px-4 py-2.5 text-right font-medium">操作</th>
+                      <th className="px-3 py-2.5 font-medium">别名</th>
+                      <th className="px-3 py-2.5 font-medium" title="协议 + 模型 ID 拼成的整串,即真正写进网关的模型名">协议 / 模型</th>
+                      <th className="w-44 px-3 py-2.5 font-medium">Base URL</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-medium">密钥</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-medium">状态</th>
+                      <th className="px-3 py-2.5 font-medium">备注</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">操作</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -186,8 +187,10 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
                         key={m.id}
                         className={cn("transition-colors hover:bg-muted/50", !m.enabled && "opacity-60")}
                       >
-                        <td className="px-4 py-2.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        <td className="whitespace-nowrap px-3 py-2.5">
+                          {/* nowrap:别名列曾允许折行,同步圆点/「默认」标签各自掉行、长别名
+                              在连字符处断开,把整行撑高(deepseek-v4-pro 实见) */}
+                          <div className="flex items-center gap-1.5">
                             {(() => {
                               const s = syncDot(m)
                               return s ? (
@@ -199,11 +202,11 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
                             {m.is_vision && <Tag>视觉</Tag>}
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px]">{m.litellm_model}</td>
-                        <td className="max-w-52 truncate px-4 py-2.5 font-mono text-[11px] text-muted-foreground">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-[11px]"><ModelIdCell litellmModel={m.litellm_model} /></td>
+                        <td className="max-w-44 truncate px-3 py-2.5 font-mono text-[11px] text-muted-foreground" title={m.base_url}>
                           {m.base_url || "—"}
                         </td>
-                        <td className="px-4 py-2.5 text-[12px]">
+                        <td className="px-3 py-2.5 text-[12px]">
                           {m.has_key ? (
                             revealed?.id === m.id ? (
                               <span className="flex items-center gap-1.5">
@@ -238,7 +241,7 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
                                 </button>
                               </span>
                             ) : (
-                              <span className="flex items-center gap-1.5">
+                              <span className="flex items-center gap-1.5 whitespace-nowrap">
                                 已配置
                                 <button
                                   title="查看密钥"
@@ -250,19 +253,19 @@ export function ModelsDesktop({ onChanged, breadcrumb, tab, onTabChange }: Model
                               </span>
                             )
                           ) : (
-                            <span className="text-muted-foreground">未配置</span>
+                            <span className="whitespace-nowrap text-muted-foreground">未配置</span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="whitespace-nowrap px-3 py-2.5">
                           <Tag tone={m.enabled ? "primary" : undefined}>
                             {m.enabled ? "启用" : "停用"}
                           </Tag>
                           <ProbeBadge state={ctl.probing[m.id]} />
                         </td>
-                        <td className="max-w-40 truncate px-4 py-2.5 text-[12px] text-muted-foreground">
+                        <td className="w-36 max-w-36 truncate px-3 py-2.5 text-[12px] text-muted-foreground" title={m.remark}>
                           {m.remark || "—"}
                         </td>
-                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           <button
                             className="text-[12px] text-muted-foreground transition-colors hover:text-primary"
                             onClick={() => void ctl.probe(m)}
@@ -632,7 +635,7 @@ function ModelForm({
   onDone: () => void
   onCancel: () => void
 }) {
-  const { f, set, msg, submit, test, testState } = useModelForm(editing, preset, onDone)
+  const { f, set, patch, msg, submit, test, testState } = useModelForm(editing, preset, onDone)
 
   return (
     <section className="rounded-lg border border-border bg-card p-4">
@@ -657,15 +660,11 @@ function ModelForm({
           />
           {editing && <span className="block text-[11px]">别名不支持修改(删除重建)</span>}
         </label>
-        <label className="space-y-1 text-xs text-muted-foreground">
-          litellm_model
-          <Input
-            className="h-8 font-mono text-xs"
-            placeholder="如 openai/glm-4.6"
-            value={f.litellm_model}
-            onChange={(e) => set("litellm_model", e.target.value)}
-          />
-        </label>
+        <ProtocolModelFields
+          protocol={f.protocol}
+          modelId={f.model_id}
+          onChange={patch}
+        />
         <label className="space-y-1 text-xs text-muted-foreground">
           Base URL(可选)
           <Input

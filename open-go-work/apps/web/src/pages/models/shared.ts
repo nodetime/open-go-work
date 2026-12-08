@@ -19,6 +19,7 @@ import {
   type UpstreamResponse,
 } from "@/lib/modelsApi"
 import { fetchUsage, type UsageResponse } from "@/lib/usageApi"
+import { DEFAULT_PROTOCOL, joinModel, splitModel, type ModelProtocol } from "@/lib/modelProtocol"
 import type { ModelsTab } from "@/lib/navViews"
 
 /** 页面 Props 契约(desktop/mobile 共用)。IA 七起可作为设置二级页嵌入:
@@ -36,10 +37,14 @@ export interface ModelsPageProps {
 /** 探测状态:loading 或结果(按模型 id 存)。 */
 export type ProbeState = "loading" | ProbeResult
 
-/** 表单空态(新增/编辑共用;编辑态 api_key 恒从空开始)。 */
+/** 表单空态(新增/编辑共用;编辑态 api_key 恒从空开始)。
+ *
+ *  模型不再整串手填 litellm_model,而是拆成 protocol(下拉)+ model_id(厂商模型 ID),
+ *  提交/测试时由 joinModel 拼回整串——存储格式不变,后端零改动。 */
 export const EMPTY_FORM = {
   alias: "",
-  litellm_model: "",
+  protocol: DEFAULT_PROTOCOL as ModelProtocol,
+  model_id: "",
   base_url: "",
   api_key: "",
   is_default: false,
@@ -186,7 +191,10 @@ export function useModelsCatalog(
     setEditing(null)
     setCreating({
       alias: id,
-      litellm_model: `anthropic/${id}`,
+      // 上游同步默认按 Anthropic 协议入库(与此前 `anthropic/${id}` 行为一致);
+      // 表单里可改协议下拉
+      protocol: DEFAULT_PROTOCOL,
+      model_id: id,
       base_url: baseUrl,
       remark: "自上游同步",
     })
@@ -338,29 +346,65 @@ export function useModelForm(
   preset: ModelCreatePreset | undefined,
   onDone: () => void,
 ) {
-  const [f, setF] = useState<ModelFormState>(() =>
-    editing
-      ? {
-          ...EMPTY_FORM,
-          ...editing,
-          api_key: "", // api_key 不回传,编辑态恒从空开始
-          context_window: editing.context_window ? String(editing.context_window) : "",
-        }
-      : { ...EMPTY_FORM, ...preset },
-  )
+  const [f, setF] = useState<ModelFormState>(() => {
+    // 编辑态:把存储的整串反解成 协议 + 模型 ID。
+    // 认不出前缀的老数据(自定义 provider 等)不强行改写——原串完整放进 model_id,
+    // 提交时有原值保护(见 litellmModel),用户不动它就不会变。
+    const split = splitModel(editing?.litellm_model)
+    if (editing) {
+      // 只带表单需要的列——不整条 ...editing:那会把 id / has_key / synced / 存储整串
+      // litellm_model 等非表单键混进状态(类型能过,但状态里留着一堆没人读的脏键)
+      return {
+        ...EMPTY_FORM,
+        alias: editing.alias,
+        base_url: editing.base_url,
+        is_default: editing.is_default,
+        is_vision: editing.is_vision,
+        enabled: editing.enabled,
+        remark: editing.remark,
+        protocol: split.protocol,
+        model_id: split.modelId,
+        api_key: "", // api_key 不回传,编辑态恒从空开始
+        context_window: editing.context_window ? String(editing.context_window) : "",
+      }
+    }
+    // 新增态:preset 已是 协议 + 模型 ID 形态(见 importFromUpstream)
+    return { ...EMPTY_FORM, ...preset }
+  })
   const [msg, setMsg] = useState("")
   const set = <K extends keyof ModelFormState>(k: K, v: ModelFormState[K]) =>
     setF((prev) => ({ ...prev, [k]: v }))
+  /** 批量更新(协议 + 模型 ID 这类成组的字段用)。 */
+  const patch = (p: Partial<ModelFormState>) => setF((prev) => ({ ...prev, ...p }))
+
+  /** 编辑态原始整串:反解时认不出协议的写法,提交要原样带回,不能被拼接改写。 */
+  const storedRaw = editing?.litellm_model ?? ""
+  const storedRecognized = splitModel(storedRaw).recognized
+
+  /** 当前表单对应的 litellm_model 整串。
+   *
+   *  老数据认不出协议、且用户没改模型 ID → 原样返回存储值(不丢数据、不改写);
+   *  其余情况一律按 协议 + 模型 ID 拼接。 */
+  const litellmModel = (): string => {
+    if (editing && !storedRecognized && f.model_id.trim() === storedRaw.trim()) return storedRaw
+    return joinModel(f.protocol, f.model_id)
+  }
 
   async function submit() {
-    if (!f.alias.trim() || !f.litellm_model.trim()) {
-      setMsg("别名与 litellm_model 都要填")
+    const lm = litellmModel()
+    if (!f.alias.trim() || !lm) {
+      setMsg(!f.alias.trim() ? "别名要填" : "模型 ID 要填(厂商的真实模型名,如 glm-5.4)")
+      return
+    }
+    // 用户把整串填进了「模型 ID」栏(如 anthropic/glm-5.4):提示而不是静默拼成双重前缀
+    if (splitModel(f.model_id).recognized) {
+      setMsg(`「模型 ID」里不用再带协议前缀:协议已在左边选了,这里只填 ${splitModel(f.model_id).modelId || "模型名"}`)
       return
     }
     try {
       if (editing) {
         const body: ModelPatchBody = {
-          litellm_model: f.litellm_model.trim(),
+          litellm_model: lm,
           base_url: f.base_url.trim(),
           is_default: f.is_default,
           is_vision: f.is_vision,
@@ -373,7 +417,7 @@ export function useModelForm(
       } else {
         await createModel({
           alias: f.alias.trim(),
-          litellm_model: f.litellm_model.trim(),
+          litellm_model: lm,
           base_url: f.base_url.trim(),
           api_key: f.api_key,
           is_default: f.is_default,
@@ -392,8 +436,9 @@ export function useModelForm(
   /** 表单直测(保存前):用当前表单值打上游;编辑态 key 留空借库存凭据。 */
   const [testState, setTestState] = useState<ProbeState | null>(null)
   async function test() {
-    if (!f.litellm_model.trim()) {
-      setTestState({ ok: false, latency_ms: 0, detail: "litellm_model 要先填" })
+    const lm = litellmModel()
+    if (!lm) {
+      setTestState({ ok: false, latency_ms: 0, detail: "模型 ID 要先填(如 glm-5.4)" })
       return
     }
     setTestState("loading")
@@ -401,7 +446,7 @@ export function useModelForm(
       setTestState(
         await probeModelDraft({
           id: editing?.id,
-          litellm_model: f.litellm_model.trim(),
+          litellm_model: lm,
           base_url: f.base_url.trim(),
           api_key: f.api_key,
         }),
@@ -415,5 +460,5 @@ export function useModelForm(
     }
   }
 
-  return { f, set, msg, submit, test, testState }
+  return { f, set, patch, msg, submit, test, testState }
 }

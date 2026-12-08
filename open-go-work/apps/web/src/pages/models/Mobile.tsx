@@ -10,6 +10,7 @@ import type { ModelEntryItem, ModelsResponse } from "@/lib/modelsApi"
 import { cn } from "@/lib/utils"
 import { Activity, CloudDownload, Cpu, Pencil, Plus, Trash2, X } from "lucide-react"
 import { ChartsSection } from "@/pages/models/ChartsSection"
+import { ModelIdCell, ProtocolModelFields } from "@/pages/models/ProtocolFields"
 import {
   gatewayInfo,
   syncDot,
@@ -198,8 +199,8 @@ export function ModelsMobile({ onChanged, breadcrumb, tab, onTabChange }: Models
                         {m.enabled ? "启用" : "停用"}
                       </Tag>
                     </div>
-                    <p className="mt-1.5 break-all font-mono text-[11px] text-foreground/80">
-                      {m.litellm_model}
+                    <p className="mt-1.5 text-[11px] text-foreground/80">
+                      <ModelIdCell litellmModel={m.litellm_model} />
                     </p>
                     <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
                       <p className="break-all font-mono">{m.base_url || "—"}</p>
@@ -566,7 +567,7 @@ function ModelForm({
   onDone: () => void
   onCancel: () => void
 }) {
-  const { f, set, msg, submit, test, testState } = useModelForm(editing, preset, onDone)
+  const { f, set, patch, msg, submit, test, testState } = useModelForm(editing, preset, onDone)
 
   return (
     <section className="rounded-lg border border-border bg-card p-3.5">
@@ -594,15 +595,12 @@ function ModelForm({
           />
           {editing && <span className="block text-[11px]">别名不支持修改(删除重建)</span>}
         </label>
-        <label className="block space-y-1.5 text-xs text-muted-foreground">
-          litellm_model
-          <Input
-            className="h-10 font-mono text-sm"
-            placeholder="如 openai/glm-4.6"
-            value={f.litellm_model}
-            onChange={(e) => set("litellm_model", e.target.value)}
-          />
-        </label>
+        <ProtocolModelFields
+          compact
+          protocol={f.protocol}
+          modelId={f.model_id}
+          onChange={patch}
+        />
         <label className="block space-y-1.5 text-xs text-muted-foreground">
           Base URL(可选)
           <Input
