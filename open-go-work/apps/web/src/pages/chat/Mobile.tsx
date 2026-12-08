@@ -230,6 +230,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             <MTurnBubble
               turn={t}
               projectId={project?.id}
+              sessionId={sessionId ?? undefined}
               onPlanAction={planAction}
               onRewind={rewindTo}
               onFollowUp={followUp}

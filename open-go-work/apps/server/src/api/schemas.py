@@ -625,6 +625,29 @@ class ChangedFileItem(BaseModel):
 
     path: str
     op: str  # 规范操作名:Edit / Write / MultiEdit / NotebookEdit
+    # 每轮更改(参照 Orca):本轮对该文件的增删行数;CC 补丁精确,无补丁按入参估算
+    added: int = 0
+    removed: int = 0
+    # 不精确:补丁封顶、覆盖写入算不出删除、全部替换等
+    partial: bool = False
+
+
+class DiffHunkItem(BaseModel):
+    """统一 diff 的一个分块;行以 "+" "-" 空格开头。起始行号 0 = 未知(历史调用按入参生成)。"""
+
+    old_start: int = 0
+    old_lines: int = 0
+    new_start: int = 0
+    new_lines: int = 0
+    lines: list[str] = []
+
+
+class TurnDiffResponse(BaseModel):
+    """每轮更改的单文件 diff:这一轮对 path 的各次改动按调用顺序拼接。"""
+
+    path: str
+    hunks: list[DiffHunkItem] = []
+    partial: bool = False  # 有封顶、有估算,或这一轮没改过这个文件
 
 
 class TurnBlockItem(BaseModel):

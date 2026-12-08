@@ -22,6 +22,7 @@ import { extractQuotes, quoteIcon, quoteLabel, quoteSource, type FileQuote } fro
 import { DocViewer } from "@/components/DocViewer"
 import { CheckCircle2, FileText, Maximize2, XCircle } from "lucide-react"
 import { cmdPrefix } from "@/hooks/useChat"
+import { TurnChanges } from "@/pages/chat/TurnChanges"
 import { TurnProcess, WorkflowSteps } from "@/pages/chat/TurnProcess"
 
 /** 项目工作区路径表述(输入条项目区共用):取尾两段(work/p1 形态),无路径空串。 */
@@ -66,6 +67,7 @@ function fmtMsgTime(at: Date): string {
 function TurnBubble({
   turn,
   projectId,
+  sessionId,
   onPlanAction,
   onRewind,
   onFollowUp,
@@ -75,6 +77,8 @@ function TurnBubble({
 }: {
   turn: Turn
   projectId?: number
+  /** 平台会话 id:回答下方的每轮更改按需拉 diff 用;不传则不画改动块 */
+  sessionId?: number
   onPlanAction: (pid: number, action: "approve" | "cancel") => Promise<void>
   onRewind: (turnNo: number, text: string) => Promise<void>
   onFollowUp?: (prompt: string) => void
@@ -376,6 +380,11 @@ function TurnBubble({
         )}
         {genui.length > 0 && projectId != null && onFollowUp && (
           <GenUICards projectId={projectId} files={genui} onFollowUp={onFollowUp} />
+        )}
+        {/* 每轮更改(参照 Orca):轮结束后在回答下方列改动文件与增删行数 */}
+        {!turn.executing && !turn.queued && turn.turnNo != null && sessionId != null &&
+          turn.changedFiles && turn.changedFiles.length > 0 && (
+          <TurnChanges sessionId={sessionId} turnNo={turn.turnNo} files={turn.changedFiles} />
         )}
       </div>
     </div>

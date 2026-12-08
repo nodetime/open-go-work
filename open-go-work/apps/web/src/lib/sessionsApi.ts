@@ -148,6 +148,27 @@ export interface TurnStep {
 export interface ChangedFile {
   path: string
   op: string
+  /** 每轮更改:本轮对该文件的增删行数(CC 补丁精确,历史轮按入参估算);旧服务端不带回 */
+  added?: number
+  removed?: number
+  /** 不精确(补丁封顶、覆盖写入算不出删除等) */
+  partial?: boolean
+}
+
+/** 统一 diff 的一个分块;起始行号 0 = 未知(历史调用按入参生成) */
+export interface DiffHunk {
+  old_start: number
+  old_lines: number
+  new_start: number
+  new_lines: number
+  lines: string[]
+}
+
+/** 每轮更改的单文件 diff(按需拉取) */
+export interface TurnDiff {
+  path: string
+  hunks: DiffHunk[]
+  partial: boolean
 }
 
 export interface TurnBlock {
@@ -185,6 +206,12 @@ export interface TurnsResponse {
   /** P1 失败闸门:error 终态后排队消息暂停自动喂入——前端画黄条+恢复入口;
    *  旧服务端不带回,视为未暂停。 */
   queue_paused?: boolean
+}
+
+export function fetchTurnDiff(sessionId: number, turnNo: number, path: string): Promise<TurnDiff> {
+  return getJson<TurnDiff>(
+    `/api/sessions/${sessionId}/turns/${turnNo}/diff?path=${encodeURIComponent(path)}`,
+  )
 }
 
 export function fetchSessionTurns(sessionId: number, limit = 200, beforeSeq?: number) {

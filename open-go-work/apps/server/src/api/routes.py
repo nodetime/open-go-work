@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import difflib
 import io
 import json
 import logging
@@ -56,6 +57,7 @@ from api.schemas import (
     ContextPartItem,
     DailyPoint,
     DeliveryItem,
+    DiffHunkItem,
     FileContentItem,
     FileEntryItem,
     FileSaveIn,
@@ -83,6 +85,7 @@ from api.schemas import (
     SkillPackItem,
     StatusResponse,
     TurnBlockItem,
+    TurnDiffResponse,
     TurnsResponse,
     TurnStepItem,
     UsageBreakdown,
@@ -1830,6 +1833,20 @@ async def session_turns(
         limit=limit, before_seq=before_seq)
 
 
+
+@router.get("/api/sessions/{session_id}/turns/{turn_no}/diff", response_model=TurnDiffResponse)
+async def session_turn_diff(
+    request: Request, session_id: int, turn_no: int, path: str = Query(..., min_length=1),
+) -> TurnDiffResponse:
+    """每轮更改的单文件 diff(按需拉取,不进 /turns 推送,免得每次推送都背着 diff 正文)。"""
+    _admin(request)
+    store = request.app.state.turn_events
+    if store is None:
+        return TurnDiffResponse(path=path, partial=True)
+    events = await asyncio.to_thread(store.events_of_turn, session_id, turn_no)
+    return _turn_diff(events, path)
+
+
 def build_turns_view(
     state: State, session_id: int, *, limit: int = 200,
     before_seq: int | None = None,
@@ -1862,7 +1879,6 @@ def build_turns_view(
         b = TurnBlockItem(turn_no=turn_no)
         t0 = group[0].created_at
         seen_ob: set[int] = set()  # 轮内多条 text 共用同一 outbound:回执只展一份
-        cf_idx: dict[str, int] = {}  # P3 diff 汇总:路径 → 在 changed_files 的下标
         has_result = False
         last_error = None  # 结局候选:轮内没有 result 时它进回复位
         for e in group:
@@ -1872,6 +1888,8 @@ def build_turns_view(
                 continue  # 只是状态依据,不进步骤:步骤条里不该多出一行
             if e.kind in ("queue_paused", "queue_resumed"):
                 continue  # P1 闸门状态标记:不是过程事件,不进步骤条
+            if e.kind == "edit_patch":
+                continue  # 每轮更改的数据源(CC 补丁),不是过程:由 _changed_files 消费
             if e.kind == "prompt":
                 b.prompt = e.text
                 b.prompt_at = to_display(e.created_at, "%Y-%m-%dT%H:%M:%S+08:00")
@@ -1905,20 +1923,10 @@ def build_turns_view(
                 absorbed_of[turn_no] = b.absorbed_uuids
             else:
                 b.steps.append(_step_item(e))
-                # P3 轮级 diff 汇总:file_change 的 tool_use 现算路径与操作
-                # (派生不落库,同 item_class);去重按出现序,后到操作覆盖
-                if e.kind == "tool_use" and item_class(e.tool) == "file_change":
-                    cf = _changed_file(e)
-                    if cf is not None:
-                        path, op = cf
-                        at = cf_idx.get(path)
-                        if at is not None:
-                            b.changed_files[at].op = op  # 同文件再改:位置不变,操作更新
-                        elif len(b.changed_files) < _CHANGED_FILES_CAP:
-                            cf_idx[path] = len(b.changed_files)
-                            b.changed_files.append(ChangedFileItem(path=path, op=op))
                 if e.kind == "error":
                     last_error = e
+        # P3 轮级 diff 汇总 + 每轮更改行数:一轮事件收齐再算(补丁在工具结果之后才到)
+        b.changed_files = _changed_files(group)
         if last_error is not None and not has_result:
             # error 是这一轮的结局:没有 result 时它就是回复(即使之前有过
             # 阶段性 text 也以结局为准)——被打断/失败的轮立刻可见,不必等
@@ -2418,6 +2426,192 @@ def _changed_file(e) -> tuple[str, str] | None:
             if isinstance(p, str) and p.strip():
                 return p.strip(), op
     return None
+
+
+# ---- 每轮更改(参照 Orca):文件增删行数 ----------------------------------------
+# CC 新建文件时 Write 的工具结果文案;以此区分新建与覆盖(覆盖算不出删除行)
+_WRITE_CREATED_PREFIX = "File created successfully"
+
+
+def _json_dict(raw: str | None) -> dict | None:
+    """payload -> dict;坏 JSON(含超限截断)或非对象给 None。"""
+    try:
+        obj = json.loads(raw or "")
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _tool_input(e) -> dict | None:
+    inp = (_json_dict(e.payload) or {}).get("input")
+    return inp if isinstance(inp, dict) else None
+
+
+def _diff_counts(old: object, new: object) -> tuple[int, int]:
+    """新旧片段按行比对 -> (增行, 删行);任一端不是字符串给 (0, 0)。"""
+    if not isinstance(old, str) or not isinstance(new, str):
+        return 0, 0
+    added = removed = 0
+    matcher = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag in ("replace", "delete"):
+            removed += i2 - i1
+        if tag in ("replace", "insert"):
+            added += j2 - j1
+    return added, removed
+
+
+def _estimate_lines(use, result_text: str) -> tuple[int, int, bool]:
+    """没有 CC 补丁的历史调用:按入参估算 (增行, 删行, 是否不精确)。"""
+    inp = _tool_input(use)
+    tool = (use.tool or "").strip().lower()
+    if inp is None:
+        return 0, 0, True
+    if tool == "edit":
+        added, removed = _diff_counts(inp.get("old_string"), inp.get("new_string"))
+        return added, removed, bool(inp.get("replace_all"))  # 全部替换:出现几处不可知
+    if tool == "multiedit":
+        added = removed = 0
+        partial = False
+        edits = inp.get("edits")
+        for ed in edits if isinstance(edits, list) else []:
+            if isinstance(ed, dict):
+                da, dr = _diff_counts(ed.get("old_string"), ed.get("new_string"))
+                added, removed = added + da, removed + dr
+                partial = partial or bool(ed.get("replace_all"))
+        return added, removed, partial
+    if tool == "write":
+        content = inp.get("content")
+        lines = len(content.splitlines()) if isinstance(content, str) else 0
+        return lines, 0, not result_text.startswith(_WRITE_CREATED_PREFIX)
+    return 0, 0, True  # NotebookEdit 等:估不出
+
+
+def _changed_files(group: list) -> list[ChangedFileItem]:
+    """一轮的文件改动清单:路径去重按出现序、后到操作覆盖、封顶 50;
+    行数按 ref 取 CC 补丁(精确,封顶过的记部分),没有补丁按入参估算。"""
+    patches: dict[str, dict] = {}
+    results: dict[str, str] = {}
+    for e in group:
+        if e.kind == "edit_patch":
+            body = _json_dict(e.payload)
+            if body and body.get("ref"):
+                patches[str(body["ref"])] = body
+        elif e.kind == "tool_result":
+            results[_step_ref(e)] = e.text or ""
+    files: dict[str, ChangedFileItem] = {}
+    for e in group:
+        if e.kind != "tool_use" or item_class(e.tool) != "file_change":
+            continue
+        cf = _changed_file(e)
+        if cf is None:
+            continue
+        path, op = cf
+        ref = _step_ref(e)
+        patch = patches.get(ref) if ref else None
+        if patch is not None:
+            added, removed = _int_field(patch, "added"), _int_field(patch, "removed")
+            partial = bool(patch.get("truncated"))
+        else:
+            added, removed, partial = _estimate_lines(e, results.get(ref, "") if ref else "")
+        item = files.get(path)
+        if item is not None:
+            item.op = op  # 同文件再改:位置不变,操作更新,行数累加
+            item.added += added
+            item.removed += removed
+            item.partial = item.partial or partial
+        elif len(files) < _CHANGED_FILES_CAP:
+            files[path] = ChangedFileItem(path=path, op=op, added=added, removed=removed,
+                                          partial=partial)
+    return list(files.values())
+
+
+
+_DIFF_LINE_CAP = 2000  # 与采集端补丁封顶同口径:按入参生成的分块也不无界
+
+
+def _hunk_item(h: dict) -> DiffHunkItem:
+    lines = h.get("lines")
+    return DiffHunkItem(
+        old_start=_int_field(h, "old_start"), old_lines=_int_field(h, "old_lines"),
+        new_start=_int_field(h, "new_start"), new_lines=_int_field(h, "new_lines"),
+        lines=[x for x in lines if isinstance(x, str)] if isinstance(lines, list) else [],
+    )
+
+
+def _snippet_hunk(old: object, new: object) -> DiffHunkItem | None:
+    """新旧片段 -> 一个分块(只有片段,不知道在文件里的行号,起始记 0)。"""
+    if not isinstance(old, str) or not isinstance(new, str):
+        return None
+    body = [
+        line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="")
+        if not line.startswith(("---", "+++", "@@"))
+    ]
+    return DiffHunkItem(lines=body[:_DIFF_LINE_CAP]) if body else None
+
+
+def _estimated_hunks(use, result_text: str) -> tuple[list[DiffHunkItem], bool]:
+    """没有 CC 补丁的历史调用 -> (分块, 是否精确)。"""
+    inp = _tool_input(use) or {}
+    tool = (use.tool or "").strip().lower()
+    if tool == "edit":
+        hunk = _snippet_hunk(inp.get("old_string"), inp.get("new_string"))
+        return ([hunk] if hunk else []), False
+    if tool == "multiedit":
+        edits = inp.get("edits")
+        hunks = [
+            h for ed in (edits if isinstance(edits, list) else []) if isinstance(ed, dict)
+            for h in [_snippet_hunk(ed.get("old_string"), ed.get("new_string"))] if h
+        ]
+        return hunks, False
+    content = inp.get("content")
+    created = result_text.startswith(_WRITE_CREATED_PREFIX)
+    if tool == "write" and isinstance(content, str) and created:
+        lines = content.splitlines()
+        added = [f"+{line}" for line in lines[:_DIFF_LINE_CAP]]
+        hunk = DiffHunkItem(new_start=1, new_lines=len(lines), lines=added)
+        return [hunk], len(lines) <= _DIFF_LINE_CAP
+    return [], False  # 覆盖写入、NotebookEdit 等:没有可还原的差异
+
+
+def _turn_diff(events: list, path: str) -> TurnDiffResponse:
+    """一轮里对 path 的改动按调用顺序拼分块:有补丁用补丁,没有补丁按入参生成并标部分。"""
+    patches: dict[str, dict] = {}
+    results: dict[str, str] = {}
+    for e in events:
+        if e.kind == "edit_patch":
+            body = _json_dict(e.payload)
+            if body and body.get("ref"):
+                patches[str(body["ref"])] = body
+        elif e.kind == "tool_result":
+            results[_step_ref(e)] = e.text or ""
+    hunks: list[DiffHunkItem] = []
+    partial = False
+    touched = False
+    for e in events:
+        if e.kind != "tool_use" or item_class(e.tool) != "file_change":
+            continue
+        cf = _changed_file(e)
+        if cf is None or cf[0] != path:
+            continue
+        touched = True
+        ref = _step_ref(e)
+        patch = patches.get(ref) if ref else None
+        if patch is not None:
+            raw = patch.get("hunks")
+            items = raw if isinstance(raw, list) else []
+            hunks += [_hunk_item(h) for h in items if isinstance(h, dict)]
+            partial = partial or bool(patch.get("truncated"))
+        else:
+            more, exact = _estimated_hunks(e, results.get(ref, "") if ref else "")
+            hunks += more
+            partial = partial or not exact
+    return TurnDiffResponse(path=path, hunks=hunks, partial=partial or not touched)
+
+
+def _int_field(body: dict, key: str) -> int:
+    v = body.get(key)
+    return v if isinstance(v, int) else 0
 
 
 # ---- 轮次状态(/turns 的 state 字段)------------------------------------------

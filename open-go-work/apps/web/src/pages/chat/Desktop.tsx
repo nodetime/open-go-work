@@ -220,6 +220,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             <MTurnBubble
               turn={t}
               projectId={project?.id}
+              sessionId={sessionId ?? undefined}
               onPlanAction={planAction}
               onRewind={rewindTo}
               onFollowUp={followUp}

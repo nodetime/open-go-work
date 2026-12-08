@@ -103,3 +103,14 @@ def test_记录器落账失败不炸主流程():
     bad._store = None  # 破坏内部依赖,模拟库故障
     bad.append(kind="text", text="x", payload="{}")  # 不得抛
     bad.bind_outbound(1)  # 不得抛
+
+
+def test_should_return_only_requested_turn_when_events_of_turn():
+    """每轮更改的 diff 接口按轮取事件:只要这一轮、这个会话,seq 升序。"""
+    st = make_store()
+    st.append(1, 1, kind="prompt", text="一", payload="{}")
+    st.append(1, 2, kind="prompt", text="二", payload="{}")
+    st.append(2, 2, kind="prompt", text="别的会话", payload="{}")
+    st.append(1, 2, kind="text", text="答二", payload="{}")
+    got = [(e.kind, e.text) for e in st.events_of_turn(1, 2)]
+    assert got == [("prompt", "二"), ("text", "答二")]

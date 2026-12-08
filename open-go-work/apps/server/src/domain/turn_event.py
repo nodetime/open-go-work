@@ -18,6 +18,9 @@ TURN_KINDS = (
     # (queue_paused 落在结算轮)、resume 端点恢复(queue_resumed 落在最近轮)。
     # 只作状态依据(黄条/已并入),不进步骤条渲染。
     "queue_paused", "queue_resumed",
+    # 每轮更改(参照 Orca):CC 工具结果自带的补丁(封顶、脱敏),按 ref 配对出文件增删行数;
+    # 只作数据源,不进步骤条渲染
+    "edit_patch",
 )
 
 

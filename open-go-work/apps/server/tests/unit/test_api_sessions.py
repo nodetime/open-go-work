@@ -1072,11 +1072,12 @@ def test_turns轮级diff汇总_changed_files(env):
     rec.flush()
     blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
     b = {x["prompt"]: x for x in blocks}["改文件"]
-    assert b["changed_files"] == [
-        {"path": "/w/a.py", "op": "Write"},
-        {"path": "/w/b.py", "op": "Edit"},
-        {"path": "/w/c.py", "op": "MultiEdit"},
-        {"path": "/w/n.ipynb", "op": "NotebookEdit"},
+    # 行数字段是附加契约(见每轮更改用例),这里只验去重、顺序与操作覆盖
+    assert [(f["path"], f["op"]) for f in b["changed_files"]] == [
+        ("/w/a.py", "Write"),
+        ("/w/b.py", "Edit"),
+        ("/w/c.py", "MultiEdit"),
+        ("/w/n.ipynb", "NotebookEdit"),
     ]
     assert len(b["steps"]) == 11  # 步骤条不受汇总影响
 
@@ -1305,16 +1306,105 @@ def test_turns_should_not_resend_payload_when_text_step(env):
     assert [(x["kind"], x["payload"]) for x in b["steps"]] == [("text", "")]
 
 
-def _seed_raw(rec, *events: tuple[str, str, str]) -> None:
-    """落一轮自定义 payload 的事件 (kind, tool, payload)。
+def _seed_raw(rec, *events: tuple[str, ...]) -> None:
+    """落一轮自定义 payload 的事件 (kind, tool, payload[, text])。
 
     _seed_turns 一律写 "{}",测不到从 payload 派生的字段。
     """
     rec.begin()
     rec.append(kind="prompt", text="问", payload="{}")
-    for kind, tool, payload in events:
-        rec.append(kind=kind, tool=tool, text="", payload=payload)
+    for kind, tool, payload, *rest in events:
+        rec.append(kind=kind, tool=tool, text=rest[0] if rest else "", payload=payload)
     rec.flush()
+
+
+# ---- 每轮更改:改动文件清单带增删行数(CC 补丁精确,无补丁按入参估算) ----
+def _use(ref: str, tool: str, **inp: object) -> tuple[str, str, str]:
+    block = {"type": "tool_use", "id": ref, "name": tool, "input": inp}
+    return ("tool_use", tool, json.dumps(block))
+
+
+def _result(ref: str, text: str = "ok") -> tuple[str, str, str, str]:
+    body = {"tool_use_id": ref, "type": "tool_result", "content": text}
+    return ("tool_result", "", json.dumps(body), text)
+
+
+def _patch(ref: str, path: str, added: int, removed: int) -> tuple[str, str, str]:
+    hunk = {"old_start": 1, "old_lines": removed, "new_start": 1, "new_lines": added,
+            "lines": ["-x"] * removed + ["+y"] * added}
+    body = {"ref": ref, "file_path": path, "kind": "update", "hunks": [hunk],
+            "added": added, "removed": removed, "truncated": False}
+    return ("edit_patch", "", json.dumps(body))
+
+
+def _files(client, sid: int) -> list[dict]:
+    return client.get(f"/api/sessions/{sid}/turns").json()["blocks"][0]["changed_files"]
+
+
+def test_turns_should_count_lines_from_patch_when_patch_recorded(env):
+    """有补丁就用补丁(精确);入参估算这里会得 +1 -1,断言要能区分两者。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_A", "Edit", file_path="/w/a.py", old_string="x", new_string="y"),
+              _result("toolu_A"), _patch("toolu_A", "/w/a.py", 2, 1))
+    assert _files(client, s.id) == [
+        {"path": "/w/a.py", "op": "Edit", "added": 2, "removed": 1, "partial": False}]
+
+
+def test_turns_should_estimate_edit_lines_when_patch_missing(env):
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_A", "Edit", file_path="/w/a.py", old_string="a\nb\nc",
+                   new_string="a\nB\nc\nd"),
+              _result("toolu_A"))
+    f = _files(client, s.id)[0]
+    assert (f["added"], f["removed"], f["partial"]) == (2, 1, False)
+
+
+def test_turns_should_count_created_file_lines_when_write_without_patch(env):
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_W", "Write", file_path="/w/n.txt", content="1\n2\n3"),
+              _result("toolu_W", "File created successfully at: /w/n.txt"))
+    f = _files(client, s.id)[0]
+    assert (f["added"], f["removed"], f["partial"]) == (3, 0, False)
+
+
+def test_turns_should_mark_partial_when_write_overwrites_without_patch(env):
+    """覆盖已有文件却没有补丁:删了几行算不出,标部分,不冒充精确。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_W", "Write", file_path="/w/n.txt", content="1\n2\n3"),
+              _result("toolu_W", "The file /w/n.txt has been updated."))
+    f = _files(client, s.id)[0]
+    assert (f["added"], f["removed"], f["partial"]) == (3, 0, True)
+
+
+def test_turns_should_sum_lines_when_same_file_edited_twice(env):
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_A", "Edit", file_path="/w/a.py", old_string="x", new_string="y"),
+              _result("toolu_A"), _patch("toolu_A", "/w/a.py", 2, 1),
+              _use("toolu_B", "Edit", file_path="/w/a.py", old_string="p", new_string="q"),
+              _result("toolu_B"), _patch("toolu_B", "/w/a.py", 1, 0))
+    assert _files(client, s.id) == [
+        {"path": "/w/a.py", "op": "Edit", "added": 3, "removed": 1, "partial": False}]
+
+
+def test_turns_should_hide_edit_patch_from_steps(env):
+    """补丁事件只是数据源,不是过程:不进步骤。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_A", "Edit", file_path="/w/a.py", old_string="x", new_string="y"),
+              _result("toolu_A"), _patch("toolu_A", "/w/a.py", 2, 1))
+    steps = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"][0]["steps"]
+    assert [x["kind"] for x in steps] == ["tool_use", "tool_result"]
 
 
 def test_turns_should_expose_tool_ref_when_payload_has_ids(env):
@@ -1641,3 +1731,50 @@ def test_queue_resume端点_恢复并落账(env):
     blocks = client.get(f"/api/sessions/{s.id}/turns").json()["blocks"]
     assert all(stp["kind"] not in ("queue_paused", "queue_resumed")
                for b in blocks for stp in b["steps"])
+
+
+# ---- 每轮更改:单文件 diff 按需拉取 ----
+def _diff(client, sid: int, path: str) -> dict:
+    turn_no = client.get(f"/api/sessions/{sid}/turns").json()["blocks"][0]["turn_no"]
+    r = client.get(f"/api/sessions/{sid}/turns/{turn_no}/diff", params={"path": path})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_turn_diff_should_join_patch_hunks_for_path(env):
+    """同一文件多次改动按调用顺序拼接分块;别的文件的补丁不混入。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_A", "Edit", file_path="/w/a.py", old_string="x", new_string="y"),
+              _result("toolu_A"), _patch("toolu_A", "/w/a.py", 2, 1),
+              _use("toolu_C", "Edit", file_path="/w/other.py", old_string="x", new_string="y"),
+              _result("toolu_C"), _patch("toolu_C", "/w/other.py", 1, 0),
+              _use("toolu_B", "Edit", file_path="/w/a.py", old_string="p", new_string="q"),
+              _result("toolu_B"), _patch("toolu_B", "/w/a.py", 1, 0))
+    d = _diff(client, s.id, "/w/a.py")
+    assert (d["path"], d["partial"]) == ("/w/a.py", False)
+    assert [h["lines"] for h in d["hunks"]] == [["-x", "+y", "+y"], ["+y"]]
+
+
+def test_turn_diff_should_fallback_to_unified_diff_when_edit_has_no_patch(env):
+    """历史调用没存补丁:按新旧片段生成分块,行号未知记 0,标部分。"""
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_A", "Edit", file_path="/w/a.py", old_string="a\nb", new_string="a\nB"),
+              _result("toolu_A"))
+    d = _diff(client, s.id, "/w/a.py")
+    assert d["partial"] is True and len(d["hunks"]) == 1
+    hunk = d["hunks"][0]
+    assert hunk["old_start"] == 0
+    assert "-b" in hunk["lines"] and "+B" in hunk["lines"]
+
+
+def test_turn_diff_should_return_empty_partial_when_path_untouched(env):
+    client, st, _fake, project, _e = env
+    s = st.sessions.ensure_current(project.id, "线")
+    _seed_raw(st.turn_events.recorder_for(s.id),
+              _use("toolu_A", "Edit", file_path="/w/a.py", old_string="x", new_string="y"),
+              _result("toolu_A"))
+    assert _diff(client, s.id, "/w/none.py") == {"path": "/w/none.py", "hunks": [], "partial": True}

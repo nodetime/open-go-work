@@ -965,3 +965,75 @@ async def test_should_close_stdin_when_one_shot_spawned(monkeypatch):
     make_runner(monkeypatch, [proc])
     await ClaudeCliRunner(settings()).run("问题")
     assert proc.stdin.closed
+
+
+# ---- 每轮更改:CC 工具结果自带的补丁(tool_use_result.structuredPatch)落成 edit_patch 事件 ----
+def _user_event(tool_use_result: dict | None, tool_use_id: str = "toolu_E") -> str:
+    ev: dict = {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": tool_use_id, "content": "ok"}]}}
+    if tool_use_result is not None:
+        ev["tool_use_result"] = tool_use_result
+    return json.dumps(ev, ensure_ascii=False) + "\n"
+
+
+async def _patches(monkeypatch, tool_use_result: dict | None) -> list[dict]:
+    rec = _Rec()
+    rec.begin()
+    make_runner(monkeypatch, [FakeProc(0, stdout=_user_event(tool_use_result) + OK_STREAM)])
+    await ClaudeCliRunner(settings()).run("问题", recorder=rec)
+    return [e for e in rec.events if e["kind"] == "edit_patch"]
+
+
+_EDIT_RESULT = {
+    "filePath": "/w/a.py", "oldString": "old", "newString": "new1\nnew2",
+    "originalFile": "ORIGINAL-FULL-TEXT",
+    "structuredPatch": [{"oldStart": 3, "oldLines": 2, "newStart": 3, "newLines": 3,
+                         "lines": [" ctx", "-old", "+new1", "+new2"]}],
+}
+
+
+async def test_should_record_edit_patch_when_tool_result_has_structured_patch(monkeypatch):
+    patches = await _patches(monkeypatch, _EDIT_RESULT)
+    assert len(patches) == 1
+    body = json.loads(patches[0]["payload"])
+    assert (body["ref"], body["file_path"], body["kind"]) == ("toolu_E", "/w/a.py", "update")
+    assert (body["added"], body["removed"], body["truncated"]) == (2, 1, False)
+    assert body["hunks"][0]["old_start"] == 3
+    assert body["hunks"][0]["lines"] == [" ctx", "-old", "+new1", "+new2"]
+
+
+async def test_should_not_store_original_file_when_recording_patch(monkeypatch):
+    """originalFile 是整份原文件:只落补丁行,原文不进账本。"""
+    patches = await _patches(monkeypatch, _EDIT_RESULT)
+    assert "ORIGINAL-FULL-TEXT" not in patches[0]["payload"]
+
+
+async def test_should_record_create_patch_when_write_creates_file(monkeypatch):
+    """Write 新建时 CC 给的补丁为空:内容整份按新增行入块。"""
+    patches = await _patches(monkeypatch, {"type": "create", "filePath": "/w/n.txt",
+                                           "content": "l1\nl2\n", "structuredPatch": []})
+    body = json.loads(patches[0]["payload"])
+    assert (body["kind"], body["added"], body["removed"]) == ("create", 2, 0)
+    assert body["hunks"][0]["lines"] == ["+l1", "+l2"]
+
+
+async def test_should_cap_patch_lines_when_patch_is_huge(monkeypatch):
+    """计数按全部行(精确),落库的行封顶 2000(标 truncated)。"""
+    huge = {"filePath": "/w/big.txt", "structuredPatch": [
+        {"oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 2500, "lines": ["+x"] * 2500}]}
+    body = json.loads((await _patches(monkeypatch, huge))[0]["payload"])
+    assert body["added"] == 2500
+    assert sum(len(h["lines"]) for h in body["hunks"]) == 2000
+    assert body["truncated"] is True
+
+
+async def test_should_redact_secrets_when_patch_contains_keys(monkeypatch):
+    leaky = {"filePath": "/w/.env", "structuredPatch": [
+        {"oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1,
+         "lines": ["+OSS_SECRET_ACCESS_KEY=abc123def456ghi789"]}]}
+    patches = await _patches(monkeypatch, leaky)
+    assert "abc123def456ghi789" not in patches[0]["payload"]
+
+
+async def test_should_not_record_patch_when_tool_result_has_no_patch(monkeypatch):
+    assert await _patches(monkeypatch, None) == []

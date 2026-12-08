@@ -64,6 +64,76 @@ def _cap_payload(s: str) -> str:
     return s[:PAYLOAD_CAP] + f"…(payload 超限截断,原文 {len(s)} 字符)"
 
 
+# 每轮更改(参照 Orca):CC 工具结果自带的补丁封顶后落 edit_patch 事件。分块与总行数
+# 与 Orca 前端同口径;单行再截断,压缩代码的超长行不能把补丁撑过 PAYLOAD_CAP 变成坏 JSON
+PATCH_HUNK_CAP = 50
+PATCH_LINE_CAP = 2000
+PATCH_LINE_CHARS = 1000
+
+
+def _int_or_zero(v: object) -> int:
+    return v if isinstance(v, int) else 0
+
+
+def _first_tool_use_id(ev: dict) -> str:
+    """同一 user 事件里第一个工具结果块的 tool_use_id(补丁与调用的配对键)。"""
+    blocks = (ev.get("message") or {}).get("content") or []
+    for b in blocks if isinstance(blocks, list) else []:
+        if isinstance(b, dict) and b.get("type") == "tool_result":
+            return str(b.get("tool_use_id") or "")
+    return ""
+
+
+def _edit_patch(ev: dict) -> dict | None:
+    """stream-json user 事件的 tool_use_result -> 精简补丁;没有补丁给 None。
+
+    增删数按全部行统计(精确),落库的行封顶(封顶即 truncated);只取补丁行,
+    originalFile 与 Write 的 content 原文不落账。Write 新建时 CC 给的补丁为空,
+    内容整份按新增行入块。
+    """
+    res = ev.get("tool_use_result")
+    if not isinstance(res, dict):
+        return None
+    path = res.get("filePath")
+    if not isinstance(path, str) or not path:
+        return None
+    kind = "create" if res.get("type") == "create" else "update"
+    raw = res.get("structuredPatch")
+    raw_hunks = [h for h in raw if isinstance(h, dict)] if isinstance(raw, list) else []
+    content = res.get("content")
+    if not raw_hunks and kind == "create" and isinstance(content, str):
+        new_lines = content.splitlines()
+        raw_hunks = [{"oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": len(new_lines),
+                      "lines": [f"+{line}" for line in new_lines]}]
+    hunks: list[dict] = []
+    added = removed = kept = 0
+    truncated = len(raw_hunks) > PATCH_HUNK_CAP
+    for h in raw_hunks:
+        lines = [x for x in h.get("lines") or [] if isinstance(x, str)]
+        added += sum(1 for x in lines if x.startswith("+"))
+        removed += sum(1 for x in lines if x.startswith("-"))
+        room = PATCH_LINE_CAP - kept
+        if len(hunks) >= PATCH_HUNK_CAP or room <= 0:
+            truncated = True
+            continue
+        head = lines[:room]
+        shown = [x[:PATCH_LINE_CHARS] for x in head]
+        long_line = any(len(x) > PATCH_LINE_CHARS for x in head)
+        truncated = truncated or len(lines) > room or long_line
+        kept += len(shown)
+        hunks.append({
+            "old_start": _int_or_zero(h.get("oldStart")),
+            "old_lines": _int_or_zero(h.get("oldLines")),
+            "new_start": _int_or_zero(h.get("newStart")),
+            "new_lines": _int_or_zero(h.get("newLines")),
+            "lines": shown,
+        })
+    if not hunks:
+        return None
+    return {"ref": _first_tool_use_id(ev), "file_path": path, "kind": kind, "hunks": hunks,
+            "added": added, "removed": removed, "truncated": truncated}
+
+
 # 密钥模式:CC 排查问题时会 cat 配置文件,工具输出/回复原文回显的
 # 密钥若明文落库就是永久泄露面(turn_event 无保留期,前端可查)
 _SECRET_PATTERNS = (
@@ -1503,4 +1573,8 @@ class ClaudeCliRunner:
             elif btype in ("text", "thinking"):
                 recorder.append(kind=btype, text=_redact(str(b.get("text") or ""))[:4000],
                                 payload=_cap_payload(_redact(json.dumps(b, ensure_ascii=False))))
+        patch = _edit_patch(ev) if etype == "user" else None
+        if patch is not None:  # 每轮更改的数据源:记在该次工具结果之后,按 ref 配对
+            recorder.append(kind="edit_patch", text=_redact(patch["file_path"])[:4000],
+                            payload=_cap_payload(_redact(json.dumps(patch, ensure_ascii=False))))
         return None

@@ -1020,6 +1020,16 @@ def _ms_between(a: datetime | None, b: datetime | None) -> int | None:
     return int(d) if d >= 0 else None
 
 
+def _turn_event(r: TurnEventRow) -> TurnEvent:
+    """行 -> 领域事件(各查询共用,字段映射只写一处)。"""
+    return TurnEvent(
+        id=r.id, session_id=r.session_id, turn_no=r.turn_no, seq=r.seq,
+        kind=r.kind, tool=r.tool, text=r.text, payload=r.payload,
+        msg_uuid=r.msg_uuid, absorbed_uuids=r.absorbed_uuids,
+        outbound_id=r.outbound_id, created_at=r.created_at,
+    )
+
+
 class SqliteTurnEventStore:
     """实现 TurnRecorder 协议:append 由库分配 seq(单写者进程内天然原子)。"""
 
@@ -1209,15 +1219,14 @@ class SqliteTurnEventStore:
             if before_seq is not None:
                 q = q.where(TurnEventRow.seq < before_seq)
             rows = s.scalars(q.order_by(TurnEventRow.seq.desc()).limit(limit)).all()
-            return [
-                TurnEvent(
-                    id=r.id, session_id=r.session_id, turn_no=r.turn_no, seq=r.seq,
-                    kind=r.kind, tool=r.tool, text=r.text, payload=r.payload,
-                    msg_uuid=r.msg_uuid, absorbed_uuids=r.absorbed_uuids,
-                    outbound_id=r.outbound_id, created_at=r.created_at,
-                )
-                for r in reversed(rows)
-            ]
+            return [_turn_event(r) for r in reversed(rows)]
+
+    def events_of_turn(self, session_id: int, turn_no: int) -> list[TurnEvent]:
+        """某一轮的全部事件(seq 升序):每轮更改的单文件 diff 按轮取数。"""
+        with Session(self._engine) as s:
+            q = select(TurnEventRow).where(
+                TurnEventRow.session_id == session_id, TurnEventRow.turn_no == turn_no)
+            return [_turn_event(r) for r in s.scalars(q.order_by(TurnEventRow.seq)).all()]
 
     def events_before(
         self, session_id: int, before_seq: int, *, from_turn_no: int, kinds: Sequence[str]
