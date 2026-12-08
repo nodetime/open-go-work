@@ -17,6 +17,8 @@ REPO = PROJECT.parent
 SKILL_DIR = REPO / ".claude" / "skills" / "open-go-work-deploy"
 SKILL = SKILL_DIR / "SKILL.md"
 PACK_SKILLS = PROJECT / "apps" / "server" / "packs" / "platform" / "skills"
+RUNNER = PROJECT / "apps" / "server" / "src" / "infrastructure" / "claude_runner.py"
+ROOT_SANDBOX_LOG = "服务以 root 运行"  # runbook 让人按这行启动日志判断 root 放行是否生效
 # 某台机器的事实不进技能(命令里现场探测):线上用户主目录、线上公网 IP、写死的 Python 小版本
 _MACHINE_BOUND = ("/home/admin", "8.218.79.152", "python3.12", ".local/lib/python")
 
@@ -89,8 +91,7 @@ def test_should_name_real_unit_and_default_ports_when_describing_topology() -> N
 
 
 def test_should_reference_every_platform_pack_by_path() -> None:
-    runner = PROJECT / "apps" / "server" / "src" / "infrastructure" / "claude_runner.py"
-    tree = ast.parse(runner.read_text(encoding="utf-8"))
+    tree = ast.parse(RUNNER.read_text(encoding="utf-8"))
     packs = next(ast.literal_eval(n.value) for n in ast.walk(tree)
                  if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
                  and n.target.id == "PLATFORM_PACKS" and n.value is not None)
@@ -112,3 +113,14 @@ def test_should_invoke_every_bundled_script_through_python3() -> None:
     used = set(re.findall(r"python3 \.claude/skills/open-go-work-deploy/scripts/([a-z_]+\.py)", text))
     entries = {p.name for p in (SKILL_DIR / "scripts").glob("*.py") if p.name != "skill_common.py"}
     assert used == entries, (sorted(used), sorted(entries))
+
+
+def test_should_describe_root_sandbox_env_when_runner_injects_it() -> None:
+    """runbook 按变量名与启动日志排查 root 放行(CC 侧判定会随升级变):两者必须仍是代码真值。"""
+    source = RUNNER.read_text(encoding="utf-8")
+    env = next(ast.literal_eval(n.value) for n in ast.walk(ast.parse(source))
+               if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "_ROOT_SANDBOX_ENV" for t in n.targets))
+    text = _skill_text()
+    assert all(f"{key}={value}" in text for key, value in env.items()), env
+    assert ROOT_SANDBOX_LOG in source and ROOT_SANDBOX_LOG in text

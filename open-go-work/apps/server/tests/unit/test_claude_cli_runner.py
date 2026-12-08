@@ -97,13 +97,19 @@ class _FakeReader:
 
 
 class _FakeStdin:
-    """stdin 桩:池路径 submit 写行用;one-shot 不读,无害。"""
+    """stdin 桩:池路径 submit 写行用;one-shot 起进程后即关(closed 记录)。"""
+
+    def __init__(self) -> None:
+        self.closed = False
 
     def write(self, data: bytes) -> None:
         pass
 
     async def drain(self) -> None:
         return None
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class FakeProc:
@@ -926,3 +932,36 @@ async def test_should_skip_platform_pack_when_missing(monkeypatch, tmp_path):
                                  pack_root=tmp_path / "packs"))
     await r.run("hi")
     assert "--plugin-dir" not in calls[0]
+
+
+# CC 拒绝 root 跑 bypassPermissions,除非声明身处有意隔离的环境(2.1.322 源码
+# isRootOutsideDeliberateSandbox:uid==0 且 IS_SANDBOX!="1")。本测试进程可能
+# 继承了宿主的 IS_SANDBOX(以 root 跑的 CC 会话即如此),先剥掉才测得出真红。
+@pytest.mark.parametrize("persistent", ["1", "0"], ids=["池路径", "one-shot"])
+async def test_should_inject_is_sandbox_when_service_runs_as_root(monkeypatch, persistent):
+    monkeypatch.setenv("OGW_CC_PERSISTENT", persistent)
+    monkeypatch.delenv("IS_SANDBOX", raising=False)
+    monkeypatch.setattr("infrastructure.claude_runner.os.geteuid", lambda: 0)
+    _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    r = ClaudeCliRunner(settings())
+    await r.run("问题", new_session_id="sid-root", permission_mode="bypassPermissions")
+    await r.close_pool()
+    assert envs[0] is not None and envs[0].get("IS_SANDBOX") == "1"
+
+
+async def test_should_not_inject_is_sandbox_when_service_runs_as_non_root(monkeypatch):
+    """非 root 部署(如线上 admin 用户)行为不变:不替 CC 声明沙箱。"""
+    monkeypatch.delenv("IS_SANDBOX", raising=False)
+    monkeypatch.setattr("infrastructure.claude_runner.os.geteuid", lambda: 1000)
+    _calls, envs = make_runner(monkeypatch, [FakeProc(0, stdout=OK_JSON)])
+    await ClaudeCliRunner(settings()).run("问题", permission_mode="bypassPermissions")
+    assert "IS_SANDBOX" not in (envs[0] or {})
+
+
+async def test_should_close_stdin_when_one_shot_spawned(monkeypatch):
+    """one-shot 的 prompt 走命令行:stdin 管道不关,CC 干等 3 秒并告警
+    "no stdin data received in 3s"(实测 2.1.322);起进程后立即关 = 无管道输入。"""
+    proc = FakeProc(0, stdout=OK_JSON)
+    make_runner(monkeypatch, [proc])
+    await ClaudeCliRunner(settings()).run("问题")
+    assert proc.stdin.closed

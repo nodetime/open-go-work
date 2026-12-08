@@ -36,6 +36,7 @@ class _FakeStdin:
     def __init__(self) -> None:
         self.written: list[bytes] = []
         self.broken = False
+        self.closed = False
 
     def write(self, data: bytes) -> None:
         if self.broken:
@@ -44,6 +45,9 @@ class _FakeStdin:
 
     async def drain(self) -> None:
         return None
+
+    def close(self) -> None:  # one-shot 降级路径起进程后即关 stdin
+        self.closed = True
 
 
 class _FakeProc:

@@ -23,6 +23,14 @@ is-active 不算数。看带管理台 key 的 `/api/build`,commit 不等于目�
 - 网关刚起来但服务启动时探测失败(常见于机器重启:服务可能比网关容器先起来,启动时只探测约 10 秒、之后不再重试):设置页模型页「同步」,或带 key 调 `POST /api/gateway/start`。
 - 模型 404:模型别名必须和网关里的一致;`./ogw models` 以 models.toml 为准重新同步。
 
+## 对话报「claude 退出码 1 … cannot be used with root/sudo privileges」
+
+服务以 root 运行时,CC 拒绝 bypassPermissions,除非子进程环境带 `IS_SANDBOX=1`。平台在 `claude_runner.py` 拉起 CC 的唯一入口(`_spawn`)统一注入,服务启动日志会有一行「服务以 root 运行:claude 子进程注入 …」。
+
+- 没有这行日志:跑的还是旧代码,按「重启后界面像没更新」一节核对 `/api/build`。
+- 有这行日志仍报错:CC 升级改了判定条件。在 CC 可执行文件里搜 `isRootOutsideDeliberateSandbox` 看新条件,改 `claude_runner._ROOT_SANDBOX_ENV`;改不动就换非 root 用户部署。
+- 同一条报错里的「no stdin data received in 3s」是旧版 one-shot 没关 stdin 的附带警告,新版已修。
+
 ## 设置页 OSS「脚本缺失」或分享失败
 
 - 脚本随仓库在 `apps/server/packs/platform/skills/oss-share/scripts/oss-share.py`;缺了说明仓库不完整或包结构改了没同步 `oss_admin.OSS_SHARE_SCRIPT`。

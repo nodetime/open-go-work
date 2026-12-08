@@ -636,6 +636,18 @@ class _PooledSession:
                 t.future.set_exception(fatal(msg))
 
 
+# CC 拒绝以 root 跑 bypassPermissions,除非进程声明身处有意隔离的环境(2.1.322 源码
+# isRootOutsideDeliberateSandbox:非 Windows、uid==0、IS_SANDBOX!="1")。以 root 部署
+# (WSL/容器/单用户机)是部署方的选择,由平台在 spawn 处替 CC 声明;非 root 部署不注入。
+_ROOT_SANDBOX_ENV = {"IS_SANDBOX": "1"}
+
+
+def _root_sandbox_env() -> dict[str, str]:
+    """服务以 root 运行时 CC 子进程需要的放行声明;非 root 或无 euid 的平台为空。"""
+    geteuid = getattr(os, "geteuid", None)
+    return dict(_ROOT_SANDBOX_ENV) if geteuid is not None and geteuid() == 0 else {}
+
+
 def _project_env(cwd: str) -> dict[str, str]:
     """项目 .claude/settings.json 的 env 段 → 进程 env(项目自描述透传)。
 
@@ -717,6 +729,9 @@ class ClaudeCliRunner:
         self._sweeper_task: asyncio.Task | None = None
         # 最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd):「复制调度全貌」用
         self._last_dispatch: dict | None = None
+        if _root_sandbox_env():  # 绕过 CC 自带的 root 检查属安全相关行为:启动留痕
+            logger.info("服务以 root 运行:claude 子进程注入 %s,否则 CC 拒绝 bypassPermissions",
+                        _ROOT_SANDBOX_ENV)
 
     def pool_link(self, sid: str) -> dict | None:
         """当前会话与 CC 的长链接状态(ADR-004 池的观察口):
@@ -989,15 +1004,16 @@ class ClaudeCliRunner:
 
         项目 .claude/settings.json 的 env 段自动合并(CC 启动期变量如 OTEL
         exporter 读的是进程 env,settings 块自身注入时机太晚——2026-10-19 实案)。
+        root 部署的沙箱声明垫底(见 _root_sandbox_env):三条 spawn 路径一处收口。
         """
-        merged = _project_env(cwd)
+        merged = {**_root_sandbox_env(), **_project_env(cwd)}
         if env:
             merged.update(env)  # 调用方显式 env 优先(网关切换等)
         try:
             return await asyncio.create_subprocess_exec(
                 *args,
                 cwd=cwd,
-                stdin=asyncio.subprocess.PIPE,  # 池进程的喂食通道(one-shot 不读,无害)
+                stdin=asyncio.subprocess.PIPE,  # 池进程的喂食通道;one-shot 起进程后即关(见 _exec)
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env={**os.environ, **merged} if merged else None,  # 合并 os.environ:PATH 等不丢
@@ -1355,6 +1371,10 @@ class ClaudeCliRunner:
         env = {**(env or {}),
                "OGW_CC_SID": session_id or new_session_id or ""}
         proc = await self._spawn(args, cwd or str(self._s.claude_cwd), env)
+        # prompt 已走命令行:stdin 管道不关,CC 会干等 3 秒再开跑并告警(实测 2.1.322
+        # "no stdin data received in 3s");立即关闭 = 声明没有管道输入
+        if proc.stdin is not None:
+            proc.stdin.close()
         self._active[id(proc)] = (proc, session_id or new_session_id)
         _mark_started(recorder)  # 进程已起=已交给 CC(此路径 prompt 走命令行,无 stdin)
 

@@ -199,6 +199,7 @@ cd "$REPO" && git pull --ff-only && ./ogw up      # 幂等:同步依赖、构建
 | 半稳定 | 配套脚本 `scripts/*.py` 的依赖:`stack_lib` / `shell` / `supervisor` 的常量,`update.py` 输出的关键字,接口 `/health`、`/api/build`、`/api/im-busy`、`/api/models` | `deploy/local/`、`deploy/update.py`、服务路由 | 这些改名或改格式 | 单测:脚本纯逻辑、Python 3.8 语法、`verify.py` 依赖的关键字必须仍在 `update.py` 里 |
 | 易变 | 最低版本与安装命令 | `deploy/local/stack_lib.py` 的 `REQUIREMENTS` | 依赖升级 | 单测:本技能版本表、根 README、`deploy/deps.py` 的 nvm 大版本、CI 的 `node-version` 都必须与之一致 |
 | 易变 | 网关镜像 digest | `deploy/local/compose.yaml` | 升级网关 | 本技能不抄写,现查 |
+| 易变 | 以 root 运行时 CC 放行 bypassPermissions 的条件(现为 `IS_SANDBOX=1`) | `claude_runner._ROOT_SANDBOX_ENV` | CC 升级改判定 | 单测:本技能写的变量与启动日志必须与代码一致;CC 侧判定按 runbook 现查 |
 | 易变 | 某台机器的事实:仓库路径、node 目录、unit 覆盖配置(线上曾把优雅关停改为 10 秒)、网关是否手工编排 | 那台机器的现场 | 随时 | 本技能不写死,命令里现场探测;执行前用 `systemctl --user cat open-go-work`、`docker ps` 核对 |
 
 规则:改了上表任何「单一来源」,在同一个提交里更新本技能;标了单测的行由 `deploy/local/tests/` 下的 `test_deploy_skill.py` 与 `test_skill_scripts.py` 兜底,其余靠评审。本技能只此一份,就在仓库根 `.claude/skills/open-go-work-deploy/`。最后核实:2026-12-08。
