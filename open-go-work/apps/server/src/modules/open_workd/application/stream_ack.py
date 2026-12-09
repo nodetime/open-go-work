@@ -1,4 +1,8 @@
-"""session.output 去重与 ack 节奏(本分支只收不存:持久化在后续分支)。"""
+"""session.output 去重与 ack 节奏(本分支只收不存:持久化在后续分支)。
+
+ChannelAckState 是单条连接内的状态;StreamCursorBook 是进程级游标,跨重连存活,
+新连接据它续上连续前缀与重放起点。
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -17,6 +21,16 @@ class ChannelAckState:
     acked: int = 0
     last_ack_at: float | None = None
     _ahead: set[int] = field(default_factory=set)
+
+    @classmethod
+    def resumed_from(cls, cursor: int) -> ChannelAckState:
+        """从进程级游标续接。
+
+        acked 故意留 0:上一条连接可能已收到 cursor 但没来得及 ack 就断了,
+        新连接要把 cursor 重新确认一次,否则节点游标停在旧值、已结束通道永远无法清理。
+        节点端 ack 取 MAX,重复确认无害。
+        """
+        return cls(contiguous=cursor)
 
     def accept(self, seq: int) -> bool:
         """返回是否为新数据;重复(含重发)返回 False 且不计数。"""
@@ -46,3 +60,23 @@ class ChannelAckState:
         self.last_ack_at = now
         self.acked = self.contiguous
         return self.contiguous
+
+
+class StreamCursorBook:
+    """进程级(内存)游标:node_id + channel -> 控制面已收到的最大连续 seq。
+
+    只在同一服务进程内跨重连存活;进程重启后为空,由 node.hello 上报的通道触发从 0 重放。
+    """
+
+    def __init__(self) -> None:
+        self._cursors: dict[tuple[int, str], int] = {}
+
+    def get(self, node_id: int, channel: str) -> int | None:
+        return self._cursors.get((node_id, channel))
+
+    def record(self, node_id: int, channel: str, contiguous: int) -> None:
+        key = (node_id, channel)
+        self._cursors[key] = max(self._cursors.get(key, 0), contiguous)
+
+    def forget(self, node_id: int, channel: str) -> None:
+        self._cursors.pop((node_id, channel), None)

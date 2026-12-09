@@ -5,6 +5,7 @@
 控制面须显式开启 open_workd_allow_doctor_fake 才接受,这是该开关的唯一合法使用场景。
 节点进程退出(stale)后再启动一次并再次 assess + stream.resume:回执跨进程持久,
 请求 id 必须全局唯一,重启后的命令才会真正执行而不是命中旧回执。
+重连时控制面按进程级游标(而非 0)发起重放,确认继续推进到新的最大 seq。
 """
 from __future__ import annotations
 
@@ -40,6 +41,7 @@ ADMIN_KEY = "e2e-admin-key"
 NODE_NAME = "e2e-node"
 CHANNEL = "e2e-channel"
 SEED_LINES = 3
+MORE_LINES = 4
 STALE_AFTER_SEC = 2
 ONLINE_TIMEOUT_SEC = 15.0
 ACK_TIMEOUT_SEC = 10.0
@@ -183,6 +185,42 @@ def _cli(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _seed(env: dict[str, str], count: int) -> None:
+    seed_env = {
+        **env,
+        "OPEN_WORKD_SRC_URL": (OPEN_WORKD_ROOT / "src").as_uri() + "/",
+        "SEED_CHANNEL": CHANNEL,
+        "SEED_COUNT": str(count),
+    }
+    seeded = subprocess.run(
+        ["node", "--input-type=module", "-e", SEED_SCRIPT],
+        env=seed_env, capture_output=True, text=True, timeout=CLI_TIMEOUT_SEC, check=False,
+    )
+    assert seeded.returncode == 0, seeded.stderr
+
+
+def _record_resumes(plane: ControlPlane) -> list[dict[str, Any]]:
+    """包一层注册表 request,记录控制面自己发起的 stream.resume 参数。"""
+    calls: list[dict[str, Any]] = []
+    original = plane.service.registry.request
+
+    async def recording(node_id: int, method: str, params: dict[str, Any], timeout: float) -> Any:
+        if method == "stream.resume":
+            calls.append(dict(params))
+        return await original(node_id, method, params, timeout)
+
+    plane.service.registry.request = recording  # type: ignore[method-assign]
+    return calls
+
+
+def _wait_acked(env: dict[str, str], target: int) -> int:
+    # 控制面周期 flusher 约 1 秒确认一次;节点侧游标是控制面确认到位的唯一外部证据
+    return _wait_until(
+        lambda: (seq if (seq := _acked_seq(env)) == target else None),
+        ACK_TIMEOUT_SEC, f"node acked_seq == {target}",
+    )
+
+
 def _acked_seq(env: dict[str, str]) -> int | None:
     status = _cli(env, "status")
     match = re.search(rf"{CHANNEL}: max_seq=\d+ acked_seq=(\d+)", status.stdout)
@@ -266,17 +304,8 @@ def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_re
     assert enrolled.returncode == 0, enrolled.stderr
     node_id = int(re.search(r"node_id=(\d+)", enrolled.stdout).group(1))  # type: ignore[union-attr]
 
-    seed_env = {
-        **env,
-        "OPEN_WORKD_SRC_URL": (OPEN_WORKD_ROOT / "src").as_uri() + "/",
-        "SEED_CHANNEL": CHANNEL,
-        "SEED_COUNT": str(SEED_LINES),
-    }
-    seeded = subprocess.run(
-        ["node", "--input-type=module", "-e", SEED_SCRIPT],
-        env=seed_env, capture_output=True, text=True, timeout=CLI_TIMEOUT_SEC, check=False,
-    )
-    assert seeded.returncode == 0, seeded.stderr
+    _seed(env, SEED_LINES)
+    resumes = _record_resumes(control_plane)
 
     with _node_process(env):
         _wait_running(control_plane, node_id)
@@ -285,27 +314,30 @@ def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_re
             "stream.resume", node_id, {"channel": CHANNEL, "after_seq": 0}
         )
         assert resumed == {"replayed": SEED_LINES}
-        # 控制面周期 flusher 约 1 秒确认一次;节点侧游标是控制面确认到位的唯一外部证据
-        acked = _wait_until(
-            lambda: (seq if (seq := _acked_seq(env)) == SEED_LINES else None),
-            ACK_TIMEOUT_SEC, "node acked_seq == 3",
-        )
-        assert acked == SEED_LINES
+        assert _wait_acked(env, SEED_LINES) == SEED_LINES
+        # 本进程首次见到该通道:hello 后控制面自己从 0 发起重放
+        assert {"channel": CHANNEL, "after_seq": 0} in resumes
 
         assessed = _assess(control_plane, node_id)
         assert assessed["verdict"] == "ready"
         assert [item["id"] for item in assessed["items"]] == ["doctor_fake"]
 
     _wait_stale(control_plane, node_id)
+    # 断线期间节点继续产出 4..7;重连后控制面须从游标 3 续上,否则连续前缀停在 0、永不再 ack
+    _seed(env, MORE_LINES)
+    total = SEED_LINES + MORE_LINES
+    resumes.clear()
 
     # 重启后同一节点再次被请求:命令回执跨进程持久,若请求 id 每连接从头计数,
     # 这里的 assess 会拿到上一轮 stream.resume 的旧回执(502),resume 也不会真正重放
     with _node_process(env):
         _wait_running(control_plane, node_id)
+        assert _wait_acked(env, total) == total
+        assert resumes == [{"channel": CHANNEL, "after_seq": SEED_LINES}]
         reassessed = _assess(control_plane, node_id)
         assert reassessed["verdict"] == "ready"
         assert [item["id"] for item in reassessed["items"]] == ["doctor_fake"]
         resumed_again = control_plane.call(
             "stream.resume", node_id, {"channel": CHANNEL, "after_seq": 0}
         )
-        assert resumed_again == {"replayed": SEED_LINES}
+        assert resumed_again == {"replayed": total}

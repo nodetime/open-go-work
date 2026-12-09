@@ -586,6 +586,75 @@ def test_should_ack_pending_channel_when_stream_resume_completes(env: Env) -> No
     assert ack["params"] == {"channel": "c1", "seq": 3}
 
 
+def next_request(ws: WebSocketTestSession) -> dict[str, Any]:
+    """跳过周期 ack,取下一条控制面请求。"""
+    while True:
+        frame: dict[str, Any] = ws.receive_json()
+        if "id" in frame:
+            return frame
+
+
+def acks_until(ws: WebSocketTestSession, target: int) -> list[int]:
+    """收集 ack 直到确认到 target;缺陷存在时这里会一直等,由用例整体超时暴露。"""
+    seqs: list[int] = []
+    while not seqs or seqs[-1] < target:
+        frame = ws.receive_json()
+        if frame.get("method") == "stream.ack":
+            seqs.append(frame["params"]["seq"])
+    return seqs
+
+
+def ack_prefix(env: Env, node: Node, channel: str, last: int) -> None:
+    """第一条连接:收齐 1..last 并等到确认,随后断开。"""
+    with env.live(node) as ws:
+        for seq in range(1, last + 1):
+            notify(ws, "session.output", output(channel, seq))
+        assert acks_until(ws, last)[-1] == last
+
+
+def test_should_keep_acking_new_data_when_node_reconnects_after_acked_prefix(
+    flush_env: Env,
+) -> None:
+    node = flush_env.enroll()
+    ack_prefix(flush_env, node, "c1", 3)
+    with flush_env.live(node) as ws:
+        for seq in (4, 5, 6, 7):
+            notify(ws, "session.output", output("c1", seq))
+        seqs = acks_until(ws, 7)
+    assert seqs[-1] == 7
+
+
+def test_should_resume_from_zero_when_server_has_no_cursor_for_reported_channel(env: Env) -> None:
+    with env.live(env.enroll(), channels=[{"channel": "c1", "max_seq": 5}]) as ws:
+        request = next_request(ws)
+    assert (request["method"], request["params"]) == (
+        "stream.resume", {"channel": "c1", "after_seq": 0})
+
+
+def test_should_resume_after_cursor_when_reconnecting_within_same_process(env: Env) -> None:
+    node = env.enroll()
+    ack_prefix(env, node, "c1", 3)
+    with env.live(node, channels=[{"channel": "c1", "max_seq": 7}]) as ws:
+        request = next_request(ws)
+    assert request["params"] == {"channel": "c1", "after_seq": 3}
+
+
+def test_should_resume_from_zero_when_cursor_ahead_of_node_max_seq(env: Env) -> None:
+    node = env.enroll()
+    ack_prefix(env, node, "c1", 3)
+    # 节点库被重建,流从头再来:旧游标 3 不能沿用,否则新 seq 1..3 会被当成重复丢弃
+    with env.live(node, channels=[{"channel": "c1", "max_seq": 2}]) as ws:
+        request = next_request(ws)
+    assert request["params"] == {"channel": "c1", "after_seq": 0}
+
+
+def test_should_continue_contiguous_prefix_when_state_resumed_from_cursor() -> None:
+    state = ChannelAckState.resumed_from(3)
+    accepted = [state.accept(seq) for seq in (3, 4, 5, 6, 7)]
+    assert (accepted, state.contiguous, state.has_pending_ack()) == (
+        [False, True, True, True, True], 7, True)
+
+
 def test_should_stop_flusher_when_connection_closes(flush_env: Env) -> None:
     async def flusher_tasks() -> int:
         return sum(1 for t in asyncio.all_tasks() if "_ack_flusher" in repr(t.get_coro()))

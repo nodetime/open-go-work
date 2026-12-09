@@ -12,7 +12,7 @@ import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -30,10 +30,11 @@ from modules.open_workd.application.rpc import (
     encode_notification,
     encode_success,
 )
-from modules.open_workd.application.stream_ack import ChannelAckState
+from modules.open_workd.application.stream_ack import ChannelAckState, StreamCursorBook
 from modules.open_workd.domain.handshake import MS_PER_SECOND, HandshakeRejected, verify_auth
 from modules.open_workd.domain.node import (
     NODE_REPORTABLE_STATES,
+    OpenWorkdError,
     assessment_items_json,
     cap_reported_state,
     compute_verdict,
@@ -57,6 +58,8 @@ from modules.open_workd.domain.protocol import (
     Rejected,
     SessionOutputParams,
     StreamAckParams,
+    StreamResumeParams,
+    StreamResumeResult,
 )
 from modules.open_workd.domain.protocol_gen import (
     ErrorResponse,
@@ -72,6 +75,8 @@ CLOSE_POLICY_VIOLATION = 1008
 NONCE_BYTES = 32
 ACK_BATCH_SIZE = 64
 ACK_INTERVAL_SECONDS = 1.0
+# 重放受节点磁盘读与链路背压约束,远比普通请求慢
+RESUME_TIMEOUT_SECONDS = 300.0
 METHOD_STREAM_RESUME = "stream.resume"
 METHOD_NODE_HELLO = "node.hello"
 STATE_RUNNING = "running"
@@ -87,6 +92,7 @@ class SessionConfig:
     signature_window: int = SIGNATURE_WINDOW_SECONDS
     ack_batch_size: int = ACK_BATCH_SIZE
     ack_interval: float = ACK_INTERVAL_SECONDS
+    resume_timeout: float = RESUME_TIMEOUT_SECONDS
 
 
 @dataclass
@@ -95,6 +101,9 @@ class _Context:
     channels: dict[str, ChannelAckState]
     # 本连接是否已完成 node.hello:之前的任何方法都拒绝,版本与伪造评估闸门不可绕过
     hello_done: bool = False
+    # hello 应答发出后才下发的重放:(channel, after_seq);节点在拿到 hello 结果前不处理请求
+    pending_resumes: list[tuple[str, int]] = field(default_factory=list)
+    background: set[asyncio.Task[None]] = field(default_factory=set)
 
 
 Handler = Callable[["NodeSessionHandler", _Context, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -119,9 +128,11 @@ class NodeSessionHandler:
         monotonic: Callable[[], float] = time.monotonic,
         *,
         allow_doctor_fake: bool = False,
+        cursors: StreamCursorBook | None = None,
     ) -> None:
         self._store = store
         self._registry = registry
+        self._cursors = cursors or StreamCursorBook()
         self._config = config or SessionConfig()
         self._clock = clock
         self._monotonic = monotonic
@@ -143,10 +154,12 @@ class NodeSessionHandler:
             try:
                 await self._rpc_loop(ctx)
             finally:
-                # 先停 flusher 再摘注册:断线后不得再向已关闭的连接发 ack
-                flusher.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await flusher
+                # 先停 flusher 与重放再摘注册:断线后不得再向已关闭的连接发 ack/请求
+                for task in (flusher, *ctx.background):
+                    task.cancel()
+                for task in (flusher, *ctx.background):
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
                 self._registry.unregister(link)
         except ConnectionClosed:
             logger.debug("open-workd connection closed by peer")
@@ -236,6 +249,7 @@ class NodeSessionHandler:
             return True
         if request_id is not None:
             await ctx.link.send_text(encode_success(request_id, result))
+        self._start_pending_resumes(ctx)
         return True
 
     # ------------------------------------------------------------ 方法处理
@@ -274,6 +288,7 @@ class NodeSessionHandler:
             verdict.value,
             assessment_items_json(hello.assessment.items),
         )
+        self._plan_resumes(ctx, hello)
         if not ctx.hello_done:
             ctx.hello_done = True
             await self._registry.register(ctx.link)
@@ -291,8 +306,9 @@ class NodeSessionHandler:
 
     async def _on_session_output(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
         output = _parse_params(SessionOutputParams, params)
-        channel = ctx.channels.setdefault(output.channel, ChannelAckState())
+        channel = self._channel_state(ctx, output.channel)
         if channel.accept(output.seq):
+            self._cursors.record(ctx.link.node_id, output.channel, channel.contiguous)
             now = self._monotonic()
             if channel.should_ack(now, self._config.ack_batch_size, self._config.ack_interval):
                 ack = StreamAckParams(channel=output.channel, seq=channel.mark_acked(now))
@@ -300,6 +316,65 @@ class NodeSessionHandler:
                     encode_notification("stream.ack", ack.model_dump(mode="json"))
                 )
         return {}
+
+    def _channel_state(self, ctx: _Context, channel: str) -> ChannelAckState:
+        """本连接的通道状态从进程级游标续接:否则重连后连续前缀从 0 起,永远等不到 1..cursor。"""
+        state = ctx.channels.get(channel)
+        if state is None:
+            cursor = self._cursors.get(ctx.link.node_id, channel) or 0
+            state = ChannelAckState.resumed_from(cursor)
+            ctx.channels[channel] = state
+        return state
+
+    def _plan_resumes(self, ctx: _Context, hello: NodeHelloParams) -> None:
+        """按 hello 上报的通道决定重放起点:有游标从游标续,无游标(进程重启)从 0 重放。"""
+        node_id = ctx.link.node_id
+        for reported in hello.channels:
+            cursor = self._cursors.get(node_id, reported.channel)
+            if cursor is not None and cursor > reported.max_seq:
+                # 节点流比控制面记得的还短(节点库被重建):旧游标会吞掉新 seq,作废后从 0 重放
+                logger.warning(
+                    "open-workd node %s channel %s cursor %s ahead of node max_seq %s, reset",
+                    node_id, reported.channel, cursor, reported.max_seq,
+                )
+                self._cursors.forget(node_id, reported.channel)
+                ctx.channels.pop(reported.channel, None)
+                cursor = None
+            after_seq = cursor or 0
+            self._channel_state(ctx, reported.channel)
+            if reported.max_seq > after_seq:
+                ctx.pending_resumes.append((reported.channel, after_seq))
+
+    def _start_pending_resumes(self, ctx: _Context) -> None:
+        # 必须在独立任务里等应答:应答由本连接的 RPC 循环分发,在循环里 await 会死锁
+        while ctx.pending_resumes:
+            channel, after_seq = ctx.pending_resumes.pop(0)
+            task = asyncio.create_task(self._resume(ctx, channel, after_seq))
+            ctx.background.add(task)
+            task.add_done_callback(ctx.background.discard)
+
+    async def _resume(self, ctx: _Context, channel: str, after_seq: int) -> None:
+        node_id = ctx.link.node_id
+        params = StreamResumeParams(channel=channel, after_seq=after_seq)
+        try:
+            raw = await self._registry.request(
+                node_id,
+                METHOD_STREAM_RESUME,
+                params.model_dump(mode="json"),
+                self._config.resume_timeout,
+            )
+            replayed = StreamResumeResult.model_validate(raw).replayed
+        except (OpenWorkdError, ValidationError) as exc:
+            # 不重试:下次重连的 hello 会按同一游标再发起;数据仍在节点盘上,不会丢
+            logger.warning(
+                "open-workd node %s stream.resume channel=%s after_seq=%s failed: %s",
+                node_id, channel, after_seq, type(exc).__name__,
+            )
+            return
+        logger.info(
+            "open-workd node %s stream.resume channel=%s after_seq=%s replayed=%s",
+            node_id, channel, after_seq, replayed,
+        )
 
     async def _ack_flusher(self, ctx: _Context) -> None:
         """周期兜底:不足批量的通道尾部也必须被确认,否则节点永远等不到 ack。"""

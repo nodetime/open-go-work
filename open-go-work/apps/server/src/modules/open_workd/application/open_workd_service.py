@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry
 from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
+from modules.open_workd.application.stream_ack import StreamCursorBook
 from modules.open_workd.domain.node import (
     AssessmentBlocked,
     DoctorFakeRejected,
@@ -72,8 +73,15 @@ class OpenWorkdService:
         self._clock = clock
         self._assess_timeout = assess_timeout
         self._allow_doctor_fake = allow_doctor_fake
+        # 服务级而非连接级:重连后的新连接要从这里续上连续前缀与重放起点
+        self.stream_cursors = StreamCursorBook()
         self._sessions = NodeSessionHandler(
-            store, self.registry, session_config, clock, allow_doctor_fake=allow_doctor_fake
+            store,
+            self.registry,
+            session_config,
+            clock,
+            allow_doctor_fake=allow_doctor_fake,
+            cursors=self.stream_cursors,
         )
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:
