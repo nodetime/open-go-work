@@ -49,6 +49,14 @@ test("往返不变式:extract(serialize(text, quotes)) 深等于原输入", () =
       ],
     },
     { text: "", quotes: [{ path: "deliver/a.md", from: 0, to: 0, text: "", variant: "file" }] },
+    // 目录引用(项目空间拖入):LS 语义,与文件引用混排往返对称
+    {
+      text: "看看这个目录",
+      quotes: [
+        { path: "deliver/a.md", from: 0, to: 0, text: "", variant: "file" },
+        { path: "repos/demo", from: 0, to: 0, text: "", variant: "dir" },
+      ],
+    },
   ]
   for (const g of groups) {
     assert.deepEqual(extractQuotes(serializeQuotes(g.text, g.quotes)), {
@@ -68,6 +76,17 @@ test("整文件引用头格式:拖入文件无引文块,头行自含 Read 指令
   assert.equal(quoteLabel(q), "routes.py")
   assert.equal(quoteIcon(q), "📎")
   assert.equal(quoteSource(q), "从项目空间拖入的文件引用")
+})
+
+test("目录引用头格式:LS/Glob 语义(Read 读不了目录)", () => {
+  const q: FileQuote = { path: "repos/demo", from: 0, to: 0, text: "", variant: "dir" }
+  assert.equal(
+    serializeQuotes("看下这个目录", [q]),
+    "看下这个目录\n(引用 repos/demo 目录,请用 LS/Glob 工具浏览其中文件再按需 Read)",
+  )
+  assert.equal(quoteLabel(q), "demo/")
+  assert.equal(quoteIcon(q), "📁")
+  assert.equal(quoteSource(q), "从项目空间拖入的目录引用(LS 浏览)")
 })
 
 test("行号引用头格式:块追加在文本后,每行前缀 \"> \"", () => {

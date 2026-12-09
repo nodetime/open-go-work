@@ -294,19 +294,28 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           onDrop={(e) => {
             e.preventDefault()
             setFileDragOver(false)
-            // 项目空间拖入(ogw MIME)优先:转引用 chip(CC 自己 Read,精准提示词);
-            // 否则是本地系统文件,走原有上传路径
+            // 项目空间拖入(ogw MIME)优先:转引用 chip(CC 自己 Read/LS,精准
+            // 提示词);否则是本地系统文件,走原有上传路径。元素兼容两种形态:
+            // 旧版纯 string(文件)与新版 {path, dir}(目录引用语义不同)
             const raw = e.dataTransfer.getData("application/x-ogw-file-paths")
             let handled = false
             if (raw) {
               try {
-                const paths = JSON.parse(raw)
-                if (Array.isArray(paths) && paths.every((p) => typeof p === "string")) {
+                const items = JSON.parse(raw)
+                const norm = Array.isArray(items)
+                  ? items.map((x) =>
+                      typeof x === "string" ? { path: x, dir: false }
+                      : x && typeof x === "object" && typeof x.path === "string"
+                        ? { path: x.path, dir: x.dir === true }
+                        : null)
+                  : null
+                if (norm != null && norm.every((x) => x != null)) {
                   setQuotes((qs) => [
                     ...qs,
-                    ...paths
-                      .filter((p) => !qs.some((q) => q.path === p && q.variant === "file"))
-                      .map((p) => ({ path: p, from: 0, to: 0, text: "", variant: "file" as const })),
+                    ...norm
+                      .filter((x) => !qs.some((q) => q.path === x!.path && q.variant === (x!.dir ? "dir" : "file")))
+                      .map((x) => ({ path: x!.path, from: 0, to: 0, text: "",
+                                     variant: (x!.dir ? "dir" : "file") as "dir" | "file" })),
                   ])
                   handled = true
                 }

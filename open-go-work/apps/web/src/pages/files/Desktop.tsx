@@ -277,7 +277,8 @@ export function FilePanelDesktop({ source, onClose, pendingOpen, pendingDiff }: 
                     ev.dataTransfer.effectAllowed = "copy"
                     const p = fp.preview?.path
                     if (p == null) return
-                    ev.dataTransfer.setData("application/x-ogw-file-paths", JSON.stringify([p]))
+                    ev.dataTransfer.setData(
+                      "application/x-ogw-file-paths", JSON.stringify([{ path: p, dir: false }]))
                     ev.dataTransfer.setData("text/plain", p)
                   }}
                 >
@@ -392,13 +393,16 @@ export function FilePanelDesktop({ source, onClose, pendingOpen, pendingDiff }: 
                 <div
                   key={e.name}
                   className="group flex items-center gap-1.5 rounded-sm px-2 py-1 hover:bg-muted/50"
-                  title="拖到输入框可引用(精准提示词:让 CC 直接读这个文件)"
+                  title="拖到输入框可引用(精准提示词:让 CC 直接读这个文件/浏览这个目录)"
                   draggable
                   onDragStart={(ev) => {
                     // 学 Orca:自定义 MIME 带路径数组,消费端(输入卡 drop)转引用
-                    // chip;text/plain 兜底给不接受自定义类型的落点(如外部编辑器)
+                    // chip;目录带 dir 标志(引用语义不同:LS 浏览而非 Read)。
+                    // text/plain 兜底给不接受自定义类型的落点(如外部编辑器)
                     ev.dataTransfer.effectAllowed = "copy"
-                    ev.dataTransfer.setData("application/x-ogw-file-paths", JSON.stringify([fp.full(e.name)]))
+                    ev.dataTransfer.setData(
+                      "application/x-ogw-file-paths",
+                      JSON.stringify([{ path: fp.full(e.name), dir: e.is_dir }]))
                     ev.dataTransfer.setData("text/plain", fp.full(e.name))
                   }}
                 >
