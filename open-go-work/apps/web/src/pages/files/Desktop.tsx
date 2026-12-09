@@ -48,7 +48,7 @@ import {
 /** 文件栏桌面版:宿主页 flex 行尾的窄侧栏;tab 条(文件 [+ 仓库])+ 浏览/预览。
  *  侧栏宽度可拖(左缘把手,288~640px,localStorage 记忆)——文件名与
  *  源码行太宽截断的解法(2026-12-04 用户实报)。 */
-export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProps) {
+export function FilePanelDesktop({ source, onClose, pendingOpen, pendingDiff }: FilePanelProps) {
   const fp = useFilePanel(source)
   const panel = usePanelWidth({
     storageKey: "ogw_filepanel_w", def: 288, min: 288, max: 640, anchor: "right",
@@ -69,6 +69,13 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
     fp.openAt(pendingOpen.path, pendingOpen.line)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上注释
   }, [pendingOpen])
+
+  // 事件桥落点(每轮更改右键):挂载/变化即 openDiffFull——侧栏大 diff
+  useEffect(() => {
+    if (pendingDiff == null) return
+    void fp.openDiffFull(pendingDiff.rel, pendingDiff.sessionId, pendingDiff.turnNo, pendingDiff.abs)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 同上,identity 不稳
+  }, [pendingDiff])
 
   return (
     <aside
@@ -351,6 +358,9 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
                   content={fp.preview.content.content}
                   viewMode={fp.viewMode}
                   diffText={fp.diffText}
+                  diffHunks={fp.diffHunks}
+                  diffPartial={fp.diffPartial}
+                  diffLabel={fp.diffLabel}
                   projectId={source?.projectId}
                   highlight={fp.highlight}
                   syncTag={fp.fsOpen ? "fs" : "side"}
@@ -428,6 +438,9 @@ export function FilePanelDesktop({ source, onClose, pendingOpen }: FilePanelProp
           viewMode={fp.viewMode}
           setViewMode={fp.setViewMode}
           diffText={fp.diffText}
+          diffHunks={fp.diffHunks}
+          diffPartial={fp.diffPartial}
+          diffLabel={fp.diffLabel}
           projectId={source?.projectId}
           highlight={fp.highlight}
           onClose={() => fp.setFsOpen(false)}

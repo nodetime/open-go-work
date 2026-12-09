@@ -46,7 +46,7 @@ import {
 } from "./shared"
 
 /** 文件栏移动版:顶部 tab + 关闭,主体浏览/预览,操作按钮全收底部工具条。 */
-export function FilePanelMobile({ source, onClose, pendingOpen }: FilePanelProps) {
+export function FilePanelMobile({ source, onClose, pendingOpen, pendingDiff }: FilePanelProps) {
   const fp = useFilePanel(source)
   // 搜索框开合(与 Desktop 同款本地 UI 态):导航行换输入框,Esc/× 收起清词
   const [searchOpen, setSearchOpen] = useState(false)
@@ -63,6 +63,13 @@ export function FilePanelMobile({ source, onClose, pendingOpen }: FilePanelProps
     fp.openAt(pendingOpen.path, pendingOpen.line)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上注释
   }, [pendingOpen])
+
+  // 事件桥落点(每轮更改长按/右键,与 Desktop 同款):侧栏大 diff
+  useEffect(() => {
+    if (pendingDiff == null) return
+    void fp.openDiffFull(pendingDiff.rel, pendingDiff.sessionId, pendingDiff.turnNo, pendingDiff.abs)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 同上,identity 不稳
+  }, [pendingDiff])
   return (
     <aside className="fixed inset-0 z-40 flex flex-col bg-background px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-[calc(0.75rem+env(safe-area-inset-top))]">
       <input
@@ -285,6 +292,9 @@ export function FilePanelMobile({ source, onClose, pendingOpen }: FilePanelProps
                   content={fp.preview.content.content}
                   viewMode={fp.viewMode}
                   diffText={fp.diffText}
+                  diffHunks={fp.diffHunks}
+                  diffPartial={fp.diffPartial}
+                  diffLabel={fp.diffLabel}
                   projectId={source?.projectId}
                   highlight={fp.highlight}
                   syncTag={fp.fsOpen ? "fs" : "side"}
@@ -430,6 +440,9 @@ export function FilePanelMobile({ source, onClose, pendingOpen }: FilePanelProps
           viewMode={fp.viewMode}
           setViewMode={fp.setViewMode}
           diffText={fp.diffText}
+          diffHunks={fp.diffHunks}
+          diffPartial={fp.diffPartial}
+          diffLabel={fp.diffLabel}
           projectId={source?.projectId}
           highlight={fp.highlight}
           onClose={() => fp.setFsOpen(false)}

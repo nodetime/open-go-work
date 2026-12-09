@@ -5,6 +5,20 @@ import type { ChangedFile, DiffHunk } from "./sessionsApi"
 /** 默认显示的文件数,多出的折叠成「再显示 N 个文件」(与 Orca 一致) */
 export const VISIBLE_FILES = 20
 
+/** CC 工具入参里的绝对路径 → 项目相对路径(侧栏文件 API 只吃项目相对)。
+ *  cwd 兼容两种形态:/api/projects 现返回相对服务端根的路径(data/work/p1),
+ *  也可能出现绝对路径——相对形态按「/cwd/」完整段在绝对路径中定位。
+ *  不在项目内(如 ~/.claude 下的记忆文件)返回 null——调用方降级为纯 diff 视图。 */
+export function relToProject(abs: string, cwd?: string | null): string | null {
+  if (!cwd) return null
+  const root = cwd.endsWith("/") ? cwd.slice(0, -1) : cwd
+  const prefix = root.startsWith("/") ? root + "/" : "/" + root + "/"
+  const i = abs.indexOf(prefix)
+  if (i < 0) return null
+  const rel = abs.slice(i + prefix.length)
+  return rel || null
+}
+
 export interface ChangeTotals {
   added: number
   removed: number

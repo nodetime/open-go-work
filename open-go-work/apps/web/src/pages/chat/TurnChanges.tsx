@@ -1,10 +1,13 @@
 /** 每轮更改(参照 Orca「在回复下方显示每轮更改的文件及其行数」):
  *  一行合计「N 个已更改的文件 +A -R」,逐文件增删行数,点开按需拉取这一轮对它的 diff。
- *  合计、折叠与行号在 lib/turnChanges(纯函数,有单测),这里只管呈现与按需加载。 */
-import { useState } from "react"
+ *  合计、折叠与行号在 lib/turnChanges(纯函数,有单测),这里只管呈现与按需加载。
+ *  右键/长按文件条目 → 广播 ogw:open-diff:chat 页拉开文件侧栏,以轮快照 diff
+ *  落在大视图(卡片里的内嵌 diff 高度受限,看大改动憋屈)。 */
+import { useRef, useState } from "react"
 import { ChevronRight, FileDiff } from "lucide-react"
 import { fetchTurnDiff, type ChangedFile, type TurnDiff } from "@/lib/sessionsApi"
 import { changeTotals, diffRows, splitVisible } from "@/lib/turnChanges"
+import { HunksDiffView } from "@/pages/files/shared"
 import { cn } from "@/lib/utils"
 
 function LineDelta({ added, removed }: { added: number; removed: number }) {
@@ -22,41 +25,10 @@ type DiffState =
   | { kind: "error"; message: string }
   | { kind: "done"; diff: TurnDiff }
 
-function DiffView({ diff }: { diff: TurnDiff }) {
-  const rows = diffRows(diff.hunks)
-  if (rows.length === 0) {
-    return <p className="px-2 py-1 text-muted-foreground">没有可显示的差异</p>
-  }
-  return (
-    <div className="max-h-80 overflow-auto rounded-md bg-muted/40 py-1 font-mono text-[11px] leading-relaxed">
-      {rows.map((row) =>
-        row.kind === "gap" ? (
-          <div key={row.key} className="px-2 text-muted-foreground/60">
-            ...
-          </div>
-        ) : (
-          <div
-            key={row.key}
-            className={cn(
-              "flex min-w-0",
-              row.kind === "add" && "bg-grow/15",
-              row.kind === "del" && "bg-destructive/10",
-            )}
-          >
-            <span className="w-9 shrink-0 select-none pr-1 text-right text-muted-foreground/60">
-              {row.oldNo ?? ""}
-            </span>
-            <span className="w-9 shrink-0 select-none pr-1 text-right text-muted-foreground/60">
-              {row.newNo ?? ""}
-            </span>
-            <span className="w-3 shrink-0 select-none text-muted-foreground">
-              {row.kind === "add" ? "+" : row.kind === "del" ? "-" : ""}
-            </span>
-            <span className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-2">{row.text}</span>
-          </div>
-        ),
-      )}
-    </div>
+/** 广播侧栏大 diff(右键与长按共用):负载带绝对路径,消费端(chat 页)换算项目相对。 */
+function openInPane(sessionId: number, turnNo: number, abs: string) {
+  window.dispatchEvent(
+    new CustomEvent("ogw:open-diff", { detail: { abs, sessionId, turnNo } }),
   )
 }
 
@@ -68,6 +40,12 @@ function FileChangeRow({ sessionId, turnNo, file }: {
 }) {
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<DiffState>({ kind: "idle" })
+  // 长按计时器:500ms 到点即广播;移动/抬手即取消(滚动不吃长按)
+  const press = useRef<number | null>(null)
+  const cancelPress = () => {
+    if (press.current != null) window.clearTimeout(press.current)
+    press.current = null
+  }
   async function toggle() {
     const next = !open
     setOpen(next)
@@ -83,8 +61,19 @@ function FileChangeRow({ sessionId, turnNo, file }: {
     <li className="min-w-0">
       <button
         onClick={() => void toggle()}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          openInPane(sessionId, turnNo, file.path)
+        }}
+        onTouchStart={() => {
+          cancelPress()
+          press.current = window.setTimeout(
+            () => openInPane(sessionId, turnNo, file.path), 500)
+        }}
+        onTouchMove={cancelPress}
+        onTouchEnd={cancelPress}
         aria-expanded={open}
-        title={file.path}
+        title={`${file.path}\n左键:展开内嵌 diff;右键/长按:侧栏大 diff`}
         className="flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/50 active:bg-muted"
       >
         <ChevronRight
@@ -103,7 +92,15 @@ function FileChangeRow({ sessionId, turnNo, file }: {
           {state.kind === "error" && (
             <p className="px-2 py-1 text-destructive">diff 加载失败:{state.message}</p>
           )}
-          {state.kind === "done" && <DiffView diff={state.diff} />}
+          {state.kind === "done" &&
+            (diffRows(state.diff.hunks).length === 0 ? (
+              <p className="px-2 py-1 text-muted-foreground">没有可显示的差异</p>
+            ) : (
+              <HunksDiffView
+                hunks={state.diff.hunks}
+                className="max-h-80 rounded-md bg-muted/40 py-1"
+              />
+            ))}
         </div>
       )}
     </li>
@@ -128,6 +125,12 @@ export function TurnChanges({ sessionId, turnNo, files }: TurnChangesProps) {
         <span className="min-w-0 truncate">{files.length} 个已更改的文件</span>
         <LineDelta added={totals.added} removed={totals.removed} />
         {totals.partial && <span className="shrink-0 text-muted-foreground/70">部分差异</span>}
+        <span
+          className="ml-auto shrink-0 text-[10px] text-muted-foreground/50"
+          title="右键(手机长按)文件 → 侧栏大 diff"
+        >
+          右键放大
+        </span>
       </div>
       <ul className="space-y-0.5">
         {visible.map((file) => (

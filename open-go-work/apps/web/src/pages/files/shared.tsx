@@ -24,6 +24,9 @@ import { lineRange, parseDataLine } from "@/lib/quote"
 import { hlSegments } from "@/lib/searchHl"
 import { cn } from "@/lib/utils"
 import { QuotePopover } from "@/components/QuotePopover"
+import { fetchTurnDiff } from "@/lib/sessionsApi"
+import { diffRows } from "@/lib/turnChanges"
+import type { DiffHunk } from "@/lib/sessionsApi"
 
 /** 文件栏(Codex 风):数据源注入(项目工作区 / 插件目录同一套 UI)。
  *  浏览态 = 面包屑 + 目录列表,预览态 = 文件内容(文本可编辑/图片直显)。 */
@@ -52,6 +55,9 @@ export interface FilePanelProps {
    *  不能面板内监听——面板是 filesOpen 条件挂载,事件派发时面板可能
    *  还没挂,面板内监听会错过。null = 无待跳转。 */
   pendingOpen?: { path: string; line?: number } | null
+  /** 事件桥待开 diff 目标(每轮更改右键):同 pendingOpen 的下传模式,
+   *  消费端是 fp.openDiffFull(轮快照 diff 大视图)。 */
+  pendingDiff?: { rel: string | null; sessionId: number; turnNo: number; abs: string } | null
 }
 
 /** 仓库面板 Props 契约:两版共用。 */
@@ -68,15 +74,25 @@ export function useFilePanel(source: FileSource | null) {
   const [preview, setPreview] = useState<{ path: string; content: FileContent } | null>(null)
   const [viewMode, setViewMode] = useState<"preview" | "source" | "diff">("preview")
   const [diffText, setDiffText] = useState<string | null>(null) // null=未拉,=""=无改动
+  // 轮快照 diff(「每轮更改」右键进来的):非空时 diff 态优先渲染它——服务端
+  // 每轮自动提交,git 相对 HEAD 的未提交改动几乎恒空,看「这轮改了什么」
+  // 只能走轮快照。diffLabel 标注数据来源,不让用户猜在看什么。
+  const [diffHunks, setDiffHunks] = useState<DiffHunk[] | null>(null)
+  const [diffPartial, setDiffPartial] = useState(false)
+  const [diffLabel, setDiffLabel] = useState("")
   const [fsOpen, setFsOpen] = useState(false)
   // 跳转高亮行(openAt 设置;null=无)。CodeLines 按 highlight===行号 加高亮类,
   // 同时压制滚动记忆恢复一次——跳转定位优先于回到上次读到的位置
   const [highlight, setHighlight] = useState<number | null>(null)
 
-  /** 切换预览模式;切 diff 时懒拉该文件相对 HEAD 的改动(缓存到换文件)。 */
+  /** 切换预览模式;切 diff 时懒拉该文件相对 HEAD 的改动(缓存到换文件)。
+   *  已带轮快照 diff(右键进来的)则直接显示,不再走 git。 */
   function switchView(m: "preview" | "source" | "diff") {
     setViewMode(m)
-    if (m === "diff" && diffText == null && preview != null && source?.projectId != null) {
+    if (
+      m === "diff" && diffText == null && diffHunks == null &&
+      preview != null && source?.projectId != null
+    ) {
       fetchGitDiff(source.projectId, preview.path)
         .then((r) => setDiffText(r.diff))
         .catch(() => setDiffText(""))
@@ -86,6 +102,14 @@ export function useFilePanel(source: FileSource | null) {
   const [draft, setDraft] = useState("")
   const [msg, setMsg] = useState("")
   const fileInput = useRef<HTMLInputElement>(null)
+
+  /** 换文件/收面板时清 diff 态(两类来源一并清)。 */
+  function resetDiff() {
+    setDiffText(null)
+    setDiffHunks(null)
+    setDiffPartial(false)
+    setDiffLabel("")
+  }
 
   const load = useCallback(() => {
     if (source == null) return
@@ -115,7 +139,7 @@ export function useFilePanel(source: FileSource | null) {
         setPreview({ path: p, content })
         setEditing(false)
         setViewMode("preview") // html/md 打开即预览渲染
-        setDiffText(null)
+        resetDiff()
         setFsOpen(false)
         setHighlight(null) // 普通打开不跳行,滚动记忆接管位置
       })
@@ -134,7 +158,7 @@ export function useFilePanel(source: FileSource | null) {
         setPreview({ path: p, content })
         setEditing(false)
         setViewMode("source") // data-line 只在源码态渲染
-        setDiffText(null)
+        resetDiff()
         setFsOpen(false) // 与 open() 同族:换文件收全屏,querySelector 只剩侧栏一处落点
         setHighlight(line ?? null)
         if (line == null) return
@@ -146,6 +170,47 @@ export function useFilePanel(source: FileSource | null) {
         })
       })
       .catch((e) => setMsg(e instanceof Error ? e.message : "读取失败"))
+  }
+
+  /** 右键「每轮更改」文件条目 → 侧栏大 diff(ogw:open-diff 事件桥的消费端)。
+   *  数据源 = 该轮快照 diff(CC 补丁,fetchTurnDiff),不走 git——服务每轮
+   *  自动提交,HEAD 未提交 diff 看不到「这轮改了什么」。
+   *  rel 为空(文件在项目工作区外,如 ~/.claude 的记忆文件)时拉不到内容,
+   *  用空占位进 diff 态:diff 只依赖 hunks,预览/源码态才需要内容。
+   *  abs 是 CC 工具入参的绝对路径,turn diff 端点按它匹配。 */
+  async function openDiffFull(
+    rel: string | null, sessionId: number, turnNo: number, abs: string,
+  ) {
+    if (source == null) return
+    setMsg("")
+    setEditing(false)
+    setFsOpen(false)
+    setHighlight(null)
+    const name = rel ?? abs
+    let content: FileContent | null = null
+    if (rel) {
+      try {
+        content = await source.file(rel)
+      } catch {
+        content = null // 已删/改名的文件:diff 仍可看(轮快照),内容不强求
+      }
+    } else {
+      setMsg("文件在项目工作区外,仅显示本轮 diff")
+    }
+    try {
+      const d = await fetchTurnDiff(sessionId, turnNo, abs)
+      setPreview({
+        path: name,
+        content: content ?? { encoding: "text", content: "", truncated: false, size: 0 },
+      })
+      setDiffText(null) // git 链路作废,本文件 diff 已有轮快照
+      setDiffHunks(d.hunks)
+      setDiffPartial(d.partial)
+      setDiffLabel(`第 ${turnNo} 轮改动`)
+      setViewMode("diff")
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "diff 读取失败")
+    }
   }
 
   async function save() {
@@ -297,8 +362,9 @@ export function useFilePanel(source: FileSource | null) {
   return {
     path, setPath, tab, setTab, entries, preview, setPreview,
     viewMode, setViewMode: switchView, fsOpen, setFsOpen, diffText,
+    diffHunks, diffPartial, diffLabel,
     editing, setEditing, draft, setDraft, msg, setMsg, fileInput,
-    highlight, openAt,
+    highlight, openAt, openDiffFull,
     query, setQuery, results, resMeta, searching,
     grepHits, grepTruncated, grepLoading, runGrep, clearSearch,
     load, full, open, openFull, save, remove, doUpload, newFolder, newFile, startEdit, crumbs,
@@ -490,6 +556,46 @@ export function DiffView({ diff, className }: { diff: string; className?: string
         </div>
       ))}
     </pre>
+  )
+}
+
+/** 轮快照 diff 分块渲染(hunks 结构,非 git 文本流):对话内卡片与侧栏
+ *  diff 大视图共用一份。行号两列(旧/新),分块之间以省略号相隔。 */
+export function HunksDiffView({ hunks, className }: { hunks: DiffHunk[]; className?: string }) {
+  const rows = diffRows(hunks)
+  if (rows.length === 0) {
+    return <p className="p-3 text-[11px] text-muted-foreground">这一轮没有留下可显示的差异</p>
+  }
+  return (
+    <div className={cn("overflow-auto font-mono text-[11px] leading-relaxed", className)}>
+      {rows.map((row) =>
+        row.kind === "gap" ? (
+          <div key={row.key} className="px-2 text-muted-foreground/60">
+            ...
+          </div>
+        ) : (
+          <div
+            key={row.key}
+            className={cn(
+              "flex min-w-0",
+              row.kind === "add" && "bg-grow/15",
+              row.kind === "del" && "bg-destructive/10",
+            )}
+          >
+            <span className="w-9 shrink-0 select-none pr-1 text-right text-muted-foreground/60">
+              {row.oldNo ?? ""}
+            </span>
+            <span className="w-9 shrink-0 select-none pr-1 text-right text-muted-foreground/60">
+              {row.newNo ?? ""}
+            </span>
+            <span className="w-3 shrink-0 select-none text-muted-foreground">
+              {row.kind === "add" ? "+" : row.kind === "del" ? "-" : ""}
+            </span>
+            <span className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-2">{row.text}</span>
+          </div>
+        ),
+      )}
+    </div>
   )
 }
 
@@ -776,6 +882,9 @@ export function FileFullscreenPreview({
   viewMode,
   setViewMode,
   diffText,
+  diffHunks,
+  diffPartial,
+  diffLabel,
   projectId,
   highlight,
   onClose,
@@ -785,6 +894,9 @@ export function FileFullscreenPreview({
   viewMode: "preview" | "source" | "diff"
   setViewMode: (m: "preview" | "source" | "diff") => void
   diffText?: string | null
+  diffHunks?: DiffHunk[] | null
+  diffPartial?: boolean
+  diffLabel?: string
   /** 滚动记忆的项目归属(key 的一段);缺省不记 */
   projectId?: number
   /** 跳转高亮行(openAt 传入,全屏层与侧栏同享) */
@@ -821,7 +933,7 @@ export function FileFullscreenPreview({
               ? "shrink-0 rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary"
               : "shrink-0 rounded-full px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
           }
-          title="该文件相对 HEAD 的改动(未跟踪/无改动会标注)"
+          title="该文件的改动(右键进来的显示本轮快照;否则相对 HEAD)"
         >
           Diff
         </button>
@@ -838,6 +950,9 @@ export function FileFullscreenPreview({
         content={content}
         viewMode={viewMode}
         diffText={diffText}
+        diffHunks={diffHunks}
+        diffPartial={diffPartial}
+        diffLabel={diffLabel}
         projectId={projectId}
         highlight={highlight}
       />
@@ -860,6 +975,9 @@ export function FilePreviewBody({
   content,
   viewMode,
   diffText,
+  diffHunks,
+  diffPartial,
+  diffLabel,
   projectId,
   highlight,
   syncTag,
@@ -868,6 +986,11 @@ export function FilePreviewBody({
   content: string
   viewMode: "preview" | "source" | "diff"
   diffText?: string | null
+  /** 轮快照 diff(每轮更改右键进来):非空时优先于 diffText(git 流) */
+  diffHunks?: DiffHunk[] | null
+  diffPartial?: boolean
+  /** diff 数据来源标注(如「第 3 轮改动」);空 = git 未提交 diff */
+  diffLabel?: string
   /** 滚动记忆的项目归属(key = ogw_scroll:{projectId}:{path});缺省不记 */
   projectId?: number
   /** 跳转高亮行(openAt 设置;非空时压制滚动恢复,跳转优先) */
@@ -888,12 +1011,28 @@ export function FilePreviewBody({
   )
   let body: ReactNode
   if (viewMode === "diff") {
-    if (diffText == null) body = <p className="p-3 text-[11px] text-muted-foreground">diff 载入中…</p>
-    else if (!diffText) {
+    if (diffHunks != null) {
+      // 轮快照 diff(右键进来的):分块带行号,来源标注不让用户猜
       body = (
-        <p className="p-3 text-[11px] text-muted-foreground">
-          无未提交改动(未被 git 追踪或与 HEAD 一致)
-        </p>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <p className="px-2 pb-1 pt-1.5 text-[10px] text-muted-foreground">
+            {diffLabel || "每轮更改"}
+            {diffPartial && " · 部分差异(补丁截断或按入参估算)"}
+          </p>
+          <HunksDiffView hunks={diffHunks} className="min-h-0 flex-1 pb-2" />
+        </div>
+      )
+    } else if (diffText == null) {
+      body = <p className="p-3 text-[11px] text-muted-foreground">diff 载入中…</p>
+    } else if (!diffText) {
+      body = (
+        <div className="p-3 text-[11px] leading-relaxed text-muted-foreground">
+          <p>无未提交改动(相对 HEAD 一致或未被 git 追踪)。</p>
+          <p className="mt-1">
+            服务每轮结束会自动提交,「这轮改了什么」看对话下方「每轮更改」——
+            右键(手机长按)文件可在侧栏打开大 diff。
+          </p>
+        </div>
       )
     } else {
       body = (

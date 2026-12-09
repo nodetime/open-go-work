@@ -10,6 +10,7 @@ import { ApprovalCard } from "@/components/ApprovalCard"
 import { cn } from "@/lib/utils"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
+import { relToProject } from "@/lib/turnChanges"
 import { MessageRail } from "./MessageRail"
 import {
   CmdPanel,
@@ -67,9 +68,28 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     window.addEventListener("ogw:open-file", onOpenFile)
     return () => window.removeEventListener("ogw:open-file", onOpenFile)
   }, [setFilesOpen])
+  // 每轮更改右键(ogw:open-diff):绝对路径换算项目相对(在项目外=纯 diff 视图),
+  // 拉开侧栏落 diff 大视图。cwd 变化(切项目)要跟着换算,入 deps
+  const [pendingDiff, setPendingDiff] = useState<{
+    rel: string | null; sessionId: number; turnNo: number; abs: string
+  } | null>(null)
+  useEffect(() => {
+    const onOpenDiff = (ev: Event) => {
+      const d = (ev as CustomEvent<{ abs: string; sessionId: number; turnNo: number }>).detail
+      if (d?.abs == null) return
+      setPendingDiff({
+        rel: relToProject(d.abs, project?.cwd),
+        sessionId: d.sessionId, turnNo: d.turnNo, abs: d.abs,
+      })
+      setFilesOpen(true)
+    }
+    window.addEventListener("ogw:open-diff", onOpenDiff)
+    return () => window.removeEventListener("ogw:open-diff", onOpenDiff)
+  }, [setFilesOpen, project?.cwd])
   // 收面板即清待跳转:重开(文件图标)不重放旧目标(两个收口:头部切换钮/面板 onClose)
   const closeFiles = () => {
     setPendingOpen(null)
+    setPendingDiff(null)
     setFilesOpen(false)
   }
   /** 快切项目(输入条项目区):切项目 + 落到该项目当前/首条会话线;
@@ -515,6 +535,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           source={projectFileSource}
           onClose={closeFiles}
           pendingOpen={pendingOpen}
+          pendingDiff={pendingDiff}
         />
       )}
         </>

@@ -1,9 +1,10 @@
-/** 每轮更改(node --test):合计与部分标记、默认 20 个的折叠切分、diff 行号推导。 */
+/** 每轮更改(node --test):合计与部分标记、默认 20 个的折叠切分、diff 行号推导、
+ *  绝对路径→项目相对换算(右键侧栏大 diff 的桥)。 */
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { DiffHunk } from "../src/lib/sessionsApi.ts"
-import { changeTotals, diffRows, splitVisible } from "../src/lib/turnChanges.ts"
+import { changeTotals, diffRows, relToProject, splitVisible } from "../src/lib/turnChanges.ts"
 
 const hunk = (old_start: number, new_start: number, lines: string[]): DiffHunk =>
   ({ old_start, old_lines: 0, new_start, new_lines: 0, lines })
@@ -45,4 +46,24 @@ test("should_leave_numbers_null_when_start_unknown", () => {
 test("should_insert_gap_between_hunks", () => {
   const rows = diffRows([hunk(1, 1, ["+a"]), hunk(9, 9, ["+b"])])
   assert.deepEqual(rows.map((r) => r.kind), ["add", "gap", "add"])
+})
+
+const CWD = "/srv/work/p1"
+const REL_CWD = "data/work/p1" // /api/projects 实际返回形态(相对服务端根)
+const ABS = "/srv/open-go-work/apps/server/data/work/p1"
+
+test("should_strip_project_prefix_for_inside_paths", () => {
+  assert.equal(relToProject(`${CWD}/deliver/a.md`, CWD), "deliver/a.md")
+  assert.equal(relToProject(`${CWD}/x`, `${CWD}/`), "x") // cwd 尾斜杠容错
+  // 相对 cwd:按「/cwd/」完整段在绝对路径中定位(实测 API 形态)
+  assert.equal(relToProject(`${ABS}/tmp/a.mjs`, REL_CWD), "tmp/a.mjs")
+})
+
+test("should_return_null_outside_project_or_degenerate", () => {
+  assert.equal(relToProject("/home/admin/.claude/projects/x/mem.md", CWD), null) // 项目外(记忆文件)
+  assert.equal(relToProject("/srv/open-go-work/apps/web/src/a.tsx", REL_CWD), null) // 相对 cwd:大仓别处
+  assert.equal(relToProject(CWD, CWD), null) // 目录本身,不是文件
+  assert.equal(relToProject(`${CWD}x/y`, CWD), null) // 前缀相似但不同名目录
+  assert.equal(relToProject(`/x${REL_CWD}/a`, REL_CWD), null) // 相对段要完整(/xdata 不算)
+  assert.equal(relToProject(`${CWD}/a.md`, null), null) // 无 cwd
 })
