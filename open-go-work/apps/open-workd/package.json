@@ -12,16 +12,19 @@
   "scripts": {
     "test": "node --test \"tests/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@ogw/open-workd-protocol": "file:../../packages/open-workd-protocol",
+    "drizzle-orm": "1.0.0-rc.5",
     "ws": "^8.18.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.1",
+    "drizzle-kit": "1.0.0-rc.5",
     "oxlint": "^1.97.0",
     "typescript": "^7.0.2"
   }

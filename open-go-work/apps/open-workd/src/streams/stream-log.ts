@@ -15,7 +15,10 @@ import {
 } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { and, asc, eq, gt, isNotNull, max, sql, sum } from "drizzle-orm";
+import { orm, type Orm } from "../store/orm.ts";
 import { appendAudit } from "../store/repos.ts";
+import { streamCursor, streamIndex } from "../store/schema.ts";
 
 const MIB = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -42,11 +45,14 @@ export interface StreamRecord {
   kind?: string;
 }
 
-interface IndexRow {
+interface IndexLocation {
   seq: number;
   segment: string;
   offset: number;
   length: number;
+}
+
+interface IndexRow extends IndexLocation {
   ts: number;
   kind: string | null;
 }
@@ -60,9 +66,53 @@ interface ChannelState {
 
 const READ_BATCH_ROWS = 512;
 
+const excluded = (column: string) => sql.raw(`excluded."${column}"`);
+
+// Hot-path statements are compiled once per StreamLog and reused: read() pages through the index
+// with one query per batch, and every append() inserts an index row and ensures the cursor.
+function prepareHotQueries(db: Orm) {
+  return {
+    nextBatch: db
+      .select({ seq: streamIndex.seq, segment: streamIndex.segment, offset: streamIndex.offset, length: streamIndex.length })
+      .from(streamIndex)
+      .where(and(eq(streamIndex.channel, sql.placeholder("channel")), gt(streamIndex.seq, sql.placeholder("afterSeq"))))
+      .orderBy(asc(streamIndex.seq))
+      .limit(sql.placeholder("limit"))
+      .prepare(),
+    // Upsert keyed on (channel, seq): same effect as the former INSERT OR REPLACE, the index row is rebuilt from the file.
+    insertIndex: db
+      .insert(streamIndex)
+      .values({
+        channel: sql.placeholder("channel"),
+        seq: sql.placeholder("seq"),
+        segment: sql.placeholder("segment"),
+        offset: sql.placeholder("offset"),
+        length: sql.placeholder("length"),
+        ts: sql.placeholder("ts"),
+        kind: sql.placeholder("kind"),
+      })
+      .onConflictDoUpdate({
+        target: [streamIndex.channel, streamIndex.seq],
+        set: {
+          segment: excluded(streamIndex.segment.name),
+          offset: excluded(streamIndex.offset.name),
+          length: excluded(streamIndex.length.name),
+          ts: excluded(streamIndex.ts.name),
+          kind: excluded(streamIndex.kind.name),
+        },
+      })
+      .prepare(),
+    ensureCursor: db
+      .insert(streamCursor)
+      .values({ channel: sql.placeholder("channel"), ackedSeq: 0, state: STATE_OPEN, updatedAt: sql.placeholder("updatedAt") })
+      .onConflictDoNothing()
+      .prepare(),
+  };
+}
+
 // Rows of one segment whose bytes are back to back can be fetched with a single read.
-function contiguousRuns(rows: IndexRow[]): IndexRow[][] {
-  const runs: IndexRow[][] = [];
+function contiguousRuns(rows: IndexLocation[]): IndexLocation[][] {
+  const runs: IndexLocation[][] = [];
   for (const row of rows) {
     const run = runs.at(-1);
     const previous = run?.at(-1);
@@ -103,6 +153,8 @@ function parseLine(line: Buffer, context: string): StreamRecord {
  */
 export class StreamLog {
   private readonly db: DatabaseSync;
+  private readonly orm: Orm;
+  private readonly hot: ReturnType<typeof prepareHotQueries>;
   private readonly root: string;
   private readonly segmentBytes: number;
   private readonly backlogLimitBytes: number;
@@ -116,6 +168,8 @@ export class StreamLog {
 
   constructor(db: DatabaseSync, root: string, options: StreamLogOptions = {}) {
     this.db = db;
+    this.orm = orm(db);
+    this.hot = prepareHotQueries(this.orm);
     this.root = root;
     this.segmentBytes = options.segmentBytes ?? 64 * MIB;
     this.backlogLimitBytes = options.backlogLimitBytes ?? 256 * MIB;
@@ -194,32 +248,33 @@ export class StreamLog {
 
   ack(channel: string, seq: number): void {
     assertChannel(channel);
-    const result = this.db
-      .prepare("UPDATE stream_cursor SET acked_seq = MAX(acked_seq, ?), updated_at = ? WHERE channel = ?")
-      .run(seq, new Date().toISOString(), channel);
+    const result = this.orm
+      .update(streamCursor)
+      .set({ ackedSeq: sql`MAX(${streamCursor.ackedSeq}, ${seq})`, updatedAt: new Date().toISOString() })
+      .where(eq(streamCursor.channel, channel))
+      .run();
     if (result.changes === 0) throw new Error(`ack on unknown channel ${channel}`);
   }
 
   end(channel: string): void {
     assertChannel(channel);
     const at = new Date().toISOString();
-    const result = this.db
-      .prepare("UPDATE stream_cursor SET state = ?, ended_at = ?, updated_at = ? WHERE channel = ?")
-      .run(STATE_ENDED, at, at, channel);
+    const result = this.orm
+      .update(streamCursor)
+      .set({ state: STATE_ENDED, endedAt: at, updatedAt: at })
+      .where(eq(streamCursor.channel, channel))
+      .run();
     if (result.changes === 0) throw new Error(`end on unknown channel ${channel}`);
   }
 
   async *read(channel: string, afterSeq: number): AsyncGenerator<StreamRecord> {
     assertChannel(channel);
-    const nextBatch = this.db.prepare(
-      "SELECT seq, segment, offset, length FROM stream_index WHERE channel = ? AND seq > ? ORDER BY seq LIMIT ?",
-    );
     let expected = afterSeq + 1;
     let openFd: number | undefined;
     let openSegment: string | undefined;
     try {
       for (;;) {
-        const rows = nextBatch.all(channel, expected - 1, READ_BATCH_ROWS) as unknown as IndexRow[];
+        const rows = this.hot.nextBatch.all({ channel, afterSeq: expected - 1, limit: READ_BATCH_ROWS });
         if (rows.length === 0) return;
         for (const run of contiguousRuns(rows)) {
           // The index must be gapless from the start; a missing seq (unwritten or unindexed after a crash) ends the stream.
@@ -251,26 +306,23 @@ export class StreamLog {
   }
 
   maxSeq(channel: string): number {
-    const row = this.db.prepare("SELECT MAX(seq) AS max_seq FROM stream_index WHERE channel = ?").get(channel) as {
-      max_seq: number | null;
-    };
-    return row.max_seq ?? 0;
+    const row = this.orm.select({ maxSeq: max(streamIndex.seq) }).from(streamIndex).where(eq(streamIndex.channel, channel)).get();
+    return row?.maxSeq ?? 0;
   }
 
   channels(): string[] {
-    const rows = this.db.prepare("SELECT channel FROM stream_cursor ORDER BY channel").all() as { channel: string }[];
+    const rows = this.orm.select({ channel: streamCursor.channel }).from(streamCursor).orderBy(asc(streamCursor.channel)).all();
     return rows.map((row) => row.channel);
   }
 
   backlogBytes(channel: string): number {
-    const row = this.db
-      .prepare(
-        "SELECT COALESCE(SUM(i.length), 0) AS total FROM stream_index i " +
-          "LEFT JOIN stream_cursor c ON c.channel = i.channel " +
-          "WHERE i.channel = ? AND i.seq > COALESCE(c.acked_seq, 0)",
-      )
-      .get(channel) as { total: number };
-    return row.total;
+    const row = this.orm
+      .select({ total: sql<number>`COALESCE(${sum(streamIndex.length)}, 0)` })
+      .from(streamIndex)
+      .leftJoin(streamCursor, eq(streamCursor.channel, streamIndex.channel))
+      .where(and(eq(streamIndex.channel, channel), gt(streamIndex.seq, sql`COALESCE(${streamCursor.ackedSeq}, 0)`)))
+      .get();
+    return Number(row?.total ?? 0);
   }
 
   overBacklog(channel: string): boolean {
@@ -292,7 +344,7 @@ export class StreamLog {
     this.dropState(channel);
     const entries = this.scanChannel(channel, false);
     this.inTransaction(() => {
-      this.db.prepare("DELETE FROM stream_index WHERE channel = ?").run(channel);
+      this.orm.delete(streamIndex).where(eq(streamIndex.channel, channel)).run();
       for (const entry of entries) this.insertIndexRow(channel, entry);
       this.ensureCursor(channel);
     });
@@ -301,17 +353,19 @@ export class StreamLog {
   /** Delete channels that are ended, fully acked and older than the retention window. Returns purged names. */
   purge(now: number): string[] {
     const cutoff = now - this.retentionMs;
-    const rows = this.db
-      .prepare("SELECT channel, acked_seq, ended_at FROM stream_cursor WHERE state = ? AND ended_at IS NOT NULL")
-      .all(STATE_ENDED) as { channel: string; acked_seq: number; ended_at: string }[];
+    const rows = this.orm
+      .select({ channel: streamCursor.channel, ackedSeq: streamCursor.ackedSeq, endedAt: streamCursor.endedAt })
+      .from(streamCursor)
+      .where(and(eq(streamCursor.state, STATE_ENDED), isNotNull(streamCursor.endedAt)))
+      .all();
     const purged: string[] = [];
     for (const row of rows) {
-      if (Date.parse(row.ended_at) >= cutoff || row.acked_seq < this.maxSeq(row.channel)) continue;
+      if (Date.parse(row.endedAt ?? "") >= cutoff || row.ackedSeq < this.maxSeq(row.channel)) continue;
       this.dropState(row.channel);
       rmSync(join(this.root, row.channel), { recursive: true, force: true });
       this.inTransaction(() => {
-        this.db.prepare("DELETE FROM stream_index WHERE channel = ?").run(row.channel);
-        this.db.prepare("DELETE FROM stream_cursor WHERE channel = ?").run(row.channel);
+        this.orm.delete(streamIndex).where(eq(streamIndex.channel, row.channel)).run();
+        this.orm.delete(streamCursor).where(eq(streamCursor.channel, row.channel)).run();
       });
       purged.push(row.channel);
     }
@@ -402,17 +456,11 @@ export class StreamLog {
   }
 
   private insertIndexRow(channel: string, entry: IndexRow): void {
-    this.db
-      .prepare(
-        "INSERT OR REPLACE INTO stream_index(channel, seq, segment, offset, length, ts, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(channel, entry.seq, entry.segment, entry.offset, entry.length, entry.ts, entry.kind);
+    this.hot.insertIndex.run({ channel, ...entry });
   }
 
   private ensureCursor(channel: string): void {
-    this.db
-      .prepare("INSERT OR IGNORE INTO stream_cursor(channel, acked_seq, state, updated_at) VALUES (?, 0, ?, ?)")
-      .run(channel, STATE_OPEN, new Date().toISOString());
+    this.hot.ensureCursor.run({ channel, updatedAt: new Date().toISOString() });
   }
 
   /** Parse every segment of a channel into index rows; optionally truncating a torn last line. */
@@ -452,9 +500,18 @@ export class StreamLog {
     this.dropState(channel);
     const entries = this.scanChannel(channel, true);
     const existing = new Map<number, IndexRow>();
-    const rows = this.db
-      .prepare("SELECT seq, segment, offset, length, ts, kind FROM stream_index WHERE channel = ?")
-      .all(channel) as unknown as IndexRow[];
+    const rows: IndexRow[] = this.orm
+      .select({
+        seq: streamIndex.seq,
+        segment: streamIndex.segment,
+        offset: streamIndex.offset,
+        length: streamIndex.length,
+        ts: streamIndex.ts,
+        kind: streamIndex.kind,
+      })
+      .from(streamIndex)
+      .where(eq(streamIndex.channel, channel))
+      .all();
     for (const row of rows) existing.set(row.seq, row);
     const onDisk = new Set<number>();
     this.inTransaction(() => {
@@ -466,8 +523,12 @@ export class StreamLog {
       }
       const orphans = rows.filter((row) => !onDisk.has(row.seq)).map((row) => row.seq);
       if (orphans.length > 0) {
-        const remove = this.db.prepare("DELETE FROM stream_index WHERE channel = ? AND seq = ?");
-        for (const seq of orphans) remove.run(channel, seq);
+        // One reused statement per row: a bulk IN (...) could exceed SQLite's bound-variable limit.
+        const remove = this.orm
+          .delete(streamIndex)
+          .where(and(eq(streamIndex.channel, sql.placeholder("channel")), eq(streamIndex.seq, sql.placeholder("seq"))))
+          .prepare();
+        for (const seq of orphans) remove.run({ channel, seq });
         appendAudit(this.db, "stream.index_orphan", { channel, count: orphans.length, firstSeq: orphans[0], lastSeq: orphans.at(-1) });
       }
       if (entries.length > 0 || rows.length > 0) this.ensureCursor(channel);

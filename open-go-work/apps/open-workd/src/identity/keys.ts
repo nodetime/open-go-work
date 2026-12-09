@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { authPayload } from "@ogw/open-workd-protocol";
 import type { NodeLayout } from "../paths.ts";
-import { getKv, setKv } from "../store/repos.ts";
+import { deleteKv, getKv, setKv } from "../store/repos.ts";
 
 export const KEY_FILE_NAME = "ed25519.key";
 const KEY_FILE_MODE = 0o600;
@@ -82,8 +82,7 @@ export function loadIdentity(layout: NodeLayout, db: DatabaseSync): NodeIdentity
 
 export function removeIdentity(layout: NodeLayout, db: DatabaseSync): void {
   rmSync(keyFilePath(layout), { force: true });
-  const placeholders = IDENTITY_KV_KEYS.map(() => "?").join(",");
-  db.prepare(`DELETE FROM kv WHERE key IN (${placeholders})`).run(...IDENTITY_KV_KEYS);
+  deleteKv(db, IDENTITY_KV_KEYS);
 }
 
 export function signAuth(privateKey: KeyObject, nonce: string, nodeId: number, ts: number): string {

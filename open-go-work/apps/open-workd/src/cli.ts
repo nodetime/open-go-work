@@ -4,9 +4,10 @@ import { runDoctorCommand } from "./doctor/command.ts";
 import { runEnrollCommand } from "./identity/enroll.ts";
 import { runResetCommand, runStatusCommand } from "./identity/status.ts";
 import { runRunCommand } from "./link/run-command.ts";
+import { EXIT_SCHEMA_TOO_NEW, SchemaTooNewError } from "./store/migrate.ts";
 
 const EXIT_USAGE = 2;
-const USAGE = "usage: open-workd <command>\n\ncommands:\n  version    print the open-workd version\n  doctor     assess whether this machine can be taken over [--server URL] [--work-dir PATH] [--json]\n  enroll     register this node --server URL --token TOKEN --name NAME [--work-dir PATH]\n  run        keep the control link to the server open\n             exit codes: 0 disconnect/revoke/signal, 1 not enrolled, 3 rejected, 4 replaced by newer instance, 5 protocol version incompatible\n  status     show node identity, assessment and stream cursors\n  reset      delete the local node identity --yes\n";
+const USAGE = "usage: open-workd <command>\n\ncommands:\n  version    print the open-workd version\n  doctor     assess whether this machine can be taken over [--server URL] [--work-dir PATH] [--json]\n  enroll     register this node --server URL --token TOKEN --name NAME [--work-dir PATH]\n  run        keep the control link to the server open\n             exit codes: 0 disconnect/revoke/signal, 1 not enrolled, 3 rejected, 4 replaced by newer instance, 5 protocol version incompatible, 6 node DB schema newer than this program can write\n  status     show node identity, assessment and stream cursors\n  reset      delete the local node identity --yes\n";
 
 function readVersion(): string {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
@@ -65,4 +66,11 @@ if (!handler) {
   process.stderr.write(USAGE);
   process.exit(EXIT_USAGE);
 }
-await handler(process.argv.slice(3));
+try {
+  await handler(process.argv.slice(3));
+} catch (error) {
+  // Every command opens the node DB; a contracted (newer) schema is an expected operator situation, not a crash.
+  if (!(error instanceof SchemaTooNewError)) throw error;
+  process.stderr.write(`${error.message}\n`);
+  process.exitCode = EXIT_SCHEMA_TOO_NEW;
+}

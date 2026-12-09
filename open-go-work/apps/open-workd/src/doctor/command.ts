@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { Assessment } from "@ogw/open-workd-protocol";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { openDatabase } from "../store/db.ts";
+import { EXIT_SCHEMA_TOO_NEW, SchemaTooNewError } from "../store/migrate.ts";
 import { saveAssessment } from "../store/repos.ts";
 import { createSystemProbe, type Probe } from "./probe.ts";
 import { runDoctor } from "./run.ts";
@@ -63,6 +64,8 @@ export async function runDoctorCommand(args: string[], deps: DoctorCommandDeps =
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`failed to persist assessment (verdict=${assessment.verdict}): ${message}\n`);
+    // Unlike other persistence failures this needs operator action (upgrade or restore), so it is not silent in the exit code.
+    if (error instanceof SchemaTooNewError) return EXIT_SCHEMA_TOO_NEW;
   }
   return assessment.verdict === "blocked" ? EXIT_BLOCKED : EXIT_OK;
 }

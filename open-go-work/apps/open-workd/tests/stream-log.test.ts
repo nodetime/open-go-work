@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -97,12 +97,26 @@ test("should start after the given seq when reading with afterSeq", async () => 
 
 test("should fill the missing index rows when recover runs after an index write failed", async () => {
   let failIndexWrites = false;
+  // Index inserts are prepared once and reused, so the fault is injected when the statement runs.
+  const failingRun = (statement: StatementSync): StatementSync =>
+    new Proxy(statement, {
+      get(target, prop) {
+        if (prop === "run") {
+          return (...params: SQLInputValue[]) => {
+            if (failIndexWrites) throw new Error("disk full");
+            return target.run(...params);
+          };
+        }
+        const value = Reflect.get(target, prop, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
   const flaky = new Proxy(db, {
     get(target, prop) {
       if (prop === "prepare") {
         return (sql: string) => {
-          if (failIndexWrites && sql.includes("INTO stream_index")) throw new Error("disk full");
-          return target.prepare(sql);
+          const statement = target.prepare(sql);
+          return /insert into "stream_index"/i.test(sql) ? failingRun(statement) : statement;
         };
       }
       const value = Reflect.get(target, prop, target) as unknown;
@@ -113,7 +127,8 @@ test("should fill the missing index rows when recover runs after an index write 
   log = makeLog({}, flaky);
   log.append("a", "one");
   failIndexWrites = true;
-  assert.throws(() => log.append("a", "two"), /disk full/);
+  // Drizzle wraps driver errors in DrizzleQueryError; the injected failure is its cause.
+  assert.throws(() => log.append("a", "two"), (error: Error) => error.cause instanceof Error && /disk full/.test(error.cause.message));
   failIndexWrites = false;
   assert.equal(indexRows("a").length, 1);
   log.recover();
