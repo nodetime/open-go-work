@@ -1,5 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 
+function parseJson(raw: string, context: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`corrupt JSON in ${context}`, { cause: error });
+  }
+}
+
 const now = (): string => new Date().toISOString();
 
 export function getKv(db: DatabaseSync, key: string): string | undefined {
@@ -52,7 +60,7 @@ export function listUnreportedAudit(db: DatabaseSync, limit = 500): AuditEntry[]
   const rows = db
     .prepare("SELECT id, at, action, detail_json FROM audit_log WHERE reported = 0 ORDER BY id LIMIT ?")
     .all(limit) as { id: number; at: string; action: string; detail_json: string }[];
-  return rows.map((row) => ({ id: row.id, at: row.at, action: row.action, detail: JSON.parse(row.detail_json) }));
+  return rows.map((row) => ({ id: row.id, at: row.at, action: row.action, detail: parseJson(row.detail_json, `audit_log.detail_json id=${row.id}`) }));
 }
 
 export function markAuditReported(db: DatabaseSync, ids: number[]): void {
@@ -79,5 +87,5 @@ export function latestAssessment(db: DatabaseSync): AssessmentRecord | undefined
   const row = db
     .prepare("SELECT checked_at, verdict, items_json FROM assessment ORDER BY id DESC LIMIT 1")
     .get() as { checked_at: string; verdict: string; items_json: string } | undefined;
-  return row && { checkedAt: row.checked_at, verdict: row.verdict, items: JSON.parse(row.items_json) };
+  return row && { checkedAt: row.checked_at, verdict: row.verdict, items: parseJson(row.items_json, "assessment.items_json latest") };
 }

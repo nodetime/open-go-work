@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { ensureLayout, resolveHome } from "../src/paths.ts";
-import { MIGRATIONS, openDatabase } from "../src/store/db.ts";
+import { DatabaseSync } from "node:sqlite";
+import { MIGRATIONS, migrate, openDatabase } from "../src/store/db.ts";
 import {
   appendAudit,
   getKv,
@@ -122,5 +123,29 @@ test("should return newest assessment when several are saved", () => {
   const latest = latestAssessment(db);
   assert.equal(latest?.verdict, "pass");
   assert.deepEqual(latest?.items, [{ id: "b" }]);
+  db.close();
+});
+
+test("should apply a version exactly once when another connection migrates between read and apply", () => {
+  const path = join(home, "race.db");
+  const first = new DatabaseSync(path);
+  const second = new DatabaseSync(path);
+  const migration = { version: 1, sql: "CREATE TABLE race(x INTEGER)" };
+  // Second connection migrates while the first is between iterating and applying the version.
+  function* racing() {
+    migrate(second, [migration]);
+    yield migration;
+  }
+  migrate(first, racing());
+  const rows = first.prepare("SELECT version FROM schema_migrations").all();
+  assert.equal(rows.length, 1);
+  first.close();
+  second.close();
+});
+
+test("should include table context when stored JSON is corrupt", () => {
+  const { db } = open();
+  db.prepare("INSERT INTO audit_log(at, action, detail_json) VALUES ('t','a','{bad')").run();
+  assert.throws(() => listUnreportedAudit(db), /audit_log\.detail_json/);
   db.close();
 });

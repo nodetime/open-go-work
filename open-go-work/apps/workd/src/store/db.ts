@@ -32,25 +32,35 @@ function ensureFileMode(path: string): void {
   chmodSync(path, DB_FILE_MODE);
 }
 
-function migrate(db: DatabaseSync, migrations: readonly Migration[]): void {
+export function migrate(db: DatabaseSync, migrations: Iterable<Migration>): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT)");
-  const applied = new Set(
-    (db.prepare("SELECT version FROM schema_migrations").all() as { version: number }[]).map((row) => row.version),
-  );
   for (const migration of migrations) {
-    if (applied.has(migration.version)) continue;
-    db.exec("BEGIN");
+    // IMMEDIATE takes the write lock up front; the re-check inside it closes the race where
+    // another process (main + host) applied this version after we looked.
+    db.exec("BEGIN IMMEDIATE");
     try {
-      db.exec(migration.sql);
-      db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(
-        migration.version,
-        new Date().toISOString(),
-      );
+      const done = db.prepare("SELECT 1 FROM schema_migrations WHERE version = ?").get(migration.version);
+      if (!done) {
+        db.exec(migration.sql);
+        db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(
+          migration.version,
+          new Date().toISOString(),
+        );
+      }
       db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
-      throw new Error(`migration v${migration.version} failed`, { cause: error });
+      throw new Error(`migration v${migration.version} failed${rollbackNote(db)}`, { cause: error });
     }
+  }
+}
+
+// A failing ROLLBACK must not mask the original error; report it as context instead.
+function rollbackNote(db: DatabaseSync): string {
+  try {
+    db.exec("ROLLBACK");
+    return "";
+  } catch (rollbackError) {
+    return ` (rollback also failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)})`;
   }
 }
 
