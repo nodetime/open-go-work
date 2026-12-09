@@ -1,0 +1,621 @@
+"""workd 控制面:启动令牌、注册、ed25519 握手、JSON-RPC 循环、连接注册表、评估接口。
+
+TestClient 必须用 with 形态:整个用例共享一个事件循环,
+连接注册表里的锁/future 才不会跨循环。节点由 cryptography 生成的密钥对充当。
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketTestSession
+from starlette.websockets import WebSocketDisconnect
+
+from config import Settings
+from infrastructure.db import make_engine
+from modules.workd import SqliteWorkdStore, WorkdService, workd_router
+from modules.workd.application.node_session import SessionConfig
+from modules.workd.application.stream_ack import ChannelAckState
+from modules.workd.domain.node import (
+    InvalidPublicKey,
+    NodeOffline,
+    RpcTimeout,
+    decode_public_key,
+)
+from modules.workd.infrastructure.workd_store import WorkdAssessmentRow, WorkdNodeRow
+
+ADMIN = {"X-Admin-Key": "k"}
+SERVER_ROOT = Path(__file__).resolve().parents[2]
+T0 = datetime(2026, 12, 10, 8, 0, 0, tzinfo=UTC)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = T0
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+class FakeMonotonic:
+    def __init__(self) -> None:
+        self.value = 100.0
+
+    def __call__(self) -> float:
+        return self.value
+
+
+def b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode()
+
+
+def assessment(*, hard_ok: bool = True, soft_ok: bool = True) -> dict[str, Any]:
+    return {
+        "checked_at": "2026-12-10T08:00:00Z",
+        "verdict": "ready",  # 节点自报的值不被信任,控制面重算
+        "items": [
+            {"id": "node", "level": "hard", "ok": hard_ok, "detail": "node 24"},
+            {"id": "docker", "level": "soft", "ok": soft_ok, "detail": "docker"},
+        ],
+    }
+
+
+@dataclass
+class Node:
+    key: Ed25519PrivateKey
+    node_id: int
+
+    def sign(self, nonce: str, ts: int, node_id: int | None = None) -> str:
+        nid = self.node_id if node_id is None else node_id
+        return b64(self.key.sign(f"{nonce}.{nid}.{ts}".encode()))
+
+
+@dataclass
+class Env:
+    client: TestClient
+    service: WorkdService
+    engine: sa.Engine
+    clock: FakeClock
+    monotonic: FakeMonotonic
+
+    def public_key_b64(self, key: Ed25519PrivateKey) -> str:
+        return b64(
+            key.public_key().public_bytes(
+                serialization.Encoding.Raw, serialization.PublicFormat.Raw
+            )
+        )
+
+    def issue_token(self, name: str = "n1") -> str:
+        response = self.client.post("/api/workd/enroll-tokens", json={"name": name}, headers=ADMIN)
+        assert response.status_code == 200
+        return str(response.json()["token"])
+
+    def enroll_body(self, token: str, key: Ed25519PrivateKey, name: str = "n1") -> dict[str, Any]:
+        return {
+            "token": token,
+            "name": name,
+            "public_key": self.public_key_b64(key),
+            "assessment": assessment(),
+        }
+
+    def enroll(self, name: str = "n1") -> Node:
+        key = Ed25519PrivateKey.generate()
+        response = self.client.post(
+            "/api/workd/enroll", json=self.enroll_body(self.issue_token(name), key, name)
+        )
+        assert response.status_code == 200, response.text
+        return Node(key, response.json()["node_id"])
+
+    def now_ms(self) -> int:
+        return int(self.clock.now.timestamp() * 1000)
+
+    @contextmanager
+    def connect(self, node: Node, *, ts_offset_ms: int = 0, bad_signature: bool = False,
+                node_id: int | None = None) -> Iterator[WebSocketTestSession]:
+        """发出 auth 后交给用例读取下一帧(Ready 或 Rejected)。"""
+        with self.client.websocket_connect("/api/workd/ws") as ws:
+            challenge = ws.receive_json()
+            assert challenge["type"] == "challenge"
+            ts = self.now_ms() + ts_offset_ms
+            nid = node.node_id if node_id is None else node_id
+            signature = node.sign(challenge["nonce"], ts, nid)
+            if bad_signature:
+                signature = b64(bytes(64))
+            ws.send_json({"type": "auth", "node_id": nid, "nonce": challenge["nonce"],
+                          "ts": ts, "signature": signature})
+            yield ws
+
+    @contextmanager
+    def online(self, node: Node) -> Iterator[WebSocketTestSession]:
+        with self.connect(node) as ws:
+            assert ws.receive_json() == {"type": "ready", "node_id": node.node_id}
+            yield ws
+
+
+def hello_params(**overrides: Any) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "protocol_version": 1, "workd_version": "0.1.0", "os": "linux", "arch": "x64",
+        "node_runtime": "v24.0.0", "capabilities": [], "channels": [],
+        "assessment": assessment(),
+    }
+    params.update(overrides)
+    return params
+
+
+def rpc(ws: WebSocketTestSession, request_id: str, method: str, params: dict[str, Any]) -> Any:
+    ws.send_json({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+    return ws.receive_json()
+
+
+def make_env(tmp_path: Path, config: SessionConfig | None = None, stale: int = 90) -> Iterator[Env]:
+    engine = make_engine(f"sqlite:///{tmp_path}/t.db")
+    clock = FakeClock()
+    monotonic = FakeMonotonic()
+    store = SqliteWorkdStore(engine)
+    service = WorkdService(store, stale_after_sec=stale, session_config=config, clock=clock,
+                           assess_timeout=2.0)
+    service._sessions._monotonic = monotonic  # 注入单调时钟,避免真实等待
+    app = FastAPI()
+    app.include_router(workd_router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.workd = service
+    with TestClient(app) as client:
+        yield Env(client, service, engine, clock, monotonic)
+
+
+@pytest.fixture()
+def env(tmp_path: Path) -> Iterator[Env]:
+    yield from make_env(tmp_path)
+
+
+@pytest.fixture()
+def fast_env(tmp_path: Path) -> Iterator[Env]:
+    yield from make_env(tmp_path, SessionConfig(handshake_timeout=0.3, ack_batch_size=3))
+
+
+# ------------------------------------------------------------------ 令牌与注册
+def test_should_store_only_token_hash_when_token_issued(env: Env) -> None:
+    token = env.issue_token()
+    with env.engine.connect() as conn:
+        stored = conn.execute(sa.text("SELECT token_hash FROM workd_enroll_token")).scalar_one()
+    assert stored == hashlib.sha256(token.encode()).hexdigest()
+    assert token not in stored
+
+
+def test_should_reject_token_issue_when_admin_key_missing(env: Env) -> None:
+    response = env.client.post("/api/workd/enroll-tokens", json={"name": "n1"})
+    assert response.status_code == 401
+
+
+def test_should_create_pending_node_and_consume_token_when_enroll_succeeds(env: Env) -> None:
+    node = env.enroll()
+    with env.engine.connect() as conn:
+        state = conn.execute(sa.text("SELECT state FROM workd_node")).scalar_one()
+        used = conn.execute(sa.text("SELECT used_at FROM workd_enroll_token")).scalar_one()
+        verdict = conn.execute(sa.text("SELECT verdict FROM workd_assessment")).scalar_one()
+    assert (node.node_id, state, verdict) == (1, "pending", "ready")
+    assert used is not None
+
+
+def test_should_return_401_when_token_expired(env: Env) -> None:
+    token = env.issue_token()
+    env.clock.advance(601)
+    key = Ed25519PrivateKey.generate()
+    response = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key))
+    assert response.status_code == 401
+
+
+def test_should_return_401_when_token_already_used(env: Env) -> None:
+    token = env.issue_token()
+    first = env.client.post(
+        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate()))
+    second = env.client.post(
+        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate(), "n2"))
+    assert (first.status_code, second.status_code) == (200, 401)
+
+
+def test_should_return_401_when_token_unknown(env: Env) -> None:
+    response = env.client.post(
+        "/api/workd/enroll", json=env.enroll_body("nope", Ed25519PrivateKey.generate()))
+    assert response.status_code == 401
+
+
+def test_should_return_422_with_code_when_hard_item_failed_despite_claimed_ready(env: Env) -> None:
+    token = env.issue_token()
+    body = env.enroll_body(token, Ed25519PrivateKey.generate())
+    body["assessment"] = assessment(hard_ok=False)
+    response = env.client.post("/api/workd/enroll", json=body)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == -32007
+
+
+def test_should_keep_token_usable_when_assessment_blocked(env: Env) -> None:
+    token = env.issue_token()
+    key = Ed25519PrivateKey.generate()
+    blocked = env.enroll_body(token, key)
+    blocked["assessment"] = assessment(hard_ok=False)
+    env.client.post("/api/workd/enroll", json=blocked)
+    retry = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key))
+    assert retry.status_code == 200
+
+
+def test_should_return_422_when_public_key_has_wrong_length(env: Env) -> None:
+    body = env.enroll_body(env.issue_token(), Ed25519PrivateKey.generate())
+    body["public_key"] = b64(bytes(16))
+    assert env.client.post("/api/workd/enroll", json=body).status_code == 422
+
+
+def test_should_raise_when_decoded_public_key_is_not_32_bytes() -> None:
+    with pytest.raises(InvalidPublicKey):
+        decode_public_key(b64(bytes(16)))
+
+
+def test_should_return_409_when_name_held_by_active_node(env: Env) -> None:
+    env.enroll("dup")
+    key = Ed25519PrivateKey.generate()
+    response = env.client.post(
+        "/api/workd/enroll", json=env.enroll_body(env.issue_token("dup"), key, "dup"))
+    assert response.status_code == 409
+
+
+def test_should_allow_name_reuse_when_previous_holder_revoked(env: Env) -> None:
+    first = env.enroll("reuse")
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE workd_node SET revoked_at=CURRENT_TIMESTAMP"))
+    second = env.enroll("reuse")
+    assert second.node_id != first.node_id
+
+
+# ---------------------------------------------------------------------- 握手
+def test_should_send_ready_when_signature_valid(env: Env) -> None:
+    node = env.enroll()
+    with env.connect(node) as ws:
+        assert ws.receive_json() == {"type": "ready", "node_id": node.node_id}
+
+
+def test_should_reject_and_close_1008_when_signature_wrong(env: Env) -> None:
+    node = env.enroll()
+    with env.connect(node, bad_signature=True) as ws:
+        assert ws.receive_json() == {
+            "type": "rejected", "code": -32001, "message": "authentication failed"}
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 1008
+
+
+def test_should_reject_when_signed_with_other_key(env: Env) -> None:
+    node = env.enroll()
+    impostor = Node(Ed25519PrivateKey.generate(), node.node_id)
+    with env.connect(impostor) as ws:
+        assert ws.receive_json()["type"] == "rejected"
+
+
+@pytest.mark.parametrize("offset_ms", [61_000, -61_000])
+def test_should_reject_when_timestamp_outside_window(env: Env, offset_ms: int) -> None:
+    node = env.enroll()
+    with env.connect(node, ts_offset_ms=offset_ms) as ws:
+        assert ws.receive_json()["type"] == "rejected"
+
+
+def test_should_accept_when_timestamp_at_window_edge(env: Env) -> None:
+    node = env.enroll()
+    with env.connect(node, ts_offset_ms=-60_000) as ws:
+        assert ws.receive_json()["type"] == "ready"
+
+
+def test_should_reject_when_node_revoked(env: Env) -> None:
+    node = env.enroll()
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE workd_node SET revoked_at=CURRENT_TIMESTAMP"))
+    with env.connect(node) as ws:
+        assert ws.receive_json()["type"] == "rejected"
+
+
+def test_should_reject_when_node_unknown(env: Env) -> None:
+    node = env.enroll()
+    with env.connect(node, node_id=999) as ws:
+        assert ws.receive_json()["type"] == "rejected"
+
+
+def test_should_reject_when_auth_not_sent_before_timeout(fast_env: Env) -> None:
+    with fast_env.client.websocket_connect("/api/workd/ws") as ws:
+        assert ws.receive_json()["type"] == "challenge"
+        assert ws.receive_json()["type"] == "rejected"
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 1008
+
+
+# ------------------------------------------------------------------ RPC 循环
+def test_should_close_with_32005_when_hello_protocol_version_incompatible(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        reply = rpc(ws, "1", "node.hello", hello_params(protocol_version=2))
+        assert reply["error"]["code"] == -32005
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+
+
+def test_should_mark_running_and_record_info_when_hello_accepted(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        reply = rpc(ws, "1", "node.hello", hello_params())
+    assert reply["result"]["accepted"] is True
+    with env.engine.connect() as conn:
+        row = conn.execute(sa.text(
+            "SELECT state, workd_version, os, arch, node_runtime FROM workd_node")).one()
+        count = conn.execute(sa.text("SELECT count(*) FROM workd_assessment")).scalar_one()
+    assert tuple(row) == ("running", "0.1.0", "linux", "x64", "v24.0.0")
+    assert count == 2  # 注册时一条 + hello 一条
+
+
+def test_should_mark_waiting_when_hello_assessment_blocked(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        rpc(ws, "1", "node.hello", hello_params(assessment=assessment(hard_ok=False)))
+    with env.engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT state FROM workd_node")).scalar_one() == "waiting"
+
+
+def test_should_update_heartbeat_and_state_when_heartbeat_received(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        env.clock.advance(30)
+        reply = rpc(ws, "h1", "node.heartbeat", {
+            "active_channels": 0, "load": [0.1, 0.2, 0.3], "max_concurrency": 2,
+            "state": "degraded"})
+    assert reply["result"] == {"ok": True}
+    with env.engine.connect() as conn:
+        state, beat = conn.execute(sa.text(
+            "SELECT state, last_heartbeat_at FROM workd_node")).one()
+    assert state == "degraded"
+    assert str(beat).startswith("2026-12-10 08:00:30")
+
+
+def test_should_return_32601_when_method_unknown(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        assert rpc(ws, "1", "no.such", {})["error"]["code"] == -32601
+
+
+def test_should_return_32602_when_params_invalid(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        assert rpc(ws, "1", "node.heartbeat", {"state": "bogus"})["error"]["code"] == -32602
+
+
+def test_should_return_32700_when_frame_not_json(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        ws.send_text("{not json")
+        reply = ws.receive_json()
+    assert (reply["error"]["code"], reply["id"]) == (-32700, None)
+
+
+def output(channel: str, seq: int) -> dict[str, Any]:
+    return {"channel": channel, "seq": seq, "ts": 1, "data": "x"}
+
+
+def notify(ws: WebSocketTestSession, method: str, params: dict[str, Any]) -> None:
+    ws.send_json({"jsonrpc": "2.0", "method": method, "params": params})
+
+
+def test_should_ack_max_contiguous_seq_once_batch_reached_when_output_has_duplicates(
+    fast_env: Env,
+) -> None:
+    with fast_env.online(fast_env.enroll()) as ws:
+        for seq in (1, 2, 2, 1, 3):  # 重复不计数;3 条新数据达到批量 3
+            notify(ws, "session.output", output("c1", seq))
+        ack = ws.receive_json()
+    assert ack == {"jsonrpc": "2.0", "method": "stream.ack", "params": {"channel": "c1", "seq": 3}}
+
+
+def test_should_not_ack_beyond_gap_when_seq_out_of_order(fast_env: Env) -> None:
+    with fast_env.online(fast_env.enroll()) as ws:
+        for seq in (1, 3, 4):  # 缺 2:连续前缀只到 1
+            notify(ws, "session.output", output("c1", seq))
+        ack = ws.receive_json()
+    assert ack["params"]["seq"] == 1
+
+
+def test_should_ack_when_interval_elapsed_since_last_ack(fast_env: Env) -> None:
+    with fast_env.online(fast_env.enroll()) as ws:
+        notify(ws, "session.output", output("c1", 1))
+        fast_env.monotonic.value += 1.5
+        notify(ws, "session.output", output("c1", 2))
+        ack = ws.receive_json()
+    assert ack["params"] == {"channel": "c1", "seq": 2}
+
+
+def test_should_track_channels_independently_when_two_channels_output(fast_env: Env) -> None:
+    with fast_env.online(fast_env.enroll()) as ws:
+        for seq in (1, 2):
+            notify(ws, "session.output", output("a", seq))
+            notify(ws, "session.output", output("b", seq))
+        # 两通道各 2 条,均未到批量,不应有 ack;再给 a 一条触发 a 的 ack
+        notify(ws, "session.output", output("a", 3))
+        ack = ws.receive_json()
+    assert ack["params"] == {"channel": "a", "seq": 3}
+
+
+def test_should_dedupe_and_advance_contiguous_prefix_when_gap_filled() -> None:
+    state = ChannelAckState()
+    results = [state.accept(seq) for seq in (2, 1, 1, 3)]
+    assert (results, state.contiguous, state.received_total) == (
+        [True, True, False, True], 3, 3)
+
+
+# ------------------------------------------------------- 连接注册表与 request
+def test_should_raise_timeout_when_node_does_not_answer_request(env: Env) -> None:
+    node = env.enroll()
+    with env.online(node) as ws:
+        with pytest.raises(RpcTimeout):
+            env.client.portal.call(env.service.registry.request, node.node_id, "x.y", {}, 0.2)
+        assert ws.receive_json()["method"] == "x.y"  # 请求确已发出
+
+
+def test_should_resolve_request_when_node_answers_with_matching_id(env: Env) -> None:
+    node = env.enroll()
+    with env.online(node) as ws:
+        outcome: dict[str, Any] = {}
+
+        def call() -> None:
+            outcome["result"] = env.client.portal.call(
+                env.service.registry.request, node.node_id, "x.y", {"a": 1}, 5.0)
+
+        worker = threading.Thread(target=call)
+        worker.start()
+        request = ws.receive_json()
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"], "result": {"done": True}})
+        worker.join(5)
+    assert outcome["result"] == {"done": True}
+
+
+def test_should_raise_offline_when_requesting_node_without_connection(env: Env) -> None:
+    node = env.enroll()
+    with pytest.raises(NodeOffline):
+        env.client.portal.call(env.service.registry.request, node.node_id, "x.y", {}, 0.2)
+
+
+def test_should_close_old_connection_with_4000_when_new_connection_replaces_it(env: Env) -> None:
+    node = env.enroll()
+    with env.online(node) as old, env.online(node):
+        with pytest.raises(WebSocketDisconnect) as closed:
+            old.receive_json()
+        assert closed.value.code == 4000
+        # 新连接仍在册:旧连接收尾不得把它摘掉
+        assert env.service.registry.is_online(node.node_id)
+    assert not env.service.registry.is_online(node.node_id)
+
+
+# ----------------------------------------------------------------- 节点列表
+def list_nodes(env: Env) -> list[dict[str, Any]]:
+    response = env.client.get("/api/workd/nodes", headers=ADMIN)
+    assert response.status_code == 200
+    return list(response.json())
+
+
+def test_should_show_stale_when_node_never_connected(env: Env) -> None:
+    env.enroll()
+    item = list_nodes(env)[0]
+    assert (item["state"], item["online"], item["latest_verdict"]) == ("stale", False, "ready")
+
+
+def test_should_show_online_state_when_connected_and_heartbeat_fresh(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        rpc(ws, "1", "node.hello", hello_params())
+        item = list_nodes(env)[0]
+    assert (item["state"], item["online"], item["os"]) == ("running", True, "linux")
+
+
+def test_should_show_stale_when_heartbeat_older_than_threshold(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        rpc(ws, "1", "node.hello", hello_params())
+        env.clock.advance(91)
+        item = list_nodes(env)[0]
+    assert (item["state"], item["online"]) == ("stale", False)
+
+
+def test_should_respect_configured_stale_threshold(tmp_path: Path) -> None:
+    for env in make_env(tmp_path, stale=10):
+        with env.online(env.enroll()) as ws:
+            rpc(ws, "1", "node.hello", hello_params())
+            env.clock.advance(11)
+            assert list_nodes(env)[0]["online"] is False
+
+
+def test_should_show_stale_when_connection_gone_even_if_heartbeat_fresh(env: Env) -> None:
+    with env.online(env.enroll()) as ws:
+        rpc(ws, "1", "node.hello", hello_params())
+    assert list_nodes(env)[0]["state"] == "stale"
+
+
+def test_should_require_admin_when_listing_nodes(env: Env) -> None:
+    assert env.client.get("/api/workd/nodes").status_code == 401
+
+
+# ---------------------------------------------------------------- assess 接口
+def test_should_return_409_when_assessing_offline_node(env: Env) -> None:
+    node = env.enroll()
+    assert env.client.post(f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN
+                           ).status_code == 409
+
+
+def test_should_return_404_when_assessing_unknown_node(env: Env) -> None:
+    assert env.client.post("/api/workd/nodes/99/assess", headers=ADMIN).status_code == 404
+
+
+def test_should_store_and_return_recomputed_assessment_when_node_online(env: Env) -> None:
+    node = env.enroll()
+    with env.online(node) as ws:
+        outcome: dict[str, Any] = {}
+
+        def call() -> None:
+            outcome["response"] = env.client.post(
+                f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN)
+
+        worker = threading.Thread(target=call)
+        worker.start()
+        request = ws.receive_json()
+        assert request["method"] == "node.assess"
+        result = assessment(soft_ok=False)  # 自报 ready,实际 soft 失败 => conditional
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"], "result": result})
+        worker.join(5)
+    response = outcome["response"]
+    assert response.status_code == 200
+    assert response.json()["verdict"] == "conditional"
+    with env.engine.connect() as conn:
+        latest = conn.execute(sa.text(
+            "SELECT verdict FROM workd_assessment ORDER BY id DESC LIMIT 1")).scalar_one()
+    assert latest == "conditional"
+
+
+def test_should_return_504_when_node_does_not_answer_assess(tmp_path: Path) -> None:
+    for env in make_env(tmp_path):
+        env.service._assess_timeout = 0.2
+        node = env.enroll()
+        with env.online(node):
+            response = env.client.post(f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN)
+        assert response.status_code == 504
+
+
+# ------------------------------------------------------------ 元数据与迁移
+def test_should_register_workd_tables_on_shared_metadata() -> None:
+    from infrastructure.db_base import Base
+
+    assert {"workd_node", "workd_enroll_token", "workd_assessment"} <= set(Base.metadata.tables)
+    assert WorkdNodeRow.__tablename__ == "workd_node"
+    assert WorkdAssessmentRow.__tablename__ == "workd_assessment"
+
+
+def test_should_create_workd_tables_when_alembic_upgrades_to_e020(tmp_path, monkeypatch) -> None:
+    db = tmp_path / "m.sqlite"
+    monkeypatch.setenv("OGW_DB_PATH", str(db))
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
+    # 存量库由 create_all + stamp 到 e019 起步(基线迁移不可在已有表上重放),
+    # 这里从 e019 升到 head,只验 e020 本身
+    command.stamp(cfg, "e019")
+    command.upgrade(cfg, "head")
+    tables = set(sa.inspect(sa.create_engine(f"sqlite:///{db}")).get_table_names())
+    assert {"workd_node", "workd_enroll_token", "workd_assessment"} <= tables
+
+
+def test_should_not_log_secrets_when_handshake_rejected(env: Env, caplog) -> None:
+    node = env.enroll()
+    with caplog.at_level("DEBUG"), env.connect(node, bad_signature=True) as ws:
+        ws.receive_json()
+    assert b64(bytes(64)) not in caplog.text
+    assert json.dumps(env.public_key_b64(node.key)) not in caplog.text

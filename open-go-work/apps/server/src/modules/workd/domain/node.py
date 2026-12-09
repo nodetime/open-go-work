@@ -1,0 +1,105 @@
+"""workd 节点领域对象与错误族(纯 Python,无框架依赖)。"""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+
+from modules.workd.domain.protocol_gen import Item, Item1, Level, Verdict
+
+ED25519_PUBLIC_KEY_BYTES = 32
+
+
+@dataclass(frozen=True)
+class NodeRecord:
+    id: int
+    name: str
+    public_key: str
+    state: str
+    workd_version: str | None
+    os: str | None
+    arch: str | None
+    node_runtime: str | None
+    last_heartbeat_at: datetime | None
+    created_at: datetime
+    revoked_at: datetime | None
+
+
+@dataclass(frozen=True)
+class NodeSummary:
+    """节点列表行:持久化事实 + 最近一次评估结论。"""
+
+    node: NodeRecord
+    latest_verdict: str | None
+
+
+class WorkdError(Exception):
+    """workd 域业务错误基类。"""
+
+
+class TokenInvalid(WorkdError):
+    """启动令牌不存在、已使用或已过期(对外不区分,避免探测令牌状态)。"""
+
+
+class NodeNameTaken(WorkdError):
+    """名称已被未吊销节点占用。"""
+
+
+class AssessmentBlocked(WorkdError):
+    """接管评估未通过(存在失败的 hard 项)。"""
+
+
+class InvalidPublicKey(WorkdError):
+    """公钥不是 32 字节 ed25519 原始公钥的 base64。"""
+
+
+class NodeNotFound(WorkdError):
+    pass
+
+
+class NodeOffline(WorkdError):
+    """节点当前无活动连接。"""
+
+
+class RpcTimeout(WorkdError):
+    """向节点发出的请求在期限内没有收到响应。"""
+
+
+class RpcRemoteError(WorkdError):
+    """节点以 JSON-RPC error 响应了请求。"""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(f"node returned error {code}: {message}")
+        self.code = code
+        self.message = message
+
+
+def compute_verdict(items: Iterable[Item | Item1]) -> Verdict:
+    """控制面不信任节点自报的 verdict,统一按 items 重算:
+    hard 失败 => blocked;仅 soft 失败 => conditional;否则 ready。"""
+    failed = [item.level for item in items if not item.ok]
+    if Level.hard in failed:
+        return Verdict.blocked
+    if failed:
+        return Verdict.conditional
+    return Verdict.ready
+
+
+def decode_public_key(encoded: str) -> bytes:
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise InvalidPublicKey("public_key is not valid base64") from exc
+    if len(raw) != ED25519_PUBLIC_KEY_BYTES:
+        raise InvalidPublicKey(f"public_key must decode to {ED25519_PUBLIC_KEY_BYTES} bytes")
+    return raw
+
+
+def assessment_items_json(items: Iterable[Item | Item1]) -> str:
+    """评估明细落库形态:items 数组的 JSON(verdict/时间有独立列)。"""
+    return json.dumps(
+        [item.model_dump(mode="json", exclude_none=True) for item in items], ensure_ascii=False
+    )

@@ -1,0 +1,69 @@
+"""e020:workd 节点注册三表(workd_node / workd_enroll_token / workd_assessment)。
+
+控制面接管远端 workd 节点:启动令牌(只存哈希)一次性换取节点身份,
+接管评估逐次留档。
+
+Revision ID: e020
+Revises: e019
+Create Date: 2026-12-10
+"""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision: str = "e020"
+down_revision: str | None = "e019"
+branch_labels: str | None = None
+depends_on: str | None = None
+
+
+def upgrade() -> None:
+    # 幂等守卫(同 e016/e017):lifespan 的 create_all 可能先建表
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("workd_node"):
+        op.create_table(
+            "workd_node",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("name", sa.String(128), nullable=False),
+            sa.Column("public_key", sa.String(64), nullable=False),
+            sa.Column("state", sa.String(16), nullable=False),
+            sa.Column("workd_version", sa.String(64), nullable=True),
+            sa.Column("os", sa.String(64), nullable=True),
+            sa.Column("arch", sa.String(64), nullable=True),
+            sa.Column("node_runtime", sa.String(64), nullable=True),
+            sa.Column("last_heartbeat_at", sa.DateTime(), nullable=True),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.Column("revoked_at", sa.DateTime(), nullable=True),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint("name"),
+        )
+    if not inspector.has_table("workd_enroll_token"):
+        op.create_table(
+            "workd_enroll_token",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("token_hash", sa.String(64), nullable=False),
+            sa.Column("name", sa.String(64), nullable=False),
+            sa.Column("expires_at", sa.DateTime(), nullable=False),
+            sa.Column("used_at", sa.DateTime(), nullable=True),
+            sa.Column("created_at", sa.DateTime(), nullable=False),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint("token_hash"),
+        )
+    if not inspector.has_table("workd_assessment"):
+        op.create_table(
+            "workd_assessment",
+            sa.Column("id", sa.Integer(), nullable=False),
+            sa.Column("node_id", sa.Integer(), nullable=False),
+            sa.Column("checked_at", sa.DateTime(), nullable=False),
+            sa.Column("verdict", sa.String(16), nullable=False),
+            sa.Column("items_json", sa.Text(), nullable=False),
+            sa.ForeignKeyConstraint(["node_id"], ["workd_node.id"]),
+            sa.PrimaryKeyConstraint("id"),
+        )
+
+
+def downgrade() -> None:
+    op.drop_table("workd_assessment")
+    op.drop_table("workd_enroll_token")
+    op.drop_table("workd_node")

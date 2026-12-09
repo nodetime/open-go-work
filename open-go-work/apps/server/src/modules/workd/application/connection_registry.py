@@ -1,0 +1,114 @@
+"""连接注册表(内存):node_id -> 活动连接,并负责请求/响应 id 关联。"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import logging
+from typing import Any, Final
+
+from modules.workd.application.rpc import encode_request
+from modules.workd.domain.node import NodeOffline, RpcRemoteError, RpcTimeout
+from modules.workd.domain.ports import ConnectionClosed, NodeConnection
+
+logger = logging.getLogger(__name__)
+
+CLOSE_REPLACED: Final = 4000
+
+
+class NodeLink:
+    """一条已通过握手的节点连接。发送加锁:会话循环与 request() 来自不同任务。"""
+
+    def __init__(self, node_id: int, conn: NodeConnection) -> None:
+        self.node_id = node_id
+        self._conn = conn
+        self._send_lock = asyncio.Lock()
+        self._pending: dict[str, asyncio.Future[Any]] = {}
+        self._request_seq = itertools.count(1)
+
+    async def send_text(self, text: str) -> None:
+        async with self._send_lock:
+            await self._conn.send_text(text)
+
+    async def receive_text(self) -> str:
+        return await self._conn.receive_text()
+
+    async def close(self, code: int) -> None:
+        await self._conn.close(code)
+
+    def next_request_id(self) -> str:
+        return f"s{next(self._request_seq)}"
+
+    def add_pending(self, request_id: str) -> asyncio.Future[Any]:
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._pending[request_id] = future
+        return future
+
+    def drop_pending(self, request_id: str) -> None:
+        self._pending.pop(request_id, None)
+
+    def resolve(self, request_id: str, result: Any) -> None:
+        future = self._pending.get(request_id)
+        if future is not None and not future.done():
+            future.set_result(result)
+
+    def reject(self, request_id: str, code: int, message: str) -> None:
+        future = self._pending.get(request_id)
+        if future is not None and not future.done():
+            future.set_exception(RpcRemoteError(code, message))
+
+    def fail_all_pending(self) -> None:
+        """连接结束:未决请求立即以离线失败,不让调用方干等到超时。"""
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(NodeOffline(f"node {self.node_id} disconnected"))
+        self._pending.clear()
+
+
+class ConnectionRegistry:
+    def __init__(self) -> None:
+        self._links: dict[int, NodeLink] = {}
+
+    def get(self, node_id: int) -> NodeLink | None:
+        return self._links.get(node_id)
+
+    def is_online(self, node_id: int) -> bool:
+        return node_id in self._links
+
+    async def register(self, link: NodeLink) -> None:
+        """同一节点新连接顶替旧连接:旧连接 close(4000),其未决请求立即失败。"""
+        previous = self._links.get(link.node_id)
+        self._links[link.node_id] = link
+        if previous is None:
+            return
+        logger.info("workd node %s connection replaced", link.node_id)
+        previous.fail_all_pending()
+        try:
+            await previous.close(CLOSE_REPLACED)
+        except ConnectionClosed:
+            logger.debug("workd node %s old connection already closed", link.node_id)
+
+    def unregister(self, link: NodeLink) -> None:
+        # 仅当仍是自己时才摘除:被顶替的旧连接收尾不能误删新连接
+        if self._links.get(link.node_id) is link:
+            del self._links[link.node_id]
+        link.fail_all_pending()
+
+    async def request(
+        self, node_id: int, method: str, params: dict[str, Any], timeout: float
+    ) -> Any:
+        link = self._links.get(node_id)
+        if link is None:
+            raise NodeOffline(f"node {node_id} is offline")
+        request_id = link.next_request_id()
+        future = link.add_pending(request_id)
+        try:
+            try:
+                await link.send_text(encode_request(request_id, method, params))
+            except ConnectionClosed as exc:
+                raise NodeOffline(f"node {node_id} disconnected") from exc
+            try:
+                return await asyncio.wait_for(future, timeout)
+            except TimeoutError as exc:
+                raise RpcTimeout(f"node {node_id} did not answer {method} in {timeout}s") from exc
+        finally:
+            link.drop_pending(request_id)

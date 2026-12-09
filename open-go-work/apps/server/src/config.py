@@ -137,5 +137,8 @@ class Settings(BaseSettings):
     langfuse_admin_password: str = ""
     langfuse_org_id: str = ""
 
+    # workd 节点失联阈值(秒):超过该时长无心跳即展示 stale;端到端测试可调小
+    workd_stale_after_sec: int = 90
+
     # 前端构建产物目录(存在则由本服务托管;留空探测 ../web/dist)
     web_dist: Path | None = None
