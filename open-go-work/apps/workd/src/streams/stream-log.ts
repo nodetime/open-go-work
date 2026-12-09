@@ -39,6 +39,7 @@ export interface StreamRecord {
   seq: number;
   ts: number;
   data: string;
+  kind?: string;
 }
 
 interface IndexRow {
@@ -72,7 +73,7 @@ function parseLine(line: Buffer, context: string): StreamRecord {
     if (typeof parsed.seq !== "number" || typeof parsed.ts !== "number" || typeof parsed.data !== "string") {
       throw new Error("missing seq/ts/data");
     }
-    return { seq: parsed.seq, ts: parsed.ts, data: parsed.data };
+    return { seq: parsed.seq, ts: parsed.ts, data: parsed.data, ...(typeof parsed.kind === "string" ? { kind: parsed.kind } : {}) };
   } catch (error) {
     throw new Error(`corrupt stream line at ${context}`, { cause: error });
   }
@@ -91,6 +92,8 @@ export class StreamLog {
   private readonly retentionMs: number;
   private readonly states = new Map<string, ChannelState>();
   private readonly timer: NodeJS.Timeout;
+  // nextSeq is derived from the index, which can lag the files until recover() repairs it.
+  private recovered = false;
 
   constructor(db: DatabaseSync, root: string, options: StreamLogOptions = {}) {
     this.db = db;
@@ -106,10 +109,11 @@ export class StreamLog {
 
   append(channel: string, data: string, kind?: string): { seq: number; ts: number } {
     assertChannel(channel);
+    if (!this.recovered) throw new Error("StreamLog.recover() must run before append()");
     const state = this.stateOf(channel);
     const seq = state.nextSeq;
     const ts = Date.now();
-    const line = `${JSON.stringify({ seq, ts, data })}\n`;
+    const line = `${JSON.stringify({ seq, ts, data, ...(kind === undefined ? {} : { kind }) })}\n`;
     const length = Buffer.byteLength(line, "utf8");
     const mustRoll = state.segment === undefined || (state.segmentSize > 0 && state.segmentSize + length > this.segmentBytes);
     if (mustRoll) this.openSegment(channel, state, seq);
@@ -226,6 +230,7 @@ export class StreamLog {
       if (entry.isDirectory() && CHANNEL_PATTERN.test(entry.name)) names.add(entry.name);
     }
     for (const channel of names) this.recoverChannel(channel);
+    this.recovered = true;
   }
 
   rebuildIndex(channel: string): void {
@@ -365,7 +370,7 @@ export class StreamLog {
           offset: lineStart,
           length: cursor + 1 - lineStart,
           ts: record.ts,
-          kind: null,
+          kind: record.kind ?? null,
         });
         lineStart = cursor + 1;
       }
@@ -395,9 +400,8 @@ export class StreamLog {
       for (const entry of entries) {
         onDisk.add(entry.seq);
         const known = existing.get(entry.seq);
-        const same = known && known.segment === entry.segment && known.offset === entry.offset && known.length === entry.length;
-        // Keep the original kind when the row is already right: the file does not carry it.
-        if (!same) this.insertIndexRow(channel, { ...entry, kind: known?.kind ?? null });
+        const same = known !== undefined && known.segment === entry.segment && known.offset === entry.offset && known.length === entry.length;
+        if (!same || known.kind !== entry.kind) this.insertIndexRow(channel, entry);
       }
       const orphans = rows.filter((row) => !onDisk.has(row.seq)).map((row) => row.seq);
       if (orphans.length > 0) {

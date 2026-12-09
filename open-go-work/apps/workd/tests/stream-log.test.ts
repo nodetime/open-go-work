@@ -17,7 +17,9 @@ let root: string;
 let log: StreamLog;
 
 function makeLog(options: StreamLogOptions = {}, database: DatabaseSync = db): StreamLog {
-  return new StreamLog(database, root, { segmentBytes: SMALL_SEGMENT_BYTES, flushIntervalMs: 60_000, ...options });
+  const made = new StreamLog(database, root, { segmentBytes: SMALL_SEGMENT_BYTES, flushIntervalMs: 60_000, ...options });
+  made.recover();
+  return made;
 }
 
 async function collect(channel: string, afterSeq = 0) {
@@ -235,4 +237,24 @@ test("should flush without error and stop its timer when closed", () => {
   log.flush();
   log.close();
   log.close();
+});
+
+test("should restore kind from the files when rebuildIndex runs after the index was wiped", () => {
+  log.append("a", "one", "stdout");
+  log.append("a", "two");
+  log.append("a", "three", "exit");
+  const before = indexRows("a");
+  db.exec("DELETE FROM stream_index");
+  log.rebuildIndex("a");
+  assert.deepEqual(indexRows("a"), before);
+  assert.deepEqual((before as { kind: string | null }[]).map((r) => r.kind), ["stdout", null, "exit"]);
+});
+
+test("should refuse to append when recover has not run on this instance", () => {
+  const fresh = new StreamLog(db, root, { flushIntervalMs: 60_000 });
+  try {
+    assert.throws(() => fresh.append("a", "x"), /recover\(\) must run/);
+  } finally {
+    fresh.close();
+  }
 });
