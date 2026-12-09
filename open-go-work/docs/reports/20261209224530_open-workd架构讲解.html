@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>open-workd 架构讲解</title>
+<style>
+:root{
+  --bg:#f7f7f5; --panel:#ffffff; --ink:#1d1d1b; --muted:#6b6b66; --line:#dcdcd6;
+  --accent:#2f6fde; --accent-soft:#e3ecfb; --ok:#1f8a5b; --ok-soft:#dff3e9;
+  --warn:#b7791f; --warn-soft:#fbf0dc; --cp:#6a4fd6; --cp-soft:#ece7fb;
+  --node:#1f8a5b; --node-soft:#e2f3ea; --host:#b7791f; --host-soft:#f8eedb;
+  --client:#57606a; --client-soft:#eceef0; --shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#141413; --panel:#1d1d1b; --ink:#ececea; --muted:#a3a39c; --line:#34342f;
+    --accent:#6c9cf0; --accent-soft:#1f2a40; --ok:#4cc38a; --ok-soft:#173327;
+    --warn:#e0a84a; --warn-soft:#3a2d16; --cp:#a48cf2; --cp-soft:#2a2340;
+    --node:#4cc38a; --node-soft:#163024; --host:#e0a84a; --host-soft:#382a14;
+    --client:#a3abb5; --client-soft:#2a2d31; --shadow:0 1px 2px rgba(0,0,0,.4);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#141413; --panel:#1d1d1b; --ink:#ececea; --muted:#a3a39c; --line:#34342f;
+  --accent:#6c9cf0; --accent-soft:#1f2a40; --ok:#4cc38a; --ok-soft:#173327;
+  --warn:#e0a84a; --warn-soft:#3a2d16; --cp:#a48cf2; --cp-soft:#2a2340;
+  --node:#4cc38a; --node-soft:#163024; --host:#e0a84a; --host-soft:#382a14;
+  --client:#a3abb5; --client-soft:#2a2d31; --shadow:0 1px 2px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 16px 64px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+h1{font-size:26px;margin:0;letter-spacing:.2px}
+.sub{color:var(--muted);margin:4px 0 0;font-size:14px}
+.theme-btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 12px;cursor:pointer;font:inherit;font-size:13px}
+nav.tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);margin-bottom:20px;scrollbar-width:none}
+nav.tabs button{flex:0 0 auto;border:0;background:none;color:var(--muted);font:inherit;padding:10px 14px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+nav.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+section.view{display:none}
+section.view.active{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:16px}
+.lead{font-size:15px;color:var(--muted);margin:0 0 16px;max-width:820px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px}
+@media (max-width:860px){.grid2{grid-template-columns:1fr}}
+svg text{font-family:inherit}
+.arch{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.arch svg{width:100%;min-width:600px;height:auto;display:block}
+.box{cursor:pointer;transition:opacity .15s}
+.box rect{stroke-width:1.5}
+.box:hover rect.frame{stroke-width:2.5}
+.box.dim{opacity:.35}
+.box.sel rect.frame{stroke-width:3}
+.detail h3{margin:0 0 4px;font-size:18px}
+.detail .tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);margin:0 6px 8px 0}
+.detail dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px}
+.detail dt{color:var(--muted);white-space:nowrap}
+.detail dd{margin:0}
+.detail ul{margin:6px 0 0;padding-left:18px;font-size:14px}
+.hint{font-size:13px;color:var(--muted);margin-top:10px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted);margin-top:10px}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+/* scenario */
+.scen-pick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.pill{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:6px 14px;font:inherit;font-size:14px;cursor:pointer}
+.pill[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.controls button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer}
+.controls button:disabled{opacity:.4;cursor:default}
+.controls .count{color:var(--muted);font-size:13px;margin-left:4px}
+.seq-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.seq-scroll svg{display:block;min-width:860px;width:100%;height:auto}
+.seq-scroll svg g text{paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round}
+.narr{border-left:3px solid var(--accent);padding:8px 12px;background:var(--accent-soft);border-radius:0 8px 8px 0;margin-top:12px;min-height:56px}
+.narr b{display:block;margin-bottom:2px}
+.steplist{margin:12px 0 0;padding-left:22px;font-size:14px;color:var(--muted)}
+.steplist li{cursor:pointer;padding:2px 0}
+.steplist li.cur{color:var(--ink);font-weight:600}
+.steplist li.done{color:var(--ink)}
+/* decisions */
+.dec{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.dec details{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.dec summary{cursor:pointer;font-weight:600;list-style:none;display:flex;gap:10px;align-items:baseline}
+.dec summary::-webkit-details-marker{display:none}
+.dec .num{font-variant-numeric:tabular-nums;color:var(--accent);font-size:13px;min-width:28px}
+.dec p{margin:8px 0 0;font-size:14px}
+.dec .no{color:var(--muted)}
+/* tables */
+.tbl-wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;background:var(--client-soft);padding:1px 5px;border-radius:4px}
+.filter{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.dir{font-size:12px;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.dir.up{background:var(--node-soft);color:var(--node)}
+.dir.down{background:var(--cp-soft);color:var(--cp)}
+.dir.both{background:var(--client-soft);color:var(--client)}
+h2{font-size:18px;margin:24px 0 10px}
+/* roadmap */
+.road{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.phase{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;position:relative}
+.phase.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.phase .p{font-size:12px;color:var(--accent);font-weight:700;letter-spacing:.5px}
+.phase h4{margin:2px 0 6px;font-size:16px}
+.phase .done{font-size:13px;color:var(--muted);margin-top:8px;border-top:1px dashed var(--line);padding-top:8px}
+.phase ul{margin:0;padding-left:18px;font-size:14px}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:700px){.compare{grid-template-columns:1fr}}
+.compare .card h4{margin:0 0 8px}
+.compare ul{margin:0;padding-left:18px;font-size:14px}
+.bad{color:var(--warn)}
+.good{color:var(--ok)}
+footer{margin-top:32px;color:var(--muted);font-size:13px}
+.verdict{font-size:22px;font-weight:700;padding:10px 14px;border-radius:10px;margin:6px 0 10px}
+.verdict.ready{background:var(--ok-soft);color:var(--ok)}
+.verdict.conditional{background:var(--warn-soft);color:var(--warn)}
+.verdict.blocked{background:#f9e0de;color:#b3261e}
+:root[data-theme="dark"] .verdict.blocked{background:#3d1c1a;color:#f2938c}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .verdict.blocked{background:#3d1c1a;color:#f2938c}}
+.st{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font:inherit;font-size:12px;cursor:pointer;background:var(--panel);color:var(--ink);white-space:nowrap}
+.st.pass{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.st.fail{background:#f9e0de;color:#b3261e;border-color:transparent}
+:root[data-theme="dark"] .st.fail{background:#3d1c1a;color:#f2938c}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .st.fail{background:#3d1c1a;color:#f2938c}}
+.lvl{font-size:12px;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.lvl.hard{background:var(--cp-soft);color:var(--cp)}
+.lvl.soft{background:var(--client-soft);color:var(--client)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div>
+    <h1>open-workd 纳管架构</h1>
+    <p class="sub">让 open-go-work 伸手到每一台被纳管的机器:终端、文件、Claude Code、Docker 部署,以及接管评估、治理与自动升级</p>
+  </div>
+  <button class="theme-btn" id="themeBtn" type="button">切换明暗</button>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-view="why" aria-selected="true">为什么</button>
+  <button role="tab" data-view="arch" aria-selected="false">总体架构</button>
+  <button role="tab" data-view="flow" aria-selected="false">场景演示</button>
+  <button role="tab" data-view="assess" aria-selected="false">接管评估</button>
+  <button role="tab" data-view="dec" aria-selected="false">关键决策</button>
+  <button role="tab" data-view="proto" aria-selected="false">协议与端口</button>
+  <button role="tab" data-view="road" aria-selected="false">分期路线</button>
+</nav>
+
+<!-- 为什么 -->
+<section class="view active" id="view-why">
+  <p class="lead">纳管 = 在被管机器上常驻一个节点代理,控制面通过它治理这台机器。阿里云 AgentCore 的 LoongSuite Pilot、Orca 的 orcad、opencode 的 process-daemon 都是这个形态。</p>
+  <div class="compare">
+    <div class="card">
+      <h4>现在</h4>
+      <ul>
+        <li class="bad">终端、文件、Claude Code 全跑在 FastAPI 进程里,只能管服务所在的那台机器</li>
+        <li class="bad">CC 子进程挂在服务进程下,发版要等空闲,强制重启会打断在途轮次</li>
+        <li class="bad">控制与执行耦合,没法把执行分散到多台机器</li>
+        <li class="bad">控制面开发出来的项目换台机器跑,依赖和版本对不上</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>之后</h4>
+      <ul>
+        <li class="good">任意机器执行一条启动命令即被纳管,不用开入站端口</li>
+        <li class="good">控制面重启、网络抖动、节点升级,在途轮次不断、不丢、不重</li>
+        <li class="good">控制面可下发停止、吊销、调并发、自动升级;本机也走同一条路</li>
+        <li class="good">接管前先评估:Node 24 以上、Docker 可用才接入,接入后持续复检</li>
+        <li class="good">控制面开发完,以镜像 + compose 部署到执行面,环境完整一致</li>
+      </ul>
+    </div>
+  </div>
+  <h2>一句话架构</h2>
+  <div class="card">
+    <p style="margin:0">控制面(open-go-work,FastAPI)是业务事实来源;每台通过接管评估(Node 24 以上、Docker 可用)的机器上运行 <b>open-workd</b>,主动用 WSS 连回控制面,控制面经这条双向长连接下发治理、升级、部署指令;真正干活的进程由更小、几乎不升级的 <b>open-workd-host</b> 持有,原始输出按序号追加进流日志(原始素材,对齐 Kafka 的日志段),节点本地 SQLite 存偏移索引(快速手段),断线后从确认位置往后重放;交付物以 Docker 镜像 + compose 在节点上运行。</p>
+  </div>
+  <p class="hint">建议顺序:总体架构(点组件看职责) -> 场景演示(逐步播放六个关键流程) -> 接管评估(可交互判定) -> 关键决策 -> 协议与端口 -> 分期路线。</p>
+</section>
+
+<!-- 总体架构 -->
+<section class="view" id="view-arch">
+  <p class="lead">点击任一组件查看职责、技术选型与端口。箭头上的标注是连接方向:所有跨机器连接都由节点发起。</p>
+  <div class="grid2">
+    <div class="card arch">
+      <svg id="archSvg" viewBox="0 0 760 612" role="img" aria-label="open-workd 架构图"></svg>
+      <div class="legend">
+        <span style="--c:var(--client)">客户端</span>
+        <span style="--c:var(--cp)">控制面</span>
+        <span style="--c:var(--node)">open-workd 主进程</span>
+        <span style="--c:var(--host)">进程宿主与被驱动进程</span>
+      </div>
+    </div>
+    <div class="card detail" id="archDetail" aria-live="polite"></div>
+  </div>
+</section>
+
+<!-- 场景演示 -->
+<section class="view" id="view-flow">
+  <p class="lead">选一个场景,用「下一步」逐步播放,或点下方步骤列表直接跳转。高亮的箭头是当前这一步;窄屏可左右滑动时序图。</p>
+  <div class="scen-pick" id="scenPick"></div>
+  <div class="card">
+    <div class="seq-scroll"><svg id="seqSvg" role="img" aria-label="时序图"></svg></div>
+    <div class="controls">
+      <button id="btnPrev" type="button">上一步</button>
+      <button id="btnNext" type="button">下一步</button>
+      <button id="btnPlay" type="button">自动播放</button>
+      <button id="btnReset" type="button">重来</button>
+      <span class="count" id="stepCount"></span>
+    </div>
+    <div class="narr" id="narr" aria-live="polite"></div>
+    <ol class="steplist" id="stepList"></ol>
+  </div>
+</section>
+
+<!-- 接管评估 -->
+<section class="view" id="view-assess">
+  <p class="lead">点击每一项的状态,模拟一台目标机器的环境,看评估结论如何变化。硬性项任一不过即拒绝接管;只有建议项不过时可以接管,但在控制台标黄。</p>
+  <div class="grid2">
+    <div class="card tbl-wrap">
+      <table>
+        <thead><tr><th>检查项</th><th>级别</th><th>要求</th><th>模拟状态</th></tr></thead>
+        <tbody id="assessBody"></tbody>
+      </table>
+    </div>
+    <div class="card detail">
+      <h3>评估结论</h3>
+      <div id="verdict" class="verdict"></div>
+      <div id="verdictWhy"></div>
+      <h3 style="margin-top:16px;font-size:15px">什么时候评估</h3>
+      <ul>
+        <li>注册前:启动命令先跑 <code>open-workd doctor</code>,不过直接退出并给出修复命令</li>
+        <li>注册时:结果随注册请求上报,控制面按同一规则复核</li>
+        <li>接入后:每 6 小时复检,控制面也可随时触发;部署前强制复检 Docker</li>
+        <li>复检不过:已接入节点转 <code>waiting</code>,停止接新任务</li>
+      </ul>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button class="pill" type="button" id="presetReady">全部通过</button>
+        <button class="pill" type="button" id="presetNode22">Node 22 的机器</button>
+        <button class="pill" type="button" id="presetRootful">rootful Docker、磁盘紧张</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 关键决策 -->
+<section class="view" id="view-dec">
+  <p class="lead">每条决策都写了理由和被否决的方案。点开查看。</p>
+  <div class="dec" id="decList"></div>
+</section>
+
+<!-- 协议与端口 -->
+<section class="view" id="view-proto">
+  <h2 style="margin-top:0">协议分层</h2>
+  <div class="card tbl-wrap">
+    <table>
+      <thead><tr><th>层</th><th>选择</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td>传输</td><td>WSS(本机可 <code>ws://127.0.0.1</code>);后期 SSH stdio</td><td>节点主动连出,穿透 NAT</td></tr>
+        <tr><td>消息</td><td>JSON-RPC 2.0</td><td>有回执的指令用请求/响应,事件与流用通知;与 Codex、MCP、ACP 同一套</td></tr>
+        <tr><td>可靠</td><td>每个流式通道带 <code>seq</code>,控制面回 <code>stream.ack</code></td><td>断线从确认位置往后重放,不丢不重</td></tr>
+        <tr><td>二进制</td><td>WS 二进制帧 <code>[类型][通道 ID][负载]</code></td><td>终端输出、文件分块不走 base64</td></tr>
+        <tr><td>契约</td><td>zod 定义 -> JSON Schema -> pydantic</td><td>两端同一来源,CI 校验不漂移</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h2>方法表</h2>
+  <div class="filter" id="dirFilter">
+    <button class="pill" aria-pressed="true" data-dir="all" type="button">全部</button>
+    <button class="pill" aria-pressed="false" data-dir="down" type="button">控制面 -> 节点</button>
+    <button class="pill" aria-pressed="false" data-dir="up" type="button">节点 -> 控制面</button>
+    <button class="pill" aria-pressed="false" data-dir="both" type="button">双向</button>
+  </div>
+  <div class="card tbl-wrap">
+    <table>
+      <thead><tr><th>方向</th><th>方法</th><th>说明</th></tr></thead>
+      <tbody id="methodBody"></tbody>
+    </table>
+  </div>
+  <h2>端口与通道</h2>
+  <div class="card tbl-wrap">
+    <table>
+      <thead><tr><th>端口 / 通道</th><th>谁监听</th><th>范围</th><th>默认</th></tr></thead>
+      <tbody>
+        <tr><td><code>8300</code> <code>/api/workd/ws</code></td><td>控制面</td><td>复用现有端口,不新开</td><td>开</td></tr>
+        <tr><td><code>8310</code></td><td>节点本机接口(Hono)</td><td>仅 127.0.0.1:CLI、CC hooks、健康检查</td><td>开</td></tr>
+        <tr><td><code>~/.open-workd/run/workd.sock</code></td><td>节点管理接口</td><td>Unix socket 0600</td><td>开</td></tr>
+        <tr><td><code>~/.open-workd/run/host.sock</code></td><td>进程宿主</td><td>Unix socket 0600</td><td>开</td></tr>
+        <tr><td><code>8320</code></td><td>直连模式(控制面主动连入)</td><td>配对码,默认不绑公网</td><td>关(后期)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="hint">治理与升级不需要入站端口:连接由节点发起,但 WebSocket 是双向的,连上后控制面随时可以下发指令。AWS SSM Agent、GitHub Actions 自托管 runner、阿里云 LoongSuite Pilot 都是这个模式。</p>
+  <h2>节点状态机</h2>
+  <div class="card tbl-wrap">
+    <table>
+      <thead><tr><th>状态</th><th>含义</th><th>进入条件</th></tr></thead>
+      <tbody>
+        <tr><td><code>pending</code></td><td>准备中</td><td>刚注册或刚启动</td></tr>
+        <tr><td><code>running</code></td><td>运行中</td><td>已连上、心跳正常</td></tr>
+        <tr><td><code>waiting</code></td><td>等待条件</td><td>harness 缺失或版本过低、工作目录不可用</td></tr>
+        <tr><td><code>degraded</code></td><td>部分异常</td><td>连接抖动、心跳超时一次</td></tr>
+        <tr><td><code>failed</code></td><td>启动失败</td><td>配置错误、身份校验失败</td></tr>
+        <tr><td><code>stopping</code></td><td>停止中</td><td>收到断开或本地停止</td></tr>
+        <tr><td><code>disabled</code></td><td>已断开</td><td>主动断开,配置保留可重连</td></tr>
+        <tr><td><code>stale</code></td><td>失联</td><td>控制面 90 秒无心跳</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- 分期路线 -->
+<section class="view" id="view-road">
+  <p class="lead">先在本机把整条链路跑通,再开放远程。点一个阶段查看对应改动的现有模块。</p>
+  <div class="road" id="roadList"></div>
+  <h2>与现有代码的映射</h2>
+  <div class="card tbl-wrap">
+    <table>
+      <thead><tr><th>现有</th><th>迁移后</th><th>阶段</th></tr></thead>
+      <tbody id="mapBody"></tbody>
+    </table>
+  </div>
+</section>
+
+<footer>设计文档:<code>docs/superpowers/specs/20261209224530_open-workd纳管架构设计.md</code> · 2026-12-09 草案 v2.2(节点库 SQLite、流日志 + 偏移索引双存、接管评估、Docker 部署)</footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- 主题 ---------- */
+  var root = document.documentElement;
+  try { var saved = localStorage.getItem("owd-theme"); if (saved) root.setAttribute("data-theme", saved); } catch (e) {}
+  document.getElementById("themeBtn").addEventListener("click", function(){
+    var dark = root.getAttribute("data-theme") === "dark" ||
+      (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var next = dark ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("owd-theme", next); } catch (e) {}
+  });
+
+  /* ---------- 标签页 ---------- */
+  var tabs = document.querySelectorAll("nav.tabs button");
+  function showView(id){
+    tabs.forEach(function(t){ t.setAttribute("aria-selected", String(t.dataset.view === id)); });
+    document.querySelectorAll("section.view").forEach(function(s){ s.classList.toggle("active", s.id === "view-" + id); });
+    try { localStorage.setItem("owd-tab", id); } catch (e) {}
+  }
+  tabs.forEach(function(t){ t.addEventListener("click", function(){ showView(t.dataset.view); }); });
+  try { var lastTab = localStorage.getItem("owd-tab"); if (lastTab && document.getElementById("view-" + lastTab)) showView(lastTab); } catch (e) {}
+
+  var NS = "http://www.w3.org/2000/svg";
+  function el(tag, attrs, parent){
+    var n = document.createElementNS(NS, tag);
+    Object.keys(attrs || {}).forEach(function(k){ n.setAttribute(k, attrs[k]); });
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); }
+
+  /* ---------- 总体架构 ---------- */
+  var COMPONENTS = {
+    clients: { title:"客户端", kind:"client", tags:["浏览器","手机","微信 IM"],
+      role:"用户只和控制面打交道,前端交互形态不变。", tech:"现有 React 前端;IM 走 iLink", ports:"只连控制面 8300",
+      points:["不直接连任何节点","终端、文件、对话都经控制面转发到目标节点"] },
+    cp: { title:"控制面 open-go-work", kind:"cp", tags:["FastAPI","SQLite","唯一事实来源"],
+      role:"账号、项目、会话库、IM、模型网关、前端托管都留在这里;新增 workd_gateway 管理节点。", tech:"Python 3.12 + FastAPI(现有)", ports:"8300(复用,新增 /api/workd/ws 与 /api/workd/enroll)",
+      points:["stream-json 解析、edit_patch 落账、审批决策原地保留","按 seq 去重落账,保证不重","发布升级包并编排升级"] },
+    gw: { title:"workd_gateway", kind:"cp", tags:["控制面新模块"],
+      role:"节点注册表、长连接接入、指令下发(请求/响应关联与超时)、心跳判活、升级编排。", tech:"api/routers/workd.py · application/workd_service.py · infrastructure/workd_link.py", ports:"挂在 8300 上",
+      points:["库表:workd_node、workd_enroll_token、project.node_id","90 秒无心跳判 stale","未启用 TLS 时拒绝非回环地址的节点"] },
+    workd: { title:"open-workd 主进程", kind:"node", tags:["Node >= 24","TypeScript","可热升级"],
+      role:"连控制面、鉴权、治理、接管评估、协议路由、文件与 Docker 能力、本机接口;升级时整个替换。", tech:"ws 客户端 · zod · pino · node:sqlite · Hono(仅本机接口)", ports:"出:WSS 到控制面;本机:127.0.0.1:8310、workd.sock",
+      points:["ed25519 私钥只存本机,每次连接挑战签名","doctor 模块:注册前必检,接入后每 6 小时复检","心跳 30 秒,重连指数退避 1 秒到 60 秒","文件操作限定工作目录白名单"] },
+    db: { title:"节点库 workd.db", kind:"node", tags:["node:sqlite","WAL","0600"],
+      role:"只存这台机器自己的事实;业务事实仍以控制面为准,两边不会同时写同一条业务记录。", tech:"Node 24 内置 node:sqlite,无原生编译依赖", ports:"无(本地文件 ~/.open-workd/workd.db)",
+      points:["stream_index / stream_cursor:偏移索引(seq -> 日志段与偏移)与确认游标,宿主独占写;可由流日志重建","command_receipt:指令回执,控制面重发时幂等","audit_log:离线期间的审计,上线后批量上报","deployment / upgrade_history:回滚不依赖控制面在线","assessment:最近一次接管评估结果"] },
+    docker: { title:"Docker Engine", kind:"host", tags:["接管硬性条件","rootless 优先"],
+      role:"执行面的交付载体:控制面开发完成的项目以镜像 + compose 在这里运行,环境完整一致。", tech:"docker compose v2;镜像按 digest 引用;compose 按 revision 存档", ports:"项目容器端口由部署单声明,部署前检查占用",
+      points:["有镜像仓库走 pull,没有就经长连接分块 docker load","密钥只传引用,下发时注入为 0600 的 .env","健康检查失败自动回滚到上一个 revision","docker 组等同 root:评估中标注 rootful 风险"] },
+    localapi: { title:"本机接口(Hono)", kind:"node", tags:["只绑 127.0.0.1"],
+      role:"给命令行、Claude Code hooks 回调、健康检查用;不对外。", tech:"Hono + @hono/node-server", ports:"127.0.0.1:8310 · ~/.open-workd/run/workd.sock",
+      points:["这是 Hono 在整个架构里唯一的位置","主通道是双向流,不用 Web 框架"] },
+    host: { title:"open-workd-host 进程宿主", kind:"host", tags:["极小","几乎不升级"],
+      role:"持有 harness 与终端进程,把原始输出按 seq 追加进流日志并写偏移索引;主进程断开或升级时继续运行。", tech:"Node >= 24 · node-pty · node:sqlite · 本地 socket 按行 JSON", ports:"~/.open-workd/run/host.sock(0600)",
+      points:["先追加写流日志,再写偏移索引;顺序不能反","独占写 stream_index / stream_cursor 两张表,结构冻结","收到 ack 只推进游标,不删原始文件","未确认积压 256MB 转 degraded,不丢数据","只在协议不兼容时才升级,且先排空"] },
+    harness: { title:"harness / 终端", kind:"host", tags:["Claude Code","shell"],
+      role:"真正干活的进程:claude CLI(stream-json)与 pty shell,都是宿主的子进程。", tech:"P1 直接起 claude CLI 原样转发输出;P3 评估 claude-agent-sdk", ports:"无",
+      points:["以节点进程身份判定是否注入 IS_SANDBOX=1","每个进程自成进程组,收尸由宿主负责"] },
+    streamlog: { title:"流日志 + 偏移索引", kind:"host", tags:["文件是原始素材","表是快速手段","对齐 Kafka"],
+      role:"双存:流日志由日志段文件组成,只追加、完整保留原始输出,是原始事实;节点库 stream_index 是偏移索引,存 seq -> 日志段与偏移,是快速手段,随时可由流日志重建。叫法对齐 Kafka 的 log segment + offset index。", tech:"~/.open-workd/streams/<channel>/<起始seq>.log + workd.db 的 stream_index / stream_cursor", ports:"无",
+      points:["写入顺序:先文件后表;启动时按文件补齐缺失索引、截掉半行","重放:索引查起始偏移,再顺序读文件;起点参照 Orca 的 ack floor","检索:按 seq 区间、类型、时间都是一次索引查询","ack 只推进游标;通道结束后原始文件默认保留 7 天,可回传归档","分段 64MB 滚动;目录 0700、文件 0600"] },
+    remote: { title:"远端节点", kind:"node", tags:["NAT 后也可以","先评估再接入"],
+      role:"结构与本机节点完全相同;执行一条启动命令,通过接管评估后即被纳管。", tech:"同上", ports:"只出不进",
+      points:["硬性条件:Node >= 24、Docker 与 compose v2 可用且免 sudo","一次性启动令牌,10 分钟有效,用后作废","状态机:pending/running/waiting/degraded/failed/stopping/disabled/stale"] }
+  };
+  var COLORS = { client:["--client","--client-soft"], cp:["--cp","--cp-soft"], node:["--node","--node-soft"], host:["--host","--host-soft"] };
+  var BOXES = [
+    { id:"clients", x:250, y:16, w:260, h:52, label:"浏览器 / 手机 / 微信 IM" },
+    { id:"cp", x:150, y:110, w:460, h:124, label:"控制面 open-go-work  :8300" },
+    { id:"gw", x:330, y:166, w:258, h:52, label:"workd_gateway" },
+    { id:"workd", x:30, y:330, w:320, h:124, label:"open-workd 主进程(Node >= 24)" },
+    { id:"localapi", x:48, y:376, w:140, h:44, label:"本机接口 :8310" },
+    { id:"db", x:200, y:376, w:132, h:44, label:"节点库 SQLite" },
+    { id:"host", x:30, y:490, w:320, h:106, label:"open-workd-host" },
+    { id:"harness", x:48, y:538, w:140, h:44, label:"claude / shell" },
+    { id:"streamlog", x:200, y:538, w:132, h:44, label:"流日志 + 索引" },
+    { id:"remote", x:430, y:330, w:300, h:112, label:"远端节点(结构相同)" },
+    { id:"docker", x:430, y:490, w:300, h:106, label:"Docker Engine(rootless 优先)" }
+  ];
+  var svg = document.getElementById("archSvg");
+  var defs = el("defs", {}, svg);
+  var mk = el("marker", { id:"arr", viewBox:"0 0 10 10", refX:"9", refY:"5", markerWidth:"7", markerHeight:"7", orient:"auto-start-reverse" }, defs);
+  el("path", { d:"M0,0 L10,5 L0,10 z", fill:"var(--muted)" }, mk);
+  function line(x1,y1,x2,y2,label,dashed,lx,ly){
+    el("line", { x1:x1, y1:y1, x2:x2, y2:y2, stroke:"var(--muted)", "stroke-width":"1.6", "marker-end":"url(#arr)", "stroke-dasharray": dashed ? "5 4" : "none" }, svg);
+    if (label){ var t = el("text", { x:lx, y:ly, "font-size":"12", fill:"var(--muted)", "text-anchor":"middle" }, svg); t.textContent = label; }
+  }
+  line(380,68,380,108,"HTTPS / WS",false,440,92);
+  line(190,328,300,236,"WSS 主动连出",false,200,290);
+  line(580,328,500,236,"WSS 主动连出",false,610,290);
+  line(190,456,190,488,"host.sock",true,235,478);
+  line(350,440,428,520,"docker compose",true,410,468);
+  var boxEls = {};
+  BOXES.forEach(function(b){
+    var c = COMPONENTS[b.id], col = COLORS[c.kind];
+    var g = el("g", { "class":"box", tabindex:"0", role:"button", "aria-label":c.title, "data-id":b.id }, svg);
+    el("rect", { "class":"frame", x:b.x, y:b.y, width:b.w, height:b.h, rx:"10", fill:"var(" + col[1] + ")", stroke:"var(" + col[0] + ")" }, g);
+    var t = el("text", { x:b.x + 12, y:b.y + 24, "font-size":"14", "font-weight":"600", fill:"var(--ink)" }, g);
+    t.textContent = b.label;
+    function pick(ev){ ev.stopPropagation(); selectComp(b.id); }
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", function(ev){ if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(ev); } });
+    boxEls[b.id] = g;
+  });
+  var t1 = el("text", { x:166, y:160, "font-size":"12", fill:"var(--muted)" }, svg); t1.textContent = "账号 · 项目 · 会话库";
+  var t2 = el("text", { x:166, y:178, "font-size":"12", fill:"var(--muted)" }, svg); t2.textContent = "IM · 模型网关 · 前端";
+  var t3 = el("text", { x:48, y:442, "font-size":"12", fill:"var(--muted)" }, svg); t3.textContent = "治理 · 接管评估 · 升级 · fs · docker";
+  var t4 = el("text", { x:446, y:384, "font-size":"12", fill:"var(--muted)" }, svg); t4.textContent = "open-workd + open-workd-host + Docker";
+  var t5 = el("text", { x:446, y:404, "font-size":"12", fill:"var(--muted)" }, svg); t5.textContent = "通过接管评估才接入 · 不开入站端口";
+  var t6 = el("text", { x:446, y:540, "font-size":"12", fill:"var(--muted)" }, svg); t6.textContent = "项目容器 ogw-<project>";
+  var t7 = el("text", { x:446, y:560, "font-size":"12", fill:"var(--muted)" }, svg); t7.textContent = "镜像按 digest · compose 按 revision 存档";
+
+  function selectComp(id){
+    Object.keys(boxEls).forEach(function(k){
+      boxEls[k].classList.toggle("sel", k === id);
+      boxEls[k].classList.toggle("dim", id && k !== id && !(id === "cp" && k === "gw") && !(id === "workd" && (k === "localapi" || k === "db")) && !(id === "host" && (k === "harness" || k === "streamlog")));
+    });
+    var c = COMPONENTS[id];
+    document.getElementById("archDetail").innerHTML =
+      "<h3>" + esc(c.title) + "</h3>" +
+      c.tags.map(function(t){ return "<span class=\"tag\">" + esc(t) + "</span>"; }).join("") +
+      "<p style=\"margin:4px 0 0\">" + esc(c.role) + "</p>" +
+      "<dl><dt>技术</dt><dd>" + esc(c.tech) + "</dd><dt>端口</dt><dd>" + esc(c.ports) + "</dd></dl>" +
+      "<ul>" + c.points.map(function(p){ return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>" +
+      "<p class=\"hint\">点击空白处取消选中。</p>";
+  }
+  function clearComp(){
+    Object.keys(boxEls).forEach(function(k){ boxEls[k].classList.remove("sel","dim"); });
+    document.getElementById("archDetail").innerHTML =
+      "<h3>点一个组件</h3><p style=\"margin:4px 0 0;color:var(--muted)\">左图每个方框都可以点。先看「控制面」和「open-workd 主进程」,再看「进程宿主」理解为什么升级和重启不断任务。</p>" +
+      "<ul><li>跨机器连接全部由节点发起(只出不进)</li><li>连上之后控制面经同一条连接下发治理、升级与部署指令</li><li>节点带本地 SQLite,只存节点自己的事实</li><li>Node >= 24 与 Docker 是接管硬性条件</li><li>Hono 只用在节点的本机接口上</li></ul>";
+  }
+  svg.addEventListener("click", clearComp);
+  clearComp();
+
+  /* ---------- 场景演示 ---------- */
+  var LANES = ["浏览器 / 控制台","控制面","open-workd","open-workd-host","harness","Docker"];
+  var SCENARIOS = [
+    { id:"enroll", name:"纳管注册", steps:[
+      [0,1,"生成启动命令","控制台请求生成启动命令。控制面只保存令牌的哈希,10 分钟有效,只能用一次。"],
+      [1,0,"返回启动命令(令牌只显示一次)","令牌明文只在这一刻出现,不进日志、不进仓库。"],
+      [2,2,"open-workd doctor 接管评估","注册前先本地评估:Node >= 24、Docker 与 compose v2 可用且免 sudo 等硬性项任一不过,直接退出并给出修复命令,不发注册请求。详见「接管评估」标签。"],
+      [2,2,"本地生成 ed25519 密钥对","私钥写入 ~/.open-workd/identity/,权限 0600,从不离开这台机器,也不进节点库。"],
+      [2,1,"POST /api/workd/enroll {令牌, 公钥, 评估结果}","节点拿一次性令牌换身份,只上交公钥,同时带上评估结果。"],
+      [1,2,"{node_id},令牌作废","控制面按同一规则复核评估(以控制面规则为准),再记录公钥、作废令牌。以后吊销只需删公钥。"],
+      [2,2,"初始化节点库 workd.db","用 Node 24 内置的 node:sqlite 建库(WAL、0600),写入 node_id 与评估结果。"],
+      [2,1,"WSS 连接 /api/workd/ws","节点主动连出,不需要任何入站端口,NAT 后的机器也能接入。"],
+      [1,2,"challenge(随机串)","控制面发随机挑战串,防重放。"],
+      [2,1,"用私钥签名作答","验签通过即确认身份;控制面从不持有可冒充节点的秘密。"],
+      [2,1,"node.hello {版本, 能力, 在途通道}","节点上报版本、平台、能力和在途通道,状态进入 running。"],
+      [2,1,"node.heartbeat(每 30 秒)","业务心跳带状态与并发占用;90 秒收不到判 stale。"]
+    ]},
+    { id:"task", name:"下发任务", steps:[
+      [0,1,"用户发消息","和今天一样,用户只和控制面打交道。"],
+      [1,2,"session.start {命令行, 环境, 工作目录}","P1 原样沿用 claude_runner 构造的命令行与环境,改为发给目标节点。"],
+      [2,3,"请求宿主起进程","主进程不直接持有进程,交给宿主。"],
+      [3,4,"启动 claude(stream-json)","claude 是宿主的子进程,主进程升级或断开都不影响它。"],
+      [4,3,"输出一行 stream-json","每一行都是 CC 原始事件。"],
+      [3,3,"追加流日志,再写偏移索引,seq=1..n","先把原始行追加进流日志当前日志段(原始素材,完整保留),再在 workd.db 的 stream_index 记下 seq、日志段与偏移(快速手段)。这是断线不丢的基础。"],
+      [3,2,"转发输出行","宿主把带序号的行交给主进程。"],
+      [2,1,"session.output {seq, 原始行}","节点不解析,原样上送(决策 D10)。"],
+      [1,1,"解析并落账 turn_event","现有 stream-json 解析、edit_patch 落账全部复用;按 seq 去重。"],
+      [1,0,"WS 推送过程与回答","前端看到的过程叙事、每轮更改与今天一致。"],
+      [1,2,"stream.ack seq=n","控制面周期性确认已处理到的序号。"],
+      [2,3,"推进确认游标","宿主只推进 stream_cursor,不删原始文件;通道结束后原始文件按保留策略(默认 7 天)归档或删除。"]
+    ]},
+    { id:"resume", name:"控制面重启不断轮次", steps:[
+      [1,1,"控制面发版重启,连接断开","以前这一步会打断在途轮次,所以发版必须等空闲。"],
+      [4,3,"claude 继续输出","harness 属于节点上的宿主,控制面重启与它无关。"],
+      [3,3,"继续追加流日志 + 索引,seq=101..140","控制面不在时,原始输出照常追加进文件并建索引。"],
+      [2,2,"指数退避重连","1 秒、2 秒、4 秒……最长 60 秒,加随机抖动,避免所有节点同时涌回。"],
+      [2,1,"重连并验签","控制面起来后节点自动连回,重新走挑战签名。"],
+      [2,1,"node.hello {通道, max_seq=140}","节点告诉控制面:这个通道最新到 140。"],
+      [1,2,"stream.resume {after_seq=100}","控制面最后确认到 100,要求从 101 开始重放。重放起点参照 Orca 的 ack floor,未完结的消息从开头重放。"],
+      [3,2,"按偏移索引定位,从流日志重放 101..140","宿主查 stream_index 拿到 seq 101 所在日志段与偏移,从该处顺序读原始文件重放,随后无缝接上实时输出。"],
+      [2,1,"session.output 101..140","控制面按序号去重落账。"],
+      [1,1,"轮次完整落账","不断、不丢、不重。发版不再需要等 CC 空闲。"]
+    ]},
+    { id:"upgrade", name:"自动升级", steps:[
+      [1,2,"update.offer {版本, 地址, sha256}","控制面经长连接推送新版本,不需要节点开端口。"],
+      [2,1,"下载升级包","节点主动拉取,与连接方向一致。"],
+      [2,2,"校验 sha256,放入 versions/<v>","校验失败就丢弃并上报;后续再加发布签名。"],
+      [1,2,"update.apply(空闲时 / 维护窗口)","控制面决定切换时机。"],
+      [2,3,"prepare_handoff,拿交接票据","参照 opencode:票据 120 秒有效,只能被认领一次。"],
+      [2,3,"新版主进程持票据认领宿主","新旧主进程短暂并存,新的接管宿主连接。"],
+      [2,2,"新版本执行节点库迁移","迁移只允许加法变更,保证回滚后旧版本仍能读库。"],
+      [3,2,"认领成功,旧主进程退出","harness 一直在宿主里运行,项目容器也不受影响。"],
+      [2,1,"新版本连回,node.hello {version}","控制面核对版本号一致才算升级成功。"],
+      [3,3,"120 秒未连回则拉回旧版本","超时由宿主自动回滚到旧版本主进程。"]
+    ]},
+    { id:"assess", name:"接入后复检", steps:[
+      [2,2,"定时复检(每 6 小时)","环境会变:有人卸了 Docker、降了 Node、磁盘满了。接入后持续复检。"],
+      [2,5,"docker version / compose version / info","检查 daemon 可连、compose v2、免 sudo、rootless 还是 rootful。"],
+      [2,2,"结果写入节点库 assessment","离线时 CLI 也能查到最近一次结果。"],
+      [2,1,"node.assess {结论: blocked, 原因: Docker daemon 不可连}","节点上报复检结果。"],
+      [1,1,"节点转 waiting,停止派发新任务","控制台标红并给出逐项原因与修复命令;在途任务不强杀。"],
+      [0,1,"修复后点「立即复检」","用户按提示修复环境。"],
+      [1,2,"node.assess(立即复检)","控制面经长连接触发复检。"],
+      [2,1,"结论 ready","硬性项全部通过,节点回到 running。"]
+    ]},
+    { id:"deploy", name:"Docker 部署", steps:[
+      [0,1,"项目开发完成,点「部署到节点」","开发在控制面完成:代码、Dockerfile、compose.yaml。"],
+      [1,1,"生成部署单,构建镜像","部署单含 revision、按 digest 引用的镜像、compose、环境变量引用;镜像在控制面构建,或指定已有仓库地址。"],
+      [1,2,"deploy.apply {revision, 镜像 digest, compose}","经长连接下发,节点不需要开端口。"],
+      [2,5,"部署前复检 Docker、磁盘、端口","不过就拒绝部署并返回 -32009 与原因。"],
+      [2,5,"docker pull 或分块 docker load","有镜像仓库走 pull;没有就由控制面经长连接分块传输,按块确认,可断点续传。"],
+      [2,2,"按 revision 存档 compose 与 .env(0600)","密钥只传引用,下发时注入;不进节点库、不进日志。"],
+      [2,5,"docker compose -p ogw-<project> up -d","项目名隔离容器、网络、卷;镜像按 digest,任何节点跑的都是同一份。"],
+      [5,2,"健康检查","compose healthcheck 或部署单指定的 URL。"],
+      [2,2,"节点库 deployment 记录 revision","记下当前与上一个成功 revision,回滚不依赖控制面在线。"],
+      [2,1,"deploy.status {成功} + 日志流","日志走流式通道,带 seq,断线可重放。失败则自动回滚到上一个 revision 并上报。"]
+    ]}
+  ];
+  var cur = SCENARIOS[0], step = 0, timer = null;
+  var pick = document.getElementById("scenPick");
+  SCENARIOS.forEach(function(s, i){
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "pill"; b.textContent = s.name; b.setAttribute("aria-pressed", String(i === 0));
+    b.addEventListener("click", function(){
+      pick.querySelectorAll(".pill").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); });
+      stop(); cur = s; step = 0; renderSeq();
+    });
+    pick.appendChild(b);
+  });
+  var seqSvg = document.getElementById("seqSvg");
+  var LANE_W = 150, TOP = 56, ROW = 40, LEFT = 20;
+  var LANE_COLORS = ["--client","--cp","--node","--host","--host","--host"];
+  function laneX(i){ return LEFT + LANE_W / 2 + i * LANE_W; }
+  function renderSeq(){
+    while (seqSvg.firstChild) seqSvg.removeChild(seqSvg.firstChild);
+    var W = LEFT * 2 + LANE_W * LANES.length, H = TOP + ROW * cur.steps.length + 24;
+    seqSvg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    var d = el("defs", {}, seqSvg);
+    [["a1","var(--muted)"],["a2","var(--accent)"]].forEach(function(m){
+      var k = el("marker", { id:"s" + m[0], viewBox:"0 0 10 10", refX:"9", refY:"5", markerWidth:"7", markerHeight:"7", orient:"auto-start-reverse" }, d);
+      el("path", { d:"M0,0 L10,5 L0,10 z", fill:m[1] }, k);
+    });
+    LANES.forEach(function(name, i){
+      var x = laneX(i);
+      el("rect", { x:x - 66, y:8, width:132, height:30, rx:"8", fill:"var(" + LANE_COLORS[i] + "-soft)", stroke:"var(" + LANE_COLORS[i] + ")" }, seqSvg);
+      var t = el("text", { x:x, y:28, "text-anchor":"middle", "font-size":"13", "font-weight":"600", fill:"var(--ink)" }, seqSvg);
+      t.textContent = name;
+      el("line", { x1:x, y1:40, x2:x, y2:H - 8, stroke:"var(--line)", "stroke-width":"1.5", "stroke-dasharray":"4 4" }, seqSvg);
+    });
+    cur.steps.forEach(function(s, i){
+      if (i > step) return;
+      var y = TOP + ROW * i + 16, active = i === step;
+      var color = active ? "var(--accent)" : "var(--muted)", marker = active ? "url(#sa2)" : "url(#sa1)";
+      var g = el("g", { opacity: active ? "1" : "0.55" }, seqSvg);
+      var from = laneX(s[0]), to = laneX(s[1]);
+      if (s[0] === s[1]){
+        el("path", { d:"M" + from + "," + (y - 8) + " h34 v16 h-30", fill:"none", stroke:color, "stroke-width": active ? "2.2" : "1.5", "marker-end":marker }, g);
+        var tt = el("text", { x:from + 42, y:y + 4, "font-size":"12", fill: active ? "var(--ink)" : "var(--muted)", "font-weight": active ? "600" : "400" }, g);
+        tt.textContent = (i + 1) + ". " + s[2];
+      } else {
+        var dir = to > from ? 1 : -1;
+        el("line", { x1:from, y1:y, x2:to - dir * 4, y2:y, stroke:color, "stroke-width": active ? "2.2" : "1.5", "marker-end":marker }, g);
+        var tx = el("text", { x:(from + to) / 2, y:y - 6, "text-anchor":"middle", "font-size":"12", fill: active ? "var(--ink)" : "var(--muted)", "font-weight": active ? "600" : "400" }, g);
+        tx.textContent = (i + 1) + ". " + s[2];
+      }
+    });
+    var s0 = cur.steps[step];
+    document.getElementById("narr").innerHTML = "<b>" + (step + 1) + ". " + esc(s0[2]) + "</b>" + esc(s0[3]);
+    document.getElementById("stepCount").textContent = (step + 1) + " / " + cur.steps.length;
+    document.getElementById("btnPrev").disabled = step === 0;
+    document.getElementById("btnNext").disabled = step === cur.steps.length - 1;
+    var list = document.getElementById("stepList");
+    list.innerHTML = "";
+    cur.steps.forEach(function(s, i){
+      var li = document.createElement("li");
+      li.textContent = LANES[s[0]] + " -> " + LANES[s[1]] + ":" + s[2];
+      li.className = i === step ? "cur" : (i < step ? "done" : "");
+      li.addEventListener("click", function(){ stop(); step = i; renderSeq(); });
+      list.appendChild(li);
+    });
+  }
+  function stop(){ if (timer){ clearInterval(timer); timer = null; } document.getElementById("btnPlay").textContent = "自动播放"; }
+  document.getElementById("btnPrev").addEventListener("click", function(){ stop(); if (step > 0){ step--; renderSeq(); } });
+  document.getElementById("btnNext").addEventListener("click", function(){ stop(); if (step < cur.steps.length - 1){ step++; renderSeq(); } });
+  document.getElementById("btnReset").addEventListener("click", function(){ stop(); step = 0; renderSeq(); });
+  document.getElementById("btnPlay").addEventListener("click", function(){
+    if (timer){ stop(); return; }
+    if (step >= cur.steps.length - 1) step = 0;
+    this.textContent = "暂停";
+    renderSeq();
+    timer = setInterval(function(){
+      if (step >= cur.steps.length - 1){ stop(); return; }
+      step++; renderSeq();
+    }, 2200);
+  });
+  renderSeq();
+
+  /* ---------- 关键决策 ---------- */
+  var DECISIONS = [
+    ["D1","节点运行时 Node >= 24 + TypeScript","node:sqlite 在 24 起稳定可用,节点库无原生编译依赖;node-pty、claude-agent-sdk、ws 生态最全;Orca 同栈并锁定 Node 24。","Node 22(node:sqlite 要实验开关);Rust(多一门语言);Python(终端与 SDK 生态弱)"],
+    ["D2","节点主动连出 WSS","NAT 后的机器也能纳管,用户不开端口,节点没有对外监听。治理与升级经同一条双向连接下发。","控制面主动连节点(要公网 IP 或端口映射);轮询(延迟高)"],
+    ["D3","节点对外不监听,本机接口只绑 127.0.0.1","本机接口服务命令行、CC hooks、健康检查,不需要暴露。","节点对公网开 API(只在后期直连模式显式开启)"],
+    ["D4","Hono 只用在本机接口,主通道不用框架","本机接口是普通 HTTP,Hono 轻、类型好;主通道是双向流,框架用不上。调研 17 个同类产品,持有进程的守护进程没有一个用 HTTP 框架。","主通道套 HTTP 框架;Express / Fastify(更重)"],
+    ["D5","JSON-RPC 2.0 + seq/ack + 二进制帧","Codex app-server、MCP、ACP 都用 JSON-RPC;seq/ack 保证断线不丢不重。","自定义信封(无生态);gRPC(调试不便,Python 侧更重)"],
+    ["D6","协议单一来源:zod -> JSON Schema -> pydantic","两端类型一致,CI 校验不漂移。","两端各手写一份(必然漂移)"],
+    ["D7","一次性令牌注册 + ed25519 挑战签名","私钥不出节点,控制面只存公钥,泄露也不能冒充;吊销等于删公钥。","长期共享密钥(控制面一泄露全失守);mTLS(证书运维重)"],
+    ["D8","节点带本地 SQLite,只存节点自己的事实","指令回执(幂等)、离线审计、部署与升级历史、偏移索引都需要可查询、可事务的落盘;业务事实仍在控制面,边界清晰就没有双写问题。","节点库承载业务数据(与控制面双写)"],
+    ["D8a","输出流「文件 + 表」双存","流日志(日志段文件)是原始素材:只追加、完整保留,可审计、可回传,表坏了能由文件重建;偏移索引表是快速手段:seq -> 日志段与偏移,定位、重放、检索都是一次查询。叫法与结构沿用 Kafka 的 log segment + offset index;CC 的 jsonl 转录、Orca 的 relay spool 也是同类做法。","只存文件(定位与重放要扫描);只存表(原始素材结构化后不可还原,库坏即丢)"],
+    ["D9","主进程与进程宿主两进程","主进程可热升级,宿主极小少改;参照 Orca 终端守护进程与 opencode process-daemon。","单进程(升级必断任务)"],
+    ["D10","P1 原样转发 CC 输出,解析留在 Python","现有 stream-json 解析、IS_SANDBOX 注入、edit_patch 落账、审批桥全部复用,改动面最小。","P1 就改用 claude-agent-sdk 在 Node 重写解析(风险大,放到 P3 评估)"],
+    ["D11","接管评估分硬性与建议两级,注册前必检、接入后复检","门槛前置,避免接入后才发现跑不了;环境会变(卸载、降级、磁盘满),所以要持续复检。硬性不过拒绝注册或转 waiting。","只在安装时检一次;只靠人工确认"],
+    ["D12","Docker 是执行面的交付载体","控制面开发、执行面以镜像 + compose 运行,环境完整一致;compose 已是本项目网关栈与站点的现有做法;rootless 优先,规避 docker 组等同 root 的风险。","直接在宿主机装依赖跑(环境漂移);节点自研编排;K8s(单机过重)"]
+  ];
+  var decList = document.getElementById("decList");
+  DECISIONS.forEach(function(d, i){
+    var det = document.createElement("details");
+    if (i < 2) det.open = true;
+    det.innerHTML = "<summary><span class=\"num\">" + d[0] + "</span><span>" + esc(d[1]) + "</span></summary>" +
+      "<p>" + esc(d[2]) + "</p><p class=\"no\">否决:" + esc(d[3]) + "</p>";
+    decList.appendChild(det);
+  });
+
+  /* ---------- 方法表 ---------- */
+  var METHODS = [
+    ["up","node.hello","连接后首条:版本、平台、能力、宿主协议版本、在途通道及最大 seq"],
+    ["up","node.heartbeat","每 30 秒:状态、并发占用、负载、容器概况"],
+    ["both","node.assess","控制面要求立即复检 / 节点上报接管评估结果"],
+    ["down","gov.stop / gov.disconnect / gov.revoke","停任务 / 断开进入 disabled / 吊销并删除本地身份"],
+    ["down","gov.configure","并发上限、工作目录白名单、是否继承本地 Skill 与 MCP"],
+    ["down","update.offer / update.apply / update.rollback","推送新版本、按时机切换、回滚"],
+    ["down","session.start / send / interrupt / close","harness 会话;P1 参数为 CC 命令行与环境"],
+    ["up","session.output","stream-json 原始行,带 seq"],
+    ["down","pty.open / input / resize / close","终端;输出走二进制帧"],
+    ["down","fs.list / stat / read / write / mkdir / move / remove / watch","文件;大文件分块走二进制帧;路径越界在节点再校验一次"],
+    ["down","deploy.apply / status / logs / stop / rollback","Docker 部署:按 revision 部署、查状态、日志流、停止、回滚"],
+    ["down","docker.images / pull / load / ps","底层 Docker 能力;load 用于无镜像仓库时分块传镜像"],
+    ["both","stream.ack / stream.resume","确认已处理序号;断线后从指定序号往后重放"]
+  ];
+  var DIR_LABEL = { up:"节点 -> 控制面", down:"控制面 -> 节点", both:"双向" };
+  function renderMethods(filter){
+    var body = document.getElementById("methodBody");
+    body.innerHTML = METHODS.filter(function(m){ return filter === "all" || m[0] === filter; }).map(function(m){
+      return "<tr><td><span class=\"dir " + m[0] + "\">" + DIR_LABEL[m[0]] + "</span></td><td><code>" + esc(m[1]) + "</code></td><td>" + esc(m[2]) + "</td></tr>";
+    }).join("");
+  }
+  document.querySelectorAll("#dirFilter .pill").forEach(function(b){
+    b.addEventListener("click", function(){
+      document.querySelectorAll("#dirFilter .pill").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); });
+      renderMethods(b.dataset.dir);
+    });
+  });
+  renderMethods("all");
+
+  /* ---------- 接管评估 ---------- */
+  var CHECKS = [
+    { id:"os", name:"操作系统 / 架构", hard:true, req:"Linux(glibc >= 2.28)或 macOS;x64 / arm64", fix:"换用受支持的系统" },
+    { id:"node", name:"Node.js", hard:true, req:">= 24", fix:"nvm install 24 && nvm alias default 24" },
+    { id:"docker", name:"Docker Engine", hard:true, req:"已安装且 daemon 可连", fix:"curl -fsSL https://get.docker.com | sh,并启动 daemon(需 sudo,由用户执行)" },
+    { id:"compose", name:"Docker Compose", hard:true, req:"v2(docker compose 子命令)", fix:"安装 docker-compose-plugin" },
+    { id:"dperm", name:"Docker 权限", hard:true, req:"当前用户免 sudo 能跑 docker info", fix:"配置 rootless Docker,或加入 docker 组后重新登录" },
+    { id:"net", name:"控制面连通", hard:true, req:"能访问控制面,TLS 证书有效", fix:"检查网络、代理与证书" },
+    { id:"clock", name:"时钟偏差", hard:true, req:"与控制面相差 < 60 秒", fix:"开启 NTP 时间同步" },
+    { id:"wdir", name:"工作目录", hard:true, req:"存在且可读写", fix:"创建目录或用 --work-dir 指定" },
+    { id:"rootless", name:"Docker 模式", hard:false, req:"rootless 优先", fix:"按 rootless 运维手册迁移" },
+    { id:"claude", name:"Claude Code", hard:false, req:">= 2.1(要跑 CC 时转硬性)", fix:"npm install -g @anthropic-ai/claude-code" },
+    { id:"git", name:"Git", hard:false, req:">= 2.0", fix:"用系统包管理器安装" },
+    { id:"disk", name:"磁盘", hard:false, req:"工作目录与 Docker 数据目录各剩余 >= 10GB", fix:"清理空间或换盘" },
+    { id:"mem", name:"内存", hard:false, req:">= 4GB", fix:"扩容" },
+    { id:"svc", name:"托管能力", hard:false, req:"systemd user + linger / macOS launchd", fix:"sudo loginctl enable-linger $USER(需 sudo,由用户执行)" }
+  ];
+  var checkState = {};
+  CHECKS.forEach(function(c){ checkState[c.id] = true; });
+  function renderAssess(){
+    var body = document.getElementById("assessBody");
+    body.innerHTML = "";
+    CHECKS.forEach(function(c){
+      var tr = document.createElement("tr");
+      var ok = checkState[c.id];
+      tr.innerHTML = "<td>" + esc(c.name) + "</td><td><span class=\"lvl " + (c.hard ? "hard" : "soft") + "\">" + (c.hard ? "硬性" : "建议") + "</span></td><td>" + esc(c.req) + "</td>";
+      var td = document.createElement("td");
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = "st " + (ok ? "pass" : "fail"); btn.textContent = ok ? "通过" : "未通过";
+      btn.setAttribute("aria-label", c.name + ":" + btn.textContent + ",点击切换");
+      btn.addEventListener("click", function(){ checkState[c.id] = !checkState[c.id]; renderAssess(); });
+      td.appendChild(btn); tr.appendChild(td); body.appendChild(tr);
+    });
+    var hardFail = CHECKS.filter(function(c){ return c.hard && !checkState[c.id]; });
+    var softFail = CHECKS.filter(function(c){ return !c.hard && !checkState[c.id]; });
+    var v = document.getElementById("verdict"), why = document.getElementById("verdictWhy");
+    function list(items){ return "<ul>" + items.map(function(c){ return "<li><b>" + esc(c.name) + "</b>:" + esc(c.fix) + "</li>"; }).join("") + "</ul>"; }
+    if (hardFail.length){
+      v.className = "verdict blocked"; v.textContent = "blocked 不可接管";
+      why.innerHTML = "<p style=\"margin:0\">硬性项未通过:注册前直接退出;已接入的节点转 <code>waiting</code>,停止接新任务。修复建议:</p>" + list(hardFail);
+    } else if (softFail.length){
+      v.className = "verdict conditional"; v.textContent = "conditional 有条件接管";
+      why.innerHTML = "<p style=\"margin:0\">硬性项全部通过,可以接入;以下建议项在控制台标黄:</p>" + list(softFail);
+    } else {
+      v.className = "verdict ready"; v.textContent = "ready 可接管";
+      why.innerHTML = "<p style=\"margin:0\">全部通过。节点注册后进入 <code>running</code>,每 6 小时复检一次。</p>";
+    }
+  }
+  function preset(fails){ CHECKS.forEach(function(c){ checkState[c.id] = fails.indexOf(c.id) < 0; }); renderAssess(); }
+  document.getElementById("presetReady").addEventListener("click", function(){ preset([]); });
+  document.getElementById("presetNode22").addEventListener("click", function(){ preset(["node"]); });
+  document.getElementById("presetRootful").addEventListener("click", function(){ preset(["rootless","disk"]); });
+  renderAssess();
+
+  /* ---------- 分期路线 ---------- */
+  var PHASES = [
+    { p:"P0", name:"协议", items:["workd-protocol 包(zod)","导出 JSON Schema,生成 pydantic","契约测试与 CI 漂移检查"], done:"两端对同一组样例消息双向校验通过" },
+    { p:"P1", name:"本机节点", items:["主进程 + 进程宿主 + 节点库 + doctor","本机注册,./ogw up 一并拉起;Node 最低版本提到 24","claude_runner 经节点执行;流日志 + 偏移索引、ack、重放"], done:"本机评估 ready;轮次进行中重启控制面,轮次完整落账且无重复;删库后索引可由文件重建" },
+    { p:"P2", name:"远程纳管", items:["控制台「纳管机器」页:启动命令、接管评估、状态、断开、吊销","项目绑定节点;终端与文件走节点","WSS 与自动升级"], done:"NAT 后机器先评估再纳管,能开终端、改文件、跑 CC;blocked 机器被拒;升级回滚演练通过" },
+    { p:"P2.5", name:"Docker 部署", items:["部署单与 revision","镜像按 digest:仓库 pull / 分块 load","compose 部署、健康检查、自动回滚"], done:"控制面开发的示例项目部署到远端节点,与本机运行结果一致;健康检查失败自动回滚" },
+    { p:"P3", name:"扩展", items:["SSH 接入(同协议走 SSH stdio)","harness 在容器内执行;评估 claude-agent-sdk","Codex 等 harness 适配器;Windows"], done:"按单项另立设计" }
+  ];
+  var MAP = [
+    ["claude_runner.py 直接起 claude、常驻会话池","命令行与环境构造不变,改发 session.start;池化由宿主承担;解析与落账原地保留","P1"],
+    ["根用户注入 IS_SANDBOX=1","判定移到节点,以节点进程身份为准","P1"],
+    ["deploy/update.py 等 CC 空闲再重启","控制面重启不再等 CC 空闲,只等 HTTP 请求","P1"],
+    ["pty_terminal.py 进程内 PTY(ADR-015)","浏览器协议不变,服务端桥接到节点 pty.*","P2"],
+    ["files.py 本地文件操作","项目绑定节点后改调 fs.*,节点再做一次越界校验","P2"],
+    ["approve_bridge.py 审批桥","决策仍在控制面;节点侧 hooks 经 127.0.0.1:8310 回调后转发","P2"],
+    ["stack_lib.py REQUIREMENTS 中 node 最低 22.12","提到 24;同步技能版本表、根 README、deploy/deps.py、CI node-version","P1"],
+    ["项目站点发布(ADR-013,全局端口登记)","站点运行迁到节点 Docker 部署;端口登记按节点维度","P2.5"]
+  ];
+  var roadList = document.getElementById("roadList");
+  function renderMap(phase){
+    document.getElementById("mapBody").innerHTML = MAP.filter(function(m){ return !phase || m[2] === phase; }).map(function(m){
+      return "<tr><td>" + esc(m[0]) + "</td><td>" + esc(m[1]) + "</td><td>" + m[2] + "</td></tr>";
+    }).join("") || "<tr><td colspan=\"3\" style=\"color:var(--muted)\">这个阶段不改现有模块</td></tr>";
+  }
+  PHASES.forEach(function(ph){
+    var div = document.createElement("div");
+    div.className = "phase"; div.tabIndex = 0; div.setAttribute("role","button");
+    div.innerHTML = "<div class=\"p\">" + ph.p + "</div><h4>" + esc(ph.name) + "</h4><ul>" +
+      ph.items.map(function(x){ return "<li>" + esc(x) + "</li>"; }).join("") + "</ul><div class=\"done\">完成标准:" + esc(ph.done) + "</div>";
+    function toggle(){
+      var on = !div.classList.contains("sel");
+      roadList.querySelectorAll(".phase").forEach(function(x){ x.classList.remove("sel"); });
+      if (on) div.classList.add("sel");
+      renderMap(on ? ph.p : null);
+    }
+    div.addEventListener("click", toggle);
+    div.addEventListener("keydown", function(ev){ if (ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); toggle(); } });
+    roadList.appendChild(div);
+  });
+  renderMap(null);
+})();
+</script>
+</body>
+</html>
