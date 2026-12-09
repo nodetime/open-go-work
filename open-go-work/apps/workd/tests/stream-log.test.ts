@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -257,4 +257,55 @@ test("should refuse to append when recover has not run on this instance", () => 
   } finally {
     fresh.close();
   }
+});
+
+test("should stop at a seq gap and resume exactly at a segment boundary when reading", async () => {
+  for (let i = 1; i <= 8; i++) log.append("a", `payload-${i}`);
+  const rows = indexRows("a") as { seq: number; segment: string }[];
+  const boundary = rows.findIndex((row, idx) => idx > 0 && row.segment !== rows[idx - 1]!.segment);
+  assert.ok(boundary > 0);
+  const lastOfFirstSegment = rows[boundary - 1]!.seq;
+  assert.deepEqual((await collect("a", lastOfFirstSegment)).map((r) => r.seq), rows.slice(boundary).map((r) => r.seq));
+  db.prepare("DELETE FROM stream_index WHERE channel = 'a' AND seq = 5").run();
+  assert.deepEqual((await collect("a")).map((r) => r.seq), [1, 2, 3, 4]);
+  assert.deepEqual((await collect("a", 5)).map((r) => r.seq), [6, 7, 8]);
+});
+
+test("should read every record in order when more rows than one batch exist", async () => {
+  log.close();
+  log = makeLog({ segmentBytes: 1024 * 1024 });
+  for (let i = 1; i <= 1200; i++) log.append("a", `p${i}`);
+  const seqs = (await collect("a")).map((r) => r.seq);
+  assert.equal(seqs.length, 1200);
+  assert.equal(seqs[1199], 1200);
+});
+
+interface InternalLog {
+  states: Map<string, { fd: number | undefined }>;
+}
+
+test("should record the failure without throwing when the background flush hits a bad fd", async () => {
+  log.close();
+  log = makeLog({ flushIntervalMs: 10 });
+  log.append("a", "x");
+  const state = (log as unknown as InternalLog).states.get("a")!;
+  const fd = state.fd!;
+  closeSync(fd);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.ok(log.lastFlushError);
+  assert.equal(listUnreportedAudit(db).filter((e) => e.action === "stream.flush_failed").length, 1);
+  state.fd = undefined;
+});
+
+test("should leave no stale fd and recover on the next append when a roll fails to open the new segment", async () => {
+  log.append("a", "payload-1");
+  log.append("a", "payload-2");
+  // Block the next segment's name with a directory so openSync fails after the old fd was closed.
+  const blocker = join(root, "a", "00000000000000000003.log");
+  mkdirSync(blocker);
+  assert.throws(() => log.append("a", "payload-3"));
+  assert.doesNotThrow(() => log.flush());
+  rmSync(blocker, { recursive: true });
+  assert.equal(log.append("a", "payload-3").seq, 3);
+  assert.deepEqual((await collect("a")).map((r) => r.seq), [1, 2, 3]);
 });

@@ -58,6 +58,23 @@ interface ChannelState {
   fd: number | undefined;
 }
 
+const READ_BATCH_ROWS = 512;
+
+// Rows of one segment whose bytes are back to back can be fetched with a single read.
+function contiguousRuns(rows: IndexRow[]): IndexRow[][] {
+  const runs: IndexRow[][] = [];
+  for (const row of rows) {
+    const run = runs.at(-1);
+    const previous = run?.at(-1);
+    if (run && previous && previous.segment === row.segment && previous.offset + previous.length === row.offset && previous.seq + 1 === row.seq) {
+      run.push(row);
+    } else {
+      runs.push([row]);
+    }
+  }
+  return runs;
+}
+
 const toSegmentName = (startSeq: number): string => `${String(startSeq).padStart(SEGMENT_SEQ_DIGITS, "0")}${SEGMENT_SUFFIX}`;
 
 function assertChannel(channel: string): void {
@@ -94,6 +111,8 @@ export class StreamLog {
   private readonly timer: NodeJS.Timeout;
   // nextSeq is derived from the index, which can lag the files until recover() repairs it.
   private recovered = false;
+  /** Last background flush failure; cleared by the next successful tick. */
+  lastFlushError: Error | undefined;
 
   constructor(db: DatabaseSync, root: string, options: StreamLogOptions = {}) {
     this.db = db;
@@ -103,7 +122,7 @@ export class StreamLog {
     this.retentionMs = options.retentionMs ?? 7 * DAY_MS;
     mkdirSync(root, { recursive: true, mode: DIR_MODE });
     // unref: the flush timer must never keep the process (or a test run) alive.
-    this.timer = setInterval(() => this.flush(), options.flushIntervalMs ?? 200);
+    this.timer = setInterval(() => this.backgroundFlush(), options.flushIntervalMs ?? 200);
     this.timer.unref();
   }
 
@@ -129,13 +148,37 @@ export class StreamLog {
   }
 
   flush(): void {
+    let firstError: Error | undefined;
+    // One broken channel must not stop the others from being synced.
     for (const [channel, state] of this.states) {
       if (state.fd === undefined) continue;
       try {
         fsyncSync(state.fd);
       } catch (error) {
-        throw new Error(`fsync failed for channel ${channel}`, { cause: error });
+        firstError ??= new Error(`fsync failed for channel ${channel}`, { cause: error });
       }
+    }
+    if (firstError) throw firstError;
+  }
+
+  // A throw out of a timer callback is an uncaughtException that would kill the daemon, so the
+  // failure is recorded (and audited once per failure streak) instead.
+  private backgroundFlush(): void {
+    try {
+      this.flush();
+      this.lastFlushError = undefined;
+    } catch (error) {
+      const firstOfStreak = this.lastFlushError === undefined;
+      this.lastFlushError = error instanceof Error ? error : new Error(String(error));
+      if (firstOfStreak) this.auditFlushFailure(this.lastFlushError);
+    }
+  }
+
+  private auditFlushFailure(error: Error): void {
+    try {
+      appendAudit(this.db, "stream.flush_failed", { message: error.message });
+    } catch (auditError) {
+      this.lastFlushError = new Error(`${error.message}; audit also failed`, { cause: auditError });
     }
   }
 
@@ -168,28 +211,39 @@ export class StreamLog {
 
   async *read(channel: string, afterSeq: number): AsyncGenerator<StreamRecord> {
     assertChannel(channel);
+    const nextBatch = this.db.prepare(
+      "SELECT seq, segment, offset, length FROM stream_index WHERE channel = ? AND seq > ? ORDER BY seq LIMIT ?",
+    );
     let expected = afterSeq + 1;
     let openFd: number | undefined;
     let openSegment: string | undefined;
     try {
       for (;;) {
-        // The index decides where a record lives and whether it exists yet; a seq missing from it
-        // (not written, or unindexed after a crash) ends the stream.
-        const row = this.indexRow(channel, expected);
-        if (!row) return;
-        if (row.segment !== openSegment) {
-          if (openFd !== undefined) closeSync(openFd);
-          openFd = openSync(join(this.root, channel, row.segment), "r");
-          openSegment = row.segment;
+        const rows = nextBatch.all(channel, expected - 1, READ_BATCH_ROWS) as unknown as IndexRow[];
+        if (rows.length === 0) return;
+        for (const run of contiguousRuns(rows)) {
+          // The index must be gapless from the start; a missing seq (unwritten or unindexed after a crash) ends the stream.
+          if (run[0]!.seq !== expected) return;
+          if (run[0]!.segment !== openSegment) {
+            if (openFd !== undefined) closeSync(openFd);
+            openFd = openSync(join(this.root, channel, run[0]!.segment), "r");
+            openSegment = run[0]!.segment;
+          }
+          const start = run[0]!.offset;
+          const last = run.at(-1)!;
+          const buffer = Buffer.alloc(last.offset + last.length - start);
+          readSync(openFd as number, buffer, 0, buffer.length, start);
+          for (const row of run) {
+            const lineEnd = row.offset - start + row.length - 1;
+            const record = parseLine(buffer.subarray(row.offset - start, lineEnd), `${channel}/${row.segment}@${row.offset}`);
+            if (record.seq !== expected) {
+              throw new Error(`stream ${channel} seq mismatch: index says ${expected}, file has ${record.seq}`);
+            }
+            yield record;
+            expected += 1;
+          }
         }
-        const buffer = Buffer.alloc(row.length);
-        const bytesRead = readSync(openFd as number, buffer, 0, row.length, row.offset);
-        const record = parseLine(buffer.subarray(0, bytesRead), `${channel}/${row.segment}@${row.offset}`);
-        if (record.seq !== expected) {
-          throw new Error(`stream ${channel} seq mismatch: index says ${expected}, file has ${record.seq}`);
-        }
-        yield record;
-        expected += 1;
+        if (rows.length < READ_BATCH_ROWS) return;
       }
     } finally {
       if (openFd !== undefined) closeSync(openFd);
@@ -295,7 +349,7 @@ export class StreamLog {
   }
 
   private openSegment(channel: string, state: ChannelState, startSeq: number | undefined): void {
-    if (state.fd !== undefined) closeSync(state.fd);
+    this.closeSegment(state);
     // startSeq set => roll into a new segment; undefined => reopen the existing last one after a restart.
     if (startSeq !== undefined) {
       state.segment = toSegmentName(startSeq);
@@ -306,10 +360,23 @@ export class StreamLog {
     chmodSync(path, FILE_MODE);
   }
 
+  // Sync before closing so a rolled segment is durable even if it never gets another tick, and
+  // clear fd first so a failure here cannot leave a stale descriptor behind.
+  private closeSegment(state: ChannelState): void {
+    const fd = state.fd;
+    if (fd === undefined) return;
+    state.fd = undefined;
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
   private dropState(channel: string): void {
     const state = this.states.get(channel);
-    if (state?.fd !== undefined) closeSync(state.fd);
     this.states.delete(channel);
+    if (state) this.closeSegment(state);
   }
 
   private inTransaction(work: () => void): void {
@@ -346,12 +413,6 @@ export class StreamLog {
     this.db
       .prepare("INSERT OR IGNORE INTO stream_cursor(channel, acked_seq, state, updated_at) VALUES (?, 0, ?, ?)")
       .run(channel, STATE_OPEN, new Date().toISOString());
-  }
-
-  private indexRow(channel: string, seq: number): IndexRow | undefined {
-    return this.db
-      .prepare("SELECT seq, segment, offset, length, ts, kind FROM stream_index WHERE channel = ? AND seq = ?")
-      .get(channel, seq) as IndexRow | undefined;
   }
 
   /** Parse every segment of a channel into index rows; optionally truncating a torn last line. */
