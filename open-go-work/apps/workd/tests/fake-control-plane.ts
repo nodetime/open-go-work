@@ -23,6 +23,8 @@ export class FakeControlPlane {
   handshakeMode: "ready" | "reject" = "ready";
   /** Public key the handshake signature is verified against (taken from the enroll request). */
   publicKeyBase64 = "";
+  /** When set, node.hello is answered with this error and the socket closes 1008 (like a version mismatch). */
+  helloError: { code: number; message: string } | undefined;
   authResults: boolean[] = [];
   authFrames: Frame[] = [];
   connections: WebSocket[] = [];
@@ -114,6 +116,11 @@ export class FakeControlPlane {
         }
         authenticated = true;
         socket.send(JSON.stringify({ type: "ready", node_id: frame.node_id }));
+        return;
+      }
+      if (frame.method === "node.hello" && typeof frame.id === "string" && this.helloError) {
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: frame.id, error: this.helloError }));
+        socket.close(1008);
         return;
       }
       if (frame.method === "node.hello" && typeof frame.id === "string") {

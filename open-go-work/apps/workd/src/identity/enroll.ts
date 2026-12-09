@@ -6,6 +6,7 @@ import { createSystemProbe, type Probe } from "../doctor/probe.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { openDatabase } from "../store/db.ts";
 import { saveAssessment } from "../store/repos.ts";
+import { mergeConfig } from "../link/node-config.ts";
 import { serverEndpoint } from "../link/server-url.ts";
 import { generateKeyPair, identityExists, keyFilePath, saveEnrollment, writePrivateKey } from "./keys.ts";
 import { rmSync } from "node:fs";
@@ -71,9 +72,11 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
       return EXIT_USAGE;
     }
 
+    // Persisted below so later node.assess runs check the same directory regardless of the daemon's cwd.
+    const workDir = resolve(values["work-dir"] ?? process.cwd());
     const assessment = await runDoctor({
       probe: deps.probe ?? createSystemProbe(),
-      workDir: resolve(values["work-dir"] ?? process.cwd()),
+      workDir,
       server: serverUrl,
       fetchImpl: deps.fetchImpl,
     });
@@ -102,6 +105,7 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
       const parsed = response.status === 200 ? EnrollResponseSchema.safeParse(body) : undefined;
       if (!parsed?.success) throw new EnrollError(describeRejection(response.status, body));
       saveEnrollment(db, { nodeId: parsed.data.node_id, serverUrl, name, publicKeyBase64, wsPath: parsed.data.ws_path });
+      mergeConfig(layout, { work_dir: workDir });
       write(`enrolled: node_id=${parsed.data.node_id} name=${name} verdict=${assessment.verdict}\n`);
       return EXIT_OK;
     } catch (error) {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -61,6 +61,7 @@ test("should store identity in kv and a 0600 key file when enrollment succeeds",
     } finally {
       db.close();
     }
+    assert.equal(JSON.parse(readFileSync(layout.configFile, "utf8")).work_dir, ctx.home);
     assert.match(ctx.out.join(""), /node_id=7/);
     assert.equal(ctx.out.join("").includes(SECRET_TOKEN), false);
     assert.equal(ctx.err.join("").includes(SECRET_TOKEN), false);

@@ -6,7 +6,7 @@ import { runResetCommand, runStatusCommand } from "./identity/status.ts";
 import { runRunCommand } from "./link/run-command.ts";
 
 const EXIT_USAGE = 2;
-const USAGE = "usage: open-workd <command>\n\ncommands:\n  version    print the open-workd version\n  doctor     assess whether this machine can be taken over [--server URL] [--work-dir PATH] [--json]\n  enroll     register this node --server URL --token TOKEN --name NAME [--work-dir PATH]\n  run        keep the control link to the server open\n  status     show node identity, assessment and stream cursors\n  reset      delete the local node identity --yes\n";
+const USAGE = "usage: open-workd <command>\n\ncommands:\n  version    print the open-workd version\n  doctor     assess whether this machine can be taken over [--server URL] [--work-dir PATH] [--json]\n  enroll     register this node --server URL --token TOKEN --name NAME [--work-dir PATH]\n  run        keep the control link to the server open\n             exit codes: 0 disconnect/revoke/signal, 1 not enrolled, 3 rejected, 4 replaced by newer instance, 5 protocol version incompatible\n  status     show node identity, assessment and stream cursors\n  reset      delete the local node identity --yes\n";
 
 function readVersion(): string {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {

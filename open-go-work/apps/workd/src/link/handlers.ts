@@ -91,6 +91,8 @@ const HANDLERS = new Map<string, Handler>([
       const patch = parseParams(GovConfigureParamsSchema, "gov.configure", params);
       // Drop undefined keys so an omitted field never erases a previously configured value.
       const changes = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as NodeConfig;
+      // work_dirs[0] is the primary work dir that doctor re-checks on node.assess.
+      if (changes.work_dirs?.[0]) changes.work_dir = changes.work_dirs[0];
       mergeConfig(context.layout, changes);
       appendAudit(context.db, "gov.configure", changes);
       return { result: OK };

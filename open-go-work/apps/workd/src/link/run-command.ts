@@ -8,6 +8,7 @@ import { ensureLayout, resolveHome } from "../paths.ts";
 import { StreamLog } from "../streams/stream-log.ts";
 import { openDatabase } from "../store/db.ts";
 import { latestAssessment } from "../store/repos.ts";
+import { readConfig } from "./node-config.ts";
 import { ControlLink, EXIT_FAILURE, type ControlLinkTiming } from "./control-link.ts";
 
 export const EXIT_USAGE = 1;
@@ -52,7 +53,7 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
       layout,
       db,
       streams,
-      assess: () => runDoctor({ probe, workDir: process.cwd(), server: identity.serverUrl }),
+      assess: () => runDoctor({ probe, workDir: readConfig(layout).work_dir ?? process.cwd(), server: identity.serverUrl }),
       latestAssessment: () => {
         const stored = latestAssessment(db);
         const parsed = stored && AssessmentSchema.safeParse({ verdict: stored.verdict, checked_at: stored.checkedAt, items: stored.items });

@@ -5,6 +5,7 @@ import { WebSocket, type RawData } from "ws";
 import {
   AuthSchema,
   ChallengeSchema,
+  ERROR_CODES,
   ErrorResponseSchema,
   NodeHelloResultSchema,
   NotificationSchema,
@@ -38,6 +39,7 @@ export const EXIT_OK = 0;
 export const EXIT_FAILURE = 1;
 export const EXIT_REJECTED = 3;
 export const EXIT_REPLACED = 4;
+export const EXIT_VERSION_INCOMPATIBLE = 5;
 
 const MS_PER_SECOND = 1000;
 const CLOSE_NORMAL = 1000;
@@ -81,6 +83,7 @@ type SessionEnd =
   | { kind: "lost"; established: boolean }
   | { kind: "rejected" }
   | { kind: "replaced" }
+  | { kind: "version_incompatible" }
   | { kind: "terminal"; action: TerminalAction }
   | { kind: "stopped" };
 
@@ -104,11 +107,21 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+class HelloRefusedError extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export class ControlLink {
   private readonly options: ControlLinkOptions;
   private readonly timing: ControlLinkTiming;
   private readonly abort = new AbortController();
   private activeSocket: WebSocket | undefined;
+  // Process-wide (not per session): a retry of the same id on a new connection must wait for the old handler.
+  private readonly inflight = new Map<string, Promise<void>>();
 
   constructor(options: ControlLinkOptions) {
     this.options = options;
@@ -136,6 +149,9 @@ export class ControlLink {
         case "replaced":
           this.log("connection replaced by a newer instance of this node; exiting without reconnect");
           return EXIT_REPLACED;
+        case "version_incompatible":
+          this.log("control plane refused this node's protocol version; upgrade open-workd. Not reconnecting");
+          return EXIT_VERSION_INCOMPATIBLE;
         case "terminal":
           this.log(`governance ${end.action} completed; exiting`);
           return EXIT_OK;
@@ -165,7 +181,6 @@ export class ControlLink {
       this.activeSocket = socket;
       const timers: NodeJS.Timeout[] = [];
       const pendingResponses = new Map<string, (message: unknown) => void>();
-      const inflight = new Map<string, Promise<void>>();
       let established = false;
       let ready = false;
       let awaitingPong = false;
@@ -234,9 +249,10 @@ export class ControlLink {
         const success = SuccessResponseSchema.safeParse(response);
         if (!success.success || !NodeHelloResultSchema.safeParse(success.data.result).success) {
           const parsedError = ErrorResponseSchema.safeParse(response);
-          throw new Error(
-            parsedError.success ? `hello refused (${parsedError.data.error.code}): ${parsedError.data.error.message}` : "unexpected hello response",
-          );
+          if (parsedError.success) {
+            throw new HelloRefusedError(parsedError.data.error.code, `hello refused (${parsedError.data.error.code}): ${parsedError.data.error.message}`);
+          }
+          throw new Error("unexpected hello response");
         }
         established = true;
         this.startHeartbeat(timers, sendQuietly);
@@ -305,6 +321,10 @@ export class ControlLink {
               clearTimeout(handshakeTimer);
               sendHello().catch((error: unknown) => {
                 this.log(`hello failed: ${errorMessage(error)}`);
+                // Reconnecting cannot fix a protocol mismatch; make it terminal.
+                if (error instanceof HelloRefusedError && error.code === ERROR_CODES.versionIncompatible) {
+                  override = { kind: "version_incompatible" };
+                }
                 socket.close(CLOSE_NORMAL);
               });
             },
@@ -318,12 +338,12 @@ export class ControlLink {
         if (asRequest.success) {
           const { id, method, params } = asRequest.data;
           // A copy arriving while the first is still running waits for it, then is answered from the receipt.
-          const work = (inflight.get(id) ?? Promise.resolve())
+          const work = (this.inflight.get(id) ?? Promise.resolve())
             .then(() => processRequest(id, method, params))
             .catch((error: unknown) => this.log(`request ${method} aborted: ${errorMessage(error)}`));
-          inflight.set(id, work);
+          this.inflight.set(id, work);
           void work.then(() => {
-            if (inflight.get(id) === work) inflight.delete(id);
+            if (this.inflight.get(id) === work) this.inflight.delete(id);
           });
           return;
         }

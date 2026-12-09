@@ -5,6 +5,8 @@ export const DEFAULT_MAX_CONCURRENCY = 2;
 const CONFIG_FILE_MODE = 0o600;
 
 export interface NodeConfig {
+  /** Directory doctor checks as the node work dir; chosen at enroll, updated via gov.configure. */
+  work_dir?: string;
   max_concurrency?: number;
   work_dirs?: string[];
   inherit_local_resources?: boolean;

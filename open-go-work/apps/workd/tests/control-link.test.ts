@@ -260,7 +260,7 @@ test("should write config.json and merge later patches when gov.configure arrive
     await rig.plane.waitFor((frame) => frame.id === "c1");
     rig.plane.sendRequest("c2", "gov.configure", { work_dirs: ["/srv/w"] });
     await rig.plane.waitFor((frame) => frame.id === "c2");
-    assert.deepEqual(JSON.parse(readFileSync(rig.layout.configFile, "utf8")), { max_concurrency: 3, work_dirs: ["/srv/w"] });
+    assert.deepEqual(JSON.parse(readFileSync(rig.layout.configFile, "utf8")), { max_concurrency: 3, work_dirs: ["/srv/w"], work_dir: "/srv/w" });
     link.stop();
     await done;
   });
@@ -288,6 +288,61 @@ test("should answer method-not-found when the server sends an unknown request", 
     rig.plane.sendRequest("x1", "nope.method");
     const response = await rig.plane.waitFor((frame) => frame.id === "x1");
     assert.equal((response.error as Frame).code, -32601);
+    link.stop();
+    await done;
+  });
+});
+
+test("should exit 5 and not reconnect when hello is refused as version incompatible", async () => {
+  await withRig(async (rig) => {
+    rig.plane.helloError = { code: -32005, message: "protocol version 1 unsupported" };
+    const slept: number[] = [];
+    const code = await rig.link({ sleep: async (ms) => void slept.push(ms) }).run();
+    assert.equal(code, 5);
+    assert.equal(rig.plane.connectionCount, 1);
+    assert.deepEqual(slept, []);
+    assert.ok(rig.logs.some((line) => line.includes("protocol version 1 unsupported")));
+  });
+});
+
+test("should persist work_dir from the first work_dirs entry when gov.configure arrives", async () => {
+  await withRig(async (rig) => {
+    const link = rig.link();
+    const done = link.run();
+    await rig.plane.waitFor(isHello);
+    rig.plane.sendRequest("w1", "gov.configure", { work_dirs: ["/srv/a", "/srv/b"] });
+    await rig.plane.waitFor((frame) => frame.id === "w1");
+    assert.equal(JSON.parse(readFileSync(rig.layout.configFile, "utf8")).work_dir, "/srv/a");
+    link.stop();
+    await done;
+  });
+});
+
+test("should execute once when the same id is retried on a new connection while the first handler still runs", async () => {
+  await withRig(async (rig) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const link = rig.link({
+      sleep: async () => undefined,
+      assess: async () => {
+        rig.assessCalls += 1;
+        await gate;
+        return ASSESSMENT;
+      },
+    });
+    const done = link.run();
+    await rig.plane.waitFor(isHello);
+    rig.plane.sendRequest("slow-1", "node.assess");
+    await until(() => rig.assessCalls === 1);
+    rig.plane.latest().terminate();
+    await until(() => rig.plane.connectionCount === 2 && rig.plane.received.filter(isHello).length === 2);
+    rig.plane.sendRequest("slow-1", "node.assess");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    await until(() => responsesTo(rig.plane, "slow-1").length === 1);
+    assert.equal(rig.assessCalls, 1);
     link.stop();
     await done;
   });
