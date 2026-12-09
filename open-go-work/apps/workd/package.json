@@ -1,0 +1,28 @@
+{
+  "name": "open-workd",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "open-workd": "./src/cli.ts"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "oxlint"
+  },
+  "dependencies": {
+    "@ogw/workd-protocol": "file:../../packages/workd-protocol",
+    "ws": "^8.18.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.1",
+    "oxlint": "^1.97.0",
+    "typescript": "^7.0.2"
+  }
+}
