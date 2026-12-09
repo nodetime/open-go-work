@@ -1,0 +1,10 @@
+{
+  "state": "running",
+  "active_channels": 1,
+  "max_concurrency": 4,
+  "load": [
+    0.1,
+    0.2,
+    0.3
+  ]
+}

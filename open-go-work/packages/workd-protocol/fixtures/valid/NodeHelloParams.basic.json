@@ -1,0 +1,35 @@
+{
+  "protocol_version": 1,
+  "workd_version": "0.1.0",
+  "os": "linux",
+  "arch": "x64",
+  "node_runtime": "v24.22.3",
+  "capabilities": [
+    "claude-code"
+  ],
+  "channels": [
+    {
+      "channel": "c1",
+      "max_seq": 12
+    }
+  ],
+  "assessment": {
+    "verdict": "ready",
+    "checked_at": "2026-12-10T08:00:00Z",
+    "items": [
+      {
+        "id": "node-version",
+        "level": "hard",
+        "ok": true,
+        "detail": "v24.22.3"
+      },
+      {
+        "id": "docker",
+        "level": "soft",
+        "ok": false,
+        "detail": "not found",
+        "fix": "install docker"
+      }
+    ]
+  }
+}

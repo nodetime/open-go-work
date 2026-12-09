@@ -1,0 +1,7 @@
+{
+  "max_concurrency": 8,
+  "work_dirs": [
+    "/srv/work"
+  ],
+  "inherit_local_resources": true
+}

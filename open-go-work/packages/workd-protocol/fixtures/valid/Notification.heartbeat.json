@@ -1,0 +1,7 @@
+{
+  "jsonrpc": "2.0",
+  "method": "node.heartbeat",
+  "params": {
+    "state": "running"
+  }
+}

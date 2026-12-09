@@ -1,0 +1,19 @@
+{
+  "verdict": "maybe",
+  "checked_at": "2026-12-10T08:00:00Z",
+  "items": [
+    {
+      "id": "node-version",
+      "level": "hard",
+      "ok": true,
+      "detail": "v24.22.3"
+    },
+    {
+      "id": "docker",
+      "level": "soft",
+      "ok": false,
+      "detail": "not found",
+      "fix": "install docker"
+    }
+  ]
+}

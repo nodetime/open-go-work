@@ -1,0 +1,10 @@
+{
+  "state": "sleeping",
+  "active_channels": 0,
+  "max_concurrency": 1,
+  "load": [
+    0,
+    0,
+    0
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "type": "rejected",
+  "code": -32001,
+  "message": "bad signature"
+}
