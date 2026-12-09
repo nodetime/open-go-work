@@ -1,0 +1,411 @@
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { appendAudit } from "../store/repos.ts";
+
+const MIB = 1024 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const CHANNEL_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+const SEGMENT_SUFFIX = ".log";
+const SEGMENT_SEQ_DIGITS = 20;
+const NEWLINE = 0x0a;
+const DIR_MODE = 0o700;
+const FILE_MODE = 0o600;
+const STATE_OPEN = "open";
+const STATE_ENDED = "ended";
+
+export interface StreamLogOptions {
+  segmentBytes?: number;
+  backlogLimitBytes?: number;
+  flushIntervalMs?: number;
+  retentionMs?: number;
+}
+
+export interface StreamRecord {
+  seq: number;
+  ts: number;
+  data: string;
+}
+
+interface IndexRow {
+  seq: number;
+  segment: string;
+  offset: number;
+  length: number;
+  ts: number;
+  kind: string | null;
+}
+
+interface ChannelState {
+  nextSeq: number;
+  segment: string | undefined;
+  segmentSize: number;
+  fd: number | undefined;
+}
+
+const toSegmentName = (startSeq: number): string => `${String(startSeq).padStart(SEGMENT_SEQ_DIGITS, "0")}${SEGMENT_SUFFIX}`;
+
+function assertChannel(channel: string): void {
+  // "." and ".." match the character class but would escape or alias the streams dir.
+  if (!CHANNEL_PATTERN.test(channel) || /^\.+$/.test(channel)) {
+    throw new Error(`invalid channel name: ${JSON.stringify(channel.slice(0, 40))}`);
+  }
+}
+
+function parseLine(line: Buffer, context: string): StreamRecord {
+  try {
+    const parsed = JSON.parse(line.toString("utf8")) as Partial<StreamRecord>;
+    if (typeof parsed.seq !== "number" || typeof parsed.ts !== "number" || typeof parsed.data !== "string") {
+      throw new Error("missing seq/ts/data");
+    }
+    return { seq: parsed.seq, ts: parsed.ts, data: parsed.data };
+  } catch (error) {
+    throw new Error(`corrupt stream line at ${context}`, { cause: error });
+  }
+}
+
+/**
+ * Append-only segment files are the raw source of truth; stream_index is a rebuildable fast path.
+ * Write order is file first, index second, so a crash can only leave the index behind the file,
+ * which recover() repairs. Callers must run recover() once before appending after a restart.
+ */
+export class StreamLog {
+  private readonly db: DatabaseSync;
+  private readonly root: string;
+  private readonly segmentBytes: number;
+  private readonly backlogLimitBytes: number;
+  private readonly retentionMs: number;
+  private readonly states = new Map<string, ChannelState>();
+  private readonly timer: NodeJS.Timeout;
+
+  constructor(db: DatabaseSync, root: string, options: StreamLogOptions = {}) {
+    this.db = db;
+    this.root = root;
+    this.segmentBytes = options.segmentBytes ?? 64 * MIB;
+    this.backlogLimitBytes = options.backlogLimitBytes ?? 256 * MIB;
+    this.retentionMs = options.retentionMs ?? 7 * DAY_MS;
+    mkdirSync(root, { recursive: true, mode: DIR_MODE });
+    // unref: the flush timer must never keep the process (or a test run) alive.
+    this.timer = setInterval(() => this.flush(), options.flushIntervalMs ?? 200);
+    this.timer.unref();
+  }
+
+  append(channel: string, data: string, kind?: string): { seq: number; ts: number } {
+    assertChannel(channel);
+    const state = this.stateOf(channel);
+    const seq = state.nextSeq;
+    const ts = Date.now();
+    const line = `${JSON.stringify({ seq, ts, data })}\n`;
+    const length = Buffer.byteLength(line, "utf8");
+    const mustRoll = state.segment === undefined || (state.segmentSize > 0 && state.segmentSize + length > this.segmentBytes);
+    if (mustRoll) this.openSegment(channel, state, seq);
+    else if (state.fd === undefined) this.openSegment(channel, state, undefined);
+    const offset = state.segmentSize;
+    writeSync(state.fd as number, line);
+    // Advance in-memory state right after the file write: the line is on disk even if the index
+    // insert below fails, and reusing its seq would corrupt the log. recover() fills the index.
+    state.segmentSize += length;
+    state.nextSeq = seq + 1;
+    this.writeIndex(channel, { seq, segment: state.segment as string, offset, length, ts, kind: kind ?? null });
+    return { seq, ts };
+  }
+
+  flush(): void {
+    for (const [channel, state] of this.states) {
+      if (state.fd === undefined) continue;
+      try {
+        fsyncSync(state.fd);
+      } catch (error) {
+        throw new Error(`fsync failed for channel ${channel}`, { cause: error });
+      }
+    }
+  }
+
+  close(): void {
+    clearInterval(this.timer);
+    if (this.states.size === 0) return;
+    try {
+      this.flush();
+    } finally {
+      for (const channel of this.states.keys()) this.dropState(channel);
+    }
+  }
+
+  ack(channel: string, seq: number): void {
+    assertChannel(channel);
+    const result = this.db
+      .prepare("UPDATE stream_cursor SET acked_seq = MAX(acked_seq, ?), updated_at = ? WHERE channel = ?")
+      .run(seq, new Date().toISOString(), channel);
+    if (result.changes === 0) throw new Error(`ack on unknown channel ${channel}`);
+  }
+
+  end(channel: string): void {
+    assertChannel(channel);
+    const at = new Date().toISOString();
+    const result = this.db
+      .prepare("UPDATE stream_cursor SET state = ?, ended_at = ?, updated_at = ? WHERE channel = ?")
+      .run(STATE_ENDED, at, at, channel);
+    if (result.changes === 0) throw new Error(`end on unknown channel ${channel}`);
+  }
+
+  async *read(channel: string, afterSeq: number): AsyncGenerator<StreamRecord> {
+    assertChannel(channel);
+    let expected = afterSeq + 1;
+    let openFd: number | undefined;
+    let openSegment: string | undefined;
+    try {
+      for (;;) {
+        // The index decides where a record lives and whether it exists yet; a seq missing from it
+        // (not written, or unindexed after a crash) ends the stream.
+        const row = this.indexRow(channel, expected);
+        if (!row) return;
+        if (row.segment !== openSegment) {
+          if (openFd !== undefined) closeSync(openFd);
+          openFd = openSync(join(this.root, channel, row.segment), "r");
+          openSegment = row.segment;
+        }
+        const buffer = Buffer.alloc(row.length);
+        const bytesRead = readSync(openFd as number, buffer, 0, row.length, row.offset);
+        const record = parseLine(buffer.subarray(0, bytesRead), `${channel}/${row.segment}@${row.offset}`);
+        if (record.seq !== expected) {
+          throw new Error(`stream ${channel} seq mismatch: index says ${expected}, file has ${record.seq}`);
+        }
+        yield record;
+        expected += 1;
+      }
+    } finally {
+      if (openFd !== undefined) closeSync(openFd);
+    }
+  }
+
+  maxSeq(channel: string): number {
+    const row = this.db.prepare("SELECT MAX(seq) AS max_seq FROM stream_index WHERE channel = ?").get(channel) as {
+      max_seq: number | null;
+    };
+    return row.max_seq ?? 0;
+  }
+
+  channels(): string[] {
+    const rows = this.db.prepare("SELECT channel FROM stream_cursor ORDER BY channel").all() as { channel: string }[];
+    return rows.map((row) => row.channel);
+  }
+
+  backlogBytes(channel: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COALESCE(SUM(i.length), 0) AS total FROM stream_index i " +
+          "LEFT JOIN stream_cursor c ON c.channel = i.channel " +
+          "WHERE i.channel = ? AND i.seq > COALESCE(c.acked_seq, 0)",
+      )
+      .get(channel) as { total: number };
+    return row.total;
+  }
+
+  overBacklog(channel: string): boolean {
+    return this.backlogBytes(channel) > this.backlogLimitBytes;
+  }
+
+  /** Reconcile every channel on disk (and in the cursor table) with its index; files win. */
+  recover(): void {
+    const names = new Set<string>(this.channels());
+    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (entry.isDirectory() && CHANNEL_PATTERN.test(entry.name)) names.add(entry.name);
+    }
+    for (const channel of names) this.recoverChannel(channel);
+  }
+
+  rebuildIndex(channel: string): void {
+    assertChannel(channel);
+    this.dropState(channel);
+    const entries = this.scanChannel(channel, false);
+    this.inTransaction(() => {
+      this.db.prepare("DELETE FROM stream_index WHERE channel = ?").run(channel);
+      for (const entry of entries) this.insertIndexRow(channel, entry);
+      this.ensureCursor(channel);
+    });
+  }
+
+  /** Delete channels that are ended, fully acked and older than the retention window. Returns purged names. */
+  purge(now: number): string[] {
+    const cutoff = now - this.retentionMs;
+    const rows = this.db
+      .prepare("SELECT channel, acked_seq, ended_at FROM stream_cursor WHERE state = ? AND ended_at IS NOT NULL")
+      .all(STATE_ENDED) as { channel: string; acked_seq: number; ended_at: string }[];
+    const purged: string[] = [];
+    for (const row of rows) {
+      if (Date.parse(row.ended_at) >= cutoff || row.acked_seq < this.maxSeq(row.channel)) continue;
+      this.dropState(row.channel);
+      rmSync(join(this.root, row.channel), { recursive: true, force: true });
+      this.inTransaction(() => {
+        this.db.prepare("DELETE FROM stream_index WHERE channel = ?").run(row.channel);
+        this.db.prepare("DELETE FROM stream_cursor WHERE channel = ?").run(row.channel);
+      });
+      purged.push(row.channel);
+    }
+    return purged;
+  }
+
+  private channelDir(channel: string): string {
+    const dir = join(this.root, channel);
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+      chmodSync(dir, DIR_MODE);
+    }
+    return dir;
+  }
+
+  private segmentNames(channel: string): string[] {
+    const dir = join(this.root, channel);
+    if (!existsSync(dir)) return [];
+    // Zero-padded names make lexicographic order equal seq order.
+    return readdirSync(dir).filter((name) => name.endsWith(SEGMENT_SUFFIX)).sort();
+  }
+
+  private stateOf(channel: string): ChannelState {
+    const cached = this.states.get(channel);
+    if (cached) return cached;
+    const last = this.segmentNames(channel).at(-1);
+    const state: ChannelState = {
+      nextSeq: this.maxSeq(channel) + 1,
+      segment: last,
+      segmentSize: last ? statSync(join(this.root, channel, last)).size : 0,
+      fd: undefined,
+    };
+    this.states.set(channel, state);
+    return state;
+  }
+
+  private openSegment(channel: string, state: ChannelState, startSeq: number | undefined): void {
+    if (state.fd !== undefined) closeSync(state.fd);
+    // startSeq set => roll into a new segment; undefined => reopen the existing last one after a restart.
+    if (startSeq !== undefined) {
+      state.segment = toSegmentName(startSeq);
+      state.segmentSize = 0;
+    }
+    const path = join(this.channelDir(channel), state.segment as string);
+    state.fd = openSync(path, "a", FILE_MODE);
+    chmodSync(path, FILE_MODE);
+  }
+
+  private dropState(channel: string): void {
+    const state = this.states.get(channel);
+    if (state?.fd !== undefined) closeSync(state.fd);
+    this.states.delete(channel);
+  }
+
+  private inTransaction(work: () => void): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      work();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch (rollbackError) {
+        throw new Error("rollback failed after stream index error", { cause: rollbackError });
+      }
+      throw error;
+    }
+  }
+
+  private writeIndex(channel: string, entry: IndexRow): void {
+    this.inTransaction(() => {
+      this.insertIndexRow(channel, entry);
+      this.ensureCursor(channel);
+    });
+  }
+
+  private insertIndexRow(channel: string, entry: IndexRow): void {
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO stream_index(channel, seq, segment, offset, length, ts, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(channel, entry.seq, entry.segment, entry.offset, entry.length, entry.ts, entry.kind);
+  }
+
+  private ensureCursor(channel: string): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO stream_cursor(channel, acked_seq, state, updated_at) VALUES (?, 0, ?, ?)")
+      .run(channel, STATE_OPEN, new Date().toISOString());
+  }
+
+  private indexRow(channel: string, seq: number): IndexRow | undefined {
+    return this.db
+      .prepare("SELECT seq, segment, offset, length, ts, kind FROM stream_index WHERE channel = ? AND seq = ?")
+      .get(channel, seq) as IndexRow | undefined;
+  }
+
+  /** Parse every segment of a channel into index rows; optionally truncating a torn last line. */
+  private scanChannel(channel: string, truncatePartial: boolean): IndexRow[] {
+    const entries: IndexRow[] = [];
+    for (const segment of this.segmentNames(channel)) {
+      const path = join(this.root, channel, segment);
+      const content = readFileSync(path);
+      let lineStart = 0;
+      for (let cursor = content.indexOf(NEWLINE); cursor !== -1; cursor = content.indexOf(NEWLINE, lineStart)) {
+        const line = content.subarray(lineStart, cursor);
+        const record = parseLine(line, `${channel}/${segment}@${lineStart}`);
+        entries.push({
+          seq: record.seq,
+          segment,
+          offset: lineStart,
+          length: cursor + 1 - lineStart,
+          ts: record.ts,
+          kind: null,
+        });
+        lineStart = cursor + 1;
+      }
+      if (lineStart < content.length && truncatePartial) {
+        const fd = openSync(path, "r+");
+        try {
+          ftruncateSync(fd, lineStart);
+        } finally {
+          closeSync(fd);
+        }
+        appendAudit(this.db, "stream.truncate_partial", { channel, segment, keptBytes: lineStart, droppedBytes: content.length - lineStart });
+      }
+    }
+    return entries;
+  }
+
+  private recoverChannel(channel: string): void {
+    this.dropState(channel);
+    const entries = this.scanChannel(channel, true);
+    const existing = new Map<number, IndexRow>();
+    const rows = this.db
+      .prepare("SELECT seq, segment, offset, length, ts, kind FROM stream_index WHERE channel = ?")
+      .all(channel) as unknown as IndexRow[];
+    for (const row of rows) existing.set(row.seq, row);
+    const onDisk = new Set<number>();
+    this.inTransaction(() => {
+      for (const entry of entries) {
+        onDisk.add(entry.seq);
+        const known = existing.get(entry.seq);
+        const same = known && known.segment === entry.segment && known.offset === entry.offset && known.length === entry.length;
+        // Keep the original kind when the row is already right: the file does not carry it.
+        if (!same) this.insertIndexRow(channel, { ...entry, kind: known?.kind ?? null });
+      }
+      const orphans = rows.filter((row) => !onDisk.has(row.seq)).map((row) => row.seq);
+      if (orphans.length > 0) {
+        const remove = this.db.prepare("DELETE FROM stream_index WHERE channel = ? AND seq = ?");
+        for (const seq of orphans) remove.run(channel, seq);
+        appendAudit(this.db, "stream.index_orphan", { channel, count: orphans.length, firstSeq: orphans[0], lastSeq: orphans.at(-1) });
+      }
+      if (entries.length > 0 || rows.length > 0) this.ensureCursor(channel);
+    });
+  }
+}
