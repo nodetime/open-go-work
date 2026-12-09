@@ -55,3 +55,25 @@ jobs:
         run: npm run build
       - name: 单测(node --test)
         run: npm test
+
+  workd:
+    name: workd 协议包(tsc / oxlint / node --test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: open-go-work/packages/workd-protocol
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: open-go-work/packages/workd-protocol/package-lock.json
+      - name: 安装依赖(npm ci 锁定语义)
+        run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: lint
+        run: npm run lint
+      - name: 单测(node --test)
+        run: npm test

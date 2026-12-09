@@ -36,6 +36,8 @@ package = false
 
 [dependency-groups]
 dev = [
+    "datamodel-code-generator==0.110.0",
+    "jsonschema==4.26.0",
     "mypy==2.3.1",  # 精确锁版:CI 新版规则漂移会把绿灯打红(2026-11-20 实案)
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",

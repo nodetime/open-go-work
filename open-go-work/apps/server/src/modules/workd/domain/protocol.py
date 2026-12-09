@@ -1,0 +1,71 @@
+"""workd 协议手写薄层:重导出生成模型 + 协议常量。
+
+Why 常量手写而非生成:JSON Schema 表达不了超时/限额/错误码这类运行期数值;
+数值以 TS 侧 packages/workd-protocol/src/constants.ts 为准,
+tests/unit/test_workd_protocol_contract.py 会逐项比对,防止两侧漂移。
+"""
+from typing import Final
+
+from modules.workd.domain.protocol_gen import (  # noqa: F401
+    Assessment,
+    Auth,
+    Challenge,
+    EnrollRequest,
+    EnrollResponse,
+    EnrollTokenRequest,
+    EnrollTokenResponse,
+    ErrorResponse,
+    GovConfigureParams,
+    GovConfigureResult,
+    GovDisconnectParams,
+    GovDisconnectResult,
+    GovRevokeParams,
+    GovRevokeResult,
+    NodeAssessParams,
+    NodeAssessResult,
+    NodeHeartbeatParams,
+    NodeHelloParams,
+    NodeHelloResult,
+    NodeState,
+    Notification,
+    Ready,
+    Rejected,
+    Request,
+    SessionOutputParams,
+    StreamAckParams,
+    StreamResumeParams,
+    StreamResumeResult,
+    SuccessResponse,
+)
+
+PROTOCOL_VERSION: Final = 1
+WS_PATH: Final = "/api/workd/ws"
+
+MIB: Final = 1024 * 1024
+
+HANDSHAKE_TIMEOUT_SECONDS: Final = 10
+SIGNATURE_WINDOW_SECONDS: Final = 60
+HEARTBEAT_INTERVAL_SECONDS: Final = 30
+STALE_AFTER_SECONDS: Final = 90
+RECONNECT_BACKOFF_INITIAL_SECONDS: Final = 1
+RECONNECT_BACKOFF_MAX_SECONDS: Final = 60
+RECONNECT_JITTER_RATIO: Final = 0.2
+ENROLL_TOKEN_TTL_SECONDS: Final = 600
+
+SEGMENT_ROLL_BYTES: Final = 64 * MIB
+UNACKED_BACKLOG_MAX_BYTES: Final = 256 * MIB
+STREAM_RETENTION_DAYS_AFTER_ACKED: Final = 7
+
+MAX_CONCURRENCY_MIN: Final = 1
+MAX_CONCURRENCY_MAX: Final = 8
+ENROLL_NAME_MAX_LENGTH: Final = 64
+
+ERROR_UNAUTHENTICATED: Final = -32001
+ERROR_PATH_OUT_OF_BOUNDS: Final = -32002
+ERROR_CONCURRENCY_FULL: Final = -32003
+ERROR_CHANNEL_NOT_FOUND: Final = -32004
+ERROR_VERSION_INCOMPATIBLE: Final = -32005
+ERROR_HARNESS_UNAVAILABLE: Final = -32006
+ERROR_ASSESSMENT_NOT_PASSED: Final = -32007
+ERROR_DOCKER_UNAVAILABLE: Final = -32008
+ERROR_DEPLOY_FAILED: Final = -32009
