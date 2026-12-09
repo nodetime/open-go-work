@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any, cast
 
 from sqlalchemy import Engine, ForeignKey, String, Text, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -60,6 +62,10 @@ def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _naive_utc(value: datetime) -> datetime:
+    return value.astimezone(UTC).replace(tzinfo=None)
 
 
 def _required(value: datetime) -> datetime:
@@ -118,8 +124,19 @@ class SqliteWorkdStore:
         now: datetime,
     ) -> int:
         with Session(self._engine) as session:
-            token = self._usable_token(session, token_hash, now)
-            if token is None:
+            # 条件 UPDATE 作为事务首写:并发下只有一个调用方能把 used_at 从 NULL 改掉,
+            # 不依赖"先查后写"的串行假设;后续任何失败(如重名)整体回滚,令牌保持未用
+            claimed = session.execute(
+                update(WorkdEnrollTokenRow)
+                .where(
+                    WorkdEnrollTokenRow.token_hash == token_hash,
+                    WorkdEnrollTokenRow.used_at.is_(None),
+                    WorkdEnrollTokenRow.expires_at > _naive_utc(now),
+                )
+                .values(used_at=now)
+            )
+            if cast(CursorResult[Any], claimed).rowcount != 1:
+                session.rollback()
                 raise TokenInvalid("enroll token missing, used or expired")
             self._release_revoked_name(session, name)
             node = WorkdNodeRow(
@@ -131,7 +148,6 @@ class SqliteWorkdStore:
             except IntegrityError as exc:
                 session.rollback()
                 raise NodeNameTaken(f"node name already in use: {name}") from exc
-            token.used_at = now
             session.add(
                 WorkdAssessmentRow(
                     node_id=node.id,

@@ -240,6 +240,31 @@ def test_should_return_401_when_token_already_used(env: Env) -> None:
     assert (first.status_code, second.status_code) == (200, 401)
 
 
+def test_should_reject_second_enroll_when_token_consumed_between_check_and_write(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模拟竞态:两个请求都通过了"令牌可用"预检,第二个写入时令牌已被第一个占走。"""
+    token = env.issue_token()
+    store = env.service._store
+    monkeypatch.setattr(store, "enroll_token_usable", lambda *_: True)
+    first = env.client.post(
+        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate()))
+    second = env.client.post(
+        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate(), "n2"))
+    with env.engine.connect() as conn:
+        nodes = conn.execute(sa.text("SELECT count(*) FROM workd_node")).scalar_one()
+    assert (first.status_code, second.status_code, nodes) == (200, 401, 1)
+
+
+def test_should_leave_token_unused_when_name_conflict_rolls_back_enroll(env: Env) -> None:
+    env.enroll("dup")
+    token = env.issue_token("dup")
+    key = Ed25519PrivateKey.generate()
+    conflict = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key, "dup"))
+    retry = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key, "other"))
+    assert (conflict.status_code, retry.status_code) == (409, 200)
+
+
 def test_should_return_401_when_token_unknown(env: Env) -> None:
     response = env.client.post(
         "/api/workd/enroll", json=env.enroll_body("nope", Ed25519PrivateKey.generate()))
