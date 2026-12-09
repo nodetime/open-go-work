@@ -1265,3 +1265,31 @@ def test_sweep同批收口期间变忙的会话放回不误杀():
         await r.close_pool()
 
     asyncio.run(scenario())
+
+
+def test_on_feed回调_每轮stdin写入成功即触发_断管不触发():
+    """调度快照的 prompt 盲区修复(2026-12-09):长链接会话的每轮 prompt 走
+    stdin、不起进程——runner 靠 on_feed 把喂入的 prompt 同步进快照。"""
+    async def scenario():
+        proc = _FakeProc()
+        fed: list[str] = []
+        s = _PooledSession("sid-x", ("fp",), proc,
+                           on_feed=fed.append)
+        await s.start()
+        fA = await s.submit("问A", _Rec())
+        assert fed == ["问A"]  # 写入成功即回调
+        proc._line(_assistant("答A"))
+        proc._line(_result("终A"))
+        await fA
+        fB = await s.submit("问B", _Rec())
+        await asyncio.sleep(0.01)
+        assert fed == ["问A", "问B"]  # 排队轮被 _advance 喂入时同样回调
+        proc._line(_result("终B"))
+        await fB
+        proc.stdin.broken = True  # 断管:未送达,不该报喂入
+        with contextlib.suppress(ClaudeExecutionError):
+            await s.submit("断C", _Rec())
+        assert fed == ["问A", "问B"]
+        await s.close()
+
+    asyncio.run(scenario())

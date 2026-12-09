@@ -79,3 +79,50 @@ def test_端点默认精简_full给command(tmp_path):
     full = client.get("/api/cc-dispatch", params={"full": True}).json()["dispatch"]
     assert full["command"] == "claude -p x"
     assert TestClient(app).get("/api/cc-dispatch").status_code == 401  # 实例级头会带,用裸客户端
+
+
+def test_快照stdin喂入后更新prompt与via(tmp_path):
+    """长链接盲区修复(2026-12-09):快照原只在起进程时记首条 prompt,池化
+    会话后续轮走 stdin——用户实报「CC 调度里没有这轮内容」。_note_fed 把
+    最近喂入的 prompt 同步进快照并标 via=stdin(排障可辨来源)。"""
+    r = ClaudeCliRunner(Settings(_env_file=None, admin_key="k",
+                             db_path=tmp_path / "t.db"),
+                        gateway=FakeGateway())
+
+    async def spawn(args, cwd, env):
+        return FakeProc(stdout=OK_STREAM)
+
+    r._spawn = spawn
+    import asyncio
+    asyncio.run(r.run("首条", model=None))
+    assert r.last_dispatch()["prompt"] == "首条"
+    assert r.last_dispatch()["via"] == "spawn"
+
+    r._note_fed("第 N 轮的 prompt")
+    snap = r.last_dispatch()
+    assert snap["prompt"] == "第 N 轮的 prompt"
+    assert snap["via"] == "stdin"
+    assert snap["argv"][0] == "claude"  # argv 仍是起进程原貌,不被覆盖
+
+    # 无快照不造半截(理论不可达,防御收口)
+    r._last_dispatch = None
+    r._note_fed("x")
+    assert r.last_dispatch() is None
+
+
+def test_端点透传via字段(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes import router
+    from config import Settings
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.cc_dispatch = lambda: {
+        "at": "t", "argv": ["claude"], "env": {}, "cwd": "/w",
+        "prompt": "x", "via": "stdin"}
+    client = TestClient(app, headers={"x-admin-key": "k"})
+    body = client.get("/api/cc-dispatch").json()["dispatch"]
+    assert body["via"] == "stdin"  # 精简只剔 command,via 保留

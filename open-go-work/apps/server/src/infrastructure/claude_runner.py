@@ -21,7 +21,7 @@ import shlex
 import signal
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -257,11 +257,14 @@ class _PooledSession:
     在途与排队中的 future 全部唤醒报错(绝不悬挂调用方)。
     """
 
-    def __init__(self, sid: str, fingerprint: tuple, proc) -> None:
+    def __init__(self, sid: str, fingerprint: tuple, proc,
+                 on_feed: Callable[[str], None] | None = None) -> None:
         self.sid = sid
         self.fingerprint = fingerprint
         self._proc = proc
         self.closed = False
+        # stdin 喂轮回调(runner 传入:同步调度快照的 prompt,排障可见)
+        self._on_feed = on_feed
         self._current: _PendingTurn | None = None
         self._pending: deque[_PendingTurn] = deque()
         self._lock = asyncio.Lock()  # 入队 + stdin 写入原子(顺序 = 轮序)
@@ -347,6 +350,8 @@ class _PooledSession:
         try:
             self._proc.stdin.write(line.encode())
             await self._proc.stdin.drain()
+            if self._on_feed is not None:
+                self._on_feed(turn.prompt)
         except (BrokenPipeError, ConnectionResetError) as e:
             turn.future.cancel()  # 未送达,不需要结果
             self.closed = True  # 锁内先封门,close 只做收尾
@@ -1065,7 +1070,20 @@ class ClaudeCliRunner:
             "env": self._redact_env(env or {}),
             "cwd": cwd,
             "prompt": prompt[:20000],
+            "via": "spawn",
         }
+
+    def _note_fed(self, prompt: str) -> None:
+        """池化会话 stdin 喂轮时同步快照的 prompt(2026-12-09 用户实报盲区):
+        快照原本只在起进程那一刻记 argv+首条 prompt,长链接会话后续每轮
+        走 stdin、不起进程——「复制最近 CC 调度全貌」看不到最近轮的
+        prompt,排障时误以为内容没发出去。via 字段区分两种来源。"""
+        d = self._last_dispatch
+        if d is None:
+            return  # 没起过进程就没有快照可挂(理论不可达:submit 前必有进程)
+        d["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        d["prompt"] = prompt[:20000]
+        d["via"] = "stdin"
 
     async def _spawn(
         self, args: list[str], cwd: str, env: dict[str, str] | None
@@ -1174,7 +1192,8 @@ class ClaudeCliRunner:
                 # ADR-016 D2:审批桥靠 env 认会话(桥 post 带回,审批表归属)
                 env = {**(env or {}), "OGW_CC_SID": session_id}
                 proc = await self._spawn(args, workdir, env)
-                session = _PooledSession(session_id, fingerprint, proc)
+                session = _PooledSession(
+                    session_id, fingerprint, proc, on_feed=self._note_fed)
                 await session.start()
                 self._pool[session_id] = session
             if stolen and not session.closed:
@@ -1285,7 +1304,8 @@ class ClaudeCliRunner:
                 ]
                 self._remember_dispatch(args, workdir, gw_env, "/compact")
                 proc = await self._spawn(args, workdir, gw_env)
-                session = _PooledSession(session_id, ("compact",), proc)
+                session = _PooledSession(
+                    session_id, ("compact",), proc, on_feed=self._note_fed)
                 await session.start()
                 self._pool[session_id] = session
             try:
