@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import secrets
@@ -63,6 +64,7 @@ CLOSE_POLICY_VIOLATION = 1008
 NONCE_BYTES = 32
 ACK_BATCH_SIZE = 64
 ACK_INTERVAL_SECONDS = 1.0
+METHOD_STREAM_RESUME = "stream.resume"
 STATE_RUNNING = "running"
 STATE_WAITING = "waiting"
 REJECT_MESSAGE = "authentication failed"
@@ -122,9 +124,15 @@ class NodeSessionHandler:
             if link is None:
                 return
             await self._registry.register(link)
+            ctx = _Context(link, {})
+            flusher = asyncio.create_task(self._ack_flusher(ctx))
             try:
-                await self._rpc_loop(_Context(link, {}))
+                await self._rpc_loop(ctx)
             finally:
+                # 先停 flusher 再摘注册:断线后不得再向已关闭的连接发 ack
+                flusher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await flusher
                 self._registry.unregister(link)
         except ConnectionClosed:
             logger.debug("workd connection closed by peer")
@@ -174,7 +182,11 @@ class NodeSessionHandler:
             await ctx.link.send_text(encode_error(None, failure.code, failure.message))
             return True
         if isinstance(message, SuccessResponse):
+            was_resume = ctx.link.pending_method(message.id) == METHOD_STREAM_RESUME
             ctx.link.resolve(message.id, message.result)
+            if was_resume:
+                # 重放完成:把重放期间收到的数据立刻确认,节点据此裁剪
+                await self._flush_acks(ctx)
             return True
         if isinstance(message, ErrorResponse):
             if message.id is not None:
@@ -251,6 +263,23 @@ class NodeSessionHandler:
                     encode_notification("stream.ack", ack.model_dump(mode="json"))
                 )
         return {}
+
+    async def _ack_flusher(self, ctx: _Context) -> None:
+        """周期兜底:不足批量的通道尾部也必须被确认,否则节点永远等不到 ack。"""
+        try:
+            while True:
+                await asyncio.sleep(self._config.ack_interval)
+                await self._flush_acks(ctx)
+        except ConnectionClosed:
+            logger.debug("workd node %s ack flusher stopped: connection closed", ctx.link.node_id)
+
+    async def _flush_acks(self, ctx: _Context) -> None:
+        for channel_name, state in list(ctx.channels.items()):
+            if state.has_pending_ack():
+                ack = StreamAckParams(channel=channel_name, seq=state.mark_acked(self._monotonic()))
+                await ctx.link.send_text(
+                    encode_notification("stream.ack", ack.model_dump(mode="json"))
+                )
 
     def _now_ms(self) -> int:
         return int(self._clock().timestamp() * MS_PER_SECOND)

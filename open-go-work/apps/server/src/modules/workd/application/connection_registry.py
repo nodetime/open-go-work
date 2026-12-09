@@ -23,6 +23,7 @@ class NodeLink:
         self._conn = conn
         self._send_lock = asyncio.Lock()
         self._pending: dict[str, asyncio.Future[Any]] = {}
+        self._pending_methods: dict[str, str] = {}
         self._request_seq = itertools.count(1)
 
     async def send_text(self, text: str) -> None:
@@ -38,13 +39,18 @@ class NodeLink:
     def next_request_id(self) -> str:
         return f"s{next(self._request_seq)}"
 
-    def add_pending(self, request_id: str) -> asyncio.Future[Any]:
+    def add_pending(self, request_id: str, method: str) -> asyncio.Future[Any]:
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
+        self._pending_methods[request_id] = method
         return future
+
+    def pending_method(self, request_id: str) -> str | None:
+        return self._pending_methods.get(request_id)
 
     def drop_pending(self, request_id: str) -> None:
         self._pending.pop(request_id, None)
+        self._pending_methods.pop(request_id, None)
 
     def resolve(self, request_id: str, result: Any) -> None:
         future = self._pending.get(request_id)
@@ -62,6 +68,7 @@ class NodeLink:
             if not future.done():
                 future.set_exception(NodeOffline(f"node {self.node_id} disconnected"))
         self._pending.clear()
+        self._pending_methods.clear()
 
 
 class ConnectionRegistry:
@@ -100,7 +107,7 @@ class ConnectionRegistry:
         if link is None:
             raise NodeOffline(f"node {node_id} is offline")
         request_id = link.next_request_id()
-        future = link.add_pending(request_id)
+        future = link.add_pending(request_id, method)
         try:
             try:
                 await link.send_text(encode_request(request_id, method, params))

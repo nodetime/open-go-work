@@ -14,6 +14,7 @@ class ChannelAckState:
     contiguous: int = 0
     received_total: int = 0
     unacked_count: int = 0
+    acked: int = 0
     last_ack_at: float | None = None
     _ahead: set[int] = field(default_factory=set)
 
@@ -37,7 +38,11 @@ class ChannelAckState:
             self.last_ack_at = now
         return self.unacked_count >= batch or now - self.last_ack_at > interval
 
+    def has_pending_ack(self) -> bool:
+        return self.contiguous > self.acked
+
     def mark_acked(self, now: float) -> int:
         self.unacked_count = 0
         self.last_ack_at = now
+        self.acked = self.contiguous
         return self.contiguous

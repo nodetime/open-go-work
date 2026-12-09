@@ -5,6 +5,7 @@ TestClient 必须用 with 形态:整个用例共享一个事件循环,
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -185,6 +186,12 @@ def make_env(tmp_path: Path, config: SessionConfig | None = None, stale: int = 9
 @pytest.fixture()
 def env(tmp_path: Path) -> Iterator[Env]:
     yield from make_env(tmp_path)
+
+
+@pytest.fixture()
+def flush_env(tmp_path: Path) -> Iterator[Env]:
+    # 批量阈值调大,确保 ack 只能来自周期 flusher
+    yield from make_env(tmp_path, SessionConfig(ack_batch_size=64, ack_interval=0.2))
 
 
 @pytest.fixture()
@@ -448,6 +455,52 @@ def test_should_track_channels_independently_when_two_channels_output(fast_env: 
         notify(ws, "session.output", output("a", 3))
         ack = ws.receive_json()
     assert ack["params"] == {"channel": "a", "seq": 3}
+
+
+def test_should_ack_short_tail_once_when_idle_after_three_outputs(flush_env: Env) -> None:
+    with flush_env.online(flush_env.enroll()) as ws:
+        for seq in (1, 2, 3):
+            notify(ws, "session.output", output("c1", seq))
+        ack = ws.receive_json()
+    assert ack["params"] == {"channel": "c1", "seq": 3}
+
+
+def test_should_not_ack_again_when_nothing_new_since_last_ack(flush_env: Env) -> None:
+    with flush_env.online(flush_env.enroll()) as ws:
+        notify(ws, "session.output", output("c1", 1))
+        assert ws.receive_json()["params"]["seq"] == 1
+        # 静默 3 个周期无新数据:下一帧只能是后发的 ack(seq 2),而不是 1 的重复
+        flush_env.client.portal.call(asyncio.sleep, 0.6)
+        notify(ws, "session.output", output("c1", 2))
+        assert ws.receive_json()["params"]["seq"] == 2
+
+
+def test_should_ack_pending_channel_when_stream_resume_completes(env: Env) -> None:
+    node = env.enroll()
+    with env.online(node) as ws:
+        worker = threading.Thread(target=lambda: env.client.portal.call(
+            env.service.registry.request, node.node_id, "stream.resume",
+            {"channel": "c1", "after_seq": 0}, 5.0))
+        worker.start()
+        request = ws.receive_json()
+        for seq in (1, 2, 3):  # 重放数据先到,批量/周期均未触发(默认 1s)
+            notify(ws, "session.output", output("c1", seq))
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"], "result": {"replayed": 3}})
+        ack = ws.receive_json()
+        worker.join(5)
+    assert ack["params"] == {"channel": "c1", "seq": 3}
+
+
+def test_should_stop_flusher_when_connection_closes(flush_env: Env) -> None:
+    async def flusher_tasks() -> int:
+        return sum(1 for t in asyncio.all_tasks() if "_ack_flusher" in repr(t.get_coro()))
+
+    with flush_env.online(flush_env.enroll()) as ws:
+        notify(ws, "session.output", output("c1", 1))
+        ws.receive_json()
+        assert flush_env.client.portal.call(flusher_tasks) == 1
+    flush_env.client.portal.call(asyncio.sleep, 0.3)
+    assert flush_env.client.portal.call(flusher_tasks) == 0
 
 
 def test_should_dedupe_and_advance_contiguous_prefix_when_gap_filled() -> None:
