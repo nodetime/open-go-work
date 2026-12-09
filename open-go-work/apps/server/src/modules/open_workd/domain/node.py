@@ -1,4 +1,4 @@
-"""workd 节点领域对象与错误族(纯 Python,无框架依赖)。"""
+"""open-workd 节点领域对象与错误族(纯 Python,无框架依赖)。"""
 from __future__ import annotations
 
 import base64
@@ -8,8 +8,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
-from modules.workd.domain.protocol import DOCTOR_FAKE_ITEM_ID
-from modules.workd.domain.protocol_gen import Item, Item1, Level, NodeState, Verdict
+from modules.open_workd.domain.protocol import DOCTOR_FAKE_ITEM_ID
+from modules.open_workd.domain.protocol_gen import Item, Item1, Level, NodeState, Verdict
 
 ED25519_PUBLIC_KEY_BYTES = 32
 
@@ -25,7 +25,7 @@ class NodeRecord:
     name: str
     public_key: str
     state: str
-    workd_version: str | None
+    open_workd_version: str | None
     os: str | None
     arch: str | None
     node_runtime: str | None
@@ -42,43 +42,43 @@ class NodeSummary:
     latest_verdict: str | None
 
 
-class WorkdError(Exception):
-    """workd 域业务错误基类。"""
+class OpenWorkdError(Exception):
+    """open-workd 域业务错误基类。"""
 
 
-class TokenInvalid(WorkdError):
+class TokenInvalid(OpenWorkdError):
     """启动令牌不存在、已使用或已过期(对外不区分,避免探测令牌状态)。"""
 
 
-class NodeNameTaken(WorkdError):
+class NodeNameTaken(OpenWorkdError):
     """名称已被未吊销节点占用。"""
 
 
-class AssessmentBlocked(WorkdError):
+class AssessmentBlocked(OpenWorkdError):
     """接管评估未通过(存在失败的 hard 项)。"""
 
 
 class DoctorFakeRejected(AssessmentBlocked):
-    """带仅测试用 doctor_fake 标记的评估,在未开启 workd_allow_doctor_fake 时被拒。"""
+    """带仅测试用 doctor_fake 标记的评估,在未开启 open_workd_allow_doctor_fake 时被拒。"""
 
 
-class InvalidPublicKey(WorkdError):
+class InvalidPublicKey(OpenWorkdError):
     """公钥不是 32 字节 ed25519 原始公钥的 base64。"""
 
 
-class NodeNotFound(WorkdError):
+class NodeNotFound(OpenWorkdError):
     pass
 
 
-class NodeOffline(WorkdError):
+class NodeOffline(OpenWorkdError):
     """节点当前无活动连接。"""
 
 
-class RpcTimeout(WorkdError):
+class RpcTimeout(OpenWorkdError):
     """向节点发出的请求在期限内没有收到响应。"""
 
 
-class RpcRemoteError(WorkdError):
+class RpcRemoteError(OpenWorkdError):
     """节点以 JSON-RPC error 响应了请求。"""
 
     def __init__(self, code: int, message: str) -> None:

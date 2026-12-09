@@ -1,4 +1,4 @@
-import { TIMING } from "@ogw/workd-protocol";
+import { TIMING } from "@ogw/open-workd-protocol";
 
 const MS_PER_SECOND = 1000;
 

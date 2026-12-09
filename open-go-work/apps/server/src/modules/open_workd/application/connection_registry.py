@@ -6,9 +6,9 @@ import logging
 import uuid
 from typing import Any, Final
 
-from modules.workd.application.rpc import encode_request
-from modules.workd.domain.node import NodeOffline, RpcRemoteError, RpcTimeout
-from modules.workd.domain.ports import ConnectionClosed, NodeConnection
+from modules.open_workd.application.rpc import encode_request
+from modules.open_workd.domain.node import NodeOffline, RpcRemoteError, RpcTimeout
+from modules.open_workd.domain.ports import ConnectionClosed, NodeConnection
 
 logger = logging.getLogger(__name__)
 
@@ -89,12 +89,12 @@ class ConnectionRegistry:
         self._links[link.node_id] = link
         if previous is None:
             return
-        logger.info("workd node %s connection replaced", link.node_id)
+        logger.info("open-workd node %s connection replaced", link.node_id)
         previous.fail_all_pending()
         try:
             await previous.close(CLOSE_REPLACED)
         except ConnectionClosed:
-            logger.debug("workd node %s old connection already closed", link.node_id)
+            logger.debug("open-workd node %s old connection already closed", link.node_id)
 
     def unregister(self, link: NodeLink) -> None:
         # 仅当仍是自己时才摘除:被顶替的旧连接收尾不能误删新连接

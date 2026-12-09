@@ -1,4 +1,4 @@
-"""workd 控制面:启动令牌、注册、ed25519 握手、JSON-RPC 循环、连接注册表、评估接口。
+"""open-workd 控制面:启动令牌、注册、ed25519 握手、JSON-RPC 循环、连接注册表、评估接口。
 
 TestClient 必须用 with 形态:整个用例共享一个事件循环,
 连接注册表里的锁/future 才不会跨循环。节点由 cryptography 生成的密钥对充当。
@@ -30,23 +30,26 @@ from starlette.websockets import WebSocketDisconnect
 
 from config import Settings
 from infrastructure.db import make_engine
-from modules.workd import SqliteWorkdStore, WorkdService, workd_router
-from modules.workd.application.node_session import SessionConfig
-from modules.workd.application.stream_ack import ChannelAckState
-from modules.workd.domain.node import (
+from modules.open_workd import OpenWorkdService, SqliteOpenWorkdStore, open_workd_router
+from modules.open_workd.application.node_session import SessionConfig
+from modules.open_workd.application.stream_ack import ChannelAckState
+from modules.open_workd.domain.node import (
     InvalidPublicKey,
     NodeOffline,
     RpcTimeout,
     decode_public_key,
 )
-from modules.workd.infrastructure.workd_store import WorkdAssessmentRow, WorkdNodeRow
+from modules.open_workd.infrastructure.open_workd_store import (
+    OpenWorkdAssessmentRow,
+    OpenWorkdNodeRow,
+)
 
 ADMIN = {"X-Admin-Key": "k"}
 SERVER_ROOT = Path(__file__).resolve().parents[2]
 T0 = datetime(2026, 12, 10, 8, 0, 0, tzinfo=UTC)
 DOCTOR_FAKE_FIXTURE = (
     SERVER_ROOT.parent.parent
-    / "packages/workd-protocol/fixtures/valid/Assessment.doctor-fake.json"
+    / "packages/open-workd-protocol/fixtures/valid/Assessment.doctor-fake.json"
 )
 
 
@@ -97,7 +100,7 @@ class Node:
 @dataclass
 class Env:
     client: TestClient
-    service: WorkdService
+    service: OpenWorkdService
     engine: sa.Engine
     clock: FakeClock
     monotonic: FakeMonotonic
@@ -110,7 +113,9 @@ class Env:
         )
 
     def issue_token(self, name: str = "n1") -> str:
-        response = self.client.post("/api/workd/enroll-tokens", json={"name": name}, headers=ADMIN)
+        response = self.client.post(
+            "/api/open-workd/enroll-tokens", json={"name": name}, headers=ADMIN
+        )
         assert response.status_code == 200
         return str(response.json()["token"])
 
@@ -125,7 +130,7 @@ class Env:
     def enroll(self, name: str = "n1") -> Node:
         key = Ed25519PrivateKey.generate()
         response = self.client.post(
-            "/api/workd/enroll", json=self.enroll_body(self.issue_token(name), key, name)
+            "/api/open-workd/enroll", json=self.enroll_body(self.issue_token(name), key, name)
         )
         assert response.status_code == 200, response.text
         return Node(key, response.json()["node_id"])
@@ -137,7 +142,7 @@ class Env:
     def connect(self, node: Node, *, ts_offset_ms: int = 0, bad_signature: bool = False,
                 node_id: int | None = None) -> Iterator[WebSocketTestSession]:
         """发出 auth 后交给用例读取下一帧(Ready 或 Rejected)。"""
-        with self.client.websocket_connect("/api/workd/ws") as ws:
+        with self.client.websocket_connect("/api/open-workd/ws") as ws:
             challenge = ws.receive_json()
             assert challenge["type"] == "challenge"
             ts = self.now_ms() + ts_offset_ms
@@ -166,7 +171,7 @@ class Env:
 
 def hello_params(**overrides: Any) -> dict[str, Any]:
     params: dict[str, Any] = {
-        "protocol_version": 1, "workd_version": "0.1.0", "os": "linux", "arch": "x64",
+        "protocol_version": 1, "open_workd_version": "0.1.0", "os": "linux", "arch": "x64",
         "node_runtime": "v24.0.0", "capabilities": [], "channels": [],
         "assessment": assessment(),
     }
@@ -184,14 +189,14 @@ def make_env(tmp_path: Path, config: SessionConfig | None = None, stale: int = 9
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
     clock = FakeClock()
     monotonic = FakeMonotonic()
-    store = SqliteWorkdStore(engine)
-    service = WorkdService(store, stale_after_sec=stale, session_config=config, clock=clock,
+    store = SqliteOpenWorkdStore(engine)
+    service = OpenWorkdService(store, stale_after_sec=stale, session_config=config, clock=clock,
                            assess_timeout=2.0, allow_doctor_fake=allow_doctor_fake)
     service._sessions._monotonic = monotonic  # 注入单调时钟,避免真实等待
     app = FastAPI()
-    app.include_router(workd_router)
+    app.include_router(open_workd_router)
     app.state.settings = Settings(_env_file=None, admin_key="k")
-    app.state.workd = service
+    app.state.open_workd = service
     with TestClient(app) as client:
         yield Env(client, service, engine, clock, monotonic)
 
@@ -216,22 +221,24 @@ def fast_env(tmp_path: Path) -> Iterator[Env]:
 def test_should_store_only_token_hash_when_token_issued(env: Env) -> None:
     token = env.issue_token()
     with env.engine.connect() as conn:
-        stored = conn.execute(sa.text("SELECT token_hash FROM workd_enroll_token")).scalar_one()
+        stored = conn.execute(
+            sa.text("SELECT token_hash FROM open_workd_enroll_token")
+        ).scalar_one()
     assert stored == hashlib.sha256(token.encode()).hexdigest()
     assert token not in stored
 
 
 def test_should_reject_token_issue_when_admin_key_missing(env: Env) -> None:
-    response = env.client.post("/api/workd/enroll-tokens", json={"name": "n1"})
+    response = env.client.post("/api/open-workd/enroll-tokens", json={"name": "n1"})
     assert response.status_code == 401
 
 
 def test_should_create_pending_node_and_consume_token_when_enroll_succeeds(env: Env) -> None:
     node = env.enroll()
     with env.engine.connect() as conn:
-        state = conn.execute(sa.text("SELECT state FROM workd_node")).scalar_one()
-        used = conn.execute(sa.text("SELECT used_at FROM workd_enroll_token")).scalar_one()
-        verdict = conn.execute(sa.text("SELECT verdict FROM workd_assessment")).scalar_one()
+        state = conn.execute(sa.text("SELECT state FROM open_workd_node")).scalar_one()
+        used = conn.execute(sa.text("SELECT used_at FROM open_workd_enroll_token")).scalar_one()
+        verdict = conn.execute(sa.text("SELECT verdict FROM open_workd_assessment")).scalar_one()
     assert (node.node_id, state, verdict) == (1, "pending", "ready")
     assert used is not None
 
@@ -240,16 +247,16 @@ def test_should_return_401_when_token_expired(env: Env) -> None:
     token = env.issue_token()
     env.clock.advance(601)
     key = Ed25519PrivateKey.generate()
-    response = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key))
+    response = env.client.post("/api/open-workd/enroll", json=env.enroll_body(token, key))
     assert response.status_code == 401
 
 
 def test_should_return_401_when_token_already_used(env: Env) -> None:
     token = env.issue_token()
     first = env.client.post(
-        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate()))
+        "/api/open-workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate()))
     second = env.client.post(
-        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate(), "n2"))
+        "/api/open-workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate(), "n2"))
     assert (first.status_code, second.status_code) == (200, 401)
 
 
@@ -261,11 +268,11 @@ def test_should_reject_second_enroll_when_token_consumed_between_check_and_write
     store = env.service._store
     monkeypatch.setattr(store, "enroll_token_usable", lambda *_: True)
     first = env.client.post(
-        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate()))
+        "/api/open-workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate()))
     second = env.client.post(
-        "/api/workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate(), "n2"))
+        "/api/open-workd/enroll", json=env.enroll_body(token, Ed25519PrivateKey.generate(), "n2"))
     with env.engine.connect() as conn:
-        nodes = conn.execute(sa.text("SELECT count(*) FROM workd_node")).scalar_one()
+        nodes = conn.execute(sa.text("SELECT count(*) FROM open_workd_node")).scalar_one()
     assert (first.status_code, second.status_code, nodes) == (200, 401, 1)
 
 
@@ -273,14 +280,14 @@ def test_should_leave_token_unused_when_name_conflict_rolls_back_enroll(env: Env
     env.enroll("dup")
     token = env.issue_token("dup")
     key = Ed25519PrivateKey.generate()
-    conflict = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key, "dup"))
-    retry = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key, "other"))
+    conflict = env.client.post("/api/open-workd/enroll", json=env.enroll_body(token, key, "dup"))
+    retry = env.client.post("/api/open-workd/enroll", json=env.enroll_body(token, key, "other"))
     assert (conflict.status_code, retry.status_code) == (409, 200)
 
 
 def test_should_return_401_when_token_unknown(env: Env) -> None:
     response = env.client.post(
-        "/api/workd/enroll", json=env.enroll_body("nope", Ed25519PrivateKey.generate()))
+        "/api/open-workd/enroll", json=env.enroll_body("nope", Ed25519PrivateKey.generate()))
     assert response.status_code == 401
 
 
@@ -288,7 +295,7 @@ def test_should_return_422_with_code_when_hard_item_failed_despite_claimed_ready
     token = env.issue_token()
     body = env.enroll_body(token, Ed25519PrivateKey.generate())
     body["assessment"] = assessment(hard_ok=False)
-    response = env.client.post("/api/workd/enroll", json=body)
+    response = env.client.post("/api/open-workd/enroll", json=body)
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == -32007
 
@@ -298,15 +305,15 @@ def test_should_keep_token_usable_when_assessment_blocked(env: Env) -> None:
     key = Ed25519PrivateKey.generate()
     blocked = env.enroll_body(token, key)
     blocked["assessment"] = assessment(hard_ok=False)
-    env.client.post("/api/workd/enroll", json=blocked)
-    retry = env.client.post("/api/workd/enroll", json=env.enroll_body(token, key))
+    env.client.post("/api/open-workd/enroll", json=blocked)
+    retry = env.client.post("/api/open-workd/enroll", json=env.enroll_body(token, key))
     assert retry.status_code == 200
 
 
 def test_should_return_422_when_public_key_has_wrong_length(env: Env) -> None:
     body = env.enroll_body(env.issue_token(), Ed25519PrivateKey.generate())
     body["public_key"] = b64(bytes(16))
-    assert env.client.post("/api/workd/enroll", json=body).status_code == 422
+    assert env.client.post("/api/open-workd/enroll", json=body).status_code == 422
 
 
 def test_should_raise_when_decoded_public_key_is_not_32_bytes() -> None:
@@ -318,14 +325,14 @@ def test_should_return_409_when_name_held_by_active_node(env: Env) -> None:
     env.enroll("dup")
     key = Ed25519PrivateKey.generate()
     response = env.client.post(
-        "/api/workd/enroll", json=env.enroll_body(env.issue_token("dup"), key, "dup"))
+        "/api/open-workd/enroll", json=env.enroll_body(env.issue_token("dup"), key, "dup"))
     assert response.status_code == 409
 
 
 def test_should_allow_name_reuse_when_previous_holder_revoked(env: Env) -> None:
     first = env.enroll("reuse")
     with env.engine.begin() as conn:
-        conn.execute(sa.text("UPDATE workd_node SET revoked_at=CURRENT_TIMESTAMP"))
+        conn.execute(sa.text("UPDATE open_workd_node SET revoked_at=CURRENT_TIMESTAMP"))
     second = env.enroll("reuse")
     assert second.node_id != first.node_id
 
@@ -370,7 +377,7 @@ def test_should_accept_when_timestamp_at_window_edge(env: Env) -> None:
 def test_should_reject_when_node_revoked(env: Env) -> None:
     node = env.enroll()
     with env.engine.begin() as conn:
-        conn.execute(sa.text("UPDATE workd_node SET revoked_at=CURRENT_TIMESTAMP"))
+        conn.execute(sa.text("UPDATE open_workd_node SET revoked_at=CURRENT_TIMESTAMP"))
     with env.connect(node) as ws:
         assert ws.receive_json()["type"] == "rejected"
 
@@ -382,7 +389,7 @@ def test_should_reject_when_node_unknown(env: Env) -> None:
 
 
 def test_should_reject_when_auth_not_sent_before_timeout(fast_env: Env) -> None:
-    with fast_env.client.websocket_connect("/api/workd/ws") as ws:
+    with fast_env.client.websocket_connect("/api/open-workd/ws") as ws:
         assert ws.receive_json()["type"] == "challenge"
         assert ws.receive_json()["type"] == "rejected"
         with pytest.raises(WebSocketDisconnect) as closed:
@@ -405,8 +412,8 @@ def test_should_mark_running_and_record_info_when_hello_accepted(env: Env) -> No
     assert reply["result"]["accepted"] is True
     with env.engine.connect() as conn:
         row = conn.execute(sa.text(
-            "SELECT state, workd_version, os, arch, node_runtime FROM workd_node")).one()
-        count = conn.execute(sa.text("SELECT count(*) FROM workd_assessment")).scalar_one()
+            "SELECT state, open_workd_version, os, arch, node_runtime FROM open_workd_node")).one()
+        count = conn.execute(sa.text("SELECT count(*) FROM open_workd_assessment")).scalar_one()
     assert tuple(row) == ("running", "0.1.0", "linux", "x64", "v24.0.0")
     assert count == 2  # 注册时一条 + hello 一条
 
@@ -415,7 +422,7 @@ def test_should_mark_waiting_when_hello_assessment_blocked(env: Env) -> None:
     with env.online(env.enroll()) as ws:
         rpc(ws, "1", "node.hello", hello_params(assessment=assessment(hard_ok=False)))
     with env.engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT state FROM workd_node")).scalar_one() == "waiting"
+        assert conn.execute(sa.text("SELECT state FROM open_workd_node")).scalar_one() == "waiting"
 
 
 def test_should_update_heartbeat_and_state_when_heartbeat_received(env: Env) -> None:
@@ -427,7 +434,7 @@ def test_should_update_heartbeat_and_state_when_heartbeat_received(env: Env) -> 
     assert reply["result"] == {"ok": True}
     with env.engine.connect() as conn:
         state, beat = conn.execute(sa.text(
-            "SELECT state, last_heartbeat_at FROM workd_node")).one()
+            "SELECT state, last_heartbeat_at FROM open_workd_node")).one()
     assert state == "degraded"
     assert str(beat).startswith("2026-12-10 08:00:30")
 
@@ -438,7 +445,7 @@ def heartbeat_params(state: str) -> dict[str, Any]:
 
 def node_state(env: Env) -> str:
     with env.engine.connect() as conn:
-        return str(conn.execute(sa.text("SELECT state FROM workd_node")).scalar_one())
+        return str(conn.execute(sa.text("SELECT state FROM open_workd_node")).scalar_one())
 
 
 def test_should_reject_with_32600_and_close_when_request_sent_before_hello(env: Env) -> None:
@@ -643,7 +650,7 @@ def test_should_close_old_connection_with_4000_when_new_connection_replaces_it(e
 
 # ----------------------------------------------------------------- 节点列表
 def list_nodes(env: Env) -> list[dict[str, Any]]:
-    response = env.client.get("/api/workd/nodes", headers=ADMIN)
+    response = env.client.get("/api/open-workd/nodes", headers=ADMIN)
     assert response.status_code == 200
     return list(response.json())
 
@@ -684,18 +691,18 @@ def test_should_show_stale_when_connection_gone_even_if_heartbeat_fresh(env: Env
 
 
 def test_should_require_admin_when_listing_nodes(env: Env) -> None:
-    assert env.client.get("/api/workd/nodes").status_code == 401
+    assert env.client.get("/api/open-workd/nodes").status_code == 401
 
 
 # ---------------------------------------------------------------- assess 接口
 def test_should_return_409_when_assessing_offline_node(env: Env) -> None:
     node = env.enroll()
-    assert env.client.post(f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN
+    assert env.client.post(f"/api/open-workd/nodes/{node.node_id}/assess", headers=ADMIN
                            ).status_code == 409
 
 
 def test_should_return_404_when_assessing_unknown_node(env: Env) -> None:
-    assert env.client.post("/api/workd/nodes/99/assess", headers=ADMIN).status_code == 404
+    assert env.client.post("/api/open-workd/nodes/99/assess", headers=ADMIN).status_code == 404
 
 
 def test_should_store_and_return_recomputed_assessment_when_node_online(env: Env) -> None:
@@ -705,7 +712,7 @@ def test_should_store_and_return_recomputed_assessment_when_node_online(env: Env
 
         def call() -> None:
             outcome["response"] = env.client.post(
-                f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN)
+                f"/api/open-workd/nodes/{node.node_id}/assess", headers=ADMIN)
 
         worker = threading.Thread(target=call)
         worker.start()
@@ -719,7 +726,7 @@ def test_should_store_and_return_recomputed_assessment_when_node_online(env: Env
     assert response.json()["verdict"] == "conditional"
     with env.engine.connect() as conn:
         latest = conn.execute(sa.text(
-            "SELECT verdict FROM workd_assessment ORDER BY id DESC LIMIT 1")).scalar_one()
+            "SELECT verdict FROM open_workd_assessment ORDER BY id DESC LIMIT 1")).scalar_one()
     assert latest == "conditional"
 
 
@@ -728,7 +735,7 @@ def answer_assess(env: Env, node: Node, result: dict[str, Any], **hello: Any) ->
     with env.live(node, **hello) as ws:
         outcome: dict[str, Any] = {}
         worker = threading.Thread(target=lambda: outcome.update(response=env.client.post(
-            f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN)))
+            f"/api/open-workd/nodes/{node.node_id}/assess", headers=ADMIN)))
         worker.start()
         request = ws.receive_json()
         ws.send_json({"jsonrpc": "2.0", "id": request["id"], "result": result})
@@ -765,20 +772,25 @@ def test_should_return_504_when_node_does_not_answer_assess(tmp_path: Path) -> N
         env.service._assess_timeout = 0.2
         node = env.enroll()
         with env.live(node):
-            response = env.client.post(f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN)
+            response = env.client.post(
+                f"/api/open-workd/nodes/{node.node_id}/assess", headers=ADMIN
+            )
         assert response.status_code == 504
 
 
 # ------------------------------------------------------------ 元数据与迁移
-def test_should_register_workd_tables_on_shared_metadata() -> None:
+def test_should_register_open_workd_tables_on_shared_metadata() -> None:
     from infrastructure.db_base import Base
 
-    assert {"workd_node", "workd_enroll_token", "workd_assessment"} <= set(Base.metadata.tables)
-    assert WorkdNodeRow.__tablename__ == "workd_node"
-    assert WorkdAssessmentRow.__tablename__ == "workd_assessment"
+    expected = {"open_workd_node", "open_workd_enroll_token", "open_workd_assessment"}
+    assert expected <= set(Base.metadata.tables)
+    assert OpenWorkdNodeRow.__tablename__ == "open_workd_node"
+    assert OpenWorkdAssessmentRow.__tablename__ == "open_workd_assessment"
 
 
-def test_should_create_workd_tables_when_alembic_upgrades_to_e020(tmp_path, monkeypatch) -> None:
+def test_should_create_open_workd_tables_when_alembic_upgrades_to_e020(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     db = tmp_path / "m.sqlite"
     monkeypatch.setenv("OGW_DB_PATH", str(db))
     cfg = Config(str(SERVER_ROOT / "alembic.ini"))
@@ -788,7 +800,7 @@ def test_should_create_workd_tables_when_alembic_upgrades_to_e020(tmp_path, monk
     command.stamp(cfg, "e019")
     command.upgrade(cfg, "head")
     tables = set(sa.inspect(sa.create_engine(f"sqlite:///{db}")).get_table_names())
-    assert {"workd_node", "workd_enroll_token", "workd_assessment"} <= tables
+    assert {"open_workd_node", "open_workd_enroll_token", "open_workd_assessment"} <= tables
 
 
 def test_should_not_log_secrets_when_handshake_rejected(env: Env, caplog) -> None:
@@ -816,7 +828,7 @@ def test_should_return_422_32007_when_enroll_carries_doctor_fake_item_by_default
     key = Ed25519PrivateKey.generate()
     body = env.enroll_body(env.issue_token(), key)
     body["assessment"] = fake_assessment()
-    response = env.client.post("/api/workd/enroll", json=body)
+    response = env.client.post("/api/open-workd/enroll", json=body)
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == -32007
 
@@ -825,7 +837,7 @@ def test_should_enroll_when_doctor_fake_allowed_by_setting(fake_env: Env) -> Non
     key = Ed25519PrivateKey.generate()
     body = fake_env.enroll_body(fake_env.issue_token(), key)
     body["assessment"] = fake_assessment()
-    assert fake_env.client.post("/api/workd/enroll", json=body).status_code == 200
+    assert fake_env.client.post("/api/open-workd/enroll", json=body).status_code == 200
 
 
 def test_should_close_with_32007_when_hello_declares_doctor_fake_capability_by_default(
@@ -856,7 +868,7 @@ def test_should_return_422_32007_when_enroll_carries_node_fake_assessment_by_def
 ) -> None:
     body = env.enroll_body(env.issue_token(), Ed25519PrivateKey.generate())
     body["assessment"] = node_fake_assessment()
-    response = env.client.post("/api/workd/enroll", json=body)
+    response = env.client.post("/api/open-workd/enroll", json=body)
     assert (response.status_code, response.json()["detail"]["code"]) == (422, -32007)
 
 
@@ -868,14 +880,18 @@ def test_should_close_with_32007_when_hello_carries_node_fake_assessment_by_defa
         assert reply["error"]["code"] == -32007
 
 
-def test_should_default_allow_doctor_fake_to_false_when_env_unset(monkeypatch) -> None:
-    monkeypatch.delenv("OGW_WORKD_ALLOW_DOCTOR_FAKE", raising=False)
-    assert Settings(_env_file=None).workd_allow_doctor_fake is False
+def test_should_default_allow_doctor_fake_to_false_when_env_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OGW_OPEN_WORKD_ALLOW_DOCTOR_FAKE", raising=False)
+    assert Settings(_env_file=None).open_workd_allow_doctor_fake is False
 
 
-def test_should_read_allow_doctor_fake_from_ogw_env_when_set(monkeypatch) -> None:
-    monkeypatch.setenv("OGW_WORKD_ALLOW_DOCTOR_FAKE", "true")
-    assert Settings(_env_file=None).workd_allow_doctor_fake is True
+def test_should_read_allow_doctor_fake_from_ogw_env_when_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OGW_OPEN_WORKD_ALLOW_DOCTOR_FAKE", "true")
+    assert Settings(_env_file=None).open_workd_allow_doctor_fake is True
 
 
 def test_should_accept_hello_when_doctor_fake_allowed_by_setting(fake_env: Env) -> None:

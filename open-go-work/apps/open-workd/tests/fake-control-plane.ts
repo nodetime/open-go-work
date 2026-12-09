@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomBytes } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import { authPayload } from "@ogw/workd-protocol";
+import { authPayload } from "@ogw/open-workd-protocol";
 import { publicKeyFromBase64 } from "../src/identity/keys.ts";
 
 export interface EnrollBehavior {
@@ -18,7 +18,7 @@ export interface Frame {
 /** Test double for the control plane: HTTP enroll endpoint plus a WebSocket endpoint with the real handshake shape. */
 export class FakeControlPlane {
   enrollRequests: { body: Frame }[] = [];
-  enrollBehavior: EnrollBehavior = { status: 200, body: { node_id: 7, ws_path: "/api/workd/ws" } };
+  enrollBehavior: EnrollBehavior = { status: 200, body: { node_id: 7, ws_path: "/api/open-workd/ws" } };
   /** "ready" completes the handshake; "reject" sends Rejected and closes 1008. */
   handshakeMode: "ready" | "reject" = "ready";
   /** Public key the handshake signature is verified against (taken from the enroll request). */
@@ -38,7 +38,7 @@ export class FakeControlPlane {
 
   constructor() {
     this.http = createServer((request, response) => void this.onHttp(request, response));
-    this.wss = new WebSocketServer({ server: this.http, path: "/api/workd/ws" });
+    this.wss = new WebSocketServer({ server: this.http, path: "/api/open-workd/ws" });
     this.wss.on("connection", (socket) => this.onSocket(socket));
   }
 
@@ -80,7 +80,7 @@ export class FakeControlPlane {
   private async onHttp(request: IncomingMessage, response: import("node:http").ServerResponse): Promise<void> {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
-    if (request.method === "POST" && request.url === "/api/workd/enroll") {
+    if (request.method === "POST" && request.url === "/api/open-workd/enroll") {
       const body = JSON.parse(Buffer.concat(chunks).toString()) as Frame;
       this.enrollRequests.push({ body });
       this.publicKeyBase64 = String(body.public_key);

@@ -21,7 +21,7 @@ import {
 let home: string;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "workd-test-"));
+  home = mkdtempSync(join(tmpdir(), "open-workd-test-"));
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });

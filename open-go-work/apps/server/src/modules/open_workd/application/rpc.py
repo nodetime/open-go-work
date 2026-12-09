@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from modules.workd.domain.protocol_gen import (
+from modules.open_workd.domain.protocol_gen import (
     Error,
     ErrorResponse,
     Id,

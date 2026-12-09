@@ -1,4 +1,4 @@
-"""workd 仓储(SQLite/SQLAlchemy):节点、启动令牌、接管评估三表。
+"""open-workd 仓储(SQLite/SQLAlchemy):节点、启动令牌、接管评估三表。
 
 表挂全仓单源 Base(infrastructure/db_base.py),alembic metadata 语义不变。
 时间列库存 naive UTC(同全仓口径),出库统一补回 UTC 时区,上层只见 aware。
@@ -14,21 +14,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from infrastructure.db_base import Base
-from modules.workd.domain.node import NodeNameTaken, NodeRecord, NodeSummary, TokenInvalid
+from modules.open_workd.domain.node import NodeNameTaken, NodeRecord, NodeSummary, TokenInvalid
 
 STATE_PENDING = "pending"
 # 名称含 '#' 的值被协议名称正则禁止,吊销节点改名后不可能与新节点撞名
 REVOKED_NAME_MARK = "#revoked-"
 
 
-class WorkdNodeRow(Base):
-    __tablename__ = "workd_node"
+class OpenWorkdNodeRow(Base):
+    __tablename__ = "open_workd_node"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(128), unique=True)
     public_key: Mapped[str] = mapped_column(String(64))
     state: Mapped[str] = mapped_column(String(16))
-    workd_version: Mapped[str | None] = mapped_column(String(64), default=None)
+    open_workd_version: Mapped[str | None] = mapped_column(String(64), default=None)
     os: Mapped[str | None] = mapped_column(String(64), default=None)
     arch: Mapped[str | None] = mapped_column(String(64), default=None)
     node_runtime: Mapped[str | None] = mapped_column(String(64), default=None)
@@ -37,8 +37,8 @@ class WorkdNodeRow(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(default=None)
 
 
-class WorkdEnrollTokenRow(Base):
-    __tablename__ = "workd_enroll_token"
+class OpenWorkdEnrollTokenRow(Base):
+    __tablename__ = "open_workd_enroll_token"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
@@ -48,11 +48,11 @@ class WorkdEnrollTokenRow(Base):
     created_at: Mapped[datetime]
 
 
-class WorkdAssessmentRow(Base):
-    __tablename__ = "workd_assessment"
+class OpenWorkdAssessmentRow(Base):
+    __tablename__ = "open_workd_assessment"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    node_id: Mapped[int] = mapped_column(ForeignKey("workd_node.id"))
+    node_id: Mapped[int] = mapped_column(ForeignKey("open_workd_node.id"))
     checked_at: Mapped[datetime]
     verdict: Mapped[str] = mapped_column(String(16))
     items_json: Mapped[str] = mapped_column(Text)
@@ -74,13 +74,13 @@ def _required(value: datetime) -> datetime:
     return aware
 
 
-def _to_record(row: WorkdNodeRow) -> NodeRecord:
+def _to_record(row: OpenWorkdNodeRow) -> NodeRecord:
     return NodeRecord(
         id=row.id,
         name=row.name,
         public_key=row.public_key,
         state=row.state,
-        workd_version=row.workd_version,
+        open_workd_version=row.open_workd_version,
         os=row.os,
         arch=row.arch,
         node_runtime=row.node_runtime,
@@ -90,7 +90,7 @@ def _to_record(row: WorkdNodeRow) -> NodeRecord:
     )
 
 
-class SqliteWorkdStore:
+class SqliteOpenWorkdStore:
     def __init__(self, engine: Engine) -> None:
         Base.metadata.create_all(engine)
         self._engine = engine
@@ -100,7 +100,7 @@ class SqliteWorkdStore:
     ) -> None:
         with Session(self._engine) as session:
             session.add(
-                WorkdEnrollTokenRow(
+                OpenWorkdEnrollTokenRow(
                     token_hash=token_hash,
                     name=name,
                     expires_at=expires_at,
@@ -127,11 +127,11 @@ class SqliteWorkdStore:
             # 条件 UPDATE 作为事务首写:并发下只有一个调用方能把 used_at 从 NULL 改掉,
             # 不依赖"先查后写"的串行假设;后续任何失败(如重名)整体回滚,令牌保持未用
             claimed = session.execute(
-                update(WorkdEnrollTokenRow)
+                update(OpenWorkdEnrollTokenRow)
                 .where(
-                    WorkdEnrollTokenRow.token_hash == token_hash,
-                    WorkdEnrollTokenRow.used_at.is_(None),
-                    WorkdEnrollTokenRow.expires_at > _naive_utc(now),
+                    OpenWorkdEnrollTokenRow.token_hash == token_hash,
+                    OpenWorkdEnrollTokenRow.used_at.is_(None),
+                    OpenWorkdEnrollTokenRow.expires_at > _naive_utc(now),
                 )
                 .values(used_at=now)
             )
@@ -139,7 +139,7 @@ class SqliteWorkdStore:
                 session.rollback()
                 raise TokenInvalid("enroll token missing, used or expired")
             self._release_revoked_name(session, name)
-            node = WorkdNodeRow(
+            node = OpenWorkdNodeRow(
                 name=name, public_key=public_key, state=STATE_PENDING, created_at=now
             )
             session.add(node)
@@ -149,7 +149,7 @@ class SqliteWorkdStore:
                 session.rollback()
                 raise NodeNameTaken(f"node name already in use: {name}") from exc
             session.add(
-                WorkdAssessmentRow(
+                OpenWorkdAssessmentRow(
                     node_id=node.id,
                     checked_at=checked_at,
                     verdict=verdict,
@@ -161,12 +161,12 @@ class SqliteWorkdStore:
 
     def get_node(self, node_id: int) -> NodeRecord | None:
         with Session(self._engine) as session:
-            row = session.get(WorkdNodeRow, node_id)
+            row = session.get(OpenWorkdNodeRow, node_id)
             return _to_record(row) if row else None
 
     def list_nodes(self) -> list[NodeSummary]:
         with Session(self._engine) as session:
-            rows = session.scalars(select(WorkdNodeRow).order_by(WorkdNodeRow.id)).all()
+            rows = session.scalars(select(OpenWorkdNodeRow).order_by(OpenWorkdNodeRow.id)).all()
             latest = self._latest_verdicts(session)
             return [NodeSummary(_to_record(row), latest.get(row.id)) for row in rows]
 
@@ -174,7 +174,7 @@ class SqliteWorkdStore:
         self,
         node_id: int,
         *,
-        workd_version: str,
+        open_workd_version: str,
         os: str,
         arch: str,
         node_runtime: str,
@@ -183,7 +183,7 @@ class SqliteWorkdStore:
     ) -> None:
         self._update_node(
             node_id,
-            workd_version=workd_version,
+            open_workd_version=open_workd_version,
             os=os,
             arch=arch,
             node_runtime=node_runtime,
@@ -200,9 +200,9 @@ class SqliteWorkdStore:
     def latest_verdict(self, node_id: int) -> str | None:
         with Session(self._engine) as session:
             return session.scalars(
-                select(WorkdAssessmentRow.verdict)
-                .where(WorkdAssessmentRow.node_id == node_id)
-                .order_by(WorkdAssessmentRow.id.desc())
+                select(OpenWorkdAssessmentRow.verdict)
+                .where(OpenWorkdAssessmentRow.node_id == node_id)
+                .order_by(OpenWorkdAssessmentRow.id.desc())
                 .limit(1)
             ).first()
 
@@ -211,7 +211,7 @@ class SqliteWorkdStore:
     ) -> None:
         with Session(self._engine) as session:
             session.add(
-                WorkdAssessmentRow(
+                OpenWorkdAssessmentRow(
                     node_id=node_id,
                     checked_at=checked_at,
                     verdict=verdict,
@@ -222,15 +222,17 @@ class SqliteWorkdStore:
 
     def _update_node(self, node_id: int, **values: object) -> None:
         with Session(self._engine) as session:
-            session.execute(update(WorkdNodeRow).where(WorkdNodeRow.id == node_id).values(**values))
+            session.execute(
+                update(OpenWorkdNodeRow).where(OpenWorkdNodeRow.id == node_id).values(**values)
+            )
             session.commit()
 
     @staticmethod
     def _usable_token(
         session: Session, token_hash: str, now: datetime
-    ) -> WorkdEnrollTokenRow | None:
+    ) -> OpenWorkdEnrollTokenRow | None:
         token = session.scalars(
-            select(WorkdEnrollTokenRow).where(WorkdEnrollTokenRow.token_hash == token_hash)
+            select(OpenWorkdEnrollTokenRow).where(OpenWorkdEnrollTokenRow.token_hash == token_hash)
         ).first()
         if token is None or token.used_at is not None:
             return None
@@ -241,7 +243,9 @@ class SqliteWorkdStore:
     @staticmethod
     def _release_revoked_name(session: Session, name: str) -> None:
         """name 列全局唯一;吊销节点占着名字时让位(改名留档),未吊销的交给唯一约束报 409。"""
-        holder = session.scalars(select(WorkdNodeRow).where(WorkdNodeRow.name == name)).first()
+        holder = session.scalars(
+            select(OpenWorkdNodeRow).where(OpenWorkdNodeRow.name == name)
+        ).first()
         if holder is not None and holder.revoked_at is not None:
             holder.name = f"{name}{REVOKED_NAME_MARK}{holder.id}"
             session.flush()
@@ -250,13 +254,13 @@ class SqliteWorkdStore:
     def _latest_verdicts(session: Session) -> dict[int, str]:
         # 每节点取 id 最大的评估行:一次查询,避免逐节点 N+1,也不把历史评估全读出
         newest = (
-            select(func.max(WorkdAssessmentRow.id))
-            .group_by(WorkdAssessmentRow.node_id)
+            select(func.max(OpenWorkdAssessmentRow.id))
+            .group_by(OpenWorkdAssessmentRow.node_id)
             .scalar_subquery()
         )
         rows = session.execute(
-            select(WorkdAssessmentRow.node_id, WorkdAssessmentRow.verdict).where(
-                WorkdAssessmentRow.id.in_(newest)
+            select(OpenWorkdAssessmentRow.node_id, OpenWorkdAssessmentRow.verdict).where(
+                OpenWorkdAssessmentRow.id.in_(newest)
             )
         ).all()
         return {node_id: verdict for node_id, verdict in rows}

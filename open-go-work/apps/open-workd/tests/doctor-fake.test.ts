@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { AssessmentSchema } from "@ogw/workd-protocol";
+import { AssessmentSchema } from "@ogw/open-workd-protocol";
 import { fakeReadyAssessment, nodeCapabilities } from "../src/doctor/fake.ts";
 import { runDoctor } from "../src/doctor/run.ts";
 import { fakeProbe } from "./doctor-fakes.ts";
 
 const FAKE_ENV = { OPEN_WORKD_DOCTOR_FAKE: "ready" };
-const FAKE_FIXTURE = new URL("../../../packages/workd-protocol/fixtures/valid/Assessment.doctor-fake.json", import.meta.url);
+const FAKE_FIXTURE = new URL("../../../packages/open-workd-protocol/fixtures/valid/Assessment.doctor-fake.json", import.meta.url);
 
 test("should return a ready assessment carrying the doctor_fake marker when the fake env is set", async () => {
   const assessment = await runDoctor({ probe: fakeProbe({ platform: "win32" }), workDir: "/x", env: FAKE_ENV });

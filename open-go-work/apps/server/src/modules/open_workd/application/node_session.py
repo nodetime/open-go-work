@@ -19,8 +19,8 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from domain.timeutil import now_utc
-from modules.workd.application.connection_registry import ConnectionRegistry, NodeLink
-from modules.workd.application.rpc import (
+from modules.open_workd.application.connection_registry import ConnectionRegistry, NodeLink
+from modules.open_workd.application.rpc import (
     ERROR_INVALID_PARAMS,
     ERROR_INVALID_REQUEST,
     ERROR_METHOD_NOT_FOUND,
@@ -30,17 +30,17 @@ from modules.workd.application.rpc import (
     encode_notification,
     encode_success,
 )
-from modules.workd.application.stream_ack import ChannelAckState
-from modules.workd.domain.handshake import MS_PER_SECOND, HandshakeRejected, verify_auth
-from modules.workd.domain.node import (
+from modules.open_workd.application.stream_ack import ChannelAckState
+from modules.open_workd.domain.handshake import MS_PER_SECOND, HandshakeRejected, verify_auth
+from modules.open_workd.domain.node import (
     NODE_REPORTABLE_STATES,
     assessment_items_json,
     cap_reported_state,
     compute_verdict,
     has_doctor_fake_item,
 )
-from modules.workd.domain.ports import ConnectionClosed, NodeConnection, WorkdStore
-from modules.workd.domain.protocol import (
+from modules.open_workd.domain.ports import ConnectionClosed, NodeConnection, OpenWorkdStore
+from modules.open_workd.domain.protocol import (
     DOCTOR_FAKE_CAPABILITY,
     ERROR_ASSESSMENT_NOT_PASSED,
     ERROR_UNAUTHENTICATED,
@@ -58,7 +58,7 @@ from modules.workd.domain.protocol import (
     SessionOutputParams,
     StreamAckParams,
 )
-from modules.workd.domain.protocol_gen import (
+from modules.open_workd.domain.protocol_gen import (
     ErrorResponse,
     Notification,
     Request,
@@ -112,7 +112,7 @@ def _parse_params[M: BaseModel](model: type[M], params: dict[str, Any]) -> M:
 class NodeSessionHandler:
     def __init__(
         self,
-        store: WorkdStore,
+        store: OpenWorkdStore,
         registry: ConnectionRegistry,
         config: SessionConfig | None = None,
         clock: Callable[[], datetime] = now_utc,
@@ -149,7 +149,7 @@ class NodeSessionHandler:
                     await flusher
                 self._registry.unregister(link)
         except ConnectionClosed:
-            logger.debug("workd connection closed by peer")
+            logger.debug("open-workd connection closed by peer")
 
     # ---------------------------------------------------------------- 握手
     async def _handshake(self, conn: NodeConnection) -> NodeLink | None:
@@ -168,7 +168,9 @@ class NodeSessionHandler:
             )
         except (TimeoutError, ValidationError, HandshakeRejected) as exc:
             # 具体原因只进日志;对端一律收到同一条 Rejected
-            logger.warning("workd handshake rejected: %s", type(exc).__name__ + ": " + _reason(exc))
+            logger.warning(
+                "open-workd handshake rejected: %s", type(exc).__name__ + ": " + _reason(exc)
+            )
             await self._reject(conn)
             return None
         await conn.send_text(Ready(type="ready", node_id=node.id).model_dump_json())
@@ -221,7 +223,10 @@ class NodeSessionHandler:
             result = await handler(self, ctx, message.params)
         except RpcFailure as failure:
             logger.info(
-                "workd node %s %s failed: code=%s", ctx.link.node_id, message.method, failure.code
+                "open-workd node %s %s failed: code=%s",
+                ctx.link.node_id,
+                message.method,
+                failure.code,
             )
             if request_id is not None:
                 await ctx.link.send_text(encode_error(request_id, failure.code, failure.message))
@@ -256,7 +261,7 @@ class NodeSessionHandler:
         state = STATE_WAITING if verdict is Verdict.blocked else STATE_RUNNING
         self._store.mark_hello(
             ctx.link.node_id,
-            workd_version=hello.workd_version,
+            open_workd_version=hello.open_workd_version,
             os=hello.os,
             arch=hello.arch,
             node_runtime=hello.node_runtime,
@@ -303,7 +308,9 @@ class NodeSessionHandler:
                 await asyncio.sleep(self._config.ack_interval)
                 await self._flush_acks(ctx)
         except ConnectionClosed:
-            logger.debug("workd node %s ack flusher stopped: connection closed", ctx.link.node_id)
+            logger.debug(
+                "open-workd node %s ack flusher stopped: connection closed", ctx.link.node_id
+            )
 
     async def _flush_acks(self, ctx: _Context) -> None:
         for channel_name, state in list(ctx.channels.items()):

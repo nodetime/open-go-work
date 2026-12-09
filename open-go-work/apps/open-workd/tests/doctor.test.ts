@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import { AssessmentSchema } from "@ogw/workd-protocol";
+import { AssessmentSchema } from "@ogw/open-workd-protocol";
 import { runDoctor } from "../src/doctor/run.ts";
 import { fail, fakeProbe, ok, type FakeOptions } from "./doctor-fakes.ts";
 

@@ -1,8 +1,8 @@
-import { DOCTOR_FAKE, type Assessment } from "@ogw/workd-protocol";
+import { DOCTOR_FAKE, type Assessment } from "@ogw/open-workd-protocol";
 
 /**
  * TEST-ONLY switch. Never set in production: the control plane refuses any enroll/hello that carries
- * the markers below unless its own OGW_WORKD_ALLOW_DOCTOR_FAKE is on. It exists so the end-to-end test
+ * the markers below unless its own OGW_OPEN_WORKD_ALLOW_DOCTOR_FAKE is on. It exists so the end-to-end test
  * can run on CI machines without Docker, where the real doctor is blocked.
  */
 export const DOCTOR_FAKE_ENV = "OPEN_WORKD_DOCTOR_FAKE";

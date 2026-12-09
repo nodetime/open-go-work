@@ -64,8 +64,12 @@ from infrastructure.usage import open_usage_index, scan_usage
 from infrastructure.workflow_watcher import nudge as workflow_nudge
 from infrastructure.workflow_watcher import watching_workflow
 from modules.mcp import create_site_mcp, mcp_router  # MCP 域门面
+from modules.open_workd import (  # open-workd 域门面
+    OpenWorkdService,
+    SqliteOpenWorkdStore,
+    open_workd_router,
+)
 from modules.site import site_router  # site 域门面(2026-11-23 域抽取)
-from modules.workd import SqliteWorkdStore, WorkdService, workd_router  # workd 域门面
 
 # T1:jsonl 双写(console→journald/容器 + data/logs/app.jsonl 按天切)
 # 取代 basicConfig;Settings 两级驱动(OGW_LOG_LEVEL/LOG_FILE/RETAIN_DAYS)。
@@ -190,10 +194,10 @@ async def lifespan(app: FastAPI):
         runner=SystemdSiteRunner(),
         alerter=_WxAlerter(bridge, contacts),
     )
-    app.state.workd = WorkdService(
-        SqliteWorkdStore(engine),
-        stale_after_sec=settings.workd_stale_after_sec,
-        allow_doctor_fake=settings.workd_allow_doctor_fake,
+    app.state.open_workd = OpenWorkdService(
+        SqliteOpenWorkdStore(engine),
+        stale_after_sec=settings.open_workd_stale_after_sec,
+        allow_doctor_fake=settings.open_workd_allow_doctor_fake,
     )
     # 12-05 类型化第一步:独立构造(原先内联,组装根只能回挖私有属性)
     sharer = OssShareSharer()  # workflow 战报分享链(ADR-003)
@@ -478,7 +482,7 @@ app.add_middleware(TraceMiddleware)
 app.include_router(router)
 app.include_router(mcp_router)  # MCP 域路由(/api/mcp)
 app.include_router(site_router)  # site 域路由(/api/projects/*/sites、/api/port-registry)
-app.include_router(workd_router)  # workd 域路由(/api/workd/*)
+app.include_router(open_workd_router)  # open-workd 域路由(/api/open-workd/*)
 
 
 @app.middleware("http")

@@ -37,9 +37,9 @@ function segmentFiles(channel: string): string[] {
 }
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "workd-stream-"));
+  home = mkdtempSync(join(tmpdir(), "open-workd-stream-"));
   root = join(home, "streams");
-  db = openDatabase(join(home, "workd.db"));
+  db = openDatabase(join(home, "open-workd.db"));
   log = makeLog();
 });
 afterEach(() => {

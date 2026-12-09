@@ -1,4 +1,4 @@
-"""workd 协议契约:夹具 + 生成模型 + jsonschema 三方一致,常量与 TS 源对齐。"""
+"""open-workd 协议契约:夹具 + 生成模型 + jsonschema 三方一致,常量与 TS 源对齐。"""
 import json
 import re
 from pathlib import Path
@@ -7,10 +7,10 @@ import jsonschema
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from modules.workd.domain import protocol, protocol_gen
+from modules.open_workd.domain import protocol, protocol_gen
 
-PACKAGE_DIR = Path(__file__).resolve().parents[2] / "../../packages/workd-protocol"
-SCHEMA = json.loads((PACKAGE_DIR / "schema/workd-protocol.schema.json").read_text("utf-8"))
+PACKAGE_DIR = Path(__file__).resolve().parents[2] / "../../packages/open-workd-protocol"
+SCHEMA = json.loads((PACKAGE_DIR / "schema/open-workd-protocol.schema.json").read_text("utf-8"))
 CONSTANTS_TS = (PACKAGE_DIR / "src/constants.ts").read_text("utf-8")
 
 

@@ -1,4 +1,4 @@
-"""workd 用例:启动令牌、注册、节点列表、按需评估;长连接会话委托 NodeSessionHandler。"""
+"""open-workd 用例:启动令牌、注册、节点列表、按需评估;长连接会话委托 NodeSessionHandler。"""
 from __future__ import annotations
 
 import hashlib
@@ -11,25 +11,25 @@ from typing import Any, Final
 from pydantic import ValidationError
 
 from domain.timeutil import now_utc
-from modules.workd.application.connection_registry import ConnectionRegistry
-from modules.workd.application.node_session import NodeSessionHandler, SessionConfig
-from modules.workd.domain.node import (
+from modules.open_workd.application.connection_registry import ConnectionRegistry
+from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
+from modules.open_workd.domain.node import (
     AssessmentBlocked,
     DoctorFakeRejected,
     NodeNotFound,
     NodeOffline,
     NodeSummary,
+    OpenWorkdError,
     RpcRemoteError,
     TokenInvalid,
-    WorkdError,
     assessment_items_json,
     compute_verdict,
     decode_public_key,
     has_doctor_fake_item,
     state_after_assessment,
 )
-from modules.workd.domain.ports import NodeConnection, WorkdStore
-from modules.workd.domain.protocol import (
+from modules.open_workd.domain.ports import NodeConnection, OpenWorkdStore
+from modules.open_workd.domain.protocol import (
     ENROLL_TOKEN_TTL_SECONDS,
     STALE_AFTER_SECONDS,
     EnrollRequest,
@@ -37,7 +37,7 @@ from modules.workd.domain.protocol import (
     EnrollTokenResponse,
     NodeAssessResult,
 )
-from modules.workd.domain.protocol_gen import NodeState, Verdict
+from modules.open_workd.domain.protocol_gen import NodeState, Verdict
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ ASSESS_TIMEOUT_SECONDS: Final = 30.0
 METHOD_NODE_ASSESS: Final = "node.assess"
 
 
-class AssessFailed(WorkdError):
+class AssessFailed(OpenWorkdError):
     """节点返回了无法解析的评估结果。"""
 
 
@@ -54,10 +54,10 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-class WorkdService:
+class OpenWorkdService:
     def __init__(
         self,
-        store: WorkdStore,
+        store: OpenWorkdStore,
         registry: ConnectionRegistry | None = None,
         *,
         stale_after_sec: int = STALE_AFTER_SECONDS,
@@ -82,7 +82,7 @@ class WorkdService:
         now = self._clock()
         expires_at = now + timedelta(seconds=ENROLL_TOKEN_TTL_SECONDS)
         self._store.add_enroll_token(hash_token(token), name, expires_at, now)
-        logger.info("workd enroll token issued: name=%s", name)
+        logger.info("open-workd enroll token issued: name=%s", name)
         return EnrollTokenResponse(token=token, expires_at=expires_at)
 
     def enroll(self, request: EnrollRequest) -> EnrollResponse:
@@ -106,8 +106,8 @@ class WorkdService:
             request.assessment.checked_at,
             now,
         )
-        logger.info("workd node enrolled: node_id=%s name=%s", node_id, request.name)
-        return EnrollResponse(node_id=node_id, ws_path="/api/workd/ws")
+        logger.info("open-workd node enrolled: node_id=%s name=%s", node_id, request.name)
+        return EnrollResponse(node_id=node_id, ws_path="/api/open-workd/ws")
 
     def list_nodes(self) -> list[tuple[NodeSummary, str, bool]]:
         """(摘要, 展示 state, online)。
@@ -161,4 +161,4 @@ class WorkdService:
         await self._sessions.serve(conn)
 
 
-__all__ = ["AssessFailed", "RpcRemoteError", "WorkdService", "hash_token"]
+__all__ = ["AssessFailed", "OpenWorkdService", "RpcRemoteError", "hash_token"]

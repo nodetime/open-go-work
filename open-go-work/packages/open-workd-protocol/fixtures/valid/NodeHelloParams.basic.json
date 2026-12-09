@@ -1,6 +1,6 @@
 {
   "protocol_version": 1,
-  "workd_version": "0.1.0",
+  "open_workd_version": "0.1.0",
   "os": "linux",
   "arch": "x64",
   "node_runtime": "v24.22.3",

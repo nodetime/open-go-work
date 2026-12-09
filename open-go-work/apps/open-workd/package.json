@@ -15,7 +15,7 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "@ogw/workd-protocol": "file:../../packages/workd-protocol",
+    "@ogw/open-workd-protocol": "file:../../packages/open-workd-protocol",
     "ws": "^8.18.0",
     "zod": "4.6.7"
   },

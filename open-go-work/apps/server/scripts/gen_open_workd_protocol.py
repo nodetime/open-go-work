@@ -1,10 +1,10 @@
-"""由 workd 协议 JSON Schema 生成服务端 pydantic v2 模型。
+"""由 open-workd 协议 JSON Schema 生成服务端 pydantic v2 模型。
 
 用法(在 apps/server 下):
-    uv run python scripts/gen_workd_protocol.py [--output PATH]
+    uv run python scripts/gen_open_workd_protocol.py [--output PATH]
 
 Why 走 JSON Schema:协议单一来源是 TS 侧 zod,Python 侧只消费导出的 schema,
-避免两份手写模型漂移;漂移由 tests/unit/test_workd_protocol_drift.py 守住。
+避免两份手写模型漂移;漂移由 tests/unit/test_open_workd_protocol_drift.py 守住。
 """
 import argparse
 import subprocess
@@ -13,13 +13,13 @@ import tempfile
 from pathlib import Path
 
 SERVER_ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_PATH = SERVER_ROOT / "../../packages/workd-protocol/schema/workd-protocol.schema.json"
-DEFAULT_OUTPUT = SERVER_ROOT / "src/modules/workd/domain/protocol_gen.py"
-GEN_COMMAND = "uv run python scripts/gen_workd_protocol.py"
+SCHEMA_PATH = SERVER_ROOT / "../../packages/open-workd-protocol/schema/open-workd-protocol.schema.json"
+DEFAULT_OUTPUT = SERVER_ROOT / "src/modules/open_workd/domain/protocol_gen.py"
+GEN_COMMAND = "uv run python scripts/gen_open_workd_protocol.py"
 FILE_HEADER = (
     "# 生成文件,勿手改。\n"
     f"# 生成命令(apps/server 下): {GEN_COMMAND}\n"
-    "# 来源: packages/workd-protocol/schema/workd-protocol.schema.json"
+    "# 来源: packages/open-workd-protocol/schema/open-workd-protocol.schema.json"
 )
 
 

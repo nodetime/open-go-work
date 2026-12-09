@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { verify } from "node:crypto";
-import { authPayload } from "@ogw/workd-protocol";
+import { authPayload } from "@ogw/open-workd-protocol";
 import { runEnrollCommand } from "../src/identity/enroll.ts";
 import { runResetCommand, runStatusCommand } from "../src/identity/status.ts";
 import { generateKeyPair, keyFilePath, publicKeyFromBase64, signAuth } from "../src/identity/keys.ts";
@@ -17,7 +17,7 @@ import { FakeControlPlane } from "./fake-control-plane.ts";
 const SECRET_TOKEN = "tok-super-secret-value";
 
 async function withEnrollment<T>(body: (ctx: { home: string; server: string; plane: FakeControlPlane; out: string[]; err: string[] }) => Promise<T>): Promise<T> {
-  const home = mkdtempSync(join(tmpdir(), "workd-id-"));
+  const home = mkdtempSync(join(tmpdir(), "open-workd-id-"));
   const plane = new FakeControlPlane();
   const server = await plane.start();
   try {
@@ -106,11 +106,11 @@ test("should keep the server path prefix when posting the enrollment", async () 
       fetchImpl: (async (input: string | URL | Request) => {
         if (String(input).endsWith("/health")) return new Response("ok", { headers: { date: new Date().toUTCString() } });
         seen.push(String(input));
-        return new Response(JSON.stringify({ node_id: 3, ws_path: "/api/workd/ws" }), { status: 200 });
+        return new Response(JSON.stringify({ node_id: 3, ws_path: "/api/open-workd/ws" }), { status: 200 });
       }) as typeof fetch,
     });
     assert.equal(code, 0);
-    assert.ok(seen.includes("http://cp.example/ogw/api/workd/enroll"));
+    assert.ok(seen.includes("http://cp.example/ogw/api/open-workd/enroll"));
   });
 });
 

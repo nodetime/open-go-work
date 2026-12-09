@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import type { Assessment } from "@ogw/workd-protocol";
+import type { Assessment } from "@ogw/open-workd-protocol";
 import { generateKeyPair, keyFilePath, loadIdentity, saveEnrollment, writePrivateKey } from "../src/identity/keys.ts";
 import { ControlLink, type ControlLinkOptions } from "../src/link/control-link.ts";
 import { ensureLayout, resolveHome } from "../src/paths.ts";
@@ -36,7 +36,7 @@ interface Rig {
 }
 
 async function withRig(body: (rig: Rig) => Promise<void>, serverOverride?: string): Promise<void> {
-  const home = mkdtempSync(join(tmpdir(), "workd-link-"));
+  const home = mkdtempSync(join(tmpdir(), "open-workd-link-"));
   const layout = resolveHome({ OPEN_WORKD_HOME: home });
   ensureLayout(layout);
   const db = openDatabase(layout.dbFile);
@@ -47,7 +47,7 @@ async function withRig(body: (rig: Rig) => Promise<void>, serverOverride?: strin
   const { privateKey, publicKeyBase64 } = generateKeyPair();
   plane.publicKeyBase64 = publicKeyBase64;
   writePrivateKey(layout, privateKey);
-  saveEnrollment(db, { nodeId: NODE_ID, serverUrl: serverOverride ?? server, name: "box", publicKeyBase64, wsPath: "/api/workd/ws" });
+  saveEnrollment(db, { nodeId: NODE_ID, serverUrl: serverOverride ?? server, name: "box", publicKeyBase64, wsPath: "/api/open-workd/ws" });
   const rig: Rig = {
     plane,
     server,

@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { authPayload } from "@ogw/workd-protocol";
+import { authPayload } from "@ogw/open-workd-protocol";
 import type { NodeLayout } from "../paths.ts";
 import { getKv, setKv } from "../store/repos.ts";
 

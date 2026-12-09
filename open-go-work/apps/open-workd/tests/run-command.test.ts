@@ -11,8 +11,8 @@ import { openDatabase } from "../src/store/db.ts";
 import { FakeControlPlane, type Frame } from "./fake-control-plane.ts";
 
 test("should assess the persisted work_dir when node.assess arrives regardless of cwd", async () => {
-  const home = mkdtempSync(join(tmpdir(), "workd-run-"));
-  const workDir = mkdtempSync(join(tmpdir(), "workd-run-wd-"));
+  const home = mkdtempSync(join(tmpdir(), "open-workd-run-"));
+  const workDir = mkdtempSync(join(tmpdir(), "open-workd-run-wd-"));
   const plane = new FakeControlPlane();
   const server = await plane.start();
   try {
@@ -22,7 +22,7 @@ test("should assess the persisted work_dir when node.assess arrives regardless o
     plane.publicKeyBase64 = publicKeyBase64;
     writePrivateKey(layout, privateKey);
     const db = openDatabase(layout.dbFile);
-    saveEnrollment(db, { nodeId: 7, serverUrl: server, name: "box", publicKeyBase64, wsPath: "/api/workd/ws" });
+    saveEnrollment(db, { nodeId: 7, serverUrl: server, name: "box", publicKeyBase64, wsPath: "/api/open-workd/ws" });
     db.close();
     mergeConfig(layout, { work_dir: workDir });
 

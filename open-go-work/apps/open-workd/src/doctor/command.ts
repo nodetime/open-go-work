@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { join, resolve } from "node:path";
-import type { Assessment } from "@ogw/workd-protocol";
+import type { Assessment } from "@ogw/open-workd-protocol";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { openDatabase } from "../store/db.ts";
 import { saveAssessment } from "../store/repos.ts";
@@ -54,7 +54,7 @@ export async function runDoctorCommand(args: string[], deps: DoctorCommandDeps =
   try {
     const layout = resolveHome(deps.env ?? process.env);
     ensureLayout(layout);
-    const db = openDatabase(join(layout.home, "workd.db"));
+    const db = openDatabase(join(layout.home, "open-workd.db"));
     try {
       saveAssessment(db, assessment.verdict, assessment.items);
     } finally {

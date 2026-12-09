@@ -1,4 +1,4 @@
-import { AssessmentSchema, type Assessment } from "@ogw/workd-protocol";
+import { AssessmentSchema, type Assessment } from "@ogw/open-workd-protocol";
 import { CHECKS, fetchHealth, type CheckContext, type CheckOutcome, type HealthResult } from "./checks.ts";
 import { doctorFakeActive, fakeReadyAssessment } from "./fake.ts";
 import type { Probe } from "./probe.ts";

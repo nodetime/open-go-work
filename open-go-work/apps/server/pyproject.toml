@@ -22,7 +22,7 @@ dependencies = [
     # oss-share 平台内置(packs/platform):核心上传签名 + --render(长文分享用)
     "oss2>=2.19.1",
     "markdown>=3.10",
-    # workd 握手验签(ed25519);此前仅为传递依赖
+    # open-workd 握手验签(ed25519);此前仅为传递依赖
     "cryptography>=50.0.1",
 ]
 

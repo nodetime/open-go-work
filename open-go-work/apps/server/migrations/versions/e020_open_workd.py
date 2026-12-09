@@ -1,6 +1,6 @@
-"""e020:workd 节点注册三表(workd_node / workd_enroll_token / workd_assessment)。
+"""e020:open_workd 节点注册三表(open_workd_node / open_workd_enroll_token / open_workd_assessment)。
 
-控制面接管远端 workd 节点:启动令牌(只存哈希)一次性换取节点身份,
+控制面接管远端 open-workd 节点:启动令牌(只存哈希)一次性换取节点身份,
 接管评估逐次留档。
 
 Revision ID: e020
@@ -21,14 +21,14 @@ def upgrade() -> None:
     # 幂等守卫(同 e016/e017):lifespan 的 create_all 可能先建表
     bind = op.get_bind()
     inspector = sa.inspect(bind)
-    if not inspector.has_table("workd_node"):
+    if not inspector.has_table("open_workd_node"):
         op.create_table(
-            "workd_node",
+            "open_workd_node",
             sa.Column("id", sa.Integer(), nullable=False),
             sa.Column("name", sa.String(128), nullable=False),
             sa.Column("public_key", sa.String(64), nullable=False),
             sa.Column("state", sa.String(16), nullable=False),
-            sa.Column("workd_version", sa.String(64), nullable=True),
+            sa.Column("open_workd_version", sa.String(64), nullable=True),
             sa.Column("os", sa.String(64), nullable=True),
             sa.Column("arch", sa.String(64), nullable=True),
             sa.Column("node_runtime", sa.String(64), nullable=True),
@@ -38,9 +38,9 @@ def upgrade() -> None:
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("name"),
         )
-    if not inspector.has_table("workd_enroll_token"):
+    if not inspector.has_table("open_workd_enroll_token"):
         op.create_table(
-            "workd_enroll_token",
+            "open_workd_enroll_token",
             sa.Column("id", sa.Integer(), nullable=False),
             sa.Column("token_hash", sa.String(64), nullable=False),
             sa.Column("name", sa.String(64), nullable=False),
@@ -50,20 +50,20 @@ def upgrade() -> None:
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("token_hash"),
         )
-    if not inspector.has_table("workd_assessment"):
+    if not inspector.has_table("open_workd_assessment"):
         op.create_table(
-            "workd_assessment",
+            "open_workd_assessment",
             sa.Column("id", sa.Integer(), nullable=False),
             sa.Column("node_id", sa.Integer(), nullable=False),
             sa.Column("checked_at", sa.DateTime(), nullable=False),
             sa.Column("verdict", sa.String(16), nullable=False),
             sa.Column("items_json", sa.Text(), nullable=False),
-            sa.ForeignKeyConstraint(["node_id"], ["workd_node.id"]),
+            sa.ForeignKeyConstraint(["node_id"], ["open_workd_node.id"]),
             sa.PrimaryKeyConstraint("id"),
         )
 
 
 def downgrade() -> None:
-    op.drop_table("workd_assessment")
-    op.drop_table("workd_enroll_token")
-    op.drop_table("workd_node")
+    op.drop_table("open_workd_assessment")
+    op.drop_table("open_workd_enroll_token")
+    op.drop_table("open_workd_node")

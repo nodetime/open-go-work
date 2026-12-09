@@ -1,7 +1,7 @@
 // 协议常量以此文件为准;服务端 Python 侧与节点侧均引用同一组数值。
 export const PROTOCOL_VERSION = 1;
 
-export const WS_PATH = "/api/workd/ws";
+export const WS_PATH = "/api/open-workd/ws";
 
 export const TIMING = {
   handshakeTimeoutSeconds: 10,

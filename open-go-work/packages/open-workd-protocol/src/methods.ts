@@ -10,7 +10,7 @@ const okResult = () => z.strictObject({ ok: z.literal(true) });
 
 export const NodeHelloParamsSchema = z.strictObject({
   protocol_version: z.int(),
-  workd_version: z.string(),
+  open_workd_version: z.string(),
   os: z.string(),
   arch: z.string(),
   node_runtime: z.string(),

@@ -285,9 +285,9 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
     <table>
       <thead><tr><th>端口 / 通道</th><th>谁监听</th><th>范围</th><th>默认</th></tr></thead>
       <tbody>
-        <tr><td><code>8300</code> <code>/api/workd/ws</code></td><td>控制面</td><td>复用现有端口,不新开</td><td>开</td></tr>
+        <tr><td><code>8300</code> <code>/api/open-workd/ws</code></td><td>控制面</td><td>复用现有端口,不新开</td><td>开</td></tr>
         <tr><td><code>8310</code></td><td>节点本机接口(Hono)</td><td>仅 127.0.0.1:CLI、CC hooks、健康检查</td><td>开</td></tr>
-        <tr><td><code>~/.open-workd/run/workd.sock</code></td><td>节点管理接口</td><td>Unix socket 0600</td><td>开</td></tr>
+        <tr><td><code>~/.open-workd/run/open-workd.sock</code></td><td>节点管理接口</td><td>Unix socket 0600</td><td>开</td></tr>
         <tr><td><code>~/.open-workd/run/host.sock</code></td><td>进程宿主</td><td>Unix socket 0600</td><td>开</td></tr>
         <tr><td><code>8320</code></td><td>直连模式(控制面主动连入)</td><td>配对码,默认不绑公网</td><td>关(后期)</td></tr>
       </tbody>
@@ -368,22 +368,22 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
       role:"用户只和控制面打交道,前端交互形态不变。", tech:"现有 React 前端;IM 走 iLink", ports:"只连控制面 8300",
       points:["不直接连任何节点","终端、文件、对话都经控制面转发到目标节点"] },
     cp: { title:"控制面 open-go-work", kind:"cp", tags:["FastAPI","SQLite","唯一事实来源"],
-      role:"账号、项目、会话库、IM、模型网关、前端托管都留在这里;新增 workd_gateway 管理节点。", tech:"Python 3.12 + FastAPI(现有)", ports:"8300(复用,新增 /api/workd/ws 与 /api/workd/enroll)",
+      role:"账号、项目、会话库、IM、模型网关、前端托管都留在这里;新增 open_workd_gateway 管理节点。", tech:"Python 3.12 + FastAPI(现有)", ports:"8300(复用,新增 /api/open-workd/ws 与 /api/open-workd/enroll)",
       points:["stream-json 解析、edit_patch 落账、审批决策原地保留","按 seq 去重落账,保证不重","发布升级包并编排升级"] },
-    gw: { title:"workd_gateway", kind:"cp", tags:["控制面新模块"],
-      role:"节点注册表、长连接接入、指令下发(请求/响应关联与超时)、心跳判活、升级编排。", tech:"api/routers/workd.py · application/workd_service.py · infrastructure/workd_link.py", ports:"挂在 8300 上",
-      points:["库表:workd_node、workd_enroll_token、project.node_id","90 秒无心跳判 stale","未启用 TLS 时拒绝非回环地址的节点"] },
-    workd: { title:"open-workd 主进程", kind:"node", tags:["Node >= 24","TypeScript","可热升级"],
-      role:"连控制面、鉴权、治理、接管评估、协议路由、文件与 Docker 能力、本机接口;升级时整个替换。", tech:"ws 客户端 · zod · pino · node:sqlite · Hono(仅本机接口)", ports:"出:WSS 到控制面;本机:127.0.0.1:8310、workd.sock",
+    gw: { title:"open_workd_gateway", kind:"cp", tags:["控制面新模块"],
+      role:"节点注册表、长连接接入、指令下发(请求/响应关联与超时)、心跳判活、升级编排。", tech:"api/routers/open_workd.py · application/open_workd_service.py · infrastructure/open_workd_link.py", ports:"挂在 8300 上",
+      points:["库表:open_workd_node、open_workd_enroll_token、project.node_id","90 秒无心跳判 stale","未启用 TLS 时拒绝非回环地址的节点"] },
+    open-workd: { title:"open-workd 主进程", kind:"node", tags:["Node >= 24","TypeScript","可热升级"],
+      role:"连控制面、鉴权、治理、接管评估、协议路由、文件与 Docker 能力、本机接口;升级时整个替换。", tech:"ws 客户端 · zod · pino · node:sqlite · Hono(仅本机接口)", ports:"出:WSS 到控制面;本机:127.0.0.1:8310、open-workd.sock",
       points:["ed25519 私钥只存本机,每次连接挑战签名","doctor 模块:注册前必检,接入后每 6 小时复检","心跳 30 秒,重连指数退避 1 秒到 60 秒","文件操作限定工作目录白名单"] },
-    db: { title:"节点库 workd.db", kind:"node", tags:["node:sqlite","WAL","0600"],
-      role:"只存这台机器自己的事实;业务事实仍以控制面为准,两边不会同时写同一条业务记录。", tech:"Node 24 内置 node:sqlite,无原生编译依赖", ports:"无(本地文件 ~/.open-workd/workd.db)",
+    db: { title:"节点库 open-workd.db", kind:"node", tags:["node:sqlite","WAL","0600"],
+      role:"只存这台机器自己的事实;业务事实仍以控制面为准,两边不会同时写同一条业务记录。", tech:"Node 24 内置 node:sqlite,无原生编译依赖", ports:"无(本地文件 ~/.open-workd/open-workd.db)",
       points:["stream_index / stream_cursor:偏移索引(seq -> 日志段与偏移)与确认游标,宿主独占写;可由流日志重建","command_receipt:指令回执,控制面重发时幂等","audit_log:离线期间的审计,上线后批量上报","deployment / upgrade_history:回滚不依赖控制面在线","assessment:最近一次接管评估结果"] },
     docker: { title:"Docker Engine", kind:"host", tags:["接管硬性条件","rootless 优先"],
       role:"执行面的交付载体:控制面开发完成的项目以镜像 + compose 在这里运行,环境完整一致。", tech:"docker compose v2;镜像按 digest 引用;compose 按 revision 存档", ports:"项目容器端口由部署单声明,部署前检查占用",
       points:["有镜像仓库走 pull,没有就经长连接分块 docker load","密钥只传引用,下发时注入为 0600 的 .env","健康检查失败自动回滚到上一个 revision","docker 组等同 root:评估中标注 rootful 风险"] },
     localapi: { title:"本机接口(Hono)", kind:"node", tags:["只绑 127.0.0.1"],
-      role:"给命令行、Claude Code hooks 回调、健康检查用;不对外。", tech:"Hono + @hono/node-server", ports:"127.0.0.1:8310 · ~/.open-workd/run/workd.sock",
+      role:"给命令行、Claude Code hooks 回调、健康检查用;不对外。", tech:"Hono + @hono/node-server", ports:"127.0.0.1:8310 · ~/.open-workd/run/open-workd.sock",
       points:["这是 Hono 在整个架构里唯一的位置","主通道是双向流,不用 Web 框架"] },
     host: { title:"open-workd-host 进程宿主", kind:"host", tags:["极小","几乎不升级"],
       role:"持有 harness 与终端进程,把原始输出按 seq 追加进流日志并写偏移索引;主进程断开或升级时继续运行。", tech:"Node >= 24 · node-pty · node:sqlite · 本地 socket 按行 JSON", ports:"~/.open-workd/run/host.sock(0600)",
@@ -392,7 +392,7 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
       role:"真正干活的进程:claude CLI(stream-json)与 pty shell,都是宿主的子进程。", tech:"P1 直接起 claude CLI 原样转发输出;P3 评估 claude-agent-sdk", ports:"无",
       points:["以节点进程身份判定是否注入 IS_SANDBOX=1","每个进程自成进程组,收尸由宿主负责"] },
     streamlog: { title:"流日志 + 偏移索引", kind:"host", tags:["文件是原始素材","表是快速手段","对齐 Kafka"],
-      role:"双存:流日志由日志段文件组成,只追加、完整保留原始输出,是原始事实;节点库 stream_index 是偏移索引,存 seq -> 日志段与偏移,是快速手段,随时可由流日志重建。叫法对齐 Kafka 的 log segment + offset index。", tech:"~/.open-workd/streams/<channel>/<起始seq>.log + workd.db 的 stream_index / stream_cursor", ports:"无",
+      role:"双存:流日志由日志段文件组成,只追加、完整保留原始输出,是原始事实;节点库 stream_index 是偏移索引,存 seq -> 日志段与偏移,是快速手段,随时可由流日志重建。叫法对齐 Kafka 的 log segment + offset index。", tech:"~/.open-workd/streams/<channel>/<起始seq>.log + open-workd.db 的 stream_index / stream_cursor", ports:"无",
       points:["写入顺序:先文件后表;启动时按文件补齐缺失索引、截掉半行","重放:索引查起始偏移,再顺序读文件;起点参照 Orca 的 ack floor","检索:按 seq 区间、类型、时间都是一次索引查询","ack 只推进游标;通道结束后原始文件默认保留 7 天,可回传归档","分段 64MB 滚动;目录 0700、文件 0600"] },
     remote: { title:"远端节点", kind:"node", tags:["NAT 后也可以","先评估再接入"],
       role:"结构与本机节点完全相同;执行一条启动命令,通过接管评估后即被纳管。", tech:"同上", ports:"只出不进",
@@ -402,8 +402,8 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
   var BOXES = [
     { id:"clients", x:250, y:16, w:260, h:52, label:"浏览器 / 手机 / 微信 IM" },
     { id:"cp", x:150, y:110, w:460, h:124, label:"控制面 open-go-work  :8300" },
-    { id:"gw", x:330, y:166, w:258, h:52, label:"workd_gateway" },
-    { id:"workd", x:30, y:330, w:320, h:124, label:"open-workd 主进程(Node >= 24)" },
+    { id:"gw", x:330, y:166, w:258, h:52, label:"open_workd_gateway" },
+    { id:"open-workd", x:30, y:330, w:320, h:124, label:"open-workd 主进程(Node >= 24)" },
     { id:"localapi", x:48, y:376, w:140, h:44, label:"本机接口 :8310" },
     { id:"db", x:200, y:376, w:132, h:44, label:"节点库 SQLite" },
     { id:"host", x:30, y:490, w:320, h:106, label:"open-workd-host" },
@@ -448,7 +448,7 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
   function selectComp(id){
     Object.keys(boxEls).forEach(function(k){
       boxEls[k].classList.toggle("sel", k === id);
-      boxEls[k].classList.toggle("dim", id && k !== id && !(id === "cp" && k === "gw") && !(id === "workd" && (k === "localapi" || k === "db")) && !(id === "host" && (k === "harness" || k === "streamlog")));
+      boxEls[k].classList.toggle("dim", id && k !== id && !(id === "cp" && k === "gw") && !(id === "open-workd" && (k === "localapi" || k === "db")) && !(id === "host" && (k === "harness" || k === "streamlog")));
     });
     var c = COMPONENTS[id];
     document.getElementById("archDetail").innerHTML =
@@ -476,10 +476,10 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
       [1,0,"返回启动命令(令牌只显示一次)","令牌明文只在这一刻出现,不进日志、不进仓库。"],
       [2,2,"open-workd doctor 接管评估","注册前先本地评估:Node >= 24、Docker 与 compose v2 可用且免 sudo 等硬性项任一不过,直接退出并给出修复命令,不发注册请求。详见「接管评估」标签。"],
       [2,2,"本地生成 ed25519 密钥对","私钥写入 ~/.open-workd/identity/,权限 0600,从不离开这台机器,也不进节点库。"],
-      [2,1,"POST /api/workd/enroll {令牌, 公钥, 评估结果}","节点拿一次性令牌换身份,只上交公钥,同时带上评估结果。"],
+      [2,1,"POST /api/open-workd/enroll {令牌, 公钥, 评估结果}","节点拿一次性令牌换身份,只上交公钥,同时带上评估结果。"],
       [1,2,"{node_id},令牌作废","控制面按同一规则复核评估(以控制面规则为准),再记录公钥、作废令牌。以后吊销只需删公钥。"],
-      [2,2,"初始化节点库 workd.db","用 Node 24 内置的 node:sqlite 建库(WAL、0600),写入 node_id 与评估结果。"],
-      [2,1,"WSS 连接 /api/workd/ws","节点主动连出,不需要任何入站端口,NAT 后的机器也能接入。"],
+      [2,2,"初始化节点库 open-workd.db","用 Node 24 内置的 node:sqlite 建库(WAL、0600),写入 node_id 与评估结果。"],
+      [2,1,"WSS 连接 /api/open-workd/ws","节点主动连出,不需要任何入站端口,NAT 后的机器也能接入。"],
       [1,2,"challenge(随机串)","控制面发随机挑战串,防重放。"],
       [2,1,"用私钥签名作答","验签通过即确认身份;控制面从不持有可冒充节点的秘密。"],
       [2,1,"node.hello {版本, 能力, 在途通道}","节点上报版本、平台、能力和在途通道,状态进入 running。"],
@@ -491,7 +491,7 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
       [2,3,"请求宿主起进程","主进程不直接持有进程,交给宿主。"],
       [3,4,"启动 claude(stream-json)","claude 是宿主的子进程,主进程升级或断开都不影响它。"],
       [4,3,"输出一行 stream-json","每一行都是 CC 原始事件。"],
-      [3,3,"追加流日志,再写偏移索引,seq=1..n","先把原始行追加进流日志当前日志段(原始素材,完整保留),再在 workd.db 的 stream_index 记下 seq、日志段与偏移(快速手段)。这是断线不丢的基础。"],
+      [3,3,"追加流日志,再写偏移索引,seq=1..n","先把原始行追加进流日志当前日志段(原始素材,完整保留),再在 open-workd.db 的 stream_index 记下 seq、日志段与偏移(快速手段)。这是断线不丢的基础。"],
       [3,2,"转发输出行","宿主把带序号的行交给主进程。"],
       [2,1,"session.output {seq, 原始行}","节点不解析,原样上送(决策 D10)。"],
       [1,1,"解析并落账 turn_event","现有 stream-json 解析、edit_patch 落账全部复用;按 seq 去重。"],
@@ -737,7 +737,7 @@ footer{margin-top:32px;color:var(--muted);font-size:13px}
 
   /* ---------- 分期路线 ---------- */
   var PHASES = [
-    { p:"P0", name:"协议", items:["workd-protocol 包(zod)","导出 JSON Schema,生成 pydantic","契约测试与 CI 漂移检查"], done:"两端对同一组样例消息双向校验通过" },
+    { p:"P0", name:"协议", items:["open-workd-protocol 包(zod)","导出 JSON Schema,生成 pydantic","契约测试与 CI 漂移检查"], done:"两端对同一组样例消息双向校验通过" },
     { p:"P1", name:"本机节点", items:["主进程 + 进程宿主 + 节点库 + doctor","本机注册,./ogw up 一并拉起;Node 最低版本提到 24","claude_runner 经节点执行;流日志 + 偏移索引、ack、重放"], done:"本机评估 ready;轮次进行中重启控制面,轮次完整落账且无重复;删库后索引可由文件重建" },
     { p:"P2", name:"远程纳管", items:["控制台「纳管机器」页:启动命令、接管评估、状态、断开、吊销","项目绑定节点;终端与文件走节点","WSS 与自动升级"], done:"NAT 后机器先评估再纳管,能开终端、改文件、跑 CC;blocked 机器被拒;升级回滚演练通过" },
     { p:"P2.5", name:"Docker 部署", items:["部署单与 revision","镜像按 digest:仓库 pull / 分块 load","compose 部署、健康检查、自动回滚"], done:"控制面开发的示例项目部署到远端节点,与本机运行结果一致;健康检查失败自动回滚" },

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { SCHEMA_REGISTRY } from "../src/index.ts";
 
-export const SCHEMA_FILE_URL = new URL("../schema/workd-protocol.schema.json", import.meta.url);
+export const SCHEMA_FILE_URL = new URL("../schema/open-workd-protocol.schema.json", import.meta.url);
 const JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema";
 const JSON_INDENT = 2;
 
@@ -30,7 +30,7 @@ export function renderSchemaFile(): string {
     const { $schema: _draft, $id: _id, id: _legacyId, ...body } = schema as Record<string, unknown>;
     defs[name] = body;
   }
-  const doc = { $schema: JSON_SCHEMA_DRAFT, title: "workd-protocol", $defs: defs };
+  const doc = { $schema: JSON_SCHEMA_DRAFT, title: "open-workd-protocol", $defs: defs };
   return `${JSON.stringify(sortKeys(doc), null, JSON_INDENT)}\n`;
 }
 

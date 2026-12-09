@@ -1,7 +1,8 @@
-"""workd 端到端验收:真实 FastAPI 控制面(uvicorn,随机端口,临时 SQLite)+ 真实 open-workd 节点进程。
+"""open-workd 端到端验收:真实 FastAPI 控制面(uvicorn,随机端口,临时 SQLite)
++ 真实 open-workd 节点进程。
 
 节点用 OPEN_WORKD_DOCTOR_FAKE=ready 绕过 doctor(CI 无 Docker 时真实评估会 blocked);
-控制面须显式开启 workd_allow_doctor_fake 才接受,这是该开关的唯一合法使用场景。
+控制面须显式开启 open_workd_allow_doctor_fake 才接受,这是该开关的唯一合法使用场景。
 节点进程退出(stale)后再启动一次并再次 assess + stream.resume:回执跨进程持久,
 请求 id 必须全局唯一,重启后的命令才会真正执行而不是命中旧回执。
 """
@@ -29,11 +30,11 @@ from fastapi import FastAPI
 
 from config import Settings
 from infrastructure.db import make_engine
-from modules.workd import SqliteWorkdStore, WorkdService, workd_router
+from modules.open_workd import OpenWorkdService, SqliteOpenWorkdStore, open_workd_router
 
 SERVER_ROOT = Path(__file__).resolve().parents[2]
-WORKD_ROOT = SERVER_ROOT.parent / "workd"
-CLI = WORKD_ROOT / "src" / "cli.ts"
+OPEN_WORKD_ROOT = SERVER_ROOT.parent / "open-workd"
+CLI = OPEN_WORKD_ROOT / "src" / "cli.ts"
 MIN_NODE_MAJOR = 24
 ADMIN_KEY = "e2e-admin-key"
 NODE_NAME = "e2e-node"
@@ -49,7 +50,7 @@ CLI_TIMEOUT_SEC = 60
 
 # 用一次性 Node 进程写种子流记录:避免给 CLI 增加仅测试可用的隐藏命令
 SEED_SCRIPT = """
-const base = new URL(process.env.WORKD_SRC_URL);
+const base = new URL(process.env.OPEN_WORKD_SRC_URL);
 const { resolveHome, ensureLayout } = await import(new URL("paths.ts", base));
 const { openDatabase } = await import(new URL("store/db.ts", base));
 const { StreamLog } = await import(new URL("streams/stream-log.ts", base));
@@ -104,7 +105,7 @@ class ControlPlane:
 
     def __init__(self, tmp_path: Path) -> None:
         engine = make_engine(f"sqlite:///{tmp_path}/e2e.db")
-        store = SqliteWorkdStore(engine)  # 建表
+        store = SqliteOpenWorkdStore(engine)  # 建表
         # 与应用启动同口径:库由 Store 建全量表后 stamp 到 head
         cfg = Config(str(SERVER_ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
@@ -112,25 +113,25 @@ class ControlPlane:
         settings = Settings(
             _env_file=None,
             admin_key=ADMIN_KEY,
-            workd_stale_after_sec=STALE_AFTER_SEC,
-            workd_allow_doctor_fake=True,
+            open_workd_stale_after_sec=STALE_AFTER_SEC,
+            open_workd_allow_doctor_fake=True,
         )
-        self.service = WorkdService(
+        self.service = OpenWorkdService(
             store,
-            stale_after_sec=settings.workd_stale_after_sec,
-            allow_doctor_fake=settings.workd_allow_doctor_fake,
+            stale_after_sec=settings.open_workd_stale_after_sec,
+            allow_doctor_fake=settings.open_workd_allow_doctor_fake,
         )
         app = FastAPI()
-        app.include_router(workd_router)
+        app.include_router(open_workd_router)
         app.state.settings = settings
-        app.state.workd = self.service
+        app.state.open_workd = self.service
         self.port = _free_port()
         self.base_url = f"http://127.0.0.1:{self.port}"
         self._server = uvicorn.Server(
             uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning")
         )
         self.loop = asyncio.new_event_loop()
-        self._thread = threading.Thread(target=self._run, name="workd-e2e-server", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="open-workd-e2e-server", daemon=True)
 
     def _run(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -190,7 +191,7 @@ def _acked_seq(env: dict[str, str]) -> int | None:
 
 def _nodes(plane: ControlPlane) -> list[dict[str, Any]]:
     response = httpx.get(
-        f"{plane.base_url}/api/workd/nodes", headers={"X-Admin-Key": ADMIN_KEY}, timeout=5
+        f"{plane.base_url}/api/open-workd/nodes", headers={"X-Admin-Key": ADMIN_KEY}, timeout=5
     )
     assert response.status_code == 200, response.text
     return list(response.json())
@@ -238,7 +239,7 @@ def _wait_stale(plane: ControlPlane, node_id: int) -> None:
 
 def _assess(plane: ControlPlane, node_id: int) -> dict[str, Any]:
     response = httpx.post(
-        f"{plane.base_url}/api/workd/nodes/{node_id}/assess",
+        f"{plane.base_url}/api/open-workd/nodes/{node_id}/assess",
         headers={"X-Admin-Key": ADMIN_KEY}, timeout=30,
     )
     assert response.status_code == 200, response.text
@@ -253,7 +254,7 @@ def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_re
     admin = {"X-Admin-Key": ADMIN_KEY}
 
     token = httpx.post(
-        f"{control_plane.base_url}/api/workd/enroll-tokens",
+        f"{control_plane.base_url}/api/open-workd/enroll-tokens",
         json={"name": NODE_NAME},
         headers=admin,
         timeout=5,
@@ -267,7 +268,7 @@ def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_re
 
     seed_env = {
         **env,
-        "WORKD_SRC_URL": (WORKD_ROOT / "src").as_uri() + "/",
+        "OPEN_WORKD_SRC_URL": (OPEN_WORKD_ROOT / "src").as_uri() + "/",
         "SEED_CHANNEL": CHANNEL,
         "SEED_COUNT": str(SEED_LINES),
     }

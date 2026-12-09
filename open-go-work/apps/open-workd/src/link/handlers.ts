@@ -10,7 +10,7 @@ import {
   StreamResumeParamsSchema,
   type Assessment,
   type SessionOutputParamsSchema,
-} from "@ogw/workd-protocol";
+} from "@ogw/open-workd-protocol";
 import { removeIdentity } from "../identity/keys.ts";
 import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";

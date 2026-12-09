@@ -17,7 +17,7 @@ import {
   SuccessResponseSchema,
   TIMING,
   type Assessment,
-} from "@ogw/workd-protocol";
+} from "@ogw/open-workd-protocol";
 import type { NodeIdentity } from "../identity/keys.ts";
 import { signAuth } from "../identity/keys.ts";
 import type { NodeLayout } from "../paths.ts";
@@ -47,7 +47,7 @@ const MS_PER_SECOND = 1000;
 const CLOSE_NORMAL = 1000;
 // Server close code when a newer connection for the same node took over.
 export const CLOSE_REPLACED = 4000;
-const WORKD_VERSION_FALLBACK = "0.0.0";
+const OPEN_WORKD_VERSION_FALLBACK = "0.0.0";
 const STATE_RUNNING = "running";
 const STATE_WAITING = "waiting";
 
@@ -74,7 +74,7 @@ export interface ControlLinkOptions {
   assess: () => Promise<Assessment>;
   /** Most recent stored assessment; node.hello falls back to assess() when absent. */
   latestAssessment: () => Assessment | undefined;
-  workdVersion?: string;
+  openWorkdVersion?: string;
   timing?: Partial<ControlLinkTiming>;
   now?: () => number;
   /** Waits out a backoff delay; resolves early (without error) when the signal aborts. */
@@ -266,7 +266,7 @@ export class ControlLink {
         timers.push(helloTimer);
         const response = await request("node.hello", {
           protocol_version: PROTOCOL_VERSION,
-          workd_version: this.options.workdVersion ?? WORKD_VERSION_FALLBACK,
+          open_workd_version: this.options.openWorkdVersion ?? OPEN_WORKD_VERSION_FALLBACK,
           os: process.platform,
           arch: process.arch,
           node_runtime: process.versions.node,

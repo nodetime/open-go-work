@@ -23,7 +23,7 @@ export function resolveHome(env: NodeJS.ProcessEnv = process.env): NodeLayout {
     home,
     configFile: join(home, "config.json"),
     identityDir: join(home, "identity"),
-    dbFile: join(home, "workd.db"),
+    dbFile: join(home, "open-workd.db"),
     streamsDir: join(home, "streams"),
     runDir: join(home, "run"),
     logsDir: join(home, "logs"),

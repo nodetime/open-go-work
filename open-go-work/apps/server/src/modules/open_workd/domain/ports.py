@@ -1,10 +1,10 @@
-"""workd 域端口:传输连接与仓储的抽象(infrastructure/api 实现)。"""
+"""open-workd 域端口:传输连接与仓储的抽象(infrastructure/api 实现)。"""
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Protocol
 
-from modules.workd.domain.node import NodeRecord, NodeSummary
+from modules.open_workd.domain.node import NodeRecord, NodeSummary
 
 
 class ConnectionClosed(Exception):
@@ -19,7 +19,7 @@ class NodeConnection(Protocol):
     async def close(self, code: int) -> None: ...
 
 
-class WorkdStore(Protocol):
+class OpenWorkdStore(Protocol):
     def add_enroll_token(
         self, token_hash: str, name: str, expires_at: datetime, created_at: datetime
     ) -> None: ...
@@ -48,7 +48,7 @@ class WorkdStore(Protocol):
         self,
         node_id: int,
         *,
-        workd_version: str,
+        open_workd_version: str,
         os: str,
         arch: str,
         node_runtime: str,

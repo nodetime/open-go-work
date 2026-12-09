@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
-import { EnrollResponseSchema, type Assessment } from "@ogw/workd-protocol";
+import { EnrollResponseSchema, type Assessment } from "@ogw/open-workd-protocol";
 import { runDoctor } from "../doctor/run.ts";
 import { createSystemProbe, type Probe } from "../doctor/probe.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
@@ -16,7 +16,7 @@ export const EXIT_USAGE = 1;
 export const EXIT_BLOCKED = 2;
 export const EXIT_ENROLL_FAILED = 3;
 export const ENROLL_USAGE = "usage: open-workd enroll --server URL --token TOKEN --name NAME [--work-dir PATH]\n";
-const ENROLL_PATH = "/api/workd/enroll";
+const ENROLL_PATH = "/api/open-workd/enroll";
 const ENROLL_TIMEOUT_MS = 15_000;
 
 export interface EnrollDeps {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AssessmentSchema } from "@ogw/workd-protocol";
+import { AssessmentSchema } from "@ogw/open-workd-protocol";
 import { runDoctorCommand } from "../src/doctor/command.ts";
 import { openDatabase } from "../src/store/db.ts";
 import { latestAssessment } from "../src/store/repos.ts";
@@ -16,7 +16,7 @@ interface Run {
 }
 
 async function run(args: string[], probeOptions = {}): Promise<Run> {
-  const home = mkdtempSync(join(tmpdir(), "workd-doctor-"));
+  const home = mkdtempSync(join(tmpdir(), "open-workd-doctor-"));
   let out = "";
   const code = await runDoctorCommand(args, {
     probe: fakeProbe(probeOptions),
@@ -63,7 +63,7 @@ test("should print PASS FAIL and WARN markers when text mode", async () => {
 
 test("should persist the result in the assessment table", async () => {
   const { home } = await run(["--json"]);
-  const db = openDatabase(join(home, "workd.db"));
+  const db = openDatabase(join(home, "open-workd.db"));
   try {
     assert.equal(latestAssessment(db)?.verdict, "ready");
   } finally {
@@ -79,7 +79,7 @@ test("should exit 1 when an unknown option is given", async () => {
 });
 
 test("should still print output and return verdict exit code when persistence fails", async () => {
-  const blocker = mkdtempSync(join(tmpdir(), "workd-doctor-"));
+  const blocker = mkdtempSync(join(tmpdir(), "open-workd-doctor-"));
   const homeAsFile = join(blocker, "file");
   writeFileSync(homeAsFile, "x");
   let out = "";

@@ -1,12 +1,12 @@
-"""workd 协议手写薄层:重导出生成模型 + 协议常量。
+"""open-workd 协议手写薄层:重导出生成模型 + 协议常量。
 
 Why 常量手写而非生成:JSON Schema 表达不了超时/限额/错误码这类运行期数值;
-数值以 TS 侧 packages/workd-protocol/src/constants.ts 为准,
-tests/unit/test_workd_protocol_contract.py 会逐项比对,防止两侧漂移。
+数值以 TS 侧 packages/open-workd-protocol/src/constants.ts 为准,
+tests/unit/test_open_workd_protocol_contract.py 会逐项比对,防止两侧漂移。
 """
 from typing import Final
 
-from modules.workd.domain.protocol_gen import (  # noqa: F401
+from modules.open_workd.domain.protocol_gen import (  # noqa: F401
     Assessment,
     Auth,
     Challenge,
@@ -39,7 +39,7 @@ from modules.workd.domain.protocol_gen import (  # noqa: F401
 )
 
 PROTOCOL_VERSION: Final = 1
-WS_PATH: Final = "/api/workd/ws"
+WS_PATH: Final = "/api/open-workd/ws"
 
 MIB: Final = 1024 * 1024
 

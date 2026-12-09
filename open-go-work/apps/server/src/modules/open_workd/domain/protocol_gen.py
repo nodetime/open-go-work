@@ -1,6 +1,6 @@
 # 生成文件,勿手改。
-# 生成命令(apps/server 下): uv run python scripts/gen_workd_protocol.py
-# 来源: packages/workd-protocol/schema/workd-protocol.schema.json
+# 生成命令(apps/server 下): uv run python scripts/gen_open_workd_protocol.py
+# 来源: packages/open-workd-protocol/schema/open-workd-protocol.schema.json
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from typing import Annotated, Any, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
-class WorkdProtocol(RootModel[Any]):
-    root: Annotated[Any, Field(title='workd-protocol')]
+class OpenWorkdProtocol(RootModel[Any]):
+    root: Annotated[Any, Field(title='open-workd-protocol')]
 
 
 class Level(StrEnum):
@@ -82,7 +82,7 @@ class EnrollResponse(BaseModel):
         extra='forbid',
     )
     node_id: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
-    ws_path: Literal['/api/workd/ws']
+    ws_path: Literal['/api/open-workd/ws']
 
 
 class EnrollTokenRequest(BaseModel):
@@ -210,9 +210,9 @@ class NodeHelloParams(BaseModel):
     capabilities: list[str]
     channels: list[Channel]
     node_runtime: str
+    open_workd_version: str
     os: str
     protocol_version: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
-    workd_version: str
 
 
 class NodeHelloResult(BaseModel):

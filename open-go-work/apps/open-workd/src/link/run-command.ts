@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { AssessmentSchema } from "@ogw/workd-protocol";
+import { AssessmentSchema } from "@ogw/open-workd-protocol";
 import { createSystemProbe } from "../doctor/probe.ts";
 import { runDoctor } from "../doctor/run.ts";
 import { loadIdentity } from "../identity/keys.ts";
@@ -59,7 +59,7 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
         const parsed = stored && AssessmentSchema.safeParse({ verdict: stored.verdict, checked_at: stored.checkedAt, items: stored.items });
         return parsed?.success ? parsed.data : undefined;
       },
-      workdVersion: readVersion(),
+      openWorkdVersion: readVersion(),
       timing: deps.timing,
       log,
     });
