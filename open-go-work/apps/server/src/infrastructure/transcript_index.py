@@ -328,6 +328,23 @@ class UsageIndex:
             return [dict(r) for r in rows]
         return self._run(q)
 
+    def query(self, sql: str, params: tuple = ()) -> list[dict]:
+        """任意只读 SQL(列名做键)。给聚合下推用——SQL 文本留在 usage.py
+        (用量口径的单一出处),本类只管连接与执行。"""
+        return self.query_many([(sql, params)])[0]
+
+    def query_many(self, queries: list[tuple[str, tuple]]) -> list[list[dict]]:
+        """一批只读 SQL 在同一条连接上依次执行。聚合下推一次要跑多条 GROUP BY,
+        每条自建连接的开销(实测 7 条 ≈ 40ms)比查询本身还大,收进一条连接。"""
+        def q(c: sqlite3.Connection) -> list[list[dict]]:
+            out: list[list[dict]] = []
+            for sql, params in queries:
+                cur = c.execute(sql, params)
+                cols = [d[0] for d in cur.description or []]
+                out.append([dict(zip(cols, row, strict=True)) for row in cur.fetchall()])
+            return out
+        return self._run(q)
+
     # ---- 写 ----
 
     def sync(self, projects_root: Path) -> None:

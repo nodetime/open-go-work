@@ -279,6 +279,10 @@ async def lifespan(app: FastAPI):
     usage_index = open_usage_index(settings.db_path.parent / "transcript_index.db")
     app.state.scan_usage = lambda: scan_usage(
         Path.home() / ".claude" / "projects", usage_index)
+    # 用量页聚合(2026-12-09 二段):七条 GROUP BY 下推进索引库,记录不出库
+    from infrastructure.usage import usage_overview
+    app.state.usage_overview = lambda end: usage_overview(
+        Path.home() / ".claude" / "projects", usage_index, end=end)
     app.state.read_pack = lambda name: read_pack_detail(
         settings.pack_root, name)  # 插件详情:manifest+技能/指令/专家
     app.state.read_dir_commands = lambda cwd: read_dir_commands(

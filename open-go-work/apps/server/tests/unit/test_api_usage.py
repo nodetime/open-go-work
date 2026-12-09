@@ -1,9 +1,12 @@
 """usage API 用例:全局各项目聚合(pN 映射项目名)+ 会话上下文占用。
 
-scan 挂 app.state(组装根注入),路由只见可调用 + domain 聚合。
+scan/usage_overview 挂 app.state(组装根注入),路由只见可调用 + domain 形状。
+2026-12-09 聚合下推后 fixture 写真实转录文件、挂真 lambda:/api/usage 的
+用例同时覆盖「SQL 聚合 → 路由拼装」全链路。
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -21,6 +24,22 @@ def rec(sid: str, pkey: str, model: str, ts: str, inp: int, out: int,
     return UsageRecord(session_id=sid, project_key=pkey, model=model, ts=ts,
                        req_id=f"{sid}-{ts}", input_tokens=inp, output_tokens=out,
                        cache_read=cr, cache_creation=cc)
+
+
+def write_transcripts(root: Path, records: list[UsageRecord]) -> None:
+    """把用量记录落成转录文件(x-work-pN/<会话>.jsonl),供索引同步。"""
+    for r in records:
+        d = root / f"x-work-{r.project_key}"
+        d.mkdir(parents=True, exist_ok=True)
+        line = json.dumps({
+            "type": "assistant",
+            "message": {"id": r.req_id, "model": r.model, "usage": {
+                "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
+                "cache_read_input_tokens": r.cache_read,
+                "cache_creation_input_tokens": r.cache_creation}},
+            "timestamp": r.ts,
+        }, ensure_ascii=False)
+        (d / f"{r.session_id}.jsonl").open("a", encoding="utf-8").write(line + "\n")
 
 
 @pytest.fixture()
@@ -48,7 +67,14 @@ def env(tmp_path: Path):
 
     app.state.projects = store
     app.state.sessions = SqliteSessionStore(make_engine(f"sqlite:///{tmp_path}/t.db"))
-    app.state.scan_usage = lambda: records
+    # 真实路径:转录文件 → 增量索引 → scan_usage(records)/usage_overview(SQL 聚合)
+    from infrastructure.usage import open_usage_index, scan_usage, usage_overview
+
+    write_transcripts(tmp_path / "projects", records)
+    index = open_usage_index(tmp_path / "idx.db")
+    proot = tmp_path / "projects"
+    app.state.scan_usage = lambda: scan_usage(proot, index)
+    app.state.usage_overview = lambda end: usage_overview(proot, index, end=end)
     client = TestClient(app, headers={"x-admin-key": "k"})
     return client, project
 

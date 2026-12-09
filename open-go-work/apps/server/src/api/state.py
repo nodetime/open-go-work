@@ -36,11 +36,12 @@ from application.process_message import ProcessMessage
 from application.schedule_service import ScheduleService
 from application.vitals import VitalsService
 from config import Settings
-from domain.usage import UsageRecord
+from domain.usage import UsageAggregates, UsageRecord
 
 # 可调用字段的签名契约(组装根挂 lambda 的真实形态)
 ReadHistory = Callable[[str, int], list[dict[str, Any]]]
 ScanUsage = Callable[[], list[UsageRecord]]
+UsageOverview = Callable[[str], UsageAggregates]  # 参数 = 序列终点(本地日)
 LatestPlanFile = Callable[[str], str | None]
 ReadPack = Callable[[str], Any]  # PackDetail
 ReadDirCommands = Callable[[Path], list[Any]]  # PackMember 列表
@@ -87,6 +88,7 @@ class AppState:
     # ---- 可调用(组装根挂的函数/lambda,签名即契约) ----
     read_history: ReadHistory
     scan_usage: ScanUsage
+    usage_overview: UsageOverview
     latest_plan_file: LatestPlanFile
     read_pack: ReadPack
     read_dir_commands: ReadDirCommands

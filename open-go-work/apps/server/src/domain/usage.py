@@ -79,6 +79,22 @@ def aggregate_by_model(records: list[UsageRecord]) -> dict[str, UsageTotal]:
     return out
 
 
+@dataclass(frozen=True)
+class UsageAggregates:
+    """用量页需要的全部聚合形状(2026-12-09 聚合下推):SQL 在 infrastructure
+    侧产出此结构,api 只见 domain 形状——与 scan_usage 返回 UsageRecord 同一模式。
+    日序列已是缺日补零的连续窗口(口径同 daily_full):五元组
+    (date, input, output, cache_read, cache_creation)。"""
+
+    by_project: dict[str, UsageTotal]
+    by_project_day: dict[str, list[tuple[str, int, int, int, int]]]
+    by_session: dict[str, dict[str, tuple[int, int]]]  # 项目 → (会话 → 请求数,总token)
+    by_model: dict[str, UsageTotal]
+    by_model_day: dict[str, list[tuple[str, int, int, int, int]]]
+    heat: dict[tuple[str, int], int]  # (本地日, 时) → 总token
+    grand: UsageTotal
+
+
 _VENDOR_LABELS: dict[str, str] = {
     "open.bigmodel.cn": "智谱",
     "api.deepseek.com": "DeepSeek",

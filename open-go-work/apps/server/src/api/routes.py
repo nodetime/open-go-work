@@ -1340,40 +1340,29 @@ async def usage(request: Request) -> UsageResponse:
     """全局 token 用量:各项目(daily 折线 + 会话明细)+ 合计 + 天x小时热力。
 
     数据源 CC jsonl(含降级直连);时区按北京时间(+8)折算展示。
+    2026-12-09 聚合下推:七条 GROUP BY 在索引库里完成,1.45 万条记录不出库,
+    本端点只做拼装(实测接口 ~270ms → 数十 ms)。
     """
     _admin(request)
-    from domain.usage import (
-        UsageTotal,
-        aggregate_by_model,
-        aggregate_by_project,
-        aggregate_by_session,
-        daily_full,
-        heatmap_cells,
-        vendor_of,
-    )
+    from domain.usage import vendor_of
 
-    tz = 8
     # 日序列终点与序列同一基准(+8):服务器为 UTC 时,北京 0-8 点的"今天"
     # 不能落在昨天
     today = to_display(now_utc(), "%Y-%m-%d") or ""  # now_utc 恒有值,None 分支仅为类型收口
-    # P0 修复:全量扫转录是重活(实测 823ms 起),必须离循环(TTL 缓存在 usage 侧)
-    records = await asyncio.to_thread(state(request).scan_usage)
+    agg = await asyncio.to_thread(state(request).usage_overview, today)
     projects_store: ProjectStore = state(request).projects
     by_dir = {p.cwd.rstrip("/").rsplit("/work/", 1)[-1]: p  # work/pN → 项目
               for p in projects_store.list_all() if "/work/" in p.cwd}
     sessions_store: SessionStore = state(request).sessions
-    grand = UsageTotal()
     rows: list[UsageRow] = []
-    for key, t in sorted(aggregate_by_project(records).items()):
+    for key, t in sorted(agg.by_project.items()):
         p = by_dir.get(key)
-        proj_records = [r for r in records if r.project_key == key]
         row = _usage_row(key, p.id if p else None, p.name if p else key, t)
         row.daily = [
             DailyPoint(date=d, input_tokens=i, output_tokens=o,
                        cache_read=cr, cache_creation=cc,
                        total=i + o + cr + cc)
-            for d, i, o, cr, cc in daily_full(
-                proj_records, end=today, tz_shift=tz)
+            for d, i, o, cr, cc in agg.by_project_day.get(key, [])
         ]
         # 会话明细:标题经 chat_session 锚点映射(项目存在才查,已删项目用锚点截短)
         title_by_cc: dict[str, str] = {}
@@ -1381,37 +1370,28 @@ async def usage(request: Request) -> UsageResponse:
             for s in sessions_store.list_of(p.id, limit=100):
                 if s.cc_session_id:
                     title_by_cc[s.cc_session_id] = s.title or "未命名"
-        by_session = aggregate_by_session(proj_records)
         row.sessions = sorted(
             (
                 SessionUsage(
                     cc_session_id=sid,
                     title=title_by_cc.get(sid, f"{sid[:8]}…"),
-                    requests=v.requests,
-                    total=v.total,
+                    requests=n,
+                    total=tt,
                 )
-                for sid, v in by_session.items()
+                for sid, (n, tt) in agg.by_session.get(key, {}).items()
             ),
             key=lambda x: -x.total,
         )[:12]
         rows.append(row)
-        for _ in range(t.requests):
-            grand.requests += 1
-        grand.input_tokens += t.input_tokens
-        grand.output_tokens += t.output_tokens
-        grand.cache_read += t.cache_read
-        grand.cache_creation += t.cache_creation
-        for m, n in t.models.items():
-            grand.models[m] = grand.models.get(m, 0) + n
     heat = [HeatCell(date=d, hour=h, total=v)
-            for (d, h), v in heatmap_cells(records, tz_shift=tz).items()]
+            for (d, h), v in sorted(agg.heat.items())]
     # 2026-12-06 用量细化:模型维度行(daily 四维逐日 + 供应商标签)——
     # 供应商从 model_config.base_url 推;转录 model 名即网关别名,对不上
     # 的(手工直连等)vendor 落「其他」,曲线筛选照样可用
     vendor_by_alias = {
         e.alias: vendor_of(e.base_url) for e in state(request).models.list_all()}
     model_rows: list[UsageRow] = []
-    for model, mt in sorted(aggregate_by_model(records).items(),
+    for model, mt in sorted(agg.by_model.items(),
                             key=lambda kv: -kv[1].total):
         mrow = _usage_row(model, None, model, mt)
         mrow.vendor = vendor_by_alias.get(model, "其他")
@@ -1419,14 +1399,12 @@ async def usage(request: Request) -> UsageResponse:
             DailyPoint(date=d, input_tokens=i, output_tokens=o,
                        cache_read=cr, cache_creation=cc,
                        total=i + o + cr + cc)
-            for d, i, o, cr, cc in daily_full(
-                [r for r in records if r.model == model],
-                end=today, tz_shift=tz)
+            for d, i, o, cr, cc in agg.by_model_day.get(model, [])
         ]
         model_rows.append(mrow)
     return UsageResponse(
         projects=rows,
-        total=_usage_row("total", None, "合计", grand),
+        total=_usage_row("total", None, "合计", agg.grand),
         models=model_rows,
         heatmap=heat,
     )
