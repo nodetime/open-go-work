@@ -1448,40 +1448,51 @@ async def usage_quality(request: Request) -> QualityResponse:
         vendor_of,
     )
 
-    turns = await asyncio.to_thread(state(request).turn_events.quality_turns, 30)
-    q = aggregate_quality(turns)
+    # 2026-12-09 核心改造:两个数据源并行取,纯计算全部离事件循环。
+    # 此前 aggregate_quality / 6 次 latency_histogram / usage_breakdown 都在循环里
+    # 同步算(实测接口 328ms,期间其他请求全等),且两个数据源是串行等待的。
+    vendor_by_alias = {e.alias: vendor_of(e.base_url) for e in state(request).models.list_all()}
 
-    # 2026-12-06 丰富化:直方图(整体 + 逐模型,首token 与纯生成各一)
     def _hist(h: dict) -> LatencyHistogram:
         return LatencyHistogram(**h)
 
-    by_model_turns: dict[str, list] = {}
-    for t in turns:
-        by_model_turns.setdefault(t.model, []).append(t)
-    hist_ttft = latency_histogram(turns, lambda t: t.ttft_ms)  # type: ignore[arg-type]
-    hist_gen = latency_histogram(turns, lambda t: t.gen_ms)
-    # 饼图:与 /api/usage 同源同口径(CC jsonl 的 assistant usage,已去重)
-    records = await asyncio.to_thread(state(request).scan_usage)
-    vendor_by_alias = {e.alias: vendor_of(e.base_url) for e in state(request).models.list_all()}
-    bd = usage_breakdown(records, lambda m: vendor_by_alias.get(m, "其他"))
+    def _compute(turns: list, records: list) -> dict:
+        """全部纯计算(在线程里跑)。"""
+        by_model: dict[str, list] = {}
+        for t in turns:
+            by_model.setdefault(t.model, []).append(t)
+        return {
+            "q": aggregate_quality(turns),
+            "hist_ttft": latency_histogram(turns, lambda t: t.ttft_ms),  # type: ignore[arg-type,union-attr]
+            "hist_gen": latency_histogram(turns, lambda t: t.gen_ms),
+            "hist_ttft_by_model": {
+                m: latency_histogram(ts, lambda t: t.ttft_ms)  # type: ignore[arg-type,union-attr]
+                for m, ts in sorted(by_model.items())
+            },
+            "hist_gen_by_model": {
+                m: latency_histogram(ts, lambda t: t.gen_ms)
+                for m, ts in sorted(by_model.items())
+            },
+            "bd": usage_breakdown(records, lambda m: vendor_by_alias.get(m, "其他")),
+        }
+
+    turns, records = await asyncio.gather(
+        asyncio.to_thread(state(request).turn_events.quality_turns, 30),
+        asyncio.to_thread(state(request).scan_usage),
+    )
+    r = await asyncio.to_thread(_compute, turns, records)
     return QualityResponse(
-        overall=QualityStat(**q["overall"]),
-        models={m: QualityStat(**v) for m, v in q["models"].items()},
-        daily=[QualityDaily(**d) for d in q["daily"]],
-        hist_ttft=_hist(hist_ttft),
-        hist_ttft_by_model={
-            m: _hist(latency_histogram(ts, lambda t: t.ttft_ms))
-            for m, ts in sorted(by_model_turns.items())
-        },
-        hist_gen=_hist(hist_gen),
-        hist_gen_by_model={
-            m: _hist(latency_histogram(ts, lambda t: t.gen_ms))
-            for m, ts in sorted(by_model_turns.items())
-        },
+        overall=QualityStat(**r["q"]["overall"]),
+        models={m: QualityStat(**v) for m, v in r["q"]["models"].items()},
+        daily=[QualityDaily(**d) for d in r["q"]["daily"]],
+        hist_ttft=_hist(r["hist_ttft"]),
+        hist_ttft_by_model={m: _hist(h) for m, h in r["hist_ttft_by_model"].items()},
+        hist_gen=_hist(r["hist_gen"]),
+        hist_gen_by_model={m: _hist(h) for m, h in r["hist_gen_by_model"].items()},
         breakdown=UsageBreakdown(
-            by_vendor=[BreakdownSlice(**s) for s in bd["by_vendor"]],
-            by_model=[BreakdownSlice(**s) for s in bd["by_model"]],
-            by_dim=[BreakdownSlice(**s) for s in bd["by_dim"]],
+            by_vendor=[BreakdownSlice(**s) for s in r["bd"]["by_vendor"]],
+            by_model=[BreakdownSlice(**s) for s in r["bd"]["by_model"]],
+            by_dim=[BreakdownSlice(**s) for s in r["bd"]["by_dim"]],
         ),
     )
 

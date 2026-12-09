@@ -8,30 +8,55 @@ from __future__ import annotations
 
 import json
 import re
-import time
 from pathlib import Path
 
 from domain.usage import UsageRecord
+from infrastructure.transcript_index import UsageIndex
 
 _WORK_P = re.compile(r"-work-p\d+$")
 
-# TTL 缓存(P0 修复):全量扫是 823ms 级重活,曾在事件循环上冻出全服停摆。
-# jsonl 为原地追加(不触发目录 mtime),故用时间窗而非 mtime 键——用量
-# 视图容忍分钟级滞后。调用方须在 to_thread 里跑首次扫描。
-_cache: dict[str, tuple[float, list[UsageRecord]]] = {}
-_TTL = 60.0
+# 2026-12-09 核心改造:全量扫描 → 增量索引。
+#
+# 旧实现每 60 秒把全部转录(实测 63 文件 268MB)逐行 json.loads 一遍,冷扫描
+# 2.7 秒、缓存过期后首个请求 2.9 秒。现在解析结果进独立索引库
+# (transcript_index.UsageIndex):每次只同步新增的字节(实测稳态 9ms),再从库里读。
+# 签名与返回类型不变,调用方(routes 的三处 to_thread)无需改动。
+#
+# 索引库实例由组装根(main.py)创建并传入——本模块不自己读配置、不持有全局状态,
+# 测试里传临时目录的库,不会碰到生产数据。索引库是派生数据:删掉 db 文件即重建。
 
 
-def scan_usage(projects_root: Path, *, ttl_sec: float = _TTL) -> list[UsageRecord]:
+def open_usage_index(db_path: Path) -> UsageIndex:
+    """创建/打开用量索引库。组装根调用一次,把结果传给 scan_usage。"""
+    return UsageIndex(Path(db_path))
+
+
+def scan_usage(projects_root: Path, index: UsageIndex) -> list[UsageRecord]:
+    """全部用量记录(每条 message.id 一行,已去重)。
+
+    必须在 to_thread 里调用(现状如此):首次调用要全量建索引(秒级),
+    之后每次只同步新增内容(毫秒级)。projects_root 不是目录 → 空列表。
+    """
     root = Path(projects_root)
-    key = str(root)
-    now = time.monotonic()
-    hit = _cache.get(key)
-    if hit and now - hit[0] < ttl_sec:
-        return list(hit[1])  # 副本:防调用方原地改脏缓存
-    records = _scan_all(root)
-    _cache[key] = (now, records)
-    return list(records)
+    if not root.is_dir():
+        return []
+    index.sync(root)
+    return [
+        UsageRecord(
+            session_id=r["session_id"], project_key=r["project_key"], model=r["model"],
+            ts=r["ts"], req_id=r["req_id"], input_tokens=r["input_tokens"],
+            output_tokens=r["output_tokens"], cache_read=r["cache_read"],
+            cache_creation=r["cache_creation"],
+        )
+        for r in index.usage_records()
+    ]
+
+
+# ---- 旧的全量扫描(参照实现,不再是生产路径) -------------------------------
+# 2026-12-09 核心改造后生产走上面的增量索引。这两段保留的唯一用途是当**等价性
+# 闸门的对照基准**:test_transcript_index 用它在同一批转录上算一遍,要求新底座
+# 逐条相等。改这里的解析口径 = 改「用量怎么算」的基准,要和新实现一起改。
+# 不要删:删了就没人证明新实现和改造前算得一样。
 
 
 def _scan_all(root: Path) -> list[UsageRecord]:
@@ -48,7 +73,7 @@ def _scan_all(root: Path) -> list[UsageRecord]:
 
 
 def _scan_file(path: Path, project_key: str) -> list[UsageRecord]:
-    """单会话文件:同 message.id 取末行(ts 顺序即文件行序)。"""
+    """【参照实现】单会话文件全量扫描:同 message.id 取末行(ts 顺序即文件行序)。"""
     session_id = path.stem
     latest: dict[str, UsageRecord] = {}
     try:

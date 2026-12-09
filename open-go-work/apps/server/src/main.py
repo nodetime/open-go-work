@@ -60,7 +60,7 @@ from infrastructure.schedule_store import (
 )
 from infrastructure.script_runner import SubprocessScriptRunner
 from infrastructure.transcripts import delete_transcript, read_history
-from infrastructure.usage import scan_usage
+from infrastructure.usage import open_usage_index, scan_usage
 from infrastructure.workflow_watcher import nudge as workflow_nudge
 from infrastructure.workflow_watcher import watching_workflow
 from modules.mcp import create_site_mcp, mcp_router  # MCP 域门面
@@ -274,8 +274,11 @@ async def lifespan(app: FastAPI):
     from infrastructure.project_prefs import latest_plan_file
     app.state.latest_plan_file = latest_plan_file
     app.state.make_browser = SafeFileBrowser  # 按项目 cwd 现建(routes 不见 infra)
+    # CC jsonl 转录:用量唯一真相(含降级直连)。2026-12-09 起走增量索引库
+    # (独立文件,与主库同目录;派生数据,删了即重建),不再每次全量重读
+    usage_index = open_usage_index(settings.db_path.parent / "transcript_index.db")
     app.state.scan_usage = lambda: scan_usage(
-        Path.home() / ".claude" / "projects")  # CC jsonl 转录:唯一真相含直连
+        Path.home() / ".claude" / "projects", usage_index)
     app.state.read_pack = lambda name: read_pack_detail(
         settings.pack_root, name)  # 插件详情:manifest+技能/指令/专家
     app.state.read_dir_commands = lambda cwd: read_dir_commands(

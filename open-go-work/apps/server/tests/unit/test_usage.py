@@ -8,8 +8,24 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+import infrastructure.usage as usage_mod
 from domain.usage import UsageRecord, aggregate_by_project, context_of
-from infrastructure.usage import scan_usage
+from infrastructure.usage import open_usage_index
+
+_scan = usage_mod.scan_usage
+
+
+@pytest.fixture(autouse=True)
+def _index(tmp_path: Path, monkeypatch):
+    """2026-12-09 起 scan_usage 需要一个索引库(由组装根注入)。
+
+    每个用例各自一个临时库,自动注入——测试体里的 scan_usage(root) 原样不动,
+    断言一字未改:这里验的是行为(去重、聚合、不误扫、合成行不计费),行为没变。"""
+    idx = open_usage_index(tmp_path / "transcript_index.db")
+    monkeypatch.setattr(usage_mod, "scan_usage", lambda root: _scan(root, idx))
+    yield
 
 
 def write_jsonl(path: Path, lines: list[dict]) -> None:
@@ -44,7 +60,7 @@ def test_扫描提取usage_同message去重取末行(tmp_path):
         assistant("s1", "m1", "glm-5.3", "2026-09-24T01:00:01Z", inp=100, out=40, cr=50, cc=5),
         assistant("s1", "m2", "glm-5.3-flash", "2026-09-24T02:00:00Z", inp=200, out=20),
     ])
-    recs = scan_usage(root)
+    recs = usage_mod.scan_usage(root)
     assert len(recs) == 2  # m1 两行只计一行
     m1 = next(r for r in recs if r.req_id == "m1")
     assert m1.output_tokens == 40  # 取末行(流式最终值)
@@ -63,7 +79,7 @@ def test_多项目多会话聚合(tmp_path):
     write_jsonl(root / "-home-admin-x-work-p2" / "s3.jsonl", [
         assistant("s3", "c", "glm-5.3-flash", "2026-09-24T03:00:00Z", inp=10, out=1),
     ])
-    recs = scan_usage(root)
+    recs = usage_mod.scan_usage(root)
     by_proj = aggregate_by_project(recs)
     assert set(by_proj) == {"p1", "p2"}
     p1 = by_proj["p1"]
@@ -79,7 +95,7 @@ def test_上下文占用取该会话最末一条(tmp_path):
         assistant("s1", "old", "glm-5.3", "2026-09-24T01:00:00Z", inp=100, out=10, cr=50),
         assistant("s1", "new", "glm-5.3", "2026-09-24T09:00:00Z", inp=300, out=20, cr=700, cc=100),
     ])
-    recs = scan_usage(root)
+    recs = usage_mod.scan_usage(root)
     ctx = context_of(recs, "s1")
     assert ctx == 300 + 700 + 100  # 最末请求的 input+cache_read+cache_creation ≈ 上下文
     assert context_of(recs, "nobody") == 0
@@ -90,7 +106,7 @@ def test_非work目录与其他项目不误扫(tmp_path):
     write_jsonl(root / "-home-admin-somethingelse" / "s9.jsonl", [
         assistant("s9", "x", "m", "2026-09-24T01:00:00Z", inp=1, out=1),
     ])
-    assert scan_usage(root) == []
+    assert usage_mod.scan_usage(root) == []
 
 
 def test_合成行不计费(tmp_path):
@@ -99,7 +115,7 @@ def test_合成行不计费(tmp_path):
         assistant("s1", "syn", "<synthetic>", "2026-09-24T01:00:00Z", inp=999),
         assistant("s1", "real", "glm-5.3", "2026-09-24T02:00:00Z", inp=10),
     ])
-    recs = scan_usage(root)
+    recs = usage_mod.scan_usage(root)
     assert [r.model for r in recs] == ["glm-5.3"]
 
 
