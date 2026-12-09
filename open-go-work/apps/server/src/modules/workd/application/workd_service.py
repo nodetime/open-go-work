@@ -15,6 +15,7 @@ from modules.workd.application.connection_registry import ConnectionRegistry
 from modules.workd.application.node_session import NodeSessionHandler, SessionConfig
 from modules.workd.domain.node import (
     AssessmentBlocked,
+    DoctorFakeRejected,
     NodeNotFound,
     NodeOffline,
     NodeSummary,
@@ -24,6 +25,7 @@ from modules.workd.domain.node import (
     assessment_items_json,
     compute_verdict,
     decode_public_key,
+    has_doctor_fake_item,
 )
 from modules.workd.domain.ports import NodeConnection, WorkdStore
 from modules.workd.domain.protocol import (
@@ -61,13 +63,17 @@ class WorkdService:
         session_config: SessionConfig | None = None,
         clock: Callable[[], datetime] = now_utc,
         assess_timeout: float = ASSESS_TIMEOUT_SECONDS,
+        allow_doctor_fake: bool = False,
     ) -> None:
         self._store = store
         self.registry = registry or ConnectionRegistry()
         self._stale_after = timedelta(seconds=stale_after_sec)
         self._clock = clock
         self._assess_timeout = assess_timeout
-        self._sessions = NodeSessionHandler(store, self.registry, session_config, clock)
+        self._allow_doctor_fake = allow_doctor_fake
+        self._sessions = NodeSessionHandler(
+            store, self.registry, session_config, clock, allow_doctor_fake=allow_doctor_fake
+        )
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:
         """明文只在返回值里出现一次,库内只存 sha256。"""
@@ -84,6 +90,8 @@ class WorkdService:
         # 先验令牌:无有效令牌的调用方拿不到评估/名称冲突等任何内部信息
         if not self._store.enroll_token_usable(token_hash, now):
             raise TokenInvalid("enroll token missing, used or expired")
+        if not self._allow_doctor_fake and has_doctor_fake_item(request.assessment.items):
+            raise DoctorFakeRejected("test-only doctor_fake assessment not allowed")
         verdict = compute_verdict(request.assessment.items)
         if verdict is Verdict.blocked:
             raise AssessmentBlocked("takeover assessment blocked")

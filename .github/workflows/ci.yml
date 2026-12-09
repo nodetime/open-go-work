@@ -21,6 +21,16 @@ jobs:
           python-version: "3.12"
       - name: 同步依赖(dev 组 + gateway extra,与发版同参)
         run: uv sync --group dev --extra gateway
+      # workd 端到端测试要起真实节点进程(Node 24 原生跑 .ts),无 Node 时该测试会 skip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 安装 workd 节点依赖(端到端测试用,协议包经 file 依赖一并安装)
+        working-directory: open-go-work/packages/workd-protocol
+        run: npm ci
+      - name: 安装 workd 节点依赖
+        working-directory: open-go-work/apps/workd
+        run: npm ci
       - name: 配置 git 身份(git 全链路测试需要 author)
         run: |
           git config --global user.email "ci@nodetime.dev"
@@ -57,7 +67,7 @@ jobs:
         run: npm test
 
   workd:
-    name: workd 协议包(tsc / oxlint / node --test)
+    name: workd 协议包 + 节点(tsc / oxlint / node --test)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,7 +78,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: open-go-work/packages/workd-protocol/package-lock.json
+          cache-dependency-path: |
+            open-go-work/packages/workd-protocol/package-lock.json
+            open-go-work/apps/workd/package-lock.json
       - name: 安装依赖(npm ci 锁定语义)
         run: npm ci
       - name: 类型检查
@@ -76,4 +88,16 @@ jobs:
       - name: lint
         run: npm run lint
       - name: 单测(node --test)
+        run: npm test
+      - name: 节点 安装依赖(npm ci,经 file 依赖引用上面的协议包)
+        working-directory: open-go-work/apps/workd
+        run: npm ci
+      - name: 节点 类型检查
+        working-directory: open-go-work/apps/workd
+        run: npm run typecheck
+      - name: 节点 lint
+        working-directory: open-go-work/apps/workd
+        run: npm run lint
+      - name: 节点 单测(node --test)
+        working-directory: open-go-work/apps/workd
         run: npm test

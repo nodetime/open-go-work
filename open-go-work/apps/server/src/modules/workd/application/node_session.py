@@ -32,9 +32,15 @@ from modules.workd.application.rpc import (
 )
 from modules.workd.application.stream_ack import ChannelAckState
 from modules.workd.domain.handshake import MS_PER_SECOND, HandshakeRejected, verify_auth
-from modules.workd.domain.node import assessment_items_json, compute_verdict
+from modules.workd.domain.node import (
+    assessment_items_json,
+    compute_verdict,
+    has_doctor_fake_item,
+)
 from modules.workd.domain.ports import ConnectionClosed, NodeConnection, WorkdStore
 from modules.workd.domain.protocol import (
+    DOCTOR_FAKE_CAPABILITY,
+    ERROR_ASSESSMENT_NOT_PASSED,
     ERROR_UNAUTHENTICATED,
     ERROR_VERSION_INCOMPATIBLE,
     HANDSHAKE_TIMEOUT_SECONDS,
@@ -106,12 +112,15 @@ class NodeSessionHandler:
         config: SessionConfig | None = None,
         clock: Callable[[], datetime] = now_utc,
         monotonic: Callable[[], float] = time.monotonic,
+        *,
+        allow_doctor_fake: bool = False,
     ) -> None:
         self._store = store
         self._registry = registry
         self._config = config or SessionConfig()
         self._clock = clock
         self._monotonic = monotonic
+        self._allow_doctor_fake = allow_doctor_fake
         self._handlers: dict[str, Handler] = {
             "node.hello": NodeSessionHandler._on_hello,
             "node.heartbeat": NodeSessionHandler._on_heartbeat,
@@ -225,6 +234,15 @@ class NodeSessionHandler:
                 close=True,
             )
         hello = _parse_params(NodeHelloParams, params)
+        if not self._allow_doctor_fake and (
+            DOCTOR_FAKE_CAPABILITY in hello.capabilities
+            or has_doctor_fake_item(hello.assessment.items)
+        ):
+            raise RpcFailure(
+                ERROR_ASSESSMENT_NOT_PASSED,
+                "test-only doctor-fake node not allowed",
+                close=True,
+            )
         verdict = compute_verdict(hello.assessment.items)
         state = STATE_WAITING if verdict is Verdict.blocked else STATE_RUNNING
         self._store.mark_hello(

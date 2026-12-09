@@ -167,13 +167,14 @@ def rpc(ws: WebSocketTestSession, request_id: str, method: str, params: dict[str
     return ws.receive_json()
 
 
-def make_env(tmp_path: Path, config: SessionConfig | None = None, stale: int = 90) -> Iterator[Env]:
+def make_env(tmp_path: Path, config: SessionConfig | None = None, stale: int = 90,
+             allow_doctor_fake: bool = False) -> Iterator[Env]:
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
     clock = FakeClock()
     monotonic = FakeMonotonic()
     store = SqliteWorkdStore(engine)
     service = WorkdService(store, stale_after_sec=stale, session_config=config, clock=clock,
-                           assess_timeout=2.0)
+                           assess_timeout=2.0, allow_doctor_fake=allow_doctor_fake)
     service._sessions._monotonic = monotonic  # 注入单调时钟,避免真实等待
     app = FastAPI()
     app.include_router(workd_router)
@@ -697,3 +698,56 @@ def test_should_not_log_secrets_when_handshake_rejected(env: Env, caplog) -> Non
         ws.receive_json()
     assert b64(bytes(64)) not in caplog.text
     assert json.dumps(env.public_key_b64(node.key)) not in caplog.text
+
+
+# ------------------------------------------------- 仅测试用的 doctor-fake 开关
+FAKE_ITEM = {"id": "doctor_fake", "level": "soft", "ok": True, "detail": "test-only fake"}
+
+
+@pytest.fixture()
+def fake_env(tmp_path: Path) -> Iterator[Env]:
+    yield from make_env(tmp_path, allow_doctor_fake=True)
+
+
+def fake_assessment() -> dict[str, Any]:
+    return {"checked_at": "2026-12-10T08:00:00Z", "verdict": "ready", "items": [FAKE_ITEM]}
+
+
+def test_should_return_422_32007_when_enroll_carries_doctor_fake_item_by_default(env: Env) -> None:
+    key = Ed25519PrivateKey.generate()
+    body = env.enroll_body(env.issue_token(), key)
+    body["assessment"] = fake_assessment()
+    response = env.client.post("/api/workd/enroll", json=body)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == -32007
+
+
+def test_should_enroll_when_doctor_fake_allowed_by_setting(fake_env: Env) -> None:
+    key = Ed25519PrivateKey.generate()
+    body = fake_env.enroll_body(fake_env.issue_token(), key)
+    body["assessment"] = fake_assessment()
+    assert fake_env.client.post("/api/workd/enroll", json=body).status_code == 200
+
+
+def test_should_close_with_32007_when_hello_declares_doctor_fake_capability_by_default(
+    env: Env,
+) -> None:
+    with env.online(env.enroll()) as ws:
+        reply = rpc(ws, "1", "node.hello", hello_params(capabilities=["doctor-fake"]))
+        assert reply["error"]["code"] == -32007
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+
+
+def test_should_close_with_32007_when_hello_assessment_carries_doctor_fake_item_by_default(
+    env: Env,
+) -> None:
+    with env.online(env.enroll()) as ws:
+        reply = rpc(ws, "1", "node.hello", hello_params(assessment=fake_assessment()))
+        assert reply["error"]["code"] == -32007
+
+
+def test_should_accept_hello_when_doctor_fake_allowed_by_setting(fake_env: Env) -> None:
+    with fake_env.online(fake_env.enroll()) as ws:
+        reply = rpc(ws, "1", "node.hello", hello_params(capabilities=["doctor-fake"]))
+    assert reply["result"]["accepted"] is True

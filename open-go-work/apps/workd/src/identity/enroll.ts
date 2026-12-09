@@ -79,6 +79,7 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
       workDir,
       server: serverUrl,
       fetchImpl: deps.fetchImpl,
+      env: deps.env,
     });
     saveAssessment(db, assessment.verdict, assessment.items);
     if (assessment.verdict === "blocked") {

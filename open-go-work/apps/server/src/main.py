@@ -191,7 +191,9 @@ async def lifespan(app: FastAPI):
         alerter=_WxAlerter(bridge, contacts),
     )
     app.state.workd = WorkdService(
-        SqliteWorkdStore(engine), stale_after_sec=settings.workd_stale_after_sec
+        SqliteWorkdStore(engine),
+        stale_after_sec=settings.workd_stale_after_sec,
+        allow_doctor_fake=settings.workd_allow_doctor_fake,
     )
     # 12-05 类型化第一步:独立构造(原先内联,组装根只能回挖私有属性)
     sharer = OssShareSharer()  # workflow 战报分享链(ADR-003)

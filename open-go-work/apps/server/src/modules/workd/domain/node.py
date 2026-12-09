@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
+from modules.workd.domain.protocol import DOCTOR_FAKE_ITEM_ID
 from modules.workd.domain.protocol_gen import Item, Item1, Level, Verdict
 
 ED25519_PUBLIC_KEY_BYTES = 32
@@ -52,6 +53,10 @@ class AssessmentBlocked(WorkdError):
     """接管评估未通过(存在失败的 hard 项)。"""
 
 
+class DoctorFakeRejected(AssessmentBlocked):
+    """带仅测试用 doctor_fake 标记的评估,在未开启 workd_allow_doctor_fake 时被拒。"""
+
+
 class InvalidPublicKey(WorkdError):
     """公钥不是 32 字节 ed25519 原始公钥的 base64。"""
 
@@ -86,6 +91,10 @@ def compute_verdict(items: Iterable[Item | Item1]) -> Verdict:
     if failed:
         return Verdict.conditional
     return Verdict.ready
+
+
+def has_doctor_fake_item(items: Iterable[Item | Item1]) -> bool:
+    return any(item.id == DOCTOR_FAKE_ITEM_ID for item in items)
 
 
 def decode_public_key(encoded: str) -> bytes:

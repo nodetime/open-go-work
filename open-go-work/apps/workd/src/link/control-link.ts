@@ -22,6 +22,7 @@ import type { NodeIdentity } from "../identity/keys.ts";
 import { signAuth } from "../identity/keys.ts";
 import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";
+import { nodeCapabilities } from "../doctor/fake.ts";
 import { getReceipt, putReceipt } from "../store/repos.ts";
 import { backoffDelayMs, type BackoffOptions } from "./backoff.ts";
 import {
@@ -46,7 +47,6 @@ const CLOSE_NORMAL = 1000;
 // Server close code when a newer connection for the same node took over.
 export const CLOSE_REPLACED = 4000;
 const WORKD_VERSION_FALLBACK = "0.0.0";
-const NODE_CAPABILITIES: string[] = [];
 
 export interface ControlLinkTiming {
   heartbeatIntervalMs: number;
@@ -242,7 +242,7 @@ export class ControlLink {
           os: process.platform,
           arch: process.arch,
           node_runtime: process.versions.node,
-          capabilities: NODE_CAPABILITIES,
+          capabilities: nodeCapabilities(),
           channels: this.options.streams.channels().map((channel) => ({ channel, max_seq: this.options.streams.maxSeq(channel) })),
           assessment,
         });

@@ -1,5 +1,6 @@
 import { AssessmentSchema, type Assessment } from "@ogw/workd-protocol";
 import { CHECKS, fetchHealth, type CheckContext, type CheckOutcome, type HealthResult } from "./checks.ts";
+import { doctorFakeActive, fakeReadyAssessment } from "./fake.ts";
 import type { Probe } from "./probe.ts";
 
 export interface DoctorOptions {
@@ -7,9 +8,12 @@ export interface DoctorOptions {
   workDir: string;
   server?: string;
   fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
 }
 
 export async function runDoctor(options: DoctorOptions): Promise<Assessment> {
+  // Test-only short circuit (see fake.ts); the real checks are skipped entirely.
+  if (doctorFakeActive(options.env)) return fakeReadyAssessment(options.probe.now());
   const fetchImpl = options.fetchImpl ?? fetch;
   let healthRequest: Promise<HealthResult> | undefined;
   const context: CheckContext = {
