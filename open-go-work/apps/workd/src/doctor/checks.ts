@@ -13,7 +13,8 @@ export interface CheckContext {
   probe: Probe;
   workDir: string;
   server?: string;
-  fetchImpl: typeof fetch;
+  /** One shared GET <server>/health feeds both control_plane and clock. */
+  health(): Promise<HealthResult>;
 }
 
 export interface CheckDefinition {
@@ -34,7 +35,7 @@ const MAX_CLOCK_SKEW_MS = 60_000;
 const SUPPORTED_PLATFORMS = new Set(["linux", "darwin"]);
 const SUPPORTED_ARCHS = new Set(["x64", "arm64"]);
 const SKIPPED_CONTROL_PLANE = "未指定控制面,跳过";
-const HEALTH_PATH = "/health";
+const HEALTH_PATH = "health";
 
 const DOCKER_INSTALL_FIX = "安装 Docker Engine:curl -fsSL https://get.docker.com | sh (需要 sudo,仅提示,不会自动执行)";
 
@@ -120,32 +121,34 @@ async function checkDockerPermission(context: CheckContext): Promise<CheckOutcom
   return failed("当前用户无法运行 docker info", "将用户加入 docker 组(需要 sudo,仅提示):sudo usermod -aG docker $USER,重新登录后生效;或改用 rootless Docker");
 }
 
+export type HealthResult = { reachable: true; status: number; date: string | null } | { reachable: false; reason: string };
+
+// Trailing slash + relative path keeps a --server path prefix (http://h/ogw -> http://h/ogw/health).
+export function healthUrl(server: string): URL {
+  return new URL(HEALTH_PATH, server.endsWith("/") ? server : `${server}/`);
+}
+
+export async function fetchHealth(server: string, fetchImpl: typeof fetch): Promise<HealthResult> {
+  try {
+    const response = await fetchImpl(healthUrl(server), { signal: AbortSignal.timeout(EXEC_TIMEOUT_MS) });
+    return { reachable: true, status: response.status, date: response.headers.get("date") };
+  } catch (error) {
+    return { reachable: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 async function checkControlPlane(context: CheckContext): Promise<CheckOutcome> {
   if (!context.server) return pass(SKIPPED_CONTROL_PLANE);
-  try {
-    const response = await context.fetchImpl(new URL(HEALTH_PATH, context.server), {
-      signal: AbortSignal.timeout(EXEC_TIMEOUT_MS),
-    });
-    return pass(`控制面可达(HTTP ${response.status})`);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return failed(`控制面不可达:${reason}`, "检查 --server 地址、网络与 TLS 证书是否有效");
-  }
+  const health = await context.health();
+  if (health.reachable) return pass(`控制面可达(HTTP ${health.status})`);
+  return failed(`控制面不可达:${health.reason}`, "检查 --server 地址、网络与 TLS 证书是否有效");
 }
 
 async function checkClock(context: CheckContext): Promise<CheckOutcome> {
   if (!context.server) return pass(SKIPPED_CONTROL_PLANE);
-  let dateHeader: string | null;
-  try {
-    const response = await context.fetchImpl(new URL(HEALTH_PATH, context.server), {
-      signal: AbortSignal.timeout(EXEC_TIMEOUT_MS),
-    });
-    dateHeader = response.headers.get("date");
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return failed(`无法获取控制面时间:${reason}`, "先解决控制面连通问题");
-  }
-  const remote = dateHeader ? Date.parse(dateHeader) : Number.NaN;
+  const health = await context.health();
+  if (!health.reachable) return failed(`无法获取控制面时间:${health.reason}`, "先解决控制面连通问题");
+  const remote = health.date ? Date.parse(health.date) : Number.NaN;
   if (Number.isNaN(remote)) return failed("控制面响应缺少有效的 Date 头", "确认控制面经反向代理返回标准 Date 响应头");
   const skewMs = Math.abs(context.probe.now() - remote);
   const detail = `与控制面时钟偏差 ${Math.round(skewMs / 1000)} 秒`;

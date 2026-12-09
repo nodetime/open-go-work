@@ -1,5 +1,5 @@
 import { AssessmentSchema, type Assessment } from "@ogw/workd-protocol";
-import { CHECKS, type CheckContext } from "./checks.ts";
+import { CHECKS, fetchHealth, type CheckContext, type CheckOutcome, type HealthResult } from "./checks.ts";
 import type { Probe } from "./probe.ts";
 
 export interface DoctorOptions {
@@ -10,15 +10,27 @@ export interface DoctorOptions {
 }
 
 export async function runDoctor(options: DoctorOptions): Promise<Assessment> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  let healthRequest: Promise<HealthResult> | undefined;
   const context: CheckContext = {
     probe: options.probe,
     workDir: options.workDir,
     server: options.server,
-    fetchImpl: options.fetchImpl ?? fetch,
+    health: () => {
+      healthRequest ??= fetchHealth(options.server ?? "", fetchImpl);
+      return healthRequest;
+    },
   };
   const items = await Promise.all(
     CHECKS.map(async (check) => {
-      const outcome = await check.run(context);
+      // One throwing check must not discard the whole assessment (the daemon calls this repeatedly).
+      let outcome: CheckOutcome;
+      try {
+        outcome = await check.run(context);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        outcome = { ok: false, detail: `检查执行失败: ${message}` };
+      }
       return {
         id: check.id,
         level: check.level,

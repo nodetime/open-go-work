@@ -8,6 +8,7 @@ import { createSystemProbe, type Probe } from "./probe.ts";
 import { runDoctor } from "./run.ts";
 
 export const EXIT_OK = 0;
+export const EXIT_USAGE = 1;
 export const EXIT_BLOCKED = 2;
 export const DOCTOR_USAGE = "usage: open-workd doctor [--server URL] [--work-dir PATH] [--json]\n";
 
@@ -38,7 +39,7 @@ export async function runDoctorCommand(args: string[], deps: DoctorCommandDeps =
     }));
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${DOCTOR_USAGE}`);
-    return EXIT_BLOCKED;
+    return EXIT_USAGE;
   }
 
   const assessment = await runDoctor({
@@ -48,15 +49,20 @@ export async function runDoctorCommand(args: string[], deps: DoctorCommandDeps =
     fetchImpl: deps.fetchImpl,
   });
 
-  const layout = resolveHome(deps.env ?? process.env);
-  ensureLayout(layout);
-  const db = openDatabase(join(layout.home, "workd.db"));
-  try {
-    saveAssessment(db, assessment.verdict, assessment.items);
-  } finally {
-    db.close();
-  }
-
+  // Output first: a persistence failure must not discard a finished assessment.
   write(values.json ? `${JSON.stringify(assessment, null, 2)}\n` : renderText(assessment));
+  try {
+    const layout = resolveHome(deps.env ?? process.env);
+    ensureLayout(layout);
+    const db = openDatabase(join(layout.home, "workd.db"));
+    try {
+      saveAssessment(db, assessment.verdict, assessment.items);
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`failed to persist assessment (verdict=${assessment.verdict}): ${message}\n`);
+  }
   return assessment.verdict === "blocked" ? EXIT_BLOCKED : EXIT_OK;
 }

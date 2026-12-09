@@ -240,3 +240,32 @@ test("should not attach fix to passing items", async () => {
   const result = await assess();
   assert.ok(result.items.every((entry) => entry.fix === undefined));
 });
+
+test("should turn a throwing check into a failed item when probe throws", async () => {
+  const probe = fakeProbe();
+  probe.totalMem = () => {
+    throw new Error("kaboom");
+  };
+  const result = await runDoctor({ probe, workDir: "/work" });
+  assert.equal(item(result, "memory").ok, false);
+  assert.match(item(result, "memory").detail, /检查执行失败: kaboom/);
+  assert.equal(result.items.length, 14);
+});
+
+test("should block when a hard check throws", async () => {
+  const probe = fakeProbe();
+  probe.nodeVersion = () => {
+    throw new Error("no version");
+  };
+  assert.equal((await runDoctor({ probe, workDir: "/work" })).verdict, "blocked");
+});
+
+test("should keep the server path prefix when requesting health", async () => {
+  const urls: string[] = [];
+  const fetchImpl = (async (input: URL | string) => {
+    urls.push(String(input));
+    return new Response("ok", { headers: { date: new Date(NOW).toUTCString() } });
+  }) as typeof fetch;
+  await runDoctor({ probe: fakeProbe(), workDir: "/work", server: "http://h/ogw", fetchImpl });
+  assert.deepEqual(urls, ["http://h/ogw/health"]);
+});

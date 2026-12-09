@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -72,8 +72,25 @@ test("should persist the result in the assessment table", async () => {
   }
 });
 
-test("should exit 2 when an unknown option is given", async () => {
+test("should exit 1 when an unknown option is given", async () => {
   const { code, home } = await run(["--bogus"]);
   rmSync(home, { recursive: true, force: true });
+  assert.equal(code, 1);
+});
+
+test("should still print output and return verdict exit code when persistence fails", async () => {
+  const blocker = mkdtempSync(join(tmpdir(), "workd-doctor-"));
+  const homeAsFile = join(blocker, "file");
+  writeFileSync(homeAsFile, "x");
+  let out = "";
+  const code = await runDoctorCommand(["--json"], {
+    probe: fakeProbe({ nodeVersion: "23.0.0" }),
+    env: { OPEN_WORKD_HOME: homeAsFile },
+    write: (text) => {
+      out += text;
+    },
+  });
+  rmSync(blocker, { recursive: true, force: true });
+  assert.equal(JSON.parse(out).verdict, "blocked");
   assert.equal(code, 2);
 });
