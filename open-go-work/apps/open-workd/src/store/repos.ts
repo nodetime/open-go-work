@@ -31,6 +31,17 @@ export function deleteKv(db: DatabaseSync, keys: readonly string[]): void {
   orm(db).delete(kv).where(inArray(kv.key, [...keys])).run();
 }
 
+/** Sets and removes kv rows in one transaction: callers whose rows must change together (identity commit). */
+export function updateKvAtomically(db: DatabaseSync, set: Readonly<Record<string, string>>, remove: readonly string[]): void {
+  const updatedAt = now();
+  orm(db).transaction((tx) => {
+    for (const [key, value] of Object.entries(set)) {
+      tx.insert(kv).values({ key, value, updatedAt }).onConflictDoUpdate({ target: kv.key, set: { value, updatedAt } }).run();
+    }
+    if (remove.length > 0) tx.delete(kv).where(inArray(kv.key, [...remove])).run();
+  });
+}
+
 export interface Receipt {
   requestId: string;
   method: string;

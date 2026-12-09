@@ -2,9 +2,10 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { authPayload } from "@ogw/open-workd-protocol";
 import type { NodeLayout } from "../paths.ts";
-import { deleteKv, getKv, setKv } from "../store/repos.ts";
+import { deleteKv, getKv, setKv, updateKvAtomically } from "../store/repos.ts";
 
 export const KEY_FILE_NAME = "ed25519.key";
 const KEY_FILE_MODE = 0o600;
@@ -15,7 +16,13 @@ export const KV_SERVER_URL = "server_url";
 export const KV_NAME = "name";
 export const KV_PUBLIC_KEY = "public_key";
 export const KV_WS_PATH = "ws_path";
-const IDENTITY_KV_KEYS = [KV_NODE_ID, KV_SERVER_URL, KV_NAME, KV_PUBLIC_KEY, KV_WS_PATH] as const;
+/** An enrollment whose outcome is not known yet: key on disk, request sent or about to be sent. */
+export const KV_PENDING_ENROLL = "pending_enroll";
+const IDENTITY_KV_KEYS = [KV_NODE_ID, KV_SERVER_URL, KV_NAME, KV_PUBLIC_KEY, KV_WS_PATH, KV_PENDING_ENROLL] as const;
+
+// Never holds the token: a pending enrollment is retried with whatever token the operator passes next.
+const PendingEnrollmentSchema = z.object({ server_url: z.string(), name: z.string(), public_key: z.string() });
+export type PendingEnrollment = z.infer<typeof PendingEnrollmentSchema>;
 
 export interface GeneratedKeyPair {
   privateKey: KeyObject;
@@ -37,9 +44,19 @@ export function keyFilePath(layout: NodeLayout): string {
 
 export function generateKeyPair(): GeneratedKeyPair {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  return { privateKey, publicKeyBase64: rawPublicKeyBase64(publicKey) };
+}
+
+function rawPublicKeyBase64(publicKey: KeyObject): string {
   // SPKI DER for ed25519 is a fixed prefix followed by the 32 raw key bytes.
   const spki = publicKey.export({ format: "der", type: "spki" });
-  return { privateKey, publicKeyBase64: spki.subarray(spki.length - ED25519_RAW_KEY_BYTES).toString("base64") };
+  return spki.subarray(spki.length - ED25519_RAW_KEY_BYTES).toString("base64");
+}
+
+/** Reloads the key a pending enrollment was started with, so a retry presents the same identity. */
+export function readKeyPair(layout: NodeLayout): GeneratedKeyPair {
+  const privateKey = createPrivateKey(readFileSync(keyFilePath(layout)));
+  return { privateKey, publicKeyBase64: rawPublicKeyBase64(createPublicKey(privateKey)) };
 }
 
 export function identityExists(layout: NodeLayout, db: DatabaseSync): boolean {
@@ -54,15 +71,40 @@ export function writePrivateKey(layout: NodeLayout, privateKey: KeyObject): void
   chmodSync(path, KEY_FILE_MODE);
 }
 
+export function getPendingEnrollment(db: DatabaseSync): PendingEnrollment | undefined {
+  const raw = getKv(db, KV_PENDING_ENROLL);
+  if (raw === undefined) return undefined;
+  try {
+    return PendingEnrollmentSchema.parse(JSON.parse(raw));
+  } catch (error) {
+    throw new Error(`corrupt ${KV_PENDING_ENROLL} in node DB; run \`open-workd reset --yes\``, { cause: error });
+  }
+}
+
+export function savePendingEnrollment(db: DatabaseSync, pending: PendingEnrollment): void {
+  setKv(db, KV_PENDING_ENROLL, JSON.stringify(pending));
+}
+
+export function clearPendingEnrollment(db: DatabaseSync): void {
+  deleteKv(db, [KV_PENDING_ENROLL]);
+}
+
+/** Identity rows and the pending marker change in one transaction: a crash leaves either pending or enrolled, never both or neither. */
 export function saveEnrollment(
   db: DatabaseSync,
   enrollment: { nodeId: number; serverUrl: string; name: string; publicKeyBase64: string; wsPath: string },
 ): void {
-  setKv(db, KV_NODE_ID, String(enrollment.nodeId));
-  setKv(db, KV_SERVER_URL, enrollment.serverUrl);
-  setKv(db, KV_NAME, enrollment.name);
-  setKv(db, KV_PUBLIC_KEY, enrollment.publicKeyBase64);
-  setKv(db, KV_WS_PATH, enrollment.wsPath);
+  updateKvAtomically(
+    db,
+    {
+      [KV_NODE_ID]: String(enrollment.nodeId),
+      [KV_SERVER_URL]: enrollment.serverUrl,
+      [KV_NAME]: enrollment.name,
+      [KV_PUBLIC_KEY]: enrollment.publicKeyBase64,
+      [KV_WS_PATH]: enrollment.wsPath,
+    },
+    [KV_PENDING_ENROLL],
+  );
 }
 
 export function loadIdentity(layout: NodeLayout, db: DatabaseSync): NodeIdentity | undefined {

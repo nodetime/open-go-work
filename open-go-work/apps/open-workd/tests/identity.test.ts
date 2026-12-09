@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,8 +7,8 @@ import { verify } from "node:crypto";
 import { authPayload } from "@ogw/open-workd-protocol";
 import { runEnrollCommand } from "../src/identity/enroll.ts";
 import { runResetCommand, runStatusCommand } from "../src/identity/status.ts";
-import { generateKeyPair, keyFilePath, publicKeyFromBase64, signAuth } from "../src/identity/keys.ts";
-import { resolveHome } from "../src/paths.ts";
+import { generateKeyPair, getPendingEnrollment, keyFilePath, publicKeyFromBase64, signAuth, type PendingEnrollment } from "../src/identity/keys.ts";
+import { ensureLayout, resolveHome } from "../src/paths.ts";
 import { openDatabase } from "../src/store/db.ts";
 import { getKv } from "../src/store/repos.ts";
 import { fakeProbe } from "./doctor-fakes.ts";
@@ -28,13 +28,52 @@ async function withEnrollment<T>(body: (ctx: { home: string; server: string; pla
   }
 }
 
-function enroll(ctx: { home: string; server: string; out: string[]; err: string[] }, probeOptions = {}): Promise<number> {
-  return runEnrollCommand(["--server", ctx.server, "--token", SECRET_TOKEN, "--name", "box-1", "--work-dir", ctx.home], {
+interface EnrollContext {
+  home: string;
+  server: string;
+  out: string[];
+  err: string[];
+}
+
+function enroll(ctx: EnrollContext, probeOptions = {}, options: { fetchImpl?: typeof fetch; name?: string } = {}): Promise<number> {
+  return runEnrollCommand(["--server", ctx.server, "--token", SECRET_TOKEN, "--name", options.name ?? "box-1", "--work-dir", ctx.home], {
     probe: fakeProbe({ now: Date.now(), ...probeOptions }),
     env: { OPEN_WORKD_HOME: ctx.home },
+    fetchImpl: options.fetchImpl,
     write: (text) => ctx.out.push(text),
     writeError: (text) => ctx.err.push(text),
   });
+}
+
+const isEnrollUrl = (input: string | URL | Request): boolean => String(input instanceof Request ? input.url : input).endsWith("/api/open-workd/enroll");
+
+/** The enroll POST reaches the server (which commits) but the reply never comes back. */
+const replyLost = (async (input: string | URL | Request, init?: RequestInit) => {
+  const response = await fetch(input, init);
+  if (isEnrollUrl(input)) throw new TypeError("socket hang up");
+  return response;
+}) as typeof fetch;
+
+/** The enroll POST never reaches the server. */
+const unreachable = (async (input: string | URL | Request, init?: RequestInit) => {
+  if (isEnrollUrl(input)) throw new TypeError("connect ECONNREFUSED");
+  return fetch(input, init);
+}) as typeof fetch;
+
+interface LocalIdentityState {
+  keyExists: boolean;
+  nodeId: string | undefined;
+  pending: PendingEnrollment | undefined;
+}
+
+function localState(home: string): LocalIdentityState {
+  const layout = resolveHome({ OPEN_WORKD_HOME: home });
+  const db = openDatabase(layout.dbFile);
+  try {
+    return { keyExists: existsSync(keyFilePath(layout)), nodeId: getKv(db, "node_id"), pending: getPendingEnrollment(db) };
+  } finally {
+    db.close();
+  }
 }
 
 test("should verify a signature with the published public key when signing the auth payload", () => {
@@ -139,5 +178,90 @@ test("should print node id, assessment and exit 1 when status runs before enroll
     await enroll(ctx);
     assert.equal(runStatusCommand([], deps), 0);
     assert.match(ctx.out.join(""), /node_id: 7[\s\S]*assessment: ready/);
+  });
+});
+
+test("should send no request and create no key when the local config cannot be written", async () => {
+  await withEnrollment(async (ctx) => {
+    const layout = resolveHome({ OPEN_WORKD_HOME: ctx.home });
+    ensureLayout(layout);
+    mkdirSync(layout.configFile); // a directory where config.json belongs: the write fails
+    assert.equal(await enroll(ctx), 3);
+    assert.equal(ctx.plane.enrollRequests.length, 0);
+    assert.deepEqual(localState(ctx.home), { keyExists: false, nodeId: undefined, pending: undefined });
+  });
+});
+
+test("should keep the key and pending enrollment when the server accepted but the reply was lost", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: replyLost }), 3);
+    assert.equal(ctx.plane.enrollRequests.length, 1);
+    assert.deepEqual(localState(ctx.home), {
+      keyExists: true,
+      nodeId: undefined,
+      pending: { server_url: ctx.server, name: "box-1", public_key: ctx.plane.publicKeyBase64 },
+    });
+    assert.match(ctx.err.join(""), /outcome unknown[\s\S]*kept/);
+    assert.equal(ctx.err.join("").includes(SECRET_TOKEN), false);
+  });
+});
+
+test("should keep the key and pending enrollment when saving an accepted enrollment fails locally", async () => {
+  await withEnrollment(async (ctx) => {
+    const layout = resolveHome({ OPEN_WORKD_HOME: ctx.home });
+    ensureLayout(layout);
+    const db = openDatabase(layout.dbFile);
+    // Fails on the last identity row, so a non-atomic save would leave node_id behind.
+    db.exec("CREATE TRIGGER fail_ws_path BEFORE INSERT ON kv WHEN NEW.key = 'ws_path' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    db.close();
+    assert.equal(await enroll(ctx), 3);
+    const state = localState(ctx.home);
+    assert.deepEqual(
+      { keyExists: state.keyExists, nodeId: state.nodeId, pendingKey: state.pending?.public_key },
+      { keyExists: true, nodeId: undefined, pendingKey: ctx.plane.publicKeyBase64 },
+    );
+    assert.match(ctx.err.join(""), /accepted node_id=7/);
+  });
+});
+
+for (const status of [401, 409, 422]) {
+  test(`should delete the temporary key and pending enrollment when the server answers ${status}`, async () => {
+    await withEnrollment(async (ctx) => {
+      ctx.plane.enrollBehavior = { status, body: { detail: "refused" } };
+      assert.equal(await enroll(ctx), 3);
+      assert.deepEqual(localState(ctx.home), { keyExists: false, nodeId: undefined, pending: undefined });
+    });
+  });
+}
+
+test("should present the same public key when retrying after an unknown outcome", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: unreachable }), 3);
+    const firstKey = localState(ctx.home).pending?.public_key;
+    assert.equal(await enroll(ctx), 0);
+    assert.deepEqual(
+      { sent: ctx.plane.enrollRequests.map((request) => request.body.public_key), state: localState(ctx.home) },
+      { sent: [firstKey], state: { keyExists: true, nodeId: "7", pending: undefined } },
+    );
+  });
+});
+
+test("should keep the key and point to an admin when a retried enrollment is answered 401", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: replyLost }), 3);
+    ctx.plane.enrollBehavior = { status: 401, body: { detail: "token used" } };
+    assert.equal(await enroll(ctx), 3);
+    const state = localState(ctx.home);
+    assert.deepEqual({ keyExists: state.keyExists, pendingKey: state.pending?.public_key }, { keyExists: true, pendingKey: ctx.plane.publicKeyBase64 });
+    assert.match(ctx.err.join(""), /admin[\s\S]*node list/);
+  });
+});
+
+test("should refuse a different name while an earlier enrollment is unresolved", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: unreachable }), 3);
+    assert.equal(await enroll(ctx, {}, { name: "box-2" }), 1);
+    assert.equal(ctx.plane.enrollRequests.length, 0);
+    assert.match(ctx.err.join(""), /unresolved enrollment for name "box-1"/);
   });
 });

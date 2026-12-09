@@ -5,11 +5,25 @@ import { runDoctor } from "../doctor/run.ts";
 import { createSystemProbe, type Probe } from "../doctor/probe.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { openDatabase } from "../store/db.ts";
-import { saveAssessment } from "../store/repos.ts";
+import { getKv, saveAssessment } from "../store/repos.ts";
+import type { NodeLayout } from "../paths.ts";
+import type { DatabaseSync } from "node:sqlite";
 import { mergeConfig } from "../link/node-config.ts";
 import { serverEndpoint } from "../link/server-url.ts";
-import { generateKeyPair, identityExists, keyFilePath, saveEnrollment, writePrivateKey } from "./keys.ts";
-import { rmSync } from "node:fs";
+import {
+  clearPendingEnrollment,
+  generateKeyPair,
+  getPendingEnrollment,
+  keyFilePath,
+  KV_NODE_ID,
+  readKeyPair,
+  saveEnrollment,
+  savePendingEnrollment,
+  writePrivateKey,
+  type GeneratedKeyPair,
+  type PendingEnrollment,
+} from "./keys.ts";
+import { existsSync, rmSync } from "node:fs";
 
 export const EXIT_OK = 0;
 export const EXIT_USAGE = 1;
@@ -18,6 +32,11 @@ export const EXIT_ENROLL_FAILED = 3;
 export const ENROLL_USAGE = "usage: open-workd enroll --server URL --token TOKEN --name NAME [--work-dir PATH]\n";
 const ENROLL_PATH = "/api/open-workd/enroll";
 const ENROLL_TIMEOUT_MS = 15_000;
+const HTTP_OK = 200;
+const HTTP_UNAUTHORIZED = 401;
+// Statuses where the control plane checked the token first and committed nothing: safe to discard the key.
+const EXPLICIT_REJECTIONS: ReadonlySet<number> = new Set([HTTP_UNAUTHORIZED, 409, 422]);
+const KEPT_FOR_RETRY = "the node key and pending enrollment are kept; re-run `open-workd enroll` with the same --server and --name to retry with the same identity";
 
 export interface EnrollDeps {
   probe?: Probe;
@@ -40,6 +59,90 @@ function describeRejection(status: number, body: unknown): string {
   if (status === 409) return `node name already taken${detail ? `: ${detail}` : ""}`;
   if (status === 422) return `control plane refused the assessment${detail ? `: ${detail}` : ""}`;
   return `unexpected response HTTP ${status}${detail ? `: ${detail}` : ""}`;
+}
+
+type EnrollOutcome =
+  | { kind: "accepted"; nodeId: number; wsPath: string }
+  | { kind: "rejected"; status: number; message: string }
+  // The server may or may not have committed the node (and consumed the token).
+  | { kind: "unknown"; message: string };
+
+interface EnrollRequestInput {
+  serverUrl: string;
+  token: string;
+  name: string;
+  publicKeyBase64: string;
+  assessment: Assessment;
+  fetchImpl: typeof fetch;
+}
+
+async function sendEnrollRequest(input: EnrollRequestInput): Promise<EnrollOutcome> {
+  let response: Response;
+  try {
+    response = await input.fetchImpl(serverEndpoint(input.serverUrl, ENROLL_PATH), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: input.token, name: input.name, public_key: input.publicKeyBase64, assessment: input.assessment }),
+      signal: AbortSignal.timeout(ENROLL_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return { kind: "unknown", message: `cannot reach control plane: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const body: unknown = await response.json().catch(() => undefined);
+  if (EXPLICIT_REJECTIONS.has(response.status)) {
+    return { kind: "rejected", status: response.status, message: describeRejection(response.status, body) };
+  }
+  const parsed = response.status === HTTP_OK ? EnrollResponseSchema.safeParse(body) : undefined;
+  if (!parsed?.success) return { kind: "unknown", message: describeRejection(response.status, body) };
+  return { kind: "accepted", nodeId: parsed.data.node_id, wsPath: parsed.data.ws_path };
+}
+
+/** Where this run starts from: a clean machine, a retry of an unresolved enrollment, or a refusal. */
+type StartPoint = { kind: "fresh" } | { kind: "resume"; pending: PendingEnrollment } | { kind: "refuse"; message: string };
+
+function startPoint(layout: NodeLayout, db: DatabaseSync, serverUrl: string, name: string): StartPoint {
+  if (getKv(db, KV_NODE_ID) !== undefined) {
+    return { kind: "refuse", message: "this machine already has a node identity; run `open-workd reset --yes` first" };
+  }
+  const pending = getPendingEnrollment(db);
+  const keyExists = existsSync(keyFilePath(layout));
+  if (!pending) {
+    if (keyExists) return { kind: "refuse", message: "this machine already has a node identity; run `open-workd reset --yes` first" };
+    return { kind: "fresh" };
+  }
+  if (!keyExists) {
+    // The marker is written before the key and the request goes out only after both: nothing was ever sent.
+    clearPendingEnrollment(db);
+    return { kind: "fresh" };
+  }
+  if (pending.server_url !== serverUrl || pending.name !== name) {
+    return {
+      kind: "refuse",
+      message:
+        `an unresolved enrollment for name "${pending.name}" at ${pending.server_url} exists; re-run with that --server and --name to retry it, ` +
+        "or ask an admin to check the node list before discarding it with `open-workd reset --yes`",
+    };
+  }
+  return { kind: "resume", pending };
+}
+
+/** Fresh: marker first, then the key, so a crash in between leaves a marker without key, which the next run discards. */
+function createPendingKey(layout: NodeLayout, db: DatabaseSync, serverUrl: string, name: string): GeneratedKeyPair {
+  const pair = generateKeyPair();
+  savePendingEnrollment(db, { server_url: serverUrl, name, public_key: pair.publicKeyBase64 });
+  try {
+    writePrivateKey(layout, pair.privateKey);
+  } catch (error) {
+    clearPendingEnrollment(db);
+    throw error;
+  }
+  return pair;
+}
+
+function discardPendingKey(layout: NodeLayout, db: DatabaseSync): void {
+  // Key before marker: a crash in between leaves a marker without key, which the next run discards.
+  rmSync(keyFilePath(layout), { force: true });
+  clearPendingEnrollment(db);
 }
 
 export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): Promise<number> {
@@ -67,8 +170,9 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
   ensureLayout(layout);
   const db = openDatabase(layout.dbFile);
   try {
-    if (identityExists(layout, db)) {
-      writeError("this machine already has a node identity; run `open-workd reset --yes` first\n");
+    const start = startPoint(layout, db, serverUrl, name);
+    if (start.kind === "refuse") {
+      writeError(`${start.message}\n`);
       return EXIT_USAGE;
     }
 
@@ -87,37 +191,65 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
       return EXIT_BLOCKED;
     }
 
-    const { privateKey, publicKeyBase64 } = generateKeyPair();
-    // Key first: a successful enrollment must never exist without its key. Removed again on any failure.
-    writePrivateKey(layout, privateKey);
+    // Local config before the request: once the server accepts, nothing local may fail and strand the node.
     try {
-      let response: Response;
-      try {
-        response = await (deps.fetchImpl ?? fetch)(serverEndpoint(serverUrl, ENROLL_PATH), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ token, name, public_key: publicKeyBase64, assessment }),
-          signal: AbortSignal.timeout(ENROLL_TIMEOUT_MS),
-        });
-      } catch (error) {
-        throw new EnrollError(`cannot reach control plane: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      const body: unknown = await response.json().catch(() => undefined);
-      const parsed = response.status === 200 ? EnrollResponseSchema.safeParse(body) : undefined;
-      if (!parsed?.success) throw new EnrollError(describeRejection(response.status, body));
-      saveEnrollment(db, { nodeId: parsed.data.node_id, serverUrl, name, publicKeyBase64, wsPath: parsed.data.ws_path });
       mergeConfig(layout, { work_dir: workDir });
-      write(`enrolled: node_id=${parsed.data.node_id} name=${name} verdict=${assessment.verdict}\n`);
-      return EXIT_OK;
     } catch (error) {
-      rmSync(keyFilePath(layout), { force: true });
-      if (!(error instanceof EnrollError)) throw error;
-      writeError(`enroll failed: ${error.message}\n`);
+      writeError(`enroll failed: cannot write local config: ${error instanceof Error ? error.message : String(error)}\n`);
       return EXIT_ENROLL_FAILED;
     }
+
+    const resumed = start.kind === "resume";
+    const pair = resumed ? readKeyPair(layout) : createPendingKey(layout, db, serverUrl, name);
+    if (resumed && pair.publicKeyBase64 !== start.pending.public_key) {
+      // Sending a different key than the lost request did would register a second identity under one name.
+      writeError("enroll failed: the key file does not match the pending enrollment; ask an admin to check the node list, then `open-workd reset --yes`\n");
+      return EXIT_ENROLL_FAILED;
+    }
+    const outcome = await sendEnrollRequest({
+      serverUrl,
+      token,
+      name,
+      publicKeyBase64: pair.publicKeyBase64,
+      assessment,
+      fetchImpl: deps.fetchImpl ?? fetch,
+    });
+
+    if (outcome.kind === "accepted") {
+      try {
+        saveEnrollment(db, { nodeId: outcome.nodeId, serverUrl, name, publicKeyBase64: pair.publicKeyBase64, wsPath: outcome.wsPath });
+      } catch (error) {
+        // The server committed this key: deleting it would orphan the node, so keep everything for an admin to resolve.
+        writeError(
+          `enroll failed: control plane accepted node_id=${outcome.nodeId} but saving it locally failed: ` +
+            `${error instanceof Error ? error.message : String(error)}\n${KEPT_FOR_RETRY}\n`,
+        );
+        return EXIT_ENROLL_FAILED;
+      }
+      write(`enrolled: node_id=${outcome.nodeId} name=${name} verdict=${assessment.verdict}\n`);
+      return EXIT_OK;
+    }
+
+    if (outcome.kind === "unknown") {
+      writeError(`enroll outcome unknown: ${outcome.message}\n${KEPT_FOR_RETRY}\n`);
+      return EXIT_ENROLL_FAILED;
+    }
+
+    if (resumed && outcome.status === HTTP_UNAUTHORIZED) {
+      // Our own earlier, lost request may have consumed this token: the key may already be a registered node's identity.
+      writeError(
+        `enroll failed: ${outcome.message}\n` +
+          "an earlier attempt from this machine may already have been accepted and used up this token, so the node key and pending enrollment are kept.\n" +
+          `ask an admin to check the node list for "${name}": if it is absent, issue a new token and re-run enroll with it; ` +
+          "if it is present, the admin must decide whether to keep it (do not reset this machine) or revoke it and issue a new token\n",
+      );
+      return EXIT_ENROLL_FAILED;
+    }
+
+    discardPendingKey(layout, db);
+    writeError(`enroll failed: ${outcome.message}\n`);
+    return EXIT_ENROLL_FAILED;
   } finally {
     db.close();
   }
 }
-
-class EnrollError extends Error {}
