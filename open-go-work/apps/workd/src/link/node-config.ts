@@ -1,0 +1,35 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { NodeLayout } from "../paths.ts";
+
+export const DEFAULT_MAX_CONCURRENCY = 2;
+const CONFIG_FILE_MODE = 0o600;
+
+export interface NodeConfig {
+  max_concurrency?: number;
+  work_dirs?: string[];
+  inherit_local_resources?: boolean;
+}
+
+export function readConfig(layout: NodeLayout): NodeConfig {
+  let raw: string;
+  try {
+    raw = readFileSync(layout.configFile, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error(`cannot read ${layout.configFile}`, { cause: error });
+  }
+  try {
+    return JSON.parse(raw) as NodeConfig;
+  } catch (error) {
+    throw new Error(`corrupt JSON in ${layout.configFile}`, { cause: error });
+  }
+}
+
+/** Merges only the fields present in `patch`; temp file + rename so a crash never leaves a half-written config. */
+export function mergeConfig(layout: NodeLayout, patch: NodeConfig): NodeConfig {
+  const merged: NodeConfig = { ...readConfig(layout), ...patch };
+  const temp = `${layout.configFile}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(merged, null, 2)}\n`, { mode: CONFIG_FILE_MODE });
+  renameSync(temp, layout.configFile);
+  return merged;
+}

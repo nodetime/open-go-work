@@ -89,3 +89,20 @@ export function latestAssessment(db: DatabaseSync): AssessmentRecord | undefined
     .get() as { checked_at: string; verdict: string; items_json: string } | undefined;
   return row && { checkedAt: row.checked_at, verdict: row.verdict, items: parseJson(row.items_json, "assessment.items_json latest") };
 }
+
+export interface ChannelCursor {
+  channel: string;
+  maxSeq: number;
+  ackedSeq: number;
+}
+
+export function listChannelCursors(db: DatabaseSync): ChannelCursor[] {
+  const rows = db
+    .prepare(
+      "SELECT c.channel AS channel, c.acked_seq AS acked_seq, " +
+        "COALESCE((SELECT MAX(i.seq) FROM stream_index i WHERE i.channel = c.channel), 0) AS max_seq " +
+        "FROM stream_cursor c ORDER BY c.channel",
+    )
+    .all() as { channel: string; acked_seq: number; max_seq: number }[];
+  return rows.map((row) => ({ channel: row.channel, maxSeq: row.max_seq, ackedSeq: row.acked_seq }));
+}

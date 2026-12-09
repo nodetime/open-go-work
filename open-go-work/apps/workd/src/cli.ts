@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { runDoctorCommand } from "./doctor/command.ts";
+import { runEnrollCommand } from "./identity/enroll.ts";
+import { runResetCommand, runStatusCommand } from "./identity/status.ts";
+import { runRunCommand } from "./link/run-command.ts";
 
 const EXIT_USAGE = 2;
-const USAGE = "usage: open-workd <command>\n\ncommands:\n  version    print the open-workd version\n  doctor     assess whether this machine can be taken over [--server URL] [--work-dir PATH] [--json]\n";
+const USAGE = "usage: open-workd <command>\n\ncommands:\n  version    print the open-workd version\n  doctor     assess whether this machine can be taken over [--server URL] [--work-dir PATH] [--json]\n  enroll     register this node --server URL --token TOKEN --name NAME [--work-dir PATH]\n  run        keep the control link to the server open\n  status     show node identity, assessment and stream cursors\n  reset      delete the local node identity --yes\n";
 
 function readVersion(): string {
   const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
@@ -18,6 +21,35 @@ const COMMANDS = new Map<string, (args: string[]) => void | Promise<void>>([
     "version",
     () => {
       console.log(readVersion());
+    },
+  ],
+  [
+    "enroll",
+    async (args) => {
+      process.exitCode = await runEnrollCommand(args);
+    },
+  ],
+  [
+    "run",
+    async (args) => {
+      process.exitCode = await runRunCommand(args, {
+        onReady: (stop) => {
+          process.once("SIGINT", stop);
+          process.once("SIGTERM", stop);
+        },
+      });
+    },
+  ],
+  [
+    "status",
+    (args) => {
+      process.exitCode = runStatusCommand(args);
+    },
+  ],
+  [
+    "reset",
+    (args) => {
+      process.exitCode = runResetCommand(args);
     },
   ],
   [

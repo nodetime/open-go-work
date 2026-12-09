@@ -1,0 +1,72 @@
+import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { AssessmentSchema } from "@ogw/workd-protocol";
+import { createSystemProbe } from "../doctor/probe.ts";
+import { runDoctor } from "../doctor/run.ts";
+import { loadIdentity } from "../identity/keys.ts";
+import { ensureLayout, resolveHome } from "../paths.ts";
+import { StreamLog } from "../streams/stream-log.ts";
+import { openDatabase } from "../store/db.ts";
+import { latestAssessment } from "../store/repos.ts";
+import { ControlLink, EXIT_FAILURE, type ControlLinkTiming } from "./control-link.ts";
+
+export const EXIT_USAGE = 1;
+export const RUN_USAGE = "usage: open-workd run\n";
+
+export interface RunDeps {
+  env?: NodeJS.ProcessEnv;
+  timing?: Partial<ControlLinkTiming>;
+  log?: (message: string) => void;
+  /** Receives a stop function so the caller (CLI signal handlers / tests) can request graceful exit. */
+  onReady?: (stop: () => void) => void;
+}
+
+function readVersion(): string {
+  const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
+  return manifest.version;
+}
+
+export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise<number> {
+  const log = deps.log ?? ((message: string) => void process.stderr.write(`${new Date().toISOString()} ${message}\n`));
+  try {
+    parseArgs({ args, options: {}, strict: true });
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${RUN_USAGE}`);
+    return EXIT_USAGE;
+  }
+  const layout = resolveHome(deps.env ?? process.env);
+  ensureLayout(layout);
+  const db = openDatabase(layout.dbFile);
+  const streams = new StreamLog(db, layout.streamsDir);
+  try {
+    const identity = loadIdentity(layout, db);
+    if (!identity) {
+      log("not enrolled; run `open-workd enroll` first");
+      return EXIT_FAILURE;
+    }
+    // Appends are only safe after recovery; do it before the link can serve stream.resume.
+    streams.recover();
+    const probe = createSystemProbe();
+    const link = new ControlLink({
+      identity,
+      layout,
+      db,
+      streams,
+      assess: () => runDoctor({ probe, workDir: process.cwd(), server: identity.serverUrl }),
+      latestAssessment: () => {
+        const stored = latestAssessment(db);
+        const parsed = stored && AssessmentSchema.safeParse({ verdict: stored.verdict, checked_at: stored.checkedAt, items: stored.items });
+        return parsed?.success ? parsed.data : undefined;
+      },
+      workdVersion: readVersion(),
+      timing: deps.timing,
+      log,
+    });
+    deps.onReady?.(() => link.stop());
+    return await link.run();
+  } finally {
+    // Close flushes pending stream writes before the DB goes away.
+    streams.close();
+    db.close();
+  }
+}
