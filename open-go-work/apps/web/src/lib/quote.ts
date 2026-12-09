@@ -32,7 +32,7 @@ export interface DrawShape {
 }
 
 /** 引用变体:判别字段,缺省按 from 回退(旧数据兼容)。 */
-export type QuoteVariant = "lines" | "text" | "element" | "note" | "draw"
+export type QuoteVariant = "lines" | "text" | "element" | "note" | "draw" | "file"
 
 /** 文件引用(原则一:圈划不转述;原则二:锚是语义坐标)。 */
 export interface FileQuote {
@@ -110,6 +110,9 @@ export function serializeQuotes(text: string, quotes: FileQuote[]): string {
     if (v === "lines") {
       const body = clipText(q.text).split("\n").map((l) => `> ${l}`).join("\n")
       blocks.push(`(引用 ${q.path} 第 ${q.from}-${q.to} 行,请用 Read 工具查看原文)\n${body}`)
+    } else if (v === "file") {
+      // 整文件引用(项目空间拖入):只有 path,无行段无引文——CC 自己 Read
+      blocks.push(`(引用 ${q.path} 整个文件,请用 Read 工具查看原文)`)
     } else if (v === "text") {
       const body = clipText(q.text).split("\n").map((l) => `> ${l}`).join("\n")
       blocks.push(`(引用 ${q.path} 预览选中,请用 Read 工具查看原文)\n${body}`)
@@ -131,6 +134,7 @@ export function serializeQuotes(text: string, quotes: FileQuote[]): string {
  *  内容行取 + 不取 *——只认「块头后紧跟 > 行」的完整形态:
  *  正文里单独一行括号注记(后面没有 > 行)不匹配,嵌套误伤面收窄到零。 */
 const LINES_RE = /\(引用 ([^)]+?) 第 (\d+)-(\d+) 行,请用 Read 工具查看原文\)\n((?:> .*(?:\n|$))+)/g
+const FILE_RE = /\(引用 ([^)]+?) 整个文件,请用 Read 工具查看原文\)/g
 const TEXT_RE = /\(引用 ([^)]+?) 预览选中,请用 Read 工具查看原文\)\n((?:> .*(?:\n|$))+)/g
 const ELEMENT_RE = /\(引用 ([^)]+?) 网页元素 <([^>]*)>,请按片段与样式修改\)\n((?:> .*(?:\n|$))+)/g
 const NOTE_RE = /\(注释 ([^)]+?) 共 (\d+) 条\)\n((?:> .*(?:\n|$))+)/g
@@ -167,6 +171,7 @@ export function extractQuotes(prompt: string): { clean: string; quotes: FileQuot
   let s = prompt
   // 旧格式(lines/text)不写 variant 字段:variantOf 按 from 回退,P0 深等测试保持
   s = strip(s, LINES_RE, (m) => ({ path: m[1], from: Number(m[2]), to: Number(m[3]), text: unquote(m[4]) }))
+  s = strip(s, FILE_RE, (m) => ({ path: m[1], from: 0, to: 0, text: "", variant: "file" as const }))
   s = strip(s, TEXT_RE, (m) => ({ path: m[1], from: 0, to: 0, text: unquote(m[2]) }))
   s = strip(s, ELEMENT_RE, (m) => {
     const raw = unquote(m[3])
@@ -233,6 +238,7 @@ export function quoteLabel(q: FileQuote): string {
   if (v === "element") return `${name}·元素`
   if (v === "note") return `${name}·注释`
   if (v === "draw") return `${name}·圈选`
+  if (v === "file") return name
   return q.from === q.to ? `${name}:${q.from}` : `${name}:${q.from}-${q.to}`
 }
 
@@ -242,6 +248,7 @@ export function quoteIcon(q: FileQuote): string {
   if (v === "element") return "🧲"
   if (v === "note") return "📝"
   if (v === "draw") return "✏️"
+  if (v === "file") return "📎"
   return "📄"
 }
 
@@ -252,6 +259,7 @@ export function quoteSource(q: FileQuote): string {
   if (v === "element") return `网页元素 <${q.cls ?? "?"}>`
   if (v === "note") return `元素 <${q.cls ?? "?"}> 上的注释`
   if (v === "draw") return `页面圈选 ${q.shapes?.length ?? 0} 处`
+  if (v === "file") return "从项目空间拖入的文件引用"
   return `源码第 ${q.from}-${q.to} 行`
 }
 

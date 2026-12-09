@@ -53,6 +53,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
   } = chat
 
   const [projMenu, setProjMenu] = useState(false)
+  // 项目空间文件拖到输入卡上(引用落点):dragover 高亮,drop 转 chip
+  const [fileDragOver, setFileDragOver] = useState(false)
   // 事件桥接线(B5,§5.2):消息流 file:line 链接 / 引用 chip 广播
   // ogw:open-file → 开文件面板 + 目标暂存下传(FilePanel 挂载后 openAt
   // 跳转)。必须在页面级监听再以 props 下传——面板是 filesOpen 条件挂载,
@@ -279,11 +281,38 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         <div
           className={
             "relative rounded-2xl border bg-card py-1.5 focus-within:border-primary/50 transition-colors " +
-            (sessionMode === "plan" ? "border-amber-500/60" : "border-input")}
-          onDragOver={(e) => e.preventDefault()}
+            (fileDragOver ? "border-primary bg-primary/5"
+             : sessionMode === "plan" ? "border-amber-500/60" : "border-input")}
+          onDragOver={(e) => {
+            e.preventDefault()
+            if (e.dataTransfer.types.includes("application/x-ogw-file-paths")) {
+              e.dataTransfer.dropEffect = "copy"
+              setFileDragOver(true)
+            }
+          }}
+          onDragLeave={() => setFileDragOver(false)}
           onDrop={(e) => {
             e.preventDefault()
-            stageFromDataTransfer(e.dataTransfer)
+            setFileDragOver(false)
+            // 项目空间拖入(ogw MIME)优先:转引用 chip(CC 自己 Read,精准提示词);
+            // 否则是本地系统文件,走原有上传路径
+            const raw = e.dataTransfer.getData("application/x-ogw-file-paths")
+            let handled = false
+            if (raw) {
+              try {
+                const paths = JSON.parse(raw)
+                if (Array.isArray(paths) && paths.every((p) => typeof p === "string")) {
+                  setQuotes((qs) => [
+                    ...qs,
+                    ...paths
+                      .filter((p) => !qs.some((q) => q.path === p && q.variant === "file"))
+                      .map((p) => ({ path: p, from: 0, to: 0, text: "", variant: "file" as const })),
+                  ])
+                  handled = true
+                }
+              } catch { /* 坏负载当没拖,落回上传路径 */}
+            }
+            if (!handled) stageFromDataTransfer(e.dataTransfer)
           }}
         >
           <InputResizeBar

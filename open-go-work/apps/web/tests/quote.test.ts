@@ -39,6 +39,16 @@ test("往返不变式:extract(serialize(text, quotes)) 深等于原输入", () =
       text: "特殊字符 🎉 `code` **粗体** …—~",
       quotes: [codeQuote("> 手打引用行\n(引用 fake.py 第 1-1 行,请用 Read 工具查看原文)\n空行也吃:\n\n结尾")],
     },
+    // 整文件引用(项目空间拖入):无行段无引文;混排时反解按类型分段收集
+    // (同类型内保序),故行段在前、file 在后与收集序一致
+    {
+      text: "改这个文件",
+      quotes: [
+        codeQuote("第一行\n第二行"),
+        { path: "src/lib/quote.ts", from: 0, to: 0, text: "", variant: "file" },
+      ],
+    },
+    { text: "", quotes: [{ path: "deliver/a.md", from: 0, to: 0, text: "", variant: "file" }] },
   ]
   for (const g of groups) {
     assert.deepEqual(extractQuotes(serializeQuotes(g.text, g.quotes)), {
@@ -46,6 +56,18 @@ test("往返不变式:extract(serialize(text, quotes)) 深等于原输入", () =
       quotes: g.quotes,
     })
   }
+})
+
+test("整文件引用头格式:拖入文件无引文块,头行自含 Read 指令", () => {
+  const q: FileQuote = { path: "src/api/routes.py", from: 0, to: 0, text: "", variant: "file" }
+  assert.equal(
+    serializeQuotes("看下这个", [q]),
+    "看下这个\n(引用 src/api/routes.py 整个文件,请用 Read 工具查看原文)",
+  )
+  // chip:文件名 + 📎 + 拖入来源
+  assert.equal(quoteLabel(q), "routes.py")
+  assert.equal(quoteIcon(q), "📎")
+  assert.equal(quoteSource(q), "从项目空间拖入的文件引用")
 })
 
 test("行号引用头格式:块追加在文本后,每行前缀 \"> \"", () => {
