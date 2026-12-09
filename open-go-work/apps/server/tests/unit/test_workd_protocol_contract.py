@@ -64,13 +64,16 @@ def test_should_have_generated_model_when_schema_defines_named_type() -> None:
     assert not missing, f"schema 定义缺少生成模型: {missing}"
 
 
-def _ts_block(export_name: str) -> dict[str, int | float]:
+def _ts_block(export_name: str) -> dict[str, int | float | str]:
     match = re.search(rf"export const {export_name} = \{{(.*?)\}} as const;", CONSTANTS_TS, re.S)
     assert match, f"constants.ts 缺少 {export_name}"
-    values: dict[str, int | float] = {}
+    values: dict[str, int | float | str] = {}
     for key, expr in re.findall(r"^\s*(\w+):\s*([^,\n]+),", match.group(1), re.M):
         mib = re.fullmatch(r"(\d+) \* MIB", expr.strip())
-        if mib:
+        string = re.fullmatch(r'"([^"]*)"', expr.strip())
+        if string:
+            values[key] = string.group(1)
+        elif mib:
             values[key] = int(mib.group(1)) * protocol.MIB
         else:
             values[key] = float(expr) if "." in expr else int(expr)
@@ -129,4 +132,12 @@ def test_should_match_ts_when_comparing_error_codes() -> None:
         "assessmentNotPassed": protocol.ERROR_ASSESSMENT_NOT_PASSED,
         "dockerUnavailable": protocol.ERROR_DOCKER_UNAVAILABLE,
         "deployFailed": protocol.ERROR_DEPLOY_FAILED,
+    }
+
+
+def test_should_match_ts_when_comparing_doctor_fake_markers() -> None:
+    # 生产拒绝靠识别这两个标记;任一侧改名而另一侧未跟,默认配置会静默放行伪造评估
+    assert _ts_block("DOCTOR_FAKE") == {
+        "capability": protocol.DOCTOR_FAKE_CAPABILITY,
+        "itemId": protocol.DOCTOR_FAKE_ITEM_ID,
     }

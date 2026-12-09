@@ -33,7 +33,9 @@ from modules.workd.application.rpc import (
 from modules.workd.application.stream_ack import ChannelAckState
 from modules.workd.domain.handshake import MS_PER_SECOND, HandshakeRejected, verify_auth
 from modules.workd.domain.node import (
+    NODE_REPORTABLE_STATES,
     assessment_items_json,
+    cap_reported_state,
     compute_verdict,
     has_doctor_fake_item,
 )
@@ -71,6 +73,7 @@ NONCE_BYTES = 32
 ACK_BATCH_SIZE = 64
 ACK_INTERVAL_SECONDS = 1.0
 METHOD_STREAM_RESUME = "stream.resume"
+METHOD_NODE_HELLO = "node.hello"
 STATE_RUNNING = "running"
 STATE_WAITING = "waiting"
 REJECT_MESSAGE = "authentication failed"
@@ -90,6 +93,8 @@ class SessionConfig:
 class _Context:
     link: NodeLink
     channels: dict[str, ChannelAckState]
+    # 本连接是否已完成 node.hello:之前的任何方法都拒绝,版本与伪造评估闸门不可绕过
+    hello_done: bool = False
 
 
 Handler = Callable[["NodeSessionHandler", _Context, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -122,7 +127,7 @@ class NodeSessionHandler:
         self._monotonic = monotonic
         self._allow_doctor_fake = allow_doctor_fake
         self._handlers: dict[str, Handler] = {
-            "node.hello": NodeSessionHandler._on_hello,
+            METHOD_NODE_HELLO: NodeSessionHandler._on_hello,
             "node.heartbeat": NodeSessionHandler._on_heartbeat,
             "session.output": NodeSessionHandler._on_session_output,
         }
@@ -132,7 +137,7 @@ class NodeSessionHandler:
             link = await self._handshake(conn)
             if link is None:
                 return
-            await self._registry.register(link)
+            # 注册推迟到 hello 成功:未通过版本/评估闸门的连接不对外可见,也收不到控制面请求
             ctx = _Context(link, {})
             flusher = asyncio.create_task(self._ack_flusher(ctx))
             try:
@@ -207,6 +212,10 @@ class NodeSessionHandler:
         request_id = message.id if isinstance(message, Request) else None
         handler = self._handlers.get(message.method)
         try:
+            if not ctx.hello_done and message.method != METHOD_NODE_HELLO:
+                raise RpcFailure(
+                    ERROR_INVALID_REQUEST, "node.hello required before other methods", close=True
+                )
             if handler is None:
                 raise RpcFailure(ERROR_METHOD_NOT_FOUND, f"method not found: {message.method}")
             result = await handler(self, ctx, message.params)
@@ -260,14 +269,19 @@ class NodeSessionHandler:
             verdict.value,
             assessment_items_json(hello.assessment.items),
         )
+        if not ctx.hello_done:
+            ctx.hello_done = True
+            await self._registry.register(ctx.link)
         result = NodeHelloResult(accepted=True, server_time=self._now_ms())
         return result.model_dump(mode="json")
 
     async def _on_heartbeat(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
         heartbeat = _parse_params(NodeHeartbeatParams, params)
-        self._store.mark_heartbeat(
-            ctx.link.node_id, state=heartbeat.state.value, now=self._clock()
-        )
+        reported = heartbeat.state.value
+        if reported not in NODE_REPORTABLE_STATES:
+            raise RpcFailure(ERROR_INVALID_PARAMS, f"state not reportable by node: {reported}")
+        state = cap_reported_state(reported, self._store.latest_verdict(ctx.link.node_id))
+        self._store.mark_heartbeat(ctx.link.node_id, state=state, now=self._clock())
         return {"ok": True}
 
     async def _on_session_output(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:

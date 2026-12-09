@@ -25,6 +25,8 @@ export class FakeControlPlane {
   publicKeyBase64 = "";
   /** When set, node.hello is answered with this error and the socket closes 1008 (like a version mismatch). */
   helloError: { code: number; message: string } | undefined;
+  /** When true, node.hello is recorded but never answered (a server stuck after the handshake). */
+  helloSilent = false;
   authResults: boolean[] = [];
   authFrames: Frame[] = [];
   connections: WebSocket[] = [];
@@ -123,7 +125,7 @@ export class FakeControlPlane {
         socket.close(1008);
         return;
       }
-      if (frame.method === "node.hello" && typeof frame.id === "string") {
+      if (frame.method === "node.hello" && typeof frame.id === "string" && !this.helloSilent) {
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { accepted: true, server_time: Date.now() } }));
       }
       this.received.push(frame);

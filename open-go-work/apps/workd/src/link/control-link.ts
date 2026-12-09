@@ -28,6 +28,7 @@ import { backoffDelayMs, type BackoffOptions } from "./backoff.ts";
 import {
   handleRequest,
   JSONRPC_INTERNAL_ERROR,
+  JSONRPC_INVALID_REQUEST,
   RpcError,
   type HandlerContext,
   type HandlerOutcome,
@@ -47,6 +48,8 @@ const CLOSE_NORMAL = 1000;
 // Server close code when a newer connection for the same node took over.
 export const CLOSE_REPLACED = 4000;
 const WORKD_VERSION_FALLBACK = "0.0.0";
+const STATE_RUNNING = "running";
+const STATE_WAITING = "waiting";
 
 export interface ControlLinkTiming {
   heartbeatIntervalMs: number;
@@ -105,6 +108,22 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+class ConnectionClosedError extends Error {
+  constructor() {
+    super("connection closed before a response arrived");
+  }
+}
+
+interface PendingResponse {
+  resolve: (message: unknown) => void;
+  reject: (error: Error) => void;
+}
+
+/** Heartbeat state: a node whose latest assessment is blocked cannot take work, so it reports waiting. */
+function heartbeatState(assessment: Assessment | undefined): string {
+  return assessment?.verdict === "blocked" ? STATE_WAITING : STATE_RUNNING;
 }
 
 class HelloRefusedError extends Error {
@@ -180,7 +199,7 @@ export class ControlLink {
       const socket = new WebSocket(url, { handshakeTimeout: this.timing.handshakeTimeoutMs });
       this.activeSocket = socket;
       const timers: NodeJS.Timeout[] = [];
-      const pendingResponses = new Map<string, (message: unknown) => void>();
+      const pendingResponses = new Map<string, PendingResponse>();
       let established = false;
       let ready = false;
       let awaitingPong = false;
@@ -207,6 +226,9 @@ export class ControlLink {
           clearTimeout(timer);
         }
         this.activeSocket = undefined;
+        // Nothing can answer on a closed socket; fail waiters now instead of leaking them forever.
+        for (const pending of pendingResponses.values()) pending.reject(new ConnectionClosedError());
+        pendingResponses.clear();
         resolve(end);
       };
 
@@ -227,7 +249,7 @@ export class ControlLink {
       const request = (method: string, params: unknown): Promise<unknown> =>
         new Promise((done, fail) => {
           const id = randomUUID();
-          pendingResponses.set(id, done);
+          pendingResponses.set(id, { resolve: done, reject: fail });
           send({ jsonrpc: "2.0", id, method, params }).catch((error: unknown) => {
             pendingResponses.delete(id);
             fail(error);
@@ -236,6 +258,12 @@ export class ControlLink {
 
       const sendHello = async (): Promise<void> => {
         const assessment = this.options.latestAssessment() ?? (await this.options.assess());
+        // A server that finished the handshake but never answers hello would otherwise park the node forever.
+        const helloTimer = setTimeout(() => {
+          this.log("hello response timed out");
+          socket.terminate();
+        }, this.timing.handshakeTimeoutMs);
+        timers.push(helloTimer);
         const response = await request("node.hello", {
           protocol_version: PROTOCOL_VERSION,
           workd_version: this.options.workdVersion ?? WORKD_VERSION_FALLBACK,
@@ -246,6 +274,7 @@ export class ControlLink {
           channels: this.options.streams.channels().map((channel) => ({ channel, max_seq: this.options.streams.maxSeq(channel) })),
           assessment,
         });
+        clearTimeout(helloTimer);
         const success = SuccessResponseSchema.safeParse(response);
         if (!success.success || !NodeHelloResultSchema.safeParse(success.data.result).success) {
           const parsedError = ErrorResponseSchema.safeParse(response);
@@ -255,11 +284,21 @@ export class ControlLink {
           throw new Error("unexpected hello response");
         }
         established = true;
-        this.startHeartbeat(timers, sendQuietly);
+        this.startHeartbeat(timers, sendQuietly, assessment);
       };
 
       const processRequest = async (id: string, method: string, params: unknown): Promise<void> => {
         const receipt = getReceipt(this.options.db, id);
+        if (receipt && receipt.method !== method) {
+          // Same id, different command: replaying the old result would silently skip this one.
+          this.log(`request id reused for ${method} (recorded for ${receipt.method}); refusing`);
+          sendQuietly({
+            jsonrpc: "2.0",
+            id,
+            error: { code: JSONRPC_INVALID_REQUEST, message: `request id already used for a different method` },
+          });
+          return;
+        }
         if (receipt) {
           // Idempotency: a replayed id returns the recorded outcome without re-executing the action.
           sendQuietly({ jsonrpc: "2.0", id, ...(JSON.parse(receipt.resultJson) as object) });
@@ -277,7 +316,11 @@ export class ControlLink {
               ? { error: { code: error.code, message: error.message } }
               : { error: { code: JSONRPC_INTERNAL_ERROR, message: `internal error handling ${method}` } };
         }
-        putReceipt(this.options.db, { requestId: id, method, resultJson: JSON.stringify(payload) });
+        // Only final outcomes are recorded. An internal error (including a replay cut short by a disconnect)
+        // is transient, so a retry of the same id must run again rather than get the failure back forever.
+        if (!("error" in payload) || payload.error.code !== JSONRPC_INTERNAL_ERROR) {
+          putReceipt(this.options.db, { requestId: id, method, resultJson: JSON.stringify(payload) });
+        }
         try {
           await send({ jsonrpc: "2.0", id, ...payload });
         } catch (error) {
@@ -358,7 +401,7 @@ export class ControlLink {
         const waiter = responseId === null ? undefined : pendingResponses.get(responseId);
         if (waiter && responseId !== null) {
           pendingResponses.delete(responseId);
-          waiter(frame);
+          waiter.resolve(frame);
           return;
         }
         this.log("dropping unrecognised frame");
@@ -431,14 +474,16 @@ export class ControlLink {
     socket.close(CLOSE_NORMAL);
   }
 
-  private startHeartbeat(timers: NodeJS.Timeout[], sendQuietly: (frame: unknown) => void): void {
+  private startHeartbeat(timers: NodeJS.Timeout[], sendQuietly: (frame: unknown) => void, helloAssessment: Assessment): void {
     const beat = (): void => {
       const config = readConfigSafely(this.options.layout, (message) => this.log(message));
+      // Re-read every beat: node.assess stores a newer assessment that may flip the node in or out of waiting.
+      const latest = this.options.latestAssessment() ?? helloAssessment;
       sendQuietly({
         jsonrpc: "2.0",
         method: "node.heartbeat",
         params: {
-          state: "running",
+          state: heartbeatState(latest),
           active_channels: 0,
           max_concurrency: config.max_concurrency ?? DEFAULT_MAX_CONCURRENCY,
           load: loadavg() as [number, number, number],

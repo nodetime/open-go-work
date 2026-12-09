@@ -2,6 +2,8 @@
 
 节点用 OPEN_WORKD_DOCTOR_FAKE=ready 绕过 doctor(CI 无 Docker 时真实评估会 blocked);
 控制面须显式开启 workd_allow_doctor_fake 才接受,这是该开关的唯一合法使用场景。
+节点进程退出(stale)后再启动一次并再次 assess + stream.resume:回执跨进程持久,
+请求 id 必须全局唯一,重启后的命令才会真正执行而不是命中旧回执。
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -193,6 +196,55 @@ def _nodes(plane: ControlPlane) -> list[dict[str, Any]]:
     return list(response.json())
 
 
+@contextmanager
+def _node_process(env: dict[str, str]) -> Iterator[subprocess.Popen[str]]:
+    node = subprocess.Popen(
+        ["node", str(CLI), "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        yield node
+    finally:
+        node.terminate()
+        try:
+            node.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            node.kill()
+            node.wait(timeout=5)
+        for pipe in (node.stdout, node.stderr):
+            if pipe is not None:
+                pipe.close()
+
+
+def _wait_running(plane: ControlPlane, node_id: int) -> None:
+    def running() -> dict[str, Any] | None:
+        for item in _nodes(plane):
+            if item["id"] == node_id and item["online"] and item["state"] == "running":
+                return item
+        return None
+
+    _wait_until(running, ONLINE_TIMEOUT_SEC, "node online and running")
+
+
+def _wait_stale(plane: ControlPlane, node_id: int) -> None:
+    def stale() -> dict[str, Any] | None:
+        for item in _nodes(plane):
+            if item["id"] == node_id and item["state"] == "stale" and not item["online"]:
+                return item
+        return None
+
+    _wait_until(stale, STALE_TIMEOUT_SEC, "node stale after process exit")
+
+
+def _assess(plane: ControlPlane, node_id: int) -> dict[str, Any]:
+    response = httpx.post(
+        f"{plane.base_url}/api/workd/nodes/{node_id}/assess",
+        headers={"X-Admin-Key": ADMIN_KEY}, timeout=30,
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
 def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_real_server(
     control_plane: ControlPlane, tmp_path: Path
 ) -> None:
@@ -225,18 +277,8 @@ def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_re
     )
     assert seeded.returncode == 0, seeded.stderr
 
-    node = subprocess.Popen(
-        ["node", str(CLI), "run"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        def running() -> dict[str, Any] | None:
-            for item in _nodes(control_plane):
-                if item["id"] == node_id and item["online"] and item["state"] == "running":
-                    return item
-            return None
-
-        _wait_until(running, ONLINE_TIMEOUT_SEC, "node online and running")
+    with _node_process(env):
+        _wait_running(control_plane, node_id)
 
         resumed = control_plane.call(
             "stream.resume", node_id, {"channel": CHANNEL, "after_seq": 0}
@@ -249,27 +291,20 @@ def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_re
         )
         assert acked == SEED_LINES
 
-        assessed = httpx.post(
-            f"{control_plane.base_url}/api/workd/nodes/{node_id}/assess", headers=admin, timeout=30
+        assessed = _assess(control_plane, node_id)
+        assert assessed["verdict"] == "ready"
+        assert [item["id"] for item in assessed["items"]] == ["doctor_fake"]
+
+    _wait_stale(control_plane, node_id)
+
+    # 重启后同一节点再次被请求:命令回执跨进程持久,若请求 id 每连接从头计数,
+    # 这里的 assess 会拿到上一轮 stream.resume 的旧回执(502),resume 也不会真正重放
+    with _node_process(env):
+        _wait_running(control_plane, node_id)
+        reassessed = _assess(control_plane, node_id)
+        assert reassessed["verdict"] == "ready"
+        assert [item["id"] for item in reassessed["items"]] == ["doctor_fake"]
+        resumed_again = control_plane.call(
+            "stream.resume", node_id, {"channel": CHANNEL, "after_seq": 0}
         )
-        assert assessed.status_code == 200, assessed.text
-        assert assessed.json()["verdict"] == "ready"
-        assert [item["id"] for item in assessed.json()["items"]] == ["doctor_fake"]
-    finally:
-        node.terminate()
-        try:
-            node.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            node.kill()
-            node.wait(timeout=5)
-        for pipe in (node.stdout, node.stderr):
-            if pipe is not None:
-                pipe.close()
-
-    def stale() -> dict[str, Any] | None:
-        for item in _nodes(control_plane):
-            if item["id"] == node_id and item["state"] == "stale" and not item["online"]:
-                return item
-        return None
-
-    _wait_until(stale, STALE_TIMEOUT_SEC, "node stale after process exit")
+        assert resumed_again == {"replayed": SEED_LINES}

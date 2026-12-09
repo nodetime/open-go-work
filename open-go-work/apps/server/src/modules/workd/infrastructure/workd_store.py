@@ -194,6 +194,18 @@ class SqliteWorkdStore:
     def mark_heartbeat(self, node_id: int, *, state: str, now: datetime) -> None:
         self._update_node(node_id, state=state, last_heartbeat_at=now)
 
+    def set_state(self, node_id: int, state: str) -> None:
+        self._update_node(node_id, state=state)
+
+    def latest_verdict(self, node_id: int) -> str | None:
+        with Session(self._engine) as session:
+            return session.scalars(
+                select(WorkdAssessmentRow.verdict)
+                .where(WorkdAssessmentRow.node_id == node_id)
+                .order_by(WorkdAssessmentRow.id.desc())
+                .limit(1)
+            ).first()
+
     def save_assessment(
         self, node_id: int, checked_at: datetime, verdict: str, items_json: str
     ) -> None:

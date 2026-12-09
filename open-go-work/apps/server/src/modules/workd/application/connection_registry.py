@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import asyncio
-import itertools
 import logging
+import uuid
 from typing import Any, Final
 
 from modules.workd.application.rpc import encode_request
@@ -24,7 +24,6 @@ class NodeLink:
         self._send_lock = asyncio.Lock()
         self._pending: dict[str, asyncio.Future[Any]] = {}
         self._pending_methods: dict[str, str] = {}
-        self._request_seq = itertools.count(1)
 
     async def send_text(self, text: str) -> None:
         async with self._send_lock:
@@ -36,8 +35,11 @@ class NodeLink:
     async def close(self, code: int) -> None:
         await self._conn.close(code)
 
-    def next_request_id(self) -> str:
-        return f"s{next(self._request_seq)}"
+    @staticmethod
+    def next_request_id() -> str:
+        # 全局唯一而非每连接计数:节点的命令回执按 id 持久化、跨重连/重启存活,
+        # 每连接从 s1 重来的 id 会撞上旧回执,被当作重放而不执行
+        return uuid.uuid4().hex
 
     def add_pending(self, request_id: str, method: str) -> asyncio.Future[Any]:
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()

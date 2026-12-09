@@ -1,0 +1,5 @@
+{
+  "verdict": "ready",
+  "checked_at": "2026-12-10T08:00:00.000Z",
+  "items": [{ "id": "doctor_fake", "level": "soft", "ok": true, "detail": "test-only fake" }]
+}

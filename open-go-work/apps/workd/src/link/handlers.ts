@@ -17,6 +17,7 @@ import type { StreamLog } from "../streams/stream-log.ts";
 import { appendAudit, saveAssessment } from "../store/repos.ts";
 import { mergeConfig, type NodeConfig } from "./node-config.ts";
 
+export const JSONRPC_INVALID_REQUEST = -32600;
 export const JSONRPC_METHOD_NOT_FOUND = -32601;
 export const JSONRPC_INVALID_PARAMS = -32602;
 export const JSONRPC_INTERNAL_ERROR = -32603;

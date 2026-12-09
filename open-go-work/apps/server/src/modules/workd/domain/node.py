@@ -9,9 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from modules.workd.domain.protocol import DOCTOR_FAKE_ITEM_ID
-from modules.workd.domain.protocol_gen import Item, Item1, Level, Verdict
+from modules.workd.domain.protocol_gen import Item, Item1, Level, NodeState, Verdict
 
 ED25519_PUBLIC_KEY_BYTES = 32
+
+# 节点心跳可自报的状态;stale/disabled/pending 等由控制面推导,节点不得自报
+NODE_REPORTABLE_STATES = frozenset(
+    {NodeState.running.value, NodeState.waiting.value, NodeState.degraded.value}
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +96,23 @@ def compute_verdict(items: Iterable[Item | Item1]) -> Verdict:
     if failed:
         return Verdict.conditional
     return Verdict.ready
+
+
+def state_after_assessment(current: str, verdict: Verdict) -> str:
+    """评估结论决定能否接活:blocked => waiting;通过的评估把 waiting 放回 running,
+    其余节点自报状态(如 degraded)保留,由下一次心跳继续更新。"""
+    if verdict is Verdict.blocked:
+        return NodeState.waiting.value
+    if current == NodeState.waiting.value:
+        return NodeState.running.value
+    return current
+
+
+def cap_reported_state(reported: str, latest_verdict: str | None) -> str:
+    """心跳自报状态不得越过最近评估允许的上限:最近评估 blocked 时一律保持 waiting。"""
+    if latest_verdict == Verdict.blocked.value:
+        return NodeState.waiting.value
+    return reported
 
 
 def has_doctor_fake_item(items: Iterable[Item | Item1]) -> bool:

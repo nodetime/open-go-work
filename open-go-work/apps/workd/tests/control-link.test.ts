@@ -16,6 +16,11 @@ import { FakeControlPlane, type Frame } from "./fake-control-plane.ts";
 
 const NODE_ID = 7;
 const ASSESSMENT: Assessment = { verdict: "ready", checked_at: "2026-12-10T00:00:00.000Z", items: [] };
+const BLOCKED: Assessment = {
+  verdict: "blocked",
+  checked_at: "2026-12-10T00:00:00.000Z",
+  items: [{ id: "docker", level: "hard", ok: false, detail: "not found" }],
+};
 const FAST = { heartbeatIntervalMs: 40, pingIntervalMs: 5000, handshakeTimeoutMs: 2000 };
 
 interface Rig {
@@ -343,6 +348,83 @@ test("should execute once when the same id is retried on a new connection while 
     release();
     await until(() => responsesTo(rig.plane, "slow-1").length === 1);
     assert.equal(rig.assessCalls, 1);
+    link.stop();
+    await done;
+  });
+});
+
+test("should report waiting in heartbeats when the latest assessment is blocked", async () => {
+  await withRig(async (rig) => {
+    const link = rig.link({ latestAssessment: () => BLOCKED });
+    const done = link.run();
+    const beat = await rig.plane.waitFor((frame) => frame.method === "node.heartbeat");
+    assert.equal((beat.params as Frame).state, "waiting");
+    link.stop();
+    await done;
+  });
+});
+
+test("should refuse with invalid-request and not replay when a recorded id arrives with another method", async () => {
+  await withRig(async (rig) => {
+    rig.streams.append("ch-a", "x");
+    const link = rig.link();
+    const done = link.run();
+    await rig.plane.waitFor(isHello);
+    rig.plane.sendRequest("same-1", "node.assess");
+    await until(() => responsesTo(rig.plane, "same-1").length === 1);
+    rig.plane.sendRequest("same-1", "stream.resume", { channel: "ch-a", after_seq: 0 });
+    await until(() => responsesTo(rig.plane, "same-1").length === 2);
+    const second = responsesTo(rig.plane, "same-1")[1]!;
+    assert.equal((second.error as Frame).code, -32600);
+    assert.equal(second.result, undefined);
+    link.stop();
+    await done;
+  });
+});
+
+test("should execute again when an id whose first attempt failed internally is retried", async () => {
+  await withRig(async (rig) => {
+    const link = rig.link({
+      assess: async () => {
+        rig.assessCalls += 1;
+        if (rig.assessCalls === 1) throw new Error("probe crashed");
+        return ASSESSMENT;
+      },
+    });
+    const done = link.run();
+    await rig.plane.waitFor(isHello);
+    rig.plane.sendRequest("retry-1", "node.assess");
+    await until(() => responsesTo(rig.plane, "retry-1").length === 1);
+    assert.equal((responsesTo(rig.plane, "retry-1")[0]!.error as Frame).code, -32603);
+    rig.plane.sendRequest("retry-1", "node.assess");
+    await until(() => responsesTo(rig.plane, "retry-1").length === 2);
+    assert.deepEqual(responsesTo(rig.plane, "retry-1")[1]!.result, ASSESSMENT);
+    assert.equal(rig.assessCalls, 2);
+    link.stop();
+    await done;
+  });
+});
+
+test("should drop the connection and reconnect when hello gets no answer within the handshake timeout", async () => {
+  await withRig(async (rig) => {
+    rig.plane.helloSilent = true;
+    const link = rig.link({ sleep: async () => undefined, timing: { ...FAST, handshakeTimeoutMs: 150 } });
+    const done = link.run();
+    await until(() => rig.plane.connectionCount >= 2);
+    assert.ok(rig.logs.includes("hello response timed out"));
+    link.stop();
+    assert.equal(await done, 0);
+  });
+});
+
+test("should fail the pending hello when the connection closes before the answer", async () => {
+  await withRig(async (rig) => {
+    rig.plane.helloSilent = true;
+    const link = rig.link({ sleep: async () => undefined });
+    const done = link.run();
+    await rig.plane.waitFor(isHello);
+    rig.plane.latest().terminate();
+    await until(() => rig.logs.some((line) => line.startsWith("hello failed: connection closed")));
     link.stop();
     await done;
   });

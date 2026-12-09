@@ -26,6 +26,7 @@ from modules.workd.domain.node import (
     compute_verdict,
     decode_public_key,
     has_doctor_fake_item,
+    state_after_assessment,
 )
 from modules.workd.domain.ports import NodeConnection, WorkdStore
 from modules.workd.domain.protocol import (
@@ -150,6 +151,10 @@ class WorkdService:
         self._store.save_assessment(
             node_id, result.checked_at, verdict.value, assessment_items_json(result.items)
         )
+        # 重新读取:评估期间心跳可能已改过状态,以落库时的当前值为推导起点
+        node = self._store.get_node(node_id)
+        if node is not None:
+            self._store.set_state(node_id, state_after_assessment(node.state, verdict))
         return result.model_copy(update={"verdict": verdict})
 
     async def serve_connection(self, conn: NodeConnection) -> None:

@@ -44,6 +44,10 @@ from modules.workd.infrastructure.workd_store import WorkdAssessmentRow, WorkdNo
 ADMIN = {"X-Admin-Key": "k"}
 SERVER_ROOT = Path(__file__).resolve().parents[2]
 T0 = datetime(2026, 12, 10, 8, 0, 0, tzinfo=UTC)
+DOCTOR_FAKE_FIXTURE = (
+    SERVER_ROOT.parent.parent
+    / "packages/workd-protocol/fixtures/valid/Assessment.doctor-fake.json"
+)
 
 
 class FakeClock:
@@ -149,6 +153,14 @@ class Env:
     def online(self, node: Node) -> Iterator[WebSocketTestSession]:
         with self.connect(node) as ws:
             assert ws.receive_json() == {"type": "ready", "node_id": node.node_id}
+            yield ws
+
+    @contextmanager
+    def live(self, node: Node, **hello: Any) -> Iterator[WebSocketTestSession]:
+        """握手 + 成功 hello:控制面只对 hello 过的连接放行其他方法并登记在线。"""
+        with self.online(node) as ws:
+            reply = rpc(ws, "hello-1", "node.hello", hello_params(**hello))
+            assert reply["result"]["accepted"] is True, reply
             yield ws
 
 
@@ -407,7 +419,7 @@ def test_should_mark_waiting_when_hello_assessment_blocked(env: Env) -> None:
 
 
 def test_should_update_heartbeat_and_state_when_heartbeat_received(env: Env) -> None:
-    with env.online(env.enroll()) as ws:
+    with env.live(env.enroll()) as ws:
         env.clock.advance(30)
         reply = rpc(ws, "h1", "node.heartbeat", {
             "active_channels": 0, "load": [0.1, 0.2, 0.3], "max_concurrency": 2,
@@ -420,13 +432,63 @@ def test_should_update_heartbeat_and_state_when_heartbeat_received(env: Env) -> 
     assert str(beat).startswith("2026-12-10 08:00:30")
 
 
-def test_should_return_32601_when_method_unknown(env: Env) -> None:
+def heartbeat_params(state: str) -> dict[str, Any]:
+    return {"active_channels": 0, "load": [0.1, 0.2, 0.3], "max_concurrency": 2, "state": state}
+
+
+def node_state(env: Env) -> str:
+    with env.engine.connect() as conn:
+        return str(conn.execute(sa.text("SELECT state FROM workd_node")).scalar_one())
+
+
+def test_should_reject_with_32600_and_close_when_request_sent_before_hello(env: Env) -> None:
     with env.online(env.enroll()) as ws:
+        reply = rpc(ws, "h1", "node.heartbeat", heartbeat_params("running"))
+        assert reply["error"]["code"] == -32600
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+
+
+def test_should_close_without_touching_state_when_heartbeat_notification_precedes_hello(
+    env: Env,
+) -> None:
+    with env.online(env.enroll()) as ws:
+        notify(ws, "node.heartbeat", heartbeat_params("running"))
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    assert node_state(env) == "pending"
+
+
+def test_should_not_list_node_online_when_handshake_done_but_hello_missing(env: Env) -> None:
+    node = env.enroll()
+    with env.online(node):
+        assert not env.service.registry.is_online(node.node_id)
+
+
+def test_should_keep_waiting_when_heartbeat_reports_running_after_blocked_hello(env: Env) -> None:
+    with env.live(env.enroll(), assessment=assessment(hard_ok=False)) as ws:
+        reply = rpc(ws, "h1", "node.heartbeat", heartbeat_params("running"))
+    assert reply["result"] == {"ok": True}
+    assert node_state(env) == "waiting"
+
+
+@pytest.mark.parametrize("state", ["disabled", "stale", "pending", "failed", "stopping"])
+def test_should_return_32602_when_heartbeat_reports_state_node_may_not_set(
+    env: Env, state: str
+) -> None:
+    with env.live(env.enroll()) as ws:
+        reply = rpc(ws, "h1", "node.heartbeat", heartbeat_params(state))
+    assert reply["error"]["code"] == -32602
+    assert node_state(env) == "running"
+
+
+def test_should_return_32601_when_method_unknown(env: Env) -> None:
+    with env.live(env.enroll()) as ws:
         assert rpc(ws, "1", "no.such", {})["error"]["code"] == -32601
 
 
 def test_should_return_32602_when_params_invalid(env: Env) -> None:
-    with env.online(env.enroll()) as ws:
+    with env.live(env.enroll()) as ws:
         assert rpc(ws, "1", "node.heartbeat", {"state": "bogus"})["error"]["code"] == -32602
 
 
@@ -448,7 +510,7 @@ def notify(ws: WebSocketTestSession, method: str, params: dict[str, Any]) -> Non
 def test_should_ack_max_contiguous_seq_once_batch_reached_when_output_has_duplicates(
     fast_env: Env,
 ) -> None:
-    with fast_env.online(fast_env.enroll()) as ws:
+    with fast_env.live(fast_env.enroll()) as ws:
         for seq in (1, 2, 2, 1, 3):  # 重复不计数;3 条新数据达到批量 3
             notify(ws, "session.output", output("c1", seq))
         ack = ws.receive_json()
@@ -456,7 +518,7 @@ def test_should_ack_max_contiguous_seq_once_batch_reached_when_output_has_duplic
 
 
 def test_should_not_ack_beyond_gap_when_seq_out_of_order(fast_env: Env) -> None:
-    with fast_env.online(fast_env.enroll()) as ws:
+    with fast_env.live(fast_env.enroll()) as ws:
         for seq in (1, 3, 4):  # 缺 2:连续前缀只到 1
             notify(ws, "session.output", output("c1", seq))
         ack = ws.receive_json()
@@ -464,7 +526,7 @@ def test_should_not_ack_beyond_gap_when_seq_out_of_order(fast_env: Env) -> None:
 
 
 def test_should_ack_when_interval_elapsed_since_last_ack(fast_env: Env) -> None:
-    with fast_env.online(fast_env.enroll()) as ws:
+    with fast_env.live(fast_env.enroll()) as ws:
         notify(ws, "session.output", output("c1", 1))
         fast_env.monotonic.value += 1.5
         notify(ws, "session.output", output("c1", 2))
@@ -473,7 +535,7 @@ def test_should_ack_when_interval_elapsed_since_last_ack(fast_env: Env) -> None:
 
 
 def test_should_track_channels_independently_when_two_channels_output(fast_env: Env) -> None:
-    with fast_env.online(fast_env.enroll()) as ws:
+    with fast_env.live(fast_env.enroll()) as ws:
         for seq in (1, 2):
             notify(ws, "session.output", output("a", seq))
             notify(ws, "session.output", output("b", seq))
@@ -484,7 +546,7 @@ def test_should_track_channels_independently_when_two_channels_output(fast_env: 
 
 
 def test_should_ack_short_tail_once_when_idle_after_three_outputs(flush_env: Env) -> None:
-    with flush_env.online(flush_env.enroll()) as ws:
+    with flush_env.live(flush_env.enroll()) as ws:
         for seq in (1, 2, 3):
             notify(ws, "session.output", output("c1", seq))
         ack = ws.receive_json()
@@ -492,7 +554,7 @@ def test_should_ack_short_tail_once_when_idle_after_three_outputs(flush_env: Env
 
 
 def test_should_not_ack_again_when_nothing_new_since_last_ack(flush_env: Env) -> None:
-    with flush_env.online(flush_env.enroll()) as ws:
+    with flush_env.live(flush_env.enroll()) as ws:
         notify(ws, "session.output", output("c1", 1))
         assert ws.receive_json()["params"]["seq"] == 1
         # 静默 3 个周期无新数据:下一帧只能是后发的 ack(seq 2),而不是 1 的重复
@@ -503,7 +565,7 @@ def test_should_not_ack_again_when_nothing_new_since_last_ack(flush_env: Env) ->
 
 def test_should_ack_pending_channel_when_stream_resume_completes(env: Env) -> None:
     node = env.enroll()
-    with env.online(node) as ws:
+    with env.live(node) as ws:
         worker = threading.Thread(target=lambda: env.client.portal.call(
             env.service.registry.request, node.node_id, "stream.resume",
             {"channel": "c1", "after_seq": 0}, 5.0))
@@ -521,7 +583,7 @@ def test_should_stop_flusher_when_connection_closes(flush_env: Env) -> None:
     async def flusher_tasks() -> int:
         return sum(1 for t in asyncio.all_tasks() if "_ack_flusher" in repr(t.get_coro()))
 
-    with flush_env.online(flush_env.enroll()) as ws:
+    with flush_env.live(flush_env.enroll()) as ws:
         notify(ws, "session.output", output("c1", 1))
         ws.receive_json()
         assert flush_env.client.portal.call(flusher_tasks) == 1
@@ -539,7 +601,7 @@ def test_should_dedupe_and_advance_contiguous_prefix_when_gap_filled() -> None:
 # ------------------------------------------------------- 连接注册表与 request
 def test_should_raise_timeout_when_node_does_not_answer_request(env: Env) -> None:
     node = env.enroll()
-    with env.online(node) as ws:
+    with env.live(node) as ws:
         with pytest.raises(RpcTimeout):
             env.client.portal.call(env.service.registry.request, node.node_id, "x.y", {}, 0.2)
         assert ws.receive_json()["method"] == "x.y"  # 请求确已发出
@@ -547,7 +609,7 @@ def test_should_raise_timeout_when_node_does_not_answer_request(env: Env) -> Non
 
 def test_should_resolve_request_when_node_answers_with_matching_id(env: Env) -> None:
     node = env.enroll()
-    with env.online(node) as ws:
+    with env.live(node) as ws:
         outcome: dict[str, Any] = {}
 
         def call() -> None:
@@ -570,7 +632,7 @@ def test_should_raise_offline_when_requesting_node_without_connection(env: Env) 
 
 def test_should_close_old_connection_with_4000_when_new_connection_replaces_it(env: Env) -> None:
     node = env.enroll()
-    with env.online(node) as old, env.online(node):
+    with env.live(node) as old, env.live(node):
         with pytest.raises(WebSocketDisconnect) as closed:
             old.receive_json()
         assert closed.value.code == 4000
@@ -638,7 +700,7 @@ def test_should_return_404_when_assessing_unknown_node(env: Env) -> None:
 
 def test_should_store_and_return_recomputed_assessment_when_node_online(env: Env) -> None:
     node = env.enroll()
-    with env.online(node) as ws:
+    with env.live(node) as ws:
         outcome: dict[str, Any] = {}
 
         def call() -> None:
@@ -661,11 +723,48 @@ def test_should_store_and_return_recomputed_assessment_when_node_online(env: Env
     assert latest == "conditional"
 
 
+def answer_assess(env: Env, node: Node, result: dict[str, Any], **hello: Any) -> int:
+    """在线节点对一次 HTTP assess 以给定结果作答;返回 HTTP 状态码。"""
+    with env.live(node, **hello) as ws:
+        outcome: dict[str, Any] = {}
+        worker = threading.Thread(target=lambda: outcome.update(response=env.client.post(
+            f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN)))
+        worker.start()
+        request = ws.receive_json()
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"], "result": result})
+        worker.join(5)
+    return int(outcome["response"].status_code)
+
+
+def test_should_mark_waiting_when_assess_verdict_blocked(env: Env) -> None:
+    assert answer_assess(env, env.enroll(), assessment(hard_ok=False)) == 200
+    assert node_state(env) == "waiting"
+
+
+def test_should_restore_running_when_assess_passes_after_blocked_hello(env: Env) -> None:
+    node = env.enroll()
+    status = answer_assess(env, node, assessment(), assessment=assessment(hard_ok=False))
+    assert (status, node_state(env)) == (200, "running")
+
+
+def test_should_use_distinct_request_ids_when_node_reconnects(env: Env) -> None:
+    # 节点回执跨重连持久:每连接从头计数的 id 会撞上旧回执而不被执行
+    node = env.enroll()
+    ids = []
+    for _ in range(2):
+        with env.live(node) as ws:
+            with pytest.raises(RpcTimeout):
+                env.client.portal.call(
+                    env.service.registry.request, node.node_id, "node.assess", {}, 0.2)
+            ids.append(ws.receive_json()["id"])
+    assert ids[0] != ids[1]
+
+
 def test_should_return_504_when_node_does_not_answer_assess(tmp_path: Path) -> None:
     for env in make_env(tmp_path):
         env.service._assess_timeout = 0.2
         node = env.enroll()
-        with env.online(node):
+        with env.live(node):
             response = env.client.post(f"/api/workd/nodes/{node.node_id}/assess", headers=ADMIN)
         assert response.status_code == 504
 
@@ -745,6 +844,38 @@ def test_should_close_with_32007_when_hello_assessment_carries_doctor_fake_item_
     with env.online(env.enroll()) as ws:
         reply = rpc(ws, "1", "node.hello", hello_params(assessment=fake_assessment()))
         assert reply["error"]["code"] == -32007
+
+
+def node_fake_assessment() -> dict[str, Any]:
+    # 与节点 fakeReadyAssessment() 输出逐字一致的共享夹具(节点侧测试锁定其一致性)
+    return dict(json.loads(DOCTOR_FAKE_FIXTURE.read_text("utf-8")))
+
+
+def test_should_return_422_32007_when_enroll_carries_node_fake_assessment_by_default(
+    env: Env,
+) -> None:
+    body = env.enroll_body(env.issue_token(), Ed25519PrivateKey.generate())
+    body["assessment"] = node_fake_assessment()
+    response = env.client.post("/api/workd/enroll", json=body)
+    assert (response.status_code, response.json()["detail"]["code"]) == (422, -32007)
+
+
+def test_should_close_with_32007_when_hello_carries_node_fake_assessment_by_default(
+    env: Env,
+) -> None:
+    with env.online(env.enroll()) as ws:
+        reply = rpc(ws, "1", "node.hello", hello_params(assessment=node_fake_assessment()))
+        assert reply["error"]["code"] == -32007
+
+
+def test_should_default_allow_doctor_fake_to_false_when_env_unset(monkeypatch) -> None:
+    monkeypatch.delenv("OGW_WORKD_ALLOW_DOCTOR_FAKE", raising=False)
+    assert Settings(_env_file=None).workd_allow_doctor_fake is False
+
+
+def test_should_read_allow_doctor_fake_from_ogw_env_when_set(monkeypatch) -> None:
+    monkeypatch.setenv("OGW_WORKD_ALLOW_DOCTOR_FAKE", "true")
+    assert Settings(_env_file=None).workd_allow_doctor_fake is True
 
 
 def test_should_accept_hello_when_doctor_fake_allowed_by_setting(fake_env: Env) -> None:

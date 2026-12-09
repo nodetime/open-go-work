@@ -71,6 +71,7 @@ ERROR_DOCKER_UNAVAILABLE: Final = -32008
 ERROR_DEPLOY_FAILED: Final = -32009
 
 # 仅测试用的评估伪造开关的标记:节点在 hello capabilities 中带 DOCTOR_FAKE_CAPABILITY,
-# 在评估 items 中带 DOCTOR_FAKE_ITEM_ID(注册请求无 capabilities 字段,只能走 items)
+# 在评估 items 中带 DOCTOR_FAKE_ITEM_ID(注册请求无 capabilities 字段,只能走 items)。
+# 源头是 TS constants.ts 的 DOCTOR_FAKE,契约测试逐项比对:改名漂移会让生产拒绝静默失效
 DOCTOR_FAKE_CAPABILITY: Final = "doctor-fake"
 DOCTOR_FAKE_ITEM_ID: Final = "doctor_fake"

@@ -42,6 +42,14 @@ export const ERROR_CODES = {
   deployFailed: -32009,
 } as const;
 
+// 仅测试用 doctor 伪造开关的线上标记:节点在 hello capabilities 中带 capability,
+// 在评估 items 中带 itemId(注册请求无 capabilities 字段,只能走 items)。
+// 控制面据此在默认配置下拒绝伪造评估,两侧必须同源,改名即破坏生产拒绝。
+export const DOCTOR_FAKE = {
+  capability: "doctor-fake",
+  itemId: "doctor_fake",
+} as const;
+
 export const NODE_STATES = [
   "pending",
   "running",
