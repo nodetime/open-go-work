@@ -19,7 +19,7 @@ const MIGRATION_SETS: [string, string, readonly MigrationManifestEntry[]][] = [
 ];
 
 function looksDestructive(migration: Migration): boolean {
-  return migration.statements.some((statement) => DESTRUCTIVE_SQL.some((pattern) => pattern.test(statement)));
+  return migration.sql.some((statement) => DESTRUCTIVE_SQL.some((pattern) => pattern.test(statement)));
 }
 
 for (const [label, dir, manifest] of MIGRATION_SETS) {
@@ -34,7 +34,7 @@ for (const [label, dir, manifest] of MIGRATION_SETS) {
 
   test(`should mark a migration destructive when its SQL drops renames or rebuilds in the ${label} set`, () => {
     for (const migration of loadMigrations(dir, manifest)) {
-      if (looksDestructive(migration)) assert.equal(migration.destructive, true, migration.tag);
+      if (looksDestructive(migration)) assert.equal(migration.destructive, true, migration.name);
     }
   });
 
@@ -42,7 +42,7 @@ for (const [label, dir, manifest] of MIGRATION_SETS) {
     let floor = 0;
     for (const migration of loadMigrations(dir, manifest)) {
       if (migration.destructive) floor = migration.version;
-      assert.equal(migration.writeFloor, floor, migration.tag);
+      assert.equal(migration.writeFloor, floor, migration.name);
     }
   });
 

@@ -75,7 +75,7 @@ export const upgradeHistory = sqliteTable("upgrade_history", {
   at: text("at").notNull(),
 });
 
-/** Migrator bookkeeping: schema_version (last applied migration index) and write_floor. */
+/** Migrator bookkeeping beside drizzle's __drizzle_migrations: write_floor (lowest program schema version allowed to write). */
 export const schemaMeta = sqliteTable("schema_meta", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),

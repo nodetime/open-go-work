@@ -9,6 +9,7 @@ import {
   APP_SCHEMA_VERSION,
   applyMigrations,
   backupDatabase,
+  LegacyDatabaseError,
   loadMigrations,
   readSchemaState,
   SchemaTooNewError,
@@ -42,6 +43,24 @@ function tableNames(db: DatabaseSync): string[] {
 function backups(): string[] {
   const dir = join(home, "backups");
   return existsSync(dir) ? readdirSync(dir).sort() : [];
+}
+
+/** The pre-Drizzle hand-written migrator's layout (never shipped): schema_migrations at version 1 plus its tables. */
+function createLegacyDatabase(): void {
+  const legacy = new DatabaseSync(dbPath);
+  legacy.exec("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT)");
+  legacy.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (1, 't')");
+  legacy.exec("CREATE TABLE assessment(id INTEGER PRIMARY KEY AUTOINCREMENT, checked_at TEXT NOT NULL, verdict TEXT NOT NULL, items_json TEXT NOT NULL)");
+  legacy.close();
+}
+
+function inlineMigration(
+  version: number,
+  name: string,
+  sql: string[],
+  floor: { destructive: boolean; writeFloor: number } = { destructive: false, writeFloor: 0 },
+): Migration {
+  return { version, name, sql, hash: `hash-${name}`, folderMillis: version, bps: true, ...floor };
 }
 
 function openFixture(migrations: readonly Migration[], migrate = true): DatabaseSync {
@@ -78,6 +97,18 @@ test("should not create the legacy schema_migrations table when a fresh database
   const names = tableNames(db);
   db.close();
   assert.equal(names.includes("schema_migrations"), false);
+});
+
+test("should record applied migrations with drizzle's __drizzle_migrations layout and values when migrating", () => {
+  const db = openFixture(evolution);
+  const columns = (db.prepare("PRAGMA table_info(__drizzle_migrations)").all() as { name: string }[]).map((row) => row.name);
+  const rows = db.prepare("SELECT hash, created_at, name FROM __drizzle_migrations ORDER BY id").all();
+  db.close();
+  assert.deepEqual(columns, ["id", "hash", "created_at", "name", "applied_at"]);
+  assert.deepEqual(
+    rows.map((row) => ({ ...row })),
+    evolution.map((migration) => ({ hash: migration.hash, created_at: migration.folderMillis, name: migration.name })),
+  );
 });
 
 test("should keep the write floor and skip the backup when only an additive migration is pending", () => {
@@ -157,13 +188,7 @@ test("should roll back and keep the version when a destructive migration fails m
 test("should reject a migration and name the table when it leaves a foreign key violation", () => {
   seedThroughAdditiveRelease();
   const db = new DatabaseSync(dbPath);
-  const orphaning: Migration = {
-    version: 3,
-    tag: "orphan",
-    statements: ["DELETE FROM parent WHERE id = 1"],
-    destructive: true,
-    writeFloor: 3,
-  };
+  const orphaning = inlineMigration(3, "orphan", ["DELETE FROM parent WHERE id = 1"], { destructive: true, writeFloor: 3 });
   assert.throws(
     () => applyMigrations(db, [orphaning]),
     (error: Error) => error.cause instanceof Error && /foreign key violation in child/.test(error.cause.message),
@@ -219,13 +244,7 @@ test("should refuse a too new database when opened without migrating", () => {
 test("should apply a version exactly once when another connection migrates between read and apply", () => {
   const first = new DatabaseSync(dbPath);
   const second = new DatabaseSync(dbPath);
-  const migration: Migration = {
-    version: 1,
-    tag: "race",
-    statements: ["CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)", "CREATE TABLE race(x INTEGER)"],
-    destructive: false,
-    writeFloor: 0,
-  };
+  const migration = inlineMigration(1, "race", ["CREATE TABLE race(x INTEGER)"]);
   // Second connection migrates while the first is between iterating and applying the version.
   function* racing(): Generator<Migration> {
     applyMigrations(second, [migration]);
@@ -247,4 +266,27 @@ test("should keep only the newest three backups when backing up repeatedly", () 
   const kept = backups();
   assert.equal(kept.length, BACKUPS_KEPT);
   assert.equal(kept.includes(oldest!), false);
+});
+
+test("should refuse with the delete and re-enroll hint when the database has the legacy schema_migrations layout", () => {
+  createLegacyDatabase();
+  assert.throws(
+    () => openDatabase(dbPath),
+    (error: unknown) =>
+      error instanceof LegacyDatabaseError &&
+      error.message === `检测到旧开发版节点库(schema_migrations),该格式未发布不做迁移;请删除 ${dbPath} 后重新执行 open-workd enroll`,
+  );
+});
+
+test("should leave every table untouched when refusing a legacy database", () => {
+  createLegacyDatabase();
+  const snapshot = (): string[] => {
+    const db = new DatabaseSync(dbPath);
+    const names = tableNames(db).sort();
+    db.close();
+    return names;
+  };
+  const before = snapshot();
+  assert.throws(() => openDatabase(dbPath), LegacyDatabaseError);
+  assert.deepEqual(snapshot(), before);
 });

@@ -1,27 +1,44 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { eq } from "drizzle-orm";
+import { readMigrationFiles, type MigrationMeta } from "drizzle-orm/migrator";
 import { MIGRATION_MANIFEST } from "./migration-manifest.ts";
 import { orm } from "./orm.ts";
 import { schemaMeta } from "./schema.ts";
 
-/**
- * Own migrator instead of drizzle's: it must enforce the write floor, back up before destructive
- * migrations, keep foreign keys off across table rebuilds, and re-check inside BEGIN IMMEDIATE so
- * two processes opening a fresh DB apply each migration once.
+/*
+ * Why not drizzle's own migrate() (drizzle-orm/node-sqlite/migrator -> migrateSync, checked in 1.0.0-rc.5):
+ * - it reads the applied rows before a plain deferred BEGIN and never re-checks, so main + host opening a
+ *   fresh DB at once can both apply the same migration;
+ * - it runs every pending migration in ONE transaction, where the PRAGMA foreign_keys=OFF that drizzle-kit
+ *   emits around table rebuilds is a no-op (a rebuilt parent table would cascade/fail on its children);
+ * - it has no write floor (old program writing a contracted schema) and no pre-migration backup.
+ * Everything else stays drizzle's: files are loaded with drizzle's readMigrationFiles and applied migrations
+ * are recorded in __drizzle_migrations with the same layout and row values migrateSync writes, so
+ * drizzle-kit tooling recognises the DB and the stock migrator could take over again later.
+ * Do not swap this for drizzle's migrate() without covering the points above.
  */
 
 export const APP_MIGRATIONS_DIR = fileURLToPath(new URL("../../drizzle/", import.meta.url));
 /** Schema version this program is built for: the 1-based position of its last migration. */
 export const APP_SCHEMA_VERSION = MIGRATION_MANIFEST.length;
-/** CLI exit code when the DB was contracted by a newer program than this one. */
-export const EXIT_SCHEMA_TOO_NEW = 6;
+/** CLI exit code when the DB schema is refused (contracted by a newer program, or an unshipped legacy layout). */
+export const EXIT_SCHEMA_REFUSED = 6;
+/** Table of the pre-Drizzle hand-written migrator; that layout never shipped, so it is refused, not adopted. */
+const LEGACY_MIGRATIONS_TABLE = "schema_migrations";
 
-const MIGRATION_FILE = "migration.sql";
-const STATEMENT_BREAKPOINT = "--> statement-breakpoint";
+/** Drizzle's default migrations table; layout below is copied from migrateSync. */
+const MIGRATIONS_TABLE = "__drizzle_migrations";
+const CREATE_MIGRATIONS_TABLE = `CREATE TABLE IF NOT EXISTS "${MIGRATIONS_TABLE}" (
+  id INTEGER PRIMARY KEY,
+  hash text NOT NULL,
+  created_at numeric,
+  name text,
+  applied_at TEXT
+)`;
 const META_TABLE = "schema_meta";
-const KEY_SCHEMA_VERSION = "schema_version";
 const KEY_WRITE_FLOOR = "write_floor";
 const BACKUP_DIRNAME = "backups";
 const BACKUP_DIR_MODE = 0o700;
@@ -37,18 +54,28 @@ export interface MigrationManifestEntry {
   writeFloor: number;
 }
 
-export interface Migration extends MigrationManifestEntry {
-  /** 1-based position in the ordered migration list; stored as schema_version once applied. */
+/** drizzle's MigrationMeta (sql chunks, hash, folderMillis, name) plus our manifest data. */
+export interface Migration extends MigrationMeta {
+  /** 1-based position in the ordered migration list. */
   version: number;
-  statements: readonly string[];
+  destructive: boolean;
+  writeFloor: number;
 }
 
+/**
+ * version: number of rows in __drizzle_migrations (migrations are append-only, so the count is the
+ * position of the last applied one; one source of truth instead of a second counter).
+ * writeFloor: schema_meta.write_floor, 0 when never raised.
+ */
 export interface SchemaState {
   version: number;
   writeFloor: number;
 }
 
-export class SchemaTooNewError extends Error {
+/** The DB cannot be used by this program; needs operator action, reported with exit code 6. */
+export class SchemaRefusedError extends Error {}
+
+export class SchemaTooNewError extends SchemaRefusedError {
   readonly dbVersion: number;
   readonly writeFloor: number;
   readonly appVersion: number;
@@ -65,20 +92,23 @@ export class SchemaTooNewError extends Error {
   }
 }
 
-export function loadMigrations(dir: string, manifest: readonly MigrationManifestEntry[]): Migration[] {
-  // Same ordering as drizzle-kit, which picks the "previous snapshot" by folder name.
-  const tags = readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b));
-  const registered = manifest.map((entry) => entry.tag);
-  if (tags.join("\n") !== registered.join("\n")) {
-    throw new Error(`migration manifest out of sync with ${dir}: folders [${tags.join(", ")}], manifest [${registered.join(", ")}]`);
+export class LegacyDatabaseError extends SchemaRefusedError {
+  constructor(dbPath: string) {
+    super(`检测到旧开发版节点库(schema_migrations),该格式未发布不做迁移;请删除 ${dbPath} 后重新执行 open-workd enroll`);
+    this.name = "LegacyDatabaseError";
   }
-  return manifest.map((entry, index) => {
-    const sql = readFileSync(join(dir, entry.tag, MIGRATION_FILE), "utf8");
-    const statements = sql.split(STATEMENT_BREAKPOINT).map((part) => part.trim()).filter((part) => part.length > 0);
-    return { ...entry, version: index + 1, statements };
+}
+
+export function loadMigrations(dir: string, manifest: readonly MigrationManifestEntry[]): Migration[] {
+  const metas = readMigrationFiles({ migrationsFolder: dir });
+  const names = metas.map((meta) => meta.name);
+  const registered = manifest.map((entry) => entry.tag);
+  if (names.join("\n") !== registered.join("\n")) {
+    throw new Error(`migration manifest out of sync with ${dir}: folders [${names.join(", ")}], manifest [${registered.join(", ")}]`);
+  }
+  return metas.map((meta, index) => {
+    const entry = manifest[index]!;
+    return { ...meta, version: index + 1, destructive: entry.destructive, writeFloor: entry.writeFloor };
   });
 }
 
@@ -89,33 +119,49 @@ export function appMigrations(): readonly Migration[] {
   return appMigrationsCache;
 }
 
-function parseMetaInt(raw: string | undefined, key: string): number {
+function tableExists(db: DatabaseSync, name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+function readWriteFloor(db: DatabaseSync): number {
+  if (!tableExists(db, META_TABLE)) return 0;
+  const raw = orm(db).select({ value: schemaMeta.value }).from(schemaMeta).where(eq(schemaMeta.key, KEY_WRITE_FLOOR)).get()?.value;
   if (raw === undefined) return 0;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < 0) throw new Error(`corrupt ${META_TABLE}.${key}: ${JSON.stringify(raw)}`);
+  if (!Number.isInteger(value) || value < 0) throw new Error(`corrupt ${META_TABLE}.${KEY_WRITE_FLOOR}: ${JSON.stringify(raw)}`);
   return value;
 }
 
-/** An absent schema_meta means nothing was applied yet (the baseline creates it). */
+/** Absent tables mean nothing was applied yet. */
 export function readSchemaState(db: DatabaseSync): SchemaState {
-  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(META_TABLE);
-  if (!exists) return { version: 0, writeFloor: 0 };
-  const rows = orm(db).select().from(schemaMeta).all();
-  const valueOf = (key: string): string | undefined => rows.find((row) => row.key === key)?.value;
-  return {
-    version: parseMetaInt(valueOf(KEY_SCHEMA_VERSION), KEY_SCHEMA_VERSION),
-    writeFloor: parseMetaInt(valueOf(KEY_WRITE_FLOOR), KEY_WRITE_FLOOR),
-  };
+  const version = tableExists(db, MIGRATIONS_TABLE)
+    ? (db.prepare(`SELECT COUNT(*) AS applied FROM "${MIGRATIONS_TABLE}"`).get() as { applied: number }).applied
+    : 0;
+  return { version, writeFloor: readWriteFloor(db) };
 }
 
-function writeSchemaState(db: DatabaseSync, state: SchemaState): void {
-  const entries = [
-    { key: KEY_SCHEMA_VERSION, value: String(state.version) },
-    { key: KEY_WRITE_FLOOR, value: String(state.writeFloor) },
-  ];
-  for (const entry of entries) {
-    orm(db).insert(schemaMeta).values(entry).onConflictDoUpdate({ target: schemaMeta.key, set: { value: entry.value } }).run();
+function writeFloorValue(db: DatabaseSync, writeFloor: number): void {
+  const value = String(writeFloor);
+  orm(db).insert(schemaMeta).values({ key: KEY_WRITE_FLOOR, value }).onConflictDoUpdate({ target: schemaMeta.key, set: { value } }).run();
+}
+
+/** Same row values as drizzle's migrateSync: hash, folderMillis as created_at, name, applied_at. */
+function recordApplied(db: DatabaseSync, migration: Migration): void {
+  db.prepare(`INSERT INTO "${MIGRATIONS_TABLE}" ("hash", "created_at", "name", "applied_at") VALUES (?, ?, ?, ?)`).run(
+    migration.hash,
+    migration.folderMillis,
+    migration.name,
+    new Date().toISOString(),
+  );
+}
+
+/** Applied by another process meanwhile? Matched by name like drizzle; a different hash means a shipped migration was edited. */
+function alreadyApplied(db: DatabaseSync, migration: Migration): boolean {
+  const row = db.prepare(`SELECT hash FROM "${MIGRATIONS_TABLE}" WHERE name = ?`).get(migration.name) as { hash: string } | undefined;
+  if (row && row.hash !== migration.hash) {
+    throw new Error(`migration ${migration.name} was applied with a different hash; shipped migrations must not be edited`);
   }
+  return row !== undefined;
 }
 
 /** A newer DB is fine as long as everything it added since our version was additive. */
@@ -143,24 +189,30 @@ function assertNoForeignKeyViolations(db: DatabaseSync): void {
 
 function applyOne(db: DatabaseSync, migration: Migration): void {
   // IMMEDIATE takes the write lock up front; the re-check inside it closes the race where another
-  // process (main + host) applied this version after we looked.
+  // process (main + host) applied this migration after we looked.
   db.exec("BEGIN IMMEDIATE");
   try {
-    const state = readSchemaState(db);
-    if (state.version < migration.version) {
-      if (state.version !== migration.version - 1) {
-        throw new Error(`schema version ${state.version} is not directly below ${migration.version}`);
+    // Checked under the lock before anything is created: re-running the baseline would fail half way.
+    if (tableExists(db, LEGACY_MIGRATIONS_TABLE) && !tableExists(db, MIGRATIONS_TABLE)) {
+      throw new LegacyDatabaseError(db.location() ?? ":memory:");
+    }
+    db.exec(CREATE_MIGRATIONS_TABLE);
+    if (!alreadyApplied(db, migration)) {
+      const { version, writeFloor } = readSchemaState(db);
+      if (version !== migration.version - 1) {
+        throw new Error(`schema version ${version} is not directly below ${migration.version}`);
       }
-      for (const statement of migration.statements) db.exec(statement);
+      for (const statement of migration.sql) if (statement.trim().length > 0) db.exec(statement);
       assertNoForeignKeyViolations(db);
-      writeSchemaState(db, {
-        version: migration.version,
-        writeFloor: migration.destructive ? migration.writeFloor : state.writeFloor,
-      });
+      recordApplied(db, migration);
+      if (migration.destructive && migration.writeFloor > writeFloor) writeFloorValue(db, migration.writeFloor);
     }
     db.exec("COMMIT");
   } catch (error) {
-    throw new Error(`migration ${migration.version} (${migration.tag}) failed${rollbackNote(db)}`, { cause: error });
+    const note = rollbackNote(db);
+    // Refusals keep their type so the CLI can map them to exit code 6.
+    if (error instanceof SchemaRefusedError && note === "") throw error;
+    throw new Error(`migration ${migration.version} (${migration.name}) failed${note}`, { cause: error });
   }
 }
 
