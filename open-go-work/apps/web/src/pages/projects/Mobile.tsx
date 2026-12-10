@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { SitesCard } from "@/features/site/SitesCard"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
@@ -405,8 +404,6 @@ function ProjectDetailMobile({
       </section>
 
       {/* 站点:发布/暂停/恢复/删除,API 未上线时卡片内错误态兜底 */}
-      <SitesCard projectId={project.id} />
-
       {/* 项目流水:与桌面同源数据,字号密度收紧 */}
       <section>
         <h3 className="mb-2 text-[13px] font-medium text-muted-foreground">项目流水</h3>

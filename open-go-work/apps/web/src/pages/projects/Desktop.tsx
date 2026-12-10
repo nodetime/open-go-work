@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { SitesCard } from "@/features/site/SitesCard"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
@@ -366,8 +365,6 @@ export function ProjectDetail({
           </div>
         )}
       </section>
-
-      <SitesCard projectId={project.id} />
 
       <section>
         <h3 className="mb-2.5 text-sm font-medium text-muted-foreground">项目流水</h3>
