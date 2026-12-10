@@ -199,6 +199,11 @@ export function projectLock(machine: MachineRef | null | undefined): ProjectLock
   return { locked: true, remote: true, reason: machine.reason || fallback, notice: "" }
 }
 
+/** 发送钮兼停止钮:锁定时禁发送,但任务进行中(busy)必须仍可停止——机器掉线不能让人停不掉在跑的任务。 */
+export function sendButtonDisabled(lock: Pick<ProjectLock, "locked">, busy: boolean): boolean {
+  return lock.locked && !busy
+}
+
 export interface ProjectBadge {
   label: string
   online: boolean

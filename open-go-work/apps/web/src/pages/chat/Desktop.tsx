@@ -3,7 +3,7 @@
  *  项目详情态)。树组件同时存在于全局左栏的版本已回退(ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
 import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
-import { projectLock, REMOTE_UNSUPPORTED_TEXT } from "@/lib/machines"
+import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/machines"
 import { toast } from "sonner"
 import { Activity, ArrowUp, ChevronDown, FolderOpen, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
 import { useEffect, useState } from "react"
@@ -376,7 +376,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             }}
           />
           <button
-            title="上传附件"
+            title={lock.locked ? `${lock.reason}(无法上传附件)` : "上传附件"}
+            disabled={lock.locked}
             onClick={() => fileInputRef.current?.click()}
             className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
@@ -479,7 +480,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           <button
             title={busy ? "强制停止任务" : "发送"}
             aria-label={busy ? "强制停止任务" : "发送"}
-            disabled={lock.locked}
+            disabled={sendButtonDisabled(lock, busy)}
             onClick={() => (busy ? void killRunning() : void send())}
             className={cn(
               "flex size-9 shrink-0 items-center justify-center rounded-full transition-colors",

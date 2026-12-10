@@ -821,6 +821,7 @@ export function useChat({
    *  入口三合一:文件选择器 / 剪贴板粘贴 / 拖放——粘贴截图自动命名,
    *  文本不拦截(默认进输入框,能粘多少粘多少)。 */
   function stageFiles(files: FileList | File[] | null) {
+    if (projectLock(project?.machine).locked) return // 附件会写进归属机器的 uploads/,不可用时拒绝(粘贴/拖入同路径)
     if (!files?.length) return
     setPending((prev) => {
       const known = new Set(prev.map((f) => `${f.name}:${f.size}`))

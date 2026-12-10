@@ -10,6 +10,7 @@ import {
   parseApiError,
   projectBadge,
   projectLock,
+  sendButtonDisabled,
   sortAssessmentItems,
   stateBadge,
   verdictBadge,
@@ -156,4 +157,16 @@ test("should_parse_plain_string_detail_without_code", () => {
 
 test("should_fall_back_to_status_when_body_unparseable", () => {
   assert.deepEqual(parseApiError(null, 502), { code: null, message: "HTTP 502" })
+})
+
+test("should_keep_stop_enabled_when_locked_but_task_running", () => {
+  assert.equal(sendButtonDisabled({ locked: true }, true), false)
+})
+
+test("should_disable_send_when_locked_and_idle", () => {
+  assert.equal(sendButtonDisabled({ locked: true }, false), true)
+})
+
+test("should_enable_send_when_not_locked", () => {
+  assert.equal(sendButtonDisabled({ locked: false }, false), false)
 })

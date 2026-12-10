@@ -58,7 +58,7 @@ export function MachinesDesktop({ active }: MachinesPageProps) {
   const groups = groupMachines(machines ?? [])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pt-5 lg:pl-4">
       <header className="flex items-center justify-between border-b border-border pb-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">机器</h1>
