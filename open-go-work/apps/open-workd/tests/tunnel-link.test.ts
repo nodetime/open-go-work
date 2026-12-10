@@ -119,3 +119,20 @@ test("should answer 503 immediately when the link is down and nothing is attache
     assert.equal(status, 503);
   });
 });
+
+test("should send a tunnel.cancel notification over the link when the client aborts", async () => {
+  await withTunnelLink(async ({ plane, base }) => {
+    const controller = new AbortController();
+    const pending = fetch(`${base}/gateway/v1/messages`, { method: "POST", body: "{}", signal: controller.signal });
+    const request = await plane.waitFor(isTunnelRequest);
+    const params = request.params as Frame;
+    const socket = plane.latest();
+    socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { status: 200, headers: {} } }));
+    socket.send(JSON.stringify({ jsonrpc: "2.0", method: "tunnel.chunk", params: { stream_id: params.stream_id, seq: 0, data_base64: b64("x") } }));
+    const response = await pending;
+    await response.body!.getReader().read();
+    controller.abort();
+    const cancel = await plane.waitFor((frame) => frame.method === "tunnel.cancel");
+    assert.deepEqual(cancel.params, { stream_id: params.stream_id });
+  });
+});

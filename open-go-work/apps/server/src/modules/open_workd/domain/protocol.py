@@ -72,6 +72,7 @@ from modules.open_workd.domain.protocol_gen import (  # noqa: F401
     StreamResumeParams,
     StreamResumeResult,
     SuccessResponse,
+    TunnelCancelParams,
     TunnelChunkParams,
     TunnelEndParams,
     TunnelRequestParams,

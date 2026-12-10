@@ -465,3 +465,48 @@ async def test_should_raise_upstream_error_when_httpx_cannot_connect() -> None:
     upstream = HttpxTunnelUpstream(httpx.MockTransport(handler))
     with pytest.raises(TunnelUpstreamError):
         await upstream.send("GET", f"{GATEWAY_URL}/v1/models", {}, b"")
+
+
+# ------------------------------------------------------------ tunnel.cancel
+def cancel(ws: WebSocketTestSession, stream_id: str) -> None:
+    ws.send_json({"jsonrpc": "2.0", "method": "tunnel.cancel", "params": {"stream_id": stream_id}})
+
+
+def test_should_close_upstream_and_free_slot_when_node_cancels_stream(tenv: TunnelEnv) -> None:
+    response = FakeResponse(parts=[b"first"], hang=True)
+    tenv.upstream.default = response
+    node = tenv.env.enroll()
+    tunnel = tenv.env.service._sessions._tunnel
+    assert tunnel is not None
+    with tenv.env.live(node) as ws:
+        call(ws, "r1", stream_id="live")
+        while ws.receive_json().get("method") != "tunnel.chunk":
+            pass
+        assert tunnel.active_count(node.node_id) == 1
+        cancel(ws, "live")
+        assert response.closed.wait(WAIT_SECONDS)
+        assert wait_until(lambda: tunnel.active_count(node.node_id) == 0)
+
+
+def test_should_ignore_cancel_when_stream_unknown(tenv: TunnelEnv) -> None:
+    node = tenv.env.enroll()
+    with tenv.env.live(node) as ws:
+        cancel(ws, "nope")
+        call(ws, "r1")
+        assert collect(ws, "r1").reply["result"]["status"] == 200
+
+
+def test_should_not_cancel_other_nodes_stream_when_stream_id_matches(tenv: TunnelEnv) -> None:
+    response = FakeResponse(parts=[b"first"], hang=True)
+    tenv.upstream.default = response
+    owner = tenv.env.enroll("owner")
+    other = tenv.env.enroll("other")
+    with tenv.env.live(owner) as owner_ws:
+        call(owner_ws, "r1", stream_id="shared")
+        while owner_ws.receive_json().get("method") != "tunnel.chunk":
+            pass
+        with tenv.env.live(other) as other_ws:
+            cancel(other_ws, "shared")
+            # 同一连接上的后续 RPC 返回,说明取消通知已被处理
+            assert rpc(other_ws, "h2", "node.hello", hello_params())["result"]["accepted"]
+        assert not response.closed.is_set()

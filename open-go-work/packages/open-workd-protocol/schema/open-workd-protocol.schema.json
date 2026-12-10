@@ -1469,6 +1469,19 @@
       ],
       "type": "object"
     },
+    "TunnelCancelParams": {
+      "additionalProperties": false,
+      "properties": {
+        "stream_id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream_id"
+      ],
+      "type": "object"
+    },
     "TunnelChunkParams": {
       "additionalProperties": false,
       "properties": {

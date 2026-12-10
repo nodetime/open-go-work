@@ -221,6 +221,11 @@ export const TunnelEndParamsSchema = z.strictObject({
   error: z.string().optional(),
 });
 
+// Node -> control plane: the local HTTP client went away, stop the upstream and free the stream slot.
+export const TunnelCancelParamsSchema = z.strictObject({
+  stream_id: z.string().min(1),
+});
+
 export const PacksManifestParamsSchema = emptyParams();
 export const PacksManifestResultSchema = z.strictObject({
   packs: z.array(z.strictObject({ name: z.string().min(1), sha256: sha256Hex() })),
@@ -270,6 +275,7 @@ export const METHODS = {
   "tunnel.request": { kind: "request", direction: "up" },
   "tunnel.chunk": { kind: "notification", direction: "down" },
   "tunnel.end": { kind: "notification", direction: "down" },
+  "tunnel.cancel": { kind: "notification", direction: "up" },
   "packs.manifest": { kind: "request", direction: "down" },
   "packs.put": { kind: "request", direction: "down" },
 } as const satisfies Record<string, { kind: MethodKind; direction: MethodDirection }>;

@@ -72,6 +72,7 @@ export const SCHEMA_REGISTRY: Record<string, ZodType> = {
   TunnelRequestResult: methods.TunnelRequestResultSchema,
   TunnelChunkParams: methods.TunnelChunkParamsSchema,
   TunnelEndParams: methods.TunnelEndParamsSchema,
+  TunnelCancelParams: methods.TunnelCancelParamsSchema,
   PacksManifestParams: methods.PacksManifestParamsSchema,
   PacksManifestResult: methods.PacksManifestResultSchema,
   PacksPutParams: methods.PacksPutParamsSchema,

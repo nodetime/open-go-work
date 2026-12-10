@@ -658,6 +658,13 @@ class SuccessResponse(BaseModel):
     result: Any
 
 
+class TunnelCancelParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    stream_id: Annotated[str, Field(min_length=1)]
+
+
 class TunnelChunkParams(BaseModel):
     model_config = ConfigDict(
         extra='forbid',

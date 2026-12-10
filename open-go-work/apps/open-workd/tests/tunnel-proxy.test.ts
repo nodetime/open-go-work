@@ -14,6 +14,10 @@ interface Call {
 
 class FakeTransport implements TunnelTransport {
   calls: Call[] = [];
+  notifications: Call[] = [];
+  notify(method: string, params: unknown): void {
+    this.notifications.push({ method, params: params as Record<string, unknown> });
+  }
   /** Runs inside request() after the call is recorded; its return value is the response result. */
   onRequest: (call: Call) => Promise<unknown> = async () => ({ status: 200, headers: {} });
   async request(method: string, params: unknown): Promise<unknown> {
@@ -218,4 +222,51 @@ test("should expose the listen port through tunnelBaseUrl when the port was reco
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+async function untilTrue(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("condition not met in time");
+    await tick(10);
+  }
+}
+
+test("should send tunnel.cancel when the client aborts mid-stream", async () => {
+  await withProxy(async (proxy, base, transport) => {
+    let streamId: unknown;
+    transport.onRequest = async (call) => {
+      streamId = call.params.stream_id;
+      setTimeout(() => proxy.handleChunk(chunkOf(streamId, 0, "first")), 5);
+      return { status: 200, headers: {} };
+    };
+    const controller = new AbortController();
+    const response = await fetch(`${base}/gateway/v1/messages`, { method: "POST", body: "{}", signal: controller.signal });
+    await response.body!.getReader().read();
+    controller.abort();
+    await untilTrue(() => transport.notifications.length > 0);
+    assert.deepEqual(transport.notifications, [{ method: "tunnel.cancel", params: { stream_id: streamId } }]);
+  });
+});
+
+test("should send tunnel.cancel when the client aborts before the response head arrives", async () => {
+  await withProxy(async (_proxy, base, transport) => {
+    transport.onRequest = () => new Promise(() => undefined);
+    const controller = new AbortController();
+    const pending = fetch(`${base}/gateway/v1/messages`, { method: "POST", body: "{}", signal: controller.signal }).catch(() => undefined);
+    await untilTrue(() => transport.calls.length > 0);
+    controller.abort();
+    await pending;
+    await untilTrue(() => transport.notifications.length > 0);
+    assert.equal(transport.notifications[0]!.method, "tunnel.cancel");
+  });
+});
+
+test("should not send tunnel.cancel when the stream completed normally", async () => {
+  await withProxy(async (_proxy, base, transport) => {
+    const response = await fetch(`${base}/gateway/v1/models`);
+    await response.text();
+    await tick(50);
+    assert.deepEqual(transport.notifications, []);
+  });
 });

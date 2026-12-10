@@ -12,6 +12,7 @@ import { TUNNEL_LOOPBACK_HOST } from "./state.ts";
 const MIB = 1024 * 1024;
 export const TUNNEL_MAX_REQUEST_BYTES = 32 * MIB;
 export const METHOD_TUNNEL_REQUEST = "tunnel.request";
+export const METHOD_TUNNEL_CANCEL = "tunnel.cancel";
 export const TUNNEL_LINK_LOST_ERROR = "control link lost";
 
 const HTTP_NOT_FOUND = 404;
@@ -34,11 +35,14 @@ const RESPONSE_HEADERS_DROPPED = new Set(["content-length", "transfer-encoding",
 /** The slice of the control link the proxy needs: one request/response call on the current connection. */
 export interface TunnelTransport {
   request(method: string, params: unknown): Promise<unknown>;
+  /** Fire-and-forget notification; failures are the transport's to log. */
+  notify(method: string, params: unknown): void;
 }
 
 interface StreamState {
   queue: Buffer[];
   ended: boolean;
+  clientGone: boolean;
   error: string | undefined;
   wake: (() => void) | undefined;
 }
@@ -183,9 +187,16 @@ export class TunnelProxy {
       return;
     }
     const streamId = randomUUID();
-    const state: StreamState = { queue: [], ended: false, error: undefined, wake: undefined };
+    const state: StreamState = { queue: [], ended: false, clientGone: false, error: undefined, wake: undefined };
     // Registered before the request goes out: chunks may arrive in the same tick as the response frame.
     this.streams.set(streamId, state);
+    response.once("close", () => {
+      state.clientGone = true;
+      state.wake?.();
+      // Client aborted (e.g. a CC turn was interrupted) before the stream finished: tell the control plane
+      // to stop the upstream request, otherwise it keeps generating tokens and holds a stream slot.
+      if (!state.ended) transport.notify(METHOD_TUNNEL_CANCEL, { stream_id: streamId });
+    });
     try {
       let result: ReturnType<typeof TunnelRequestResultSchema.safeParse>;
       try {
@@ -207,6 +218,7 @@ export class TunnelProxy {
         sendJsonError(response, HTTP_BAD_GATEWAY, "malformed control plane response");
         return;
       }
+      if (state.clientGone) return;
       await this.relay(response, state, result.data);
     } finally {
       this.streams.delete(streamId);
@@ -214,21 +226,16 @@ export class TunnelProxy {
   }
 
   private async relay(response: ServerResponse, state: StreamState, head: { status: number; headers: Record<string, string> }): Promise<void> {
-    let clientGone = false;
-    response.once("close", () => {
-      clientGone = true;
-      state.wake?.();
-    });
     const headers = Object.fromEntries(Object.entries(head.headers).filter(([name]) => !RESPONSE_HEADERS_DROPPED.has(name.toLowerCase())));
     response.writeHead(head.status, headers);
     for (;;) {
       const chunk = state.queue.shift();
       if (chunk) {
         // Awaiting drain before the next shift is the node-side backpressure point.
-        if (!response.write(chunk)) await this.drained(response, () => clientGone);
+        if (!response.write(chunk)) await this.drained(response, () => state.clientGone);
         continue;
       }
-      if (clientGone) return;
+      if (state.clientGone) return;
       if (state.ended) break;
       await new Promise<void>((resolve) => {
         state.wake = resolve;

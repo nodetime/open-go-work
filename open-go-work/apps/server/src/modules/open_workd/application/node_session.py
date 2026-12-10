@@ -67,6 +67,7 @@ from modules.open_workd.domain.protocol import (
     StreamAckParams,
     StreamResumeParams,
     StreamResumeResult,
+    TunnelCancelParams,
     TunnelChunkParams,
     TunnelEndParams,
     TunnelRequestParams,
@@ -93,6 +94,7 @@ METHOD_NODE_HELLO = "node.hello"
 METHOD_TUNNEL_REQUEST = "tunnel.request"
 METHOD_TUNNEL_CHUNK = "tunnel.chunk"
 METHOD_TUNNEL_END = "tunnel.end"
+METHOD_TUNNEL_CANCEL = "tunnel.cancel"
 TUNNEL_UPSTREAM_ERROR = "upstream_error"
 STATE_RUNNING = "running"
 STATE_WAITING = "waiting"
@@ -119,6 +121,8 @@ class _Context:
     # hello 应答发出后才下发的重放:(channel, after_seq);节点在拿到 hello 结果前不处理请求
     pending_resumes: list[tuple[str, int]] = field(default_factory=list)
     background: set[asyncio.Task[None]] = field(default_factory=set)
+    # 本连接上活跃的隧道流 -> 承载任务:tunnel.cancel 只能取消本连接自己的流
+    tunnel_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
 
 
 Handler = Callable[["NodeSessionHandler", _Context, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -158,6 +162,7 @@ class NodeSessionHandler:
             METHOD_NODE_HELLO: NodeSessionHandler._on_hello,
             "node.heartbeat": NodeSessionHandler._on_heartbeat,
             "session.output": NodeSessionHandler._on_session_output,
+            METHOD_TUNNEL_CANCEL: NodeSessionHandler._on_tunnel_cancel,
         }
 
     async def serve(self, conn: NodeConnection) -> None:
@@ -371,6 +376,17 @@ class NodeSessionHandler:
             if reported.max_seq > after_seq:
                 ctx.pending_resumes.append((reported.channel, after_seq))
 
+    async def _on_tunnel_cancel(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
+        cancel = _parse_params(TunnelCancelParams, params)
+        task = ctx.tunnel_tasks.get(cancel.stream_id)
+        if task is None:
+            return {}  # 已结束或从未存在:幂等忽略
+        task.cancel()
+        # 等任务收尾:上游连接已关、并发名额已释放后才返回,调用方随后即可复用名额
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        return {}
+
     @staticmethod
     def _spawn(ctx: _Context, coro: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(coro)
@@ -393,6 +409,21 @@ class NodeSessionHandler:
                 ),
             )
             return
+        current = asyncio.current_task()
+        # 重复 stream_id 的第二个请求会被 409 拒绝,不得顶掉仍在跑的那条的登记
+        if current is not None and params.stream_id not in ctx.tunnel_tasks:
+            ctx.tunnel_tasks[params.stream_id] = current
+        try:
+            await self._run_tunnel_stream(ctx, request, params)
+        finally:
+            if ctx.tunnel_tasks.get(params.stream_id) is current:
+                del ctx.tunnel_tasks[params.stream_id]
+
+    async def _run_tunnel_stream(
+        self, ctx: _Context, request: Request, params: TunnelRequestParams
+    ) -> None:
+        assert self._tunnel is not None
+        link = ctx.link
         try:
             stream = await self._tunnel.open(link.node_id, params)
         except Exception:

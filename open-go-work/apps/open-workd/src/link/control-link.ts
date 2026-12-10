@@ -289,6 +289,7 @@ export class ControlLink {
         }
         established = true;
         this.options.tunnel?.attach({
+          notify: (method, params) => sendQuietly({ jsonrpc: "2.0", method, params }),
           request: async (method, params) => {
             const reply = await request(method, params);
             const success = SuccessResponseSchema.safeParse(reply);
