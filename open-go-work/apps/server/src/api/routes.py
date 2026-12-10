@@ -38,8 +38,8 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.datastructures import State
 
-from api.auth import admin_key_accepted  # 鉴权核心(WS 首条消息同源校验)
 from api.auth import require_admin as _require_admin  # 单一鉴权原语(2026-11-23 收敛)
+from api.auth import ws_auth_accepted  # WS 鉴权双轨(key ∥ session cookie)
 from api.routers.git import router as _git_router  # git 域(12-05 拆分)
 from api.routers.models import _pack_items  # 技能包清单辅助(项目挂包端点在用)
 from api.routers.models import router as _models_router  # 模型目录+技能包域(12-05 拆分)
@@ -2093,7 +2093,8 @@ async def ws_events(websocket: WebSocket) -> None:
     if (
         auth.get("type") != "auth"
         or not isinstance(session_id, int) or isinstance(session_id, bool)
-        or not admin_key_accepted(settings.admin_key, str(auth.get("key") or ""), host)
+        or not ws_auth_accepted(
+            websocket.app, settings, str(auth.get("key") or ""), host, websocket.cookies)
     ):
         await websocket.send_json({"type": "error", "detail": "unauthorized"})
         await websocket.close(code=1008)
@@ -2248,7 +2249,8 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
     host = websocket.client.host if websocket.client else ""
     if (
         auth.get("type") != "auth"
-        or not admin_key_accepted(settings.admin_key, str(auth.get("key") or ""), host)
+        or not ws_auth_accepted(
+            websocket.app, settings, str(auth.get("key") or ""), host, websocket.cookies)
     ):
         await websocket.send_json({"type": "error", "detail": "unauthorized"})
         await websocket.close(code=1008)
