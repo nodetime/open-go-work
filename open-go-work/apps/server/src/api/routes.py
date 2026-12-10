@@ -2775,12 +2775,15 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
     packs_store = state(request).skill_packs
     open_workd = getattr(request.app.state, "open_workd", None)
 
-    def machine_of(node_id: int | None) -> MachineRef | None:
-        if open_workd is None:
-            return None
-        return MachineRef(**asdict(open_workd.machine_ref(node_id)))
-
     all_projects = [p for p in store.list_all() if sender in (None, p.sender)]
+    # 一次批量取齐归属机器:逐项目查节点是 N+1
+    refs = (open_workd.machine_refs(p.node_id for p in all_projects)
+            if open_workd is not None else {})
+
+    def machine_of(node_id: int | None) -> MachineRef | None:
+        ref = refs.get(node_id)
+        return MachineRef(**asdict(ref)) if ref is not None else None
+
     items: list[ProjectItem] = []
     for s in dict.fromkeys(p.sender for p in all_projects):
         current = store.ensure_default(s)
@@ -2810,19 +2813,19 @@ async def projects_create(
     if node_id is None:
         p = store.create(sender, name.strip()[:32])  # create 内播种三流(ADR-002)
     else:
-        _validate_remote_placement(request, node_id, cwd)
-        p = store.create(sender, name.strip()[:32], node_id=node_id, cwd=cwd)
+        normalized = _validate_remote_placement(request, node_id, cwd)
+        p = store.create(sender, name.strip()[:32], node_id=node_id, cwd=normalized)
     return {"ok": True, "project": {"id": p.id, "name": p.name, "cwd": p.cwd, "node_id": p.node_id}}
 
 
-def _validate_remote_placement(request: Request, node_id: int, cwd: str | None) -> None:
+def _validate_remote_placement(request: Request, node_id: int, cwd: str | None) -> str:
     open_workd = getattr(request.app.state, "open_workd", None)
     if open_workd is None:
         raise HTTPException(503, "open-workd 能力未装配")
     if not cwd:
         raise HTTPException(422, "远端项目必须指定节点上的 cwd")
     try:
-        open_workd.validate_project_placement(node_id, cwd)
+        return str(open_workd.validate_project_placement(node_id, cwd))
     except NodeNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     except NodeRevoked as exc:

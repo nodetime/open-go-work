@@ -350,6 +350,16 @@ def test_should_persist_work_dirs_when_node_hello_reports_them(env: Env) -> None
     assert stored is not None and stored.work_dirs == (WORK_DIR, "/data/x")
 
 
+def test_should_keep_stored_work_dirs_when_later_hello_omits_them(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass
+    with env.live(node):
+        pass
+    stored = env.service._store.get_node(node.node_id)
+    assert stored is not None and stored.work_dirs == (WORK_DIR,)
+
+
 # ------------------------------------------------------------ 项目
 def test_should_keep_server_project_behavior_when_node_id_omitted(env: Env) -> None:
     response = create_project(env, "srv")
@@ -373,6 +383,38 @@ def test_should_create_remote_project_when_cwd_in_whitelist_even_if_node_offline
     listed = next(p for p in get(env, "/api/projects") if p["name"] == "r1")
     assert listed["machine"]["availability"] == "readonly"
     assert listed["machine"]["name"] == "n1"
+
+
+def test_should_store_normalised_cwd_when_remote_cwd_has_dot_segments(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass
+    response = create_project(env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/a/../r1//")
+    assert response.json()["project"]["cwd"] == f"{WORK_DIR}/r1"
+
+
+def test_should_read_nodes_once_when_listing_many_remote_projects(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass
+    for index in range(3):
+        create_project(env, f"r{index}", node_id=node.node_id, cwd=f"{WORK_DIR}/r{index}")
+    store = env.service._store
+    calls = {"get_node": 0, "list_nodes": 0}
+    original_get, original_list = store.get_node, store.list_nodes
+
+    def counted_get(node_id: int) -> Any:
+        calls["get_node"] += 1
+        return original_get(node_id)
+
+    def counted_list() -> Any:
+        calls["list_nodes"] += 1
+        return original_list()
+
+    store.get_node = counted_get  # type: ignore[method-assign]
+    store.list_nodes = counted_list  # type: ignore[method-assign]
+    get(env, "/api/projects")
+    assert calls == {"get_node": 0, "list_nodes": 1}
 
 
 def test_should_return_422_when_remote_project_has_no_cwd(env: Env) -> None:
@@ -472,3 +514,17 @@ def test_should_drop_added_columns_when_downgrading_from_e021(
     inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
     assert "node_id" not in {c["name"] for c in inspector.get_columns("project")}
     assert "label" not in {c["name"] for c in inspector.get_columns("open_workd_node")}
+
+
+def test_should_downgrade_without_error_when_db_was_built_by_create_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "fresh.sqlite"
+    engine = make_engine(f"sqlite:///{db}")
+    SqliteOpenWorkdStore(engine)
+    SqliteProjectStore(engine, work_root=tmp_path / "work")
+    cfg = alembic_cfg(db, monkeypatch)
+    command.stamp(cfg, "head")
+    command.downgrade(cfg, "e020")
+    inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
+    assert "node_id" not in {c["name"] for c in inspector.get_columns("project")}
