@@ -4,3 +4,6 @@ data/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# 节点运行包构建产物(deploy/node_bundle.py)
+apps/open-workd/dist/
