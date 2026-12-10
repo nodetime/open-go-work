@@ -1,9 +1,11 @@
 /** 机器页·桌面版:左侧分组列表(服务器置顶 / 本机 / 远端),右侧详情;逻辑在 shared。 */
 import { useState } from "react"
 import { Plus } from "lucide-react"
+import { collectTags, filterByTags, toggleTag } from "@/lib/machineTags"
 import { groupMachines, type Machine } from "@/lib/machines"
 import { cn } from "@/lib/utils"
 import { EnrollDialog } from "./EnrollDialog"
+import { RowTags, TagFilterBar } from "./TagChips"
 import {
   KindTag,
   MachineDetailPanel,
@@ -32,6 +34,7 @@ function Row({ m, now, selected, onSelect }: { m: Machine; now: Date; selected: 
           <KindTag kind={m.kind} />
         </span>
         <span className="block truncate text-[11px] text-muted-foreground">{machineSubline(m) || " "}</span>
+        <RowTags tags={m.tags} />
       </span>
       <ToneBadge badge={b.state} />
       <span className="w-16">{b.verdict ? <ToneBadge badge={b.verdict} /> : null}</span>
@@ -55,7 +58,9 @@ export function MachinesDesktop({ active }: MachinesPageProps) {
   const now = useNow(active)
   const [selectedId, setSelectedId] = useState<string>("server")
   const [enrollOpen, setEnrollOpen] = useState(false)
-  const groups = groupMachines(machines ?? [])
+  const [tagFilter, setTagFilter] = useState<string[]>([])
+  const tagOptions = collectTags(machines ?? [])
+  const groups = groupMachines(filterByTags(machines ?? [], tagFilter))
 
   return (
     <div className="space-y-6">
@@ -81,6 +86,15 @@ export function MachinesDesktop({ active }: MachinesPageProps) {
       ) : (
         <div className="grid gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-3">
+            <TagFilterBar
+            options={tagOptions}
+            selected={tagFilter}
+            onToggle={(tag) => setTagFilter((current) => toggleTag(current, tag))}
+            onClear={() => setTagFilter([])}
+        />
+            {tagFilter.length > 0 && !groups.server && groups.local.length === 0 && groups.remote.length === 0 && (
+            <p className="px-1 py-6 text-center text-[13px] text-muted-foreground">没有同时带有这些标签的机器</p>
+        )}
             {groups.server && (
               <Row m={groups.server} now={now} selected={selectedId === groups.server.id} onSelect={() => setSelectedId(groups.server!.id)} />
             )}

@@ -30,6 +30,7 @@ import {
 } from "@/lib/machinesApi"
 import { cn } from "@/lib/utils"
 import { GradeChip } from "./GradeChip"
+import { TagEditor } from "./TagChips"
 
 /** 列表轮询间隔:心跳 30s 一次,5s 足够让「失联」及时翻出来。 */
 const LIST_POLL_MS = 5000
@@ -125,6 +126,10 @@ export function useMachineDetail(machineId: string | null, onChanged: () => void
     detail,
     busy,
     msg,
+    reload: async () => {
+      await load()
+      onChanged()
+    },
     reassess: () => machineId != null && run(() => assessMachine(machineId), "复检完成"),
     rename: (name: string) => machineId != null && run(() => patchMachine(machineId, { name }), "已改名"),
     relabel: (label: EnrollLabel) =>
@@ -281,9 +286,17 @@ export function MachineDetailPanel({
         {d.msg && <p className="mt-1.5 break-all text-[12px] text-muted-foreground">{d.msg}</p>}
       </section>
 
+      <TagEditor
+        machineId={m.id}
+        tags={m.tags ?? []}
+        systemTags={m.system_tags ?? []}
+        readOnly={revoked}
+        onChanged={() => void d.reload()}
+      />
+
       {!isServer && (
         <section className="space-y-2">
-          <h3 className="text-[13px] font-medium text-muted-foreground">类别标签</h3>
+          <h3 className="text-[13px] font-medium text-muted-foreground">机器类别</h3>
           <div className="inline-grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
             {(["local", "remote"] as const).map((key) => (
               <button

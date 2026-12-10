@@ -1,8 +1,10 @@
 /** 机器页·移动版:列表一屏一卡,点开进详情(带返回);触控目标不小于 40px;逻辑在 shared。 */
 import { useState } from "react"
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react"
+import { collectTags, filterByTags, toggleTag } from "@/lib/machineTags"
 import { groupMachines, type Machine } from "@/lib/machines"
 import { EnrollDialog } from "./EnrollDialog"
+import { RowTags, TagFilterBar } from "./TagChips"
 import {
   KindTag,
   MachineDetailPanel,
@@ -31,6 +33,7 @@ function Row({ m, now, onSelect }: { m: Machine; now: Date; onSelect: () => void
           <span className="tabular-nums">{heartbeatText(m, now)}</span>
         </span>
         {machineSubline(m) && <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{machineSubline(m)}</span>}
+        <RowTags tags={m.tags} />
       </span>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" />
     </button>
@@ -42,7 +45,9 @@ export function MachinesMobile({ active }: MachinesPageProps) {
   const now = useNow(active)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [enrollOpen, setEnrollOpen] = useState(false)
-  const groups = groupMachines(machines ?? [])
+  const [tagFilter, setTagFilter] = useState<string[]>([])
+  const tagOptions = collectTags(machines ?? [])
+  const groups = groupMachines(filterByTags(machines ?? [], tagFilter))
 
   if (selectedId != null) {
     return (
@@ -79,6 +84,15 @@ export function MachinesMobile({ active }: MachinesPageProps) {
         <p className="py-10 text-center text-[13px] text-muted-foreground">加载中…</p>
       ) : (
         <div className="space-y-3">
+          <TagFilterBar
+          options={tagOptions}
+          selected={tagFilter}
+          onToggle={(tag) => setTagFilter((current) => toggleTag(current, tag))}
+          onClear={() => setTagFilter([])}
+        />
+          {tagFilter.length > 0 && !groups.server && groups.local.length === 0 && groups.remote.length === 0 && (
+          <p className="px-1 py-6 text-center text-[13px] text-muted-foreground">没有同时带有这些标签的机器</p>
+        )}
           <div className="divide-y divide-border">
             {groups.server && <Row m={groups.server} now={now} onSelect={() => setSelectedId(groups.server!.id)} />}
           </div>

@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from pydantic import BaseModel, Field, model_validator
 from starlette.websockets import WebSocketDisconnect
 
@@ -27,6 +27,7 @@ from modules.open_workd.domain.machine import (
     machine_availability,
     server_availability,
 )
+from modules.open_workd.domain.machine_tags import InvalidTags, matches_all
 from modules.open_workd.domain.node import (
     AssessmentBlocked,
     InvalidPublicKey,
@@ -96,6 +97,9 @@ class MachineItem(BaseModel):
     availability: str
     reason: str
     ssh_target: SshTargetView | None = None
+    # 用户标签(可改)与系统标签(只读,读取时现算)
+    tags: list[str] = Field(default_factory=list)
+    system_tags: list[str] = Field(default_factory=list)
 
 
 class MachineProject(BaseModel):
@@ -265,7 +269,9 @@ def _node_item_of(summary: Any, state: str, online: bool, count: int) -> Machine
     )
 
 
-def _detail(request: Request, service: OpenWorkdService, machine_id: str) -> MachineDetail:
+def _detail_without_tags(
+    request: Request, service: OpenWorkdService, machine_id: str
+) -> MachineDetail:
     grouped = _projects_by_node(request)
     if machine_id == SERVER_MACHINE_ID:
         projects = grouped.get(None, [])
@@ -292,8 +298,18 @@ def _detail(request: Request, service: OpenWorkdService, machine_id: str) -> Mac
     return MachineDetail(**item.model_dump(), assessment=assessment, projects=projects)
 
 
+def _with_tags(
+    service: OpenWorkdService, item: MachineItem, user_tags: dict[str, tuple[str, ...]]
+) -> MachineItem:
+    item.tags = list(user_tags.get(item.id, ()))
+    item.system_tags = list(service.system_tags_of(item.id))
+    return item
+
+
 @router.get("/api/open-workd/machines", response_model=list[MachineItem])
-async def machines_list(request: Request) -> list[MachineItem]:
+async def machines_list(
+    request: Request, tag: Annotated[list[str] | None, Query()] = None
+) -> list[MachineItem]:
     _admin(request)
     service = _service(request)
     grouped = _projects_by_node(request)
@@ -302,7 +318,20 @@ async def machines_list(request: Request) -> list[MachineItem]:
         _node_item_of(summary, state, online, len(grouped.get(summary.node.id, [])))
         for summary, state, online in service.list_nodes()
     )
+    user_tags = service.all_user_tags()
+    items = [_with_tags(service, item, user_tags) for item in items]
+    if tag:
+        # 多个 tag 取交集,用户标签与系统标签一起匹配;大小写不敏感
+        required = [value.strip().lower() for value in tag]
+        items = [item for item in items if matches_all(required, [*item.tags, *item.system_tags])]
     return items
+
+
+def _detail(request: Request, service: OpenWorkdService, machine_id: str) -> MachineDetail:
+    detail = _detail_without_tags(request, service, machine_id)
+    detail.tags = list(service.user_tags_of(machine_id))
+    detail.system_tags = list(service.system_tags_of(machine_id))
+    return detail
 
 
 @router.get("/api/open-workd/machines/{machine_id}", response_model=MachineDetail)
@@ -333,6 +362,28 @@ async def machine_patch(request: Request, node_id: int, body: MachinePatch) -> M
     except RpcRemoteError as exc:
         raise HTTPException(502, str(exc)) from exc
     return _detail(request, service, str(node_id))
+
+
+class MachineTagsBody(BaseModel):
+    tags: list[str]
+
+
+@router.put("/api/open-workd/machines/{machine_id}/tags", response_model=MachineDetail)
+async def machine_tags_put(
+    request: Request, machine_id: str, body: MachineTagsBody
+) -> MachineDetail:
+    """整体替换用户标签(服务器与节点都能打);吊销的机器只读。"""
+    _admin(request)
+    service = _service(request)
+    try:
+        service.set_machine_tags(machine_id, body.tags)
+    except NodeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except NodeRevoked as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except InvalidTags as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return _detail(request, service, machine_id)
 
 
 @router.post("/api/open-workd/machines/{node_id}/revoke", response_model=MachineDetail)

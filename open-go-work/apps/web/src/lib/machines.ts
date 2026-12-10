@@ -34,6 +34,9 @@ export interface Machine {
   reason: string
   /** 经一键接入创建的节点才有;手动接入为 null(旧接口缺省为 undefined) */
   ssh_target?: SshTarget | null
+  /** 用户标签(可改)与系统标签(只读,服务端现算);旧接口缺省为 undefined */
+  tags?: string[]
+  system_tags?: string[]
 }
 
 export interface AssessmentItem {

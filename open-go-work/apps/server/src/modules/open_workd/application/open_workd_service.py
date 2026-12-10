@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import platform
 import secrets
 import socket
 from collections.abc import Callable, Iterable, Mapping
@@ -34,6 +36,12 @@ from modules.open_workd.domain.machine import (
     normalize_node_path,
     server_availability,
 )
+from modules.open_workd.domain.machine_tags import (
+    InvalidTags,
+    normalize_user_tags,
+    server_system_tags,
+    system_tags,
+)
 from modules.open_workd.domain.node import (
     AssessmentBlocked,
     AssessmentRecord,
@@ -41,6 +49,7 @@ from modules.open_workd.domain.node import (
     DoctorFakeRejected,
     NodeNotFound,
     NodeOffline,
+    NodeRecord,
     NodeRevoked,
     NodeSummary,
     OpenWorkdError,
@@ -198,6 +207,52 @@ class OpenWorkdService:
 
     def latest_assessment(self, node_id: int) -> AssessmentRecord | None:
         return self._store.latest_assessment(node_id)
+
+    # --- 机器标签 ---
+
+    def _machine_node(self, machine_id: str) -> NodeRecord | None:
+        """"server" -> None(虚拟机器);节点编号 -> 记录;其余一律 NodeNotFound。"""
+        if machine_id == SERVER_MACHINE_ID:
+            return None
+        if not machine_id.isdigit():
+            raise NodeNotFound(f"machine {machine_id} not found")
+        node = self._store.get_node(int(machine_id))
+        if node is None:
+            raise NodeNotFound(f"machine {machine_id} not found")
+        return node
+
+    def node_system_tags(self, node: NodeRecord) -> tuple[str, ...]:
+        record = self._store.latest_assessment(node.id)
+        items = json.loads(record.items_json) if record is not None else None
+        return system_tags(node.os, node.arch, items)
+
+    def system_tags_of(self, machine_id: str) -> tuple[str, ...]:
+        node = self._machine_node(machine_id)
+        if node is None:
+            return server_system_tags(platform.system(), platform.machine())
+        return self.node_system_tags(node)
+
+    def user_tags_of(self, machine_id: str) -> tuple[str, ...]:
+        return self._store.machine_tags(machine_id)
+
+    def all_user_tags(self) -> dict[str, tuple[str, ...]]:
+        return self._store.all_machine_tags()
+
+    def set_machine_tags(self, machine_id: str, tags: Iterable[str]) -> tuple[str, ...]:
+        """整体替换用户标签。吊销的机器只读;与系统标签重名拒绝(同名两份没有意义)。"""
+        node = self._machine_node(machine_id)
+        if node is not None and node.revoked_at is not None:
+            raise NodeRevoked(f"machine {machine_id} is revoked")
+        normalized = normalize_user_tags(tags)
+        clash = sorted(set(normalized) & set(self.system_tags_of(machine_id)))
+        if clash:
+            raise InvalidTags(f"tag(s) already provided by the system: {', '.join(clash)}")
+        self._store.replace_machine_tags(machine_id, normalized)
+        return normalized
+
+    def transfer_tags(self, old_node_id: int, new_node_id: int) -> None:
+        """吊销并重装会换节点编号;标签按编号存,不迁就会丢。"""
+        self._store.move_machine_tags(str(old_node_id), str(new_node_id))
 
     def has_node_named(self, name: str) -> bool:
         """名称是否被「未吊销」的节点占用。

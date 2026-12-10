@@ -231,6 +231,10 @@ async def lifespan(app: FastAPI):
         ),
     )
     open_workd: OpenWorkdService = app.state.open_workd
+    def _on_node_replaced(old_node_id: int, new_node_id: int) -> None:
+        projects.reassign_node(old_node_id, new_node_id)
+        open_workd.transfer_tags(old_node_id, new_node_id)
+
     # 一键接入:SSH 只在接入时用;主机指纹记在数据目录下自己的文件里,不碰 ~/.ssh
     app.state.enroll_jobs = EnrollJobService(
         open_workd,
@@ -241,7 +245,7 @@ async def lifespan(app: FastAPI):
             else Path(__file__).resolve().parents[2] / "open-workd" / "dist"
         ),
         # 一键重装换了节点身份:项目的归属跟着迁到新节点
-        node_replaced=lambda old, new: projects.reassign_node(old, new),
+        node_replaced=_on_node_replaced,
     )
     # 远端项目(归属 open-workd 节点)的 CC 进程经节点 session.* 启动;服务器项目照旧本机子进程
     claude_runner = ClaudeCliRunner(settings, gateway=gateway, remote=open_workd.remote)

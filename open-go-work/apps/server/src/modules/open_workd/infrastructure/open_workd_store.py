@@ -9,7 +9,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import Engine, ForeignKey, String, Text, func, select, update
+from sqlalchemy import Engine, ForeignKey, String, Text, delete, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -51,6 +51,16 @@ class OpenWorkdNodeRow(Base):
     work_dirs_json: Mapped[str | None] = mapped_column(Text, default=None)
     # e022:一键接入用过的 SSH 连接信息(JSON,不含密码与私钥内容)
     ssh_target_json: Mapped[str | None] = mapped_column(Text, default=None)
+
+
+class MachineTagRow(Base):
+    """机器标签:machine_id 是 "server" 或节点编号(文本),服务器与节点一视同仁。"""
+
+    __tablename__ = "machine_tag"
+
+    machine_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(32), primary_key=True)
+    position: Mapped[int] = mapped_column(default=0)  # 用户给的顺序
 
 
 class OpenWorkdEnrollTokenRow(Base):
@@ -310,6 +320,61 @@ class SqliteOpenWorkdStore:
 
     def mark_revoked(self, node_id: int, now: datetime) -> None:
         self._update_node(node_id, revoked_at=now)
+
+    def machine_tags(self, machine_id: str) -> tuple[str, ...]:
+        with Session(self._engine) as session:
+            rows = session.scalars(
+                select(MachineTagRow.tag)
+                .where(MachineTagRow.machine_id == machine_id)
+                .order_by(MachineTagRow.position)
+            ).all()
+        return tuple(rows)
+
+    def all_machine_tags(self) -> dict[str, tuple[str, ...]]:
+        grouped: dict[str, list[str]] = {}
+        with Session(self._engine) as session:
+            rows = session.execute(
+                select(MachineTagRow.machine_id, MachineTagRow.tag).order_by(
+                    MachineTagRow.machine_id, MachineTagRow.position
+                )
+            ).all()
+        for machine_id, tag in rows:
+            grouped.setdefault(machine_id, []).append(tag)
+        return {machine_id: tuple(tags) for machine_id, tags in grouped.items()}
+
+    def replace_machine_tags(self, machine_id: str, tags: tuple[str, ...]) -> None:
+        """整体替换:同一事务里先删后插,中途失败不会留下半套标签。"""
+        with Session(self._engine) as session:
+            session.execute(delete(MachineTagRow).where(MachineTagRow.machine_id == machine_id))
+            session.add_all(
+                MachineTagRow(machine_id=machine_id, tag=tag, position=index)
+                for index, tag in enumerate(tags)
+            )
+            session.commit()
+
+    def move_machine_tags(self, old_machine_id: str, new_machine_id: str) -> None:
+        """旧机器的标签并入新机器(已有的同名标签跳过),旧机器清空。"""
+        with Session(self._engine) as session:
+            old = session.scalars(
+                select(MachineTagRow.tag)
+                .where(MachineTagRow.machine_id == old_machine_id)
+                .order_by(MachineTagRow.position)
+            ).all()
+            existing = list(
+                session.scalars(
+                    select(MachineTagRow.tag)
+                    .where(MachineTagRow.machine_id == new_machine_id)
+                    .order_by(MachineTagRow.position)
+                ).all()
+            )
+            session.execute(delete(MachineTagRow).where(MachineTagRow.machine_id == old_machine_id))
+            for tag in old:
+                if tag not in existing:
+                    session.add(
+                        MachineTagRow(machine_id=new_machine_id, tag=tag, position=len(existing))
+                    )
+                    existing.append(tag)
+            session.commit()
 
     def save_ssh_target(self, node_id: int, target: SshTargetInfo) -> None:
         payload = {

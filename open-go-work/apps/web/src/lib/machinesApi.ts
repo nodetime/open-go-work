@@ -64,3 +64,7 @@ export const fetchEnrollJob = (jobId: string) => call<EnrollJobView>("GET", `${B
 
 export const cancelEnrollJob = (jobId: string) =>
   call<{ cancelled: boolean }>("POST", `${BASE}/enroll-jobs/${encodeURIComponent(jobId)}/cancel`)
+
+/** 整体替换用户标签(服务器与节点都能打;吊销的机器只读)。 */
+export const setMachineTags = (machineId: string, tags: string[]) =>
+  call<MachineDetail>("PUT", `${BASE}/machines/${encodeURIComponent(machineId)}/tags`, { tags })
