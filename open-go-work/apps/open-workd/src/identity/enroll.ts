@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
-import { EnrollResponseSchema, type Assessment } from "@ogw/open-workd-protocol";
+import { ENROLL_LABELS, EnrollResponseSchema, type Assessment } from "@ogw/open-workd-protocol";
 import { runDoctor } from "../doctor/run.ts";
 import { createSystemProbe, type Probe } from "../doctor/probe.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
@@ -30,7 +30,7 @@ export const EXIT_OK = 0;
 export const EXIT_USAGE = 1;
 export const EXIT_BLOCKED = 2;
 export const EXIT_ENROLL_FAILED = 3;
-export const ENROLL_USAGE = "usage: open-workd enroll --server URL --token TOKEN --name NAME [--work-dir PATH]\n";
+export const ENROLL_USAGE = "usage: open-workd enroll --server URL --token TOKEN --name NAME [--work-dir PATH] [--label local|remote]\n";
 const ENROLL_PATH = "/api/open-workd/enroll";
 const ENROLL_TIMEOUT_MS = 15_000;
 const HTTP_OK = 200;
@@ -63,6 +63,12 @@ function describeRejection(status: number, body: unknown): string {
   return `unexpected response HTTP ${status}${detail ? `: ${detail}` : ""}`;
 }
 
+type EnrollLabel = (typeof ENROLL_LABELS)[number];
+
+function isEnrollLabel(value: string): value is EnrollLabel {
+  return (ENROLL_LABELS as readonly string[]).includes(value);
+}
+
 type EnrollOutcome =
   | { kind: "accepted"; nodeId: number; wsPath: string }
   | { kind: "rejected"; status: number; message: string }
@@ -75,6 +81,7 @@ interface EnrollRequestInput {
   name: string;
   publicKeyBase64: string;
   assessment: Assessment;
+  label?: EnrollLabel;
   fetchImpl: typeof fetch;
 }
 
@@ -84,7 +91,7 @@ async function sendEnrollRequest(input: EnrollRequestInput): Promise<EnrollOutco
     response = await input.fetchImpl(serverEndpoint(input.serverUrl, ENROLL_PATH), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: input.token, name: input.name, public_key: input.publicKeyBase64, assessment: input.assessment }),
+      body: JSON.stringify({ token: input.token, name: input.name, public_key: input.publicKeyBase64, assessment: input.assessment, ...(input.label ? { label: input.label } : {}) }),
       signal: AbortSignal.timeout(ENROLL_TIMEOUT_MS),
     });
   } catch (error) {
@@ -150,11 +157,11 @@ function discardPendingKey(layout: NodeLayout, db: DatabaseSync): void {
 export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): Promise<number> {
   const write = deps.write ?? ((text: string) => void process.stdout.write(text));
   const writeError = deps.writeError ?? ((text: string) => void process.stderr.write(text));
-  let values: { server?: string; token?: string; name?: string; "work-dir"?: string };
+  let values: { server?: string; token?: string; name?: string; "work-dir"?: string; label?: string };
   try {
     ({ values } = parseArgs({
       args,
-      options: { server: { type: "string" }, token: { type: "string" }, name: { type: "string" }, "work-dir": { type: "string" } },
+      options: { server: { type: "string" }, token: { type: "string" }, name: { type: "string" }, "work-dir": { type: "string" }, label: { type: "string" } },
       strict: true,
     }));
   } catch (error) {
@@ -164,6 +171,11 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
   const { server, token, name } = values;
   if (!server || !token || !name) {
     writeError(`--server, --token and --name are required\n${ENROLL_USAGE}`);
+    return EXIT_USAGE;
+  }
+  const label = values.label;
+  if (label !== undefined && !isEnrollLabel(label)) {
+    writeError(`--label must be one of: ${ENROLL_LABELS.join(", ")}\n${ENROLL_USAGE}`);
     return EXIT_USAGE;
   }
   const serverUrl = server.replace(/\/+$/, "");
@@ -215,6 +227,7 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
       name,
       publicKeyBase64: pair.publicKeyBase64,
       assessment,
+      label,
       fetchImpl: deps.fetchImpl ?? fetch,
     });
 

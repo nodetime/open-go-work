@@ -23,6 +23,7 @@ import { signAuth } from "../identity/keys.ts";
 import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";
 import type { TunnelProxy } from "../tunnel/proxy.ts";
+import type { ExecHost } from "../exec/host.ts";
 import { nodeCapabilities } from "../doctor/fake.ts";
 import { getReceipt, putReceipt } from "../store/repos.ts";
 import { backoffDelayMs, type BackoffOptions } from "./backoff.ts";
@@ -35,7 +36,7 @@ import {
   type HandlerOutcome,
   type TerminalAction,
 } from "./handlers.ts";
-import { DEFAULT_MAX_CONCURRENCY, readConfig } from "./node-config.ts";
+import { DEFAULT_MAX_CONCURRENCY, effectiveWorkDirs, readConfig } from "./node-config.ts";
 import { websocketEndpoint } from "./server-url.ts";
 
 export const EXIT_OK = 0;
@@ -49,6 +50,7 @@ const CLOSE_NORMAL = 1000;
 // Server close code when a newer connection for the same node took over.
 export const CLOSE_REPLACED = 4000;
 const OPEN_WORKD_VERSION_FALLBACK = "0.0.0";
+const RECEIPT_MAX_CHARS = 64 * 1024;
 const STATE_RUNNING = "running";
 const STATE_WAITING = "waiting";
 
@@ -78,6 +80,8 @@ export interface ControlLinkOptions {
   openWorkdVersion?: string;
   /** Loopback capability tunnel; attached to each established session and detached when it ends. */
   tunnel?: TunnelProxy;
+  /** Sessions, fs, terminals and git; attached to each established session and detached when it ends. */
+  exec?: ExecHost;
   timing?: Partial<ControlLinkTiming>;
   now?: () => number;
   /** Waits out a backoff delay; resolves early (without error) when the signal aborts. */
@@ -230,6 +234,7 @@ export class ControlLink {
         }
         this.activeSocket = undefined;
         this.options.tunnel?.detach();
+        this.options.exec?.detach();
         // Nothing can answer on a closed socket; fail waiters now instead of leaking them forever.
         for (const pending of pendingResponses.values()) pending.reject(new ConnectionClosedError());
         pendingResponses.clear();
@@ -246,6 +251,7 @@ export class ControlLink {
         db: this.options.db,
         layout: this.options.layout,
         streams: this.options.streams,
+        exec: this.options.exec,
         assess: this.options.assess,
         sendOutput: (params) => send({ jsonrpc: "2.0", method: "session.output", params }),
       };
@@ -268,6 +274,7 @@ export class ControlLink {
           socket.terminate();
         }, this.timing.handshakeTimeoutMs);
         timers.push(helloTimer);
+        const workDirs = effectiveWorkDirs(readConfigSafely(this.options.layout, (message) => this.log(message)));
         const response = await request("node.hello", {
           protocol_version: PROTOCOL_VERSION,
           open_workd_version: this.options.openWorkdVersion ?? OPEN_WORKD_VERSION_FALLBACK,
@@ -277,6 +284,7 @@ export class ControlLink {
           capabilities: nodeCapabilities(),
           channels: this.options.streams.channels().map((channel) => ({ channel, max_seq: this.options.streams.maxSeq(channel) })),
           assessment,
+          ...(workDirs.length > 0 ? { work_dirs: workDirs } : {}),
         });
         clearTimeout(helloTimer);
         const success = SuccessResponseSchema.safeParse(response);
@@ -298,6 +306,7 @@ export class ControlLink {
             throw new Error(failure.success ? `${method} refused (${failure.data.error.code})` : `unexpected ${method} response`);
           },
         });
+        this.options.exec?.attach({ notify: (method, params) => send({ jsonrpc: "2.0", method, params }) });
         this.startHeartbeat(timers, sendQuietly, assessment);
       };
 
@@ -332,8 +341,12 @@ export class ControlLink {
         }
         // Only final outcomes are recorded. An internal error (including a replay cut short by a disconnect)
         // is transient, so a retry of the same id must run again rather than get the failure back forever.
-        if (!("error" in payload) || payload.error.code !== JSONRPC_INTERNAL_ERROR) {
-          putReceipt(this.options.db, { requestId: id, method, resultJson: JSON.stringify(payload) });
+        // Large results (fs.read, git diff) are not recorded: a retry of that id simply runs again, and the
+        // receipt table must not grow by megabytes per call.
+        const resultJson = JSON.stringify(payload);
+        const final = !("error" in payload) || payload.error.code !== JSONRPC_INTERNAL_ERROR;
+        if (final && resultJson.length <= RECEIPT_MAX_CHARS) {
+          putReceipt(this.options.db, { requestId: id, method, resultJson });
         }
         try {
           await send({ jsonrpc: "2.0", id, ...payload });
@@ -350,6 +363,14 @@ export class ControlLink {
         if (method === "tunnel.chunk" || method === "tunnel.end") {
           if (method === "tunnel.chunk") this.options.tunnel?.handleChunk(params);
           else this.options.tunnel?.handleEnd(params);
+          return;
+        }
+        if (this.options.exec?.handlesNotification(method)) {
+          try {
+            this.options.exec.notify(method, params);
+          } catch (error) {
+            this.log(`${method} dropped: ${errorMessage(error)}`);
+          }
           return;
         }
         if (method !== "stream.ack") {
@@ -503,7 +524,7 @@ export class ControlLink {
         method: "node.heartbeat",
         params: {
           state: heartbeatState(latest),
-          active_channels: 0,
+          active_channels: this.options.exec?.activeChannels() ?? 0,
           max_concurrency: config.max_concurrency ?? DEFAULT_MAX_CONCURRENCY,
           load: loadavg() as [number, number, number],
         },

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { z, ZodType } from "zod";
+import type { z } from "zod";
 import {
   ERROR_CODES,
   GovConfigureParamsSchema,
@@ -18,22 +18,13 @@ import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";
 import { appendAudit, saveAssessment } from "../store/repos.ts";
 import { installPack, PackRejectedError, packsManifest } from "../packs/store.ts";
+import type { ExecHost } from "../exec/host.ts";
 import { mergeConfig, type NodeConfig } from "./node-config.ts";
+import { JSONRPC_INVALID_PARAMS, JSONRPC_METHOD_NOT_FOUND, parseParams, RpcError } from "./rpc-error.ts";
 
-export const JSONRPC_INVALID_REQUEST = -32600;
-export const JSONRPC_METHOD_NOT_FOUND = -32601;
-export const JSONRPC_INVALID_PARAMS = -32602;
-export const JSONRPC_INTERNAL_ERROR = -32603;
+export { JSONRPC_INTERNAL_ERROR, JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND, RpcError } from "./rpc-error.ts";
 
 export type SessionOutput = z.infer<typeof SessionOutputParamsSchema>;
-
-export class RpcError extends Error {
-  readonly code: number;
-  constructor(code: number, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
 
 /** "disconnect" and "revoke" end the daemon after the reply is flushed; neither is reconnected. */
 export type TerminalAction = "disconnect" | "revoke";
@@ -47,6 +38,8 @@ export interface HandlerContext {
   db: DatabaseSync;
   layout: NodeLayout;
   streams: StreamLog;
+  /** Node-side execution (sessions, fs, pty, git); absent in tests that only exercise governance. */
+  exec?: ExecHost;
   assess(): Promise<Assessment>;
   /** Resolves once the frame has been handed to the socket, which gives replay natural backpressure. */
   sendOutput(params: SessionOutput): Promise<void>;
@@ -55,12 +48,6 @@ export interface HandlerContext {
 type Handler = (context: HandlerContext, params: unknown) => Promise<HandlerOutcome>;
 
 const OK = { ok: true } as const;
-
-function parseParams<T>(schema: ZodType<T>, method: string, params: unknown): T {
-  const parsed = schema.safeParse(params);
-  if (!parsed.success) throw new RpcError(JSONRPC_INVALID_PARAMS, `invalid params for ${method}: ${parsed.error.message}`);
-  return parsed.data;
-}
 
 const HANDLERS = new Map<string, Handler>([
   [
@@ -141,6 +128,7 @@ const HANDLERS = new Map<string, Handler>([
 
 export async function handleRequest(context: HandlerContext, method: string, params: unknown): Promise<HandlerOutcome> {
   const handler = HANDLERS.get(method);
+  if (!handler && context.exec?.handles(method)) return { result: await context.exec.request(method, params) };
   if (!handler) throw new RpcError(JSONRPC_METHOD_NOT_FOUND, `method not found: ${method}`);
   return handler(context, params);
 }

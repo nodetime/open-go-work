@@ -12,6 +12,16 @@ export interface NodeConfig {
   inherit_local_resources?: boolean;
   /** Fixed loopback port for the capability tunnel; absent = pick a free port at startup. */
   tunnel_port?: number;
+  /** Executable that starts Claude Code; absent = `claude` resolved through PATH. */
+  claude_command?: string;
+}
+
+export const DEFAULT_CLAUDE_COMMAND = "claude";
+
+/** Directories fs/pty/git/session may touch: the configured whitelist, else the enroll-time work dir. */
+export function effectiveWorkDirs(config: NodeConfig): string[] {
+  if (config.work_dirs && config.work_dirs.length > 0) return config.work_dirs;
+  return config.work_dir ? [config.work_dir] : [];
 }
 
 export function readConfig(layout: NodeLayout): NodeConfig {

@@ -6,6 +6,7 @@ import { runDoctor } from "../doctor/run.ts";
 import { writeApproveMcpConfig } from "../approval-bridge/config.ts";
 import { loadIdentity } from "../identity/keys.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
+import { ExecHost } from "../exec/host.ts";
 import { StreamLog } from "../streams/stream-log.ts";
 import { TunnelProxy } from "../tunnel/proxy.ts";
 import { clearTunnelPort, writeTunnelPort } from "../tunnel/state.ts";
@@ -42,6 +43,7 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
   ensureLayout(layout);
   const db = openDatabase(layout.dbFile);
   const streams = new StreamLog(db, layout.streamsDir);
+  const exec = new ExecHost({ layout, streams, log });
   let tunnelStop: (() => Promise<void>) | undefined;
   try {
     const identity = loadIdentity(layout, db);
@@ -73,12 +75,15 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
       },
       openWorkdVersion: readVersion(),
       tunnel,
+      exec,
       timing: deps.timing,
       log,
     });
     deps.onReady?.(() => link.stop());
     return await link.run();
   } finally {
+    // Before streams.close(): exits of terminated sessions still write to the stream log.
+    await exec.shutdown();
     await tunnelStop?.();
     // Close flushes pending stream writes before the DB goes away.
     streams.close();

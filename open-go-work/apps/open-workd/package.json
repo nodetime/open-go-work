@@ -18,6 +18,7 @@
   "dependencies": {
     "@ogw/open-workd-protocol": "file:../../packages/open-workd-protocol",
     "drizzle-orm": "1.0.0-rc.5",
+    "node-pty": "1.1.0",
     "ws": "^8.18.0",
     "zod": "4.6.7"
   },
