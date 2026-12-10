@@ -33,7 +33,7 @@ export interface SettingsSkinProps {
 }
 
 /** 首页副标题。分区页头用的是各自分区的一句说明(SETTINGS_SECTIONS.blurb)。 */
-export const HUB_BLURB = "账号、模型和运行环境,都在这里改。"
+export const HUB_BLURB = "租户、账号和运行环境,都在这里管。"
 
 /** 页脚构建时间戳(vite define 注入,单份出口)。 */
 export const buildTime: string = __BUILD_TIME__

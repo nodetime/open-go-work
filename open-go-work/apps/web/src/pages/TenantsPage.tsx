@@ -262,7 +262,7 @@ function OrgDetailDrawer({ slug, plans, onClose, onChanged }: {
   )
 }
 
-export function TenantsPage() {
+export function TenantsPage({ embedded = false }: { embedded?: boolean }) {
   const [orgs, setOrgs] = useState<OrgItem[]>([])
   const [plans, setPlans] = useState<PlanItem[]>([])
   const [err, setErr] = useState("")
@@ -281,10 +281,12 @@ export function TenantsPage() {
 
   const planOf = (id: number | null) => plans.find((p) => p.id === id) ?? null
 
+  // IA 八:作为「管理与设置」的租户二级页嵌入(embedded)——分区页头已给
+  // 标题与说明,这里不再自带标题行与页面外壳,只留计数与操作钮
   return (
-    <div className="mx-auto w-full max-w-4xl px-4 py-4">
+    <div className={embedded ? "w-full" : "mx-auto w-full max-w-4xl px-4 py-4"}>
       <div className="mb-3 flex items-center gap-2">
-        <h1 className="text-base font-semibold">租户管理</h1>
+        {!embedded && <h1 className="text-base font-semibold">租户管理</h1>}
         <span className="text-xs text-muted-foreground">{orgs.length} 个租户</span>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" onClick={load}>
