@@ -43,6 +43,8 @@ export interface FileSource {
   grep?: (q: string) => Promise<GrepResponse>
   /** 有值 = 项目工作区:文件 tab 旁出「仓库」tab(人类 git 操作)。 */
   projectId?: number
+  /** 有值 = 项目归属机器不可用:隐藏仓库/终端 tab(写操作由数据源省略 save 等方法体现) */
+  lockReason?: string
 }
 
 /** 文件栏 Props 契约:两版共用(调用方:对话页/插件页侧挂,弹出即用)。 */

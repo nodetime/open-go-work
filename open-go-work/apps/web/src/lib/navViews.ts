@@ -12,6 +12,7 @@ import {
   MessageSquareText,
   Package,
   Plug,
+  Server,
   Settings,
   Terminal,
   Workflow,
@@ -23,6 +24,7 @@ export type View =
   | "packs"
   | "schedules"
   | "sites"
+  | "machines"
   | "settings"
 
 export const NAV: { key: View; label: string; icon: typeof Cpu }[] = [
@@ -31,6 +33,7 @@ export const NAV: { key: View; label: string; icon: typeof Cpu }[] = [
   { key: "packs", label: "插件", icon: Package },
   { key: "schedules", label: "自动", icon: Clock3 },
   { key: "sites", label: "站点", icon: Globe },
+  { key: "machines", label: "机器", icon: Server },
   { key: "settings", label: "设置", icon: Settings },
 ]
 
@@ -41,7 +44,7 @@ export const NAV: { key: View; label: string; icon: typeof Cpu }[] = [
 export const TAB_BAR: View[] = ["projects", "schedules", "packs"]
 /** 「更多」弹层。IA 七:「模型」撤出——它属于配置不是每天要去的地方,并入设置二级页。
  *  2026-12-07 起收「消息」并排首位:刚从底栏换下,是三者里最高频的。 */
-export const MORE_VIEWS: View[] = ["messages", "sites", "settings"]
+export const MORE_VIEWS: View[] = ["messages", "sites", "machines", "settings"]
 
 /** 视图 ↔ 英文路径:URL 首段即视图名,可直书可收藏。 */
 export const VIEW_PATHS: Record<View, string> = {
@@ -50,6 +53,7 @@ export const VIEW_PATHS: Record<View, string> = {
   packs: "/packs",
   schedules: "/schedules",
   sites: "/sites",
+  machines: "/machines",
   settings: "/settings",
 }
 export const PATH_VIEWS: Record<string, View> = Object.fromEntries(

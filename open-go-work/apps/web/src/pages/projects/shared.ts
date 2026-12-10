@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useState } from "react"
 import { fetchMessages, type MessageRecord } from "@/lib/api"
 import { importProject } from "@/lib/gitApi"
+import { fetchMachines } from "@/lib/machinesApi"
+import { ApiRequestError, SERVER_MACHINE_ID, type Machine } from "@/lib/machines"
 import {
   createProject,
   deleteObservability,
@@ -46,26 +48,54 @@ export function useProjectsPage(projects: Project[], selected: number | null) {
   }
 }
 
-/** 新建项目表单逻辑:必填校验 + 创建。 */
+/** 新建项目表单逻辑:必填校验 + 创建;归属机器默认服务器,选节点时 cwd 必填
+ *  (后端机器详情未暴露 work_dirs,故为自由输入的绝对路径,由后端按白名单校验)。 */
 export function useNewProjectForm(senders: string[], onDone: () => void) {
   const [sender, setSender] = useState(senders[0] ?? "")
   const [name, setName] = useState("")
+  const [machineId, setMachineId] = useState(SERVER_MACHINE_ID)
+  const [cwd, setCwd] = useState("")
   const [msg, setMsg] = useState("")
+  const onNode = machineId !== SERVER_MACHINE_ID
 
   async function submit() {
     if (!sender.trim() || !name.trim()) {
       setMsg("联系人发送者与项目名都要填")
       return
     }
+    if (onNode && !cwd.trim()) {
+      setMsg("归属远端机器时必须填该机器上的工作目录(绝对路径)")
+      return
+    }
     try {
-      await createProject(sender.trim(), name.trim())
+      await createProject(
+        sender.trim(),
+        name.trim(),
+        onNode ? { nodeId: Number(machineId), cwd: cwd.trim() } : {},
+      )
       onDone()
     } catch (e) {
-      setMsg(e instanceof Error ? `创建失败:${e.message}` : "创建失败")
+      const reason = e instanceof ApiRequestError && e.code === "machine_unavailable" ? "所选机器当前不可用:" : ""
+      setMsg(e instanceof Error ? `创建失败:${reason}${e.message}` : "创建失败")
     }
   }
 
-  return { sender, setSender, name, setName, msg, submit }
+  return { sender, setSender, name, setName, machineId, setMachineId, cwd, setCwd, onNode, msg, submit }
+}
+
+/** 可选归属机器:服务器恒在首位;已吊销的节点不可选。拉取失败静默退回只有服务器(原行为)。 */
+export function useMachineChoices(): Machine[] {
+  const [machines, setMachines] = useState<Machine[]>([])
+  useEffect(() => {
+    let alive = true
+    fetchMachines()
+      .then((list) => alive && setMachines(list.filter((m) => m.availability !== "unassigned")))
+      .catch(() => alive && setMachines([]))
+    return () => {
+      alive = false
+    }
+  }, [])
+  return machines
 }
 
 /** git 导入表单逻辑:clone 到工作区,项目即仓库根——
