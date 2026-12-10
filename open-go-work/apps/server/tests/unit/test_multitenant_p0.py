@@ -1,0 +1,245 @@
+"""多租户 P0 基座:e020 迁移与数据迁移、密码、仓储隔离、session 认证、orgs API。
+
+方案 docs/multitenant-platform-design.md:微信只是 IM 通道子域的一个
+provider(sender 降级为可选回信地址),归属=tenant_id+owner_user_id;
+require_admin 双轨(X-Admin-Key ∥ ogw_session superadmin)。
+"""
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+SERVER_ROOT = Path(__file__).resolve().parents[2]
+
+
+def run(db: Path, rev: str, monkeypatch) -> None:
+    monkeypatch.setenv("OGW_DB_PATH", str(db))
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
+    command.upgrade(cfg, rev)
+
+
+def base_at_e019(db: Path, monkeypatch) -> sa.Engine:
+    """真实库形态:create_all 建齐全部表后 stamp 到 e019(混合史:链上
+    e011 等版本是裸 ALTER,空库直跑必断——生产库从来不是纯迁移养的)。"""
+    import infrastructure.repositories  # noqa: F401 -- 注册全部 Row 进 metadata
+    from infrastructure.db_base import Base
+
+    eng = sa.create_engine(f"sqlite:///{db}")
+    Base.metadata.create_all(eng)
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
+    monkeypatch.setenv("OGW_DB_PATH", str(db))
+    command.stamp(cfg, "e019")
+    return eng
+
+
+# ---------------------------------------------------------------- 迁移
+
+def test_e020_数据迁移_归属换血与超管播种(tmp_path, monkeypatch):
+    monkeypatch.setenv("OGW_ADMIN_USER", "boss")
+    monkeypatch.setenv("OGW_ADMIN_PASSWORD", "s3cret-pass")
+    db = tmp_path / "db.sqlite"
+    eng = base_at_e019(db, monkeypatch)
+    with eng.begin() as c:
+        c.execute(sa.text(
+            "INSERT INTO project (sender,name,cwd,executor,created_at) VALUES"
+            " ('wxid_admin@im.wechat','默认','/tmp/a','local',CURRENT_TIMESTAMP),"
+            " ('wxid_admin@im.wechat','side','/tmp/b','local',CURRENT_TIMESTAMP),"
+            " ('wxid_e2e','e2e-check','/tmp/c','local',CURRENT_TIMESTAMP)"))
+        c.execute(sa.text(
+            "INSERT INTO contact (sender,display_name,context_token,updated_at)"
+            " VALUES ('wxid_admin@im.wechat','老板','',CURRENT_TIMESTAMP)"))
+    run(db, "e020", monkeypatch)
+    with eng.begin() as c:
+        # plan 播种三档
+        names = [r[0] for r in c.execute(sa.text(
+            "SELECT name FROM plan ORDER BY id")).all()]
+        assert names == ["free", "pro", "ent"]
+        # 两个 user:管理员(superadmin,登录名取 settings)+ e2e
+        rows = c.execute(sa.text(
+            "SELECT username, is_superadmin FROM users ORDER BY id")).all()
+        assert ("boss", 1) in rows and ("wxid_e2e", 0) in rows
+        # 微信身份挂在 user 上(通道身份→人)
+        ident = c.execute(sa.text(
+            "SELECT u.username, i.provider FROM user_identity i"
+            " JOIN users u ON u.id=i.user_id ORDER BY u.id")).all()
+        assert ("boss", "wechat") in ident and ("wxid_e2e", "wechat") in ident
+        # 个人租户 + owner membership
+        t = c.execute(sa.text(
+            "SELECT t.slug, t.owner_user_id, m.role FROM tenant t"
+            " JOIN membership m ON m.tenant_id=t.id")).all()
+        assert len(t) == 2 and all(r[2] == "owner" for r in t)
+        assert any(r[0] == "boss" for r in t)
+        # 项目归属回填:同 sender 的两个项目同租户
+        back = c.execute(sa.text(
+            "SELECT p.name, p.tenant_id IS NOT NULL, p.owner_user_id IS NOT NULL"
+            " FROM project p ORDER BY p.id")).all()
+        assert all(r[1] and r[2] for r in back)
+        assert back[0][1] == back[1][1]  # 默认/side 同租户
+        # sender 列已可空(schema 语义先行)
+        c.execute(sa.text(
+            "INSERT INTO project (sender,name,cwd,executor,created_at)"
+            " VALUES (NULL,'web-only','/tmp/d','local',CURRENT_TIMESTAMP)"))
+    eng.dispose()
+
+
+def test_e020_幂等_重复跑不重复造人(tmp_path, monkeypatch):
+    monkeypatch.setenv("OGW_ADMIN_USER", "boss")
+    db = tmp_path / "db.sqlite"
+    eng = base_at_e019(db, monkeypatch)
+    with eng.begin() as c:
+        c.execute(sa.text(
+            "INSERT INTO project (sender,name,cwd,executor,created_at) VALUES"
+            " ('wxid_x','默认','/tmp/x','local',CURRENT_TIMESTAMP)"))
+    run(db, "e020", monkeypatch)
+    from infrastructure.tenant_store import seed_multitenant_legacy
+    seed_multitenant_legacy(eng)  # 迁移后补插的旧数据:补迁
+    seed_multitenant_legacy(eng)  # 再跑:不重复造
+    with eng.begin() as c:
+        n_users = c.execute(sa.text("SELECT COUNT(*) FROM users")).scalar()
+        n_tenants = c.execute(sa.text("SELECT COUNT(*) FROM tenant")).scalar()
+        n_member = c.execute(sa.text("SELECT COUNT(*) FROM membership")).scalar()
+        plan_rows = c.execute(sa.text("SELECT COUNT(*) FROM plan")).scalar()
+    assert n_users == 1 and n_tenants == 1 and n_member == 1
+    assert plan_rows == 3  # plan 播种也幂等
+    eng.dispose()
+
+
+# ---------------------------------------------------------------- 密码
+
+def test_密码_往返与坏格式():
+    from domain.tenant import hash_password, verify_password
+
+    h = hash_password("pass-word-123")
+    assert h.startswith("scrypt$")
+    assert verify_password("pass-word-123", h)
+    assert not verify_password("wrong", h)
+    assert not verify_password("x", "not-a-hash")
+    assert not verify_password("x", "")
+
+
+# ---------------------------------------------------------------- 仓储与 API
+
+@pytest.fixture()
+def app(tmp_path):
+    from infrastructure.db import make_engine
+    from infrastructure.db_base import Base
+    from infrastructure.tenant_store import SqliteTenantStore
+
+    eng = make_engine(f"sqlite:///{tmp_path/'t.db'}")
+    Base.metadata.create_all(eng)
+    a = FastAPI()
+    from api.routers import tenant as tenant_router
+    a.include_router(tenant_router.router)
+
+    class S:
+        admin_key = "k"
+
+    a.state.settings = S()
+    store = SqliteTenantStore(eng)
+    from infrastructure.tenant_store import _SEED_PLANS
+    store.seed_plans(_SEED_PLANS)
+    a.state.tenant_store = store
+    a.state.db_engine = eng
+    return a, store
+
+
+def client_of(_a) -> TestClient:
+    return TestClient(_a, headers={"x-admin-key": "k"})
+
+
+def test_登录_错密码401_对密码发cookie且me可见(app):
+    _a, store = app
+    store.create_user(username="boss", password="right-pass", superadmin=True)
+    c = client_of(_a)
+    r = c.post("/api/auth/login", json={"username": "boss", "password": "bad"})
+    assert r.status_code == 401
+    assert "set-cookie" not in r.headers
+
+    r = c.post("/api/auth/login", json={"username": "boss", "password": "right-pass"})
+    assert r.status_code == 200
+    assert "ogw_session=" in r.headers.get("set-cookie", "")
+    assert "HttpOnly" in r.headers["set-cookie"]
+    me = c.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["user"]["username"] == "boss"
+    assert me.json()["user"]["is_superadmin"] is True
+    # 登出后会话失效
+    c.post("/api/auth/logout")
+    assert c.get("/api/auth/me").status_code == 401
+
+
+def test_鉴权双轨_session可过管理端点_key轨照旧(app):
+    _a, store = app
+    store.create_user(username="boss", password="p", superadmin=True)
+    c_key = TestClient(_a, headers={"x-admin-key": "k"})
+    assert c_key.get("/api/plans").status_code == 200  # 旧轨不变
+
+    c_ses = TestClient(_a)  # 无 key:纯 cookie
+    assert c_ses.get("/api/plans").status_code == 401  # 未登录不行
+    c_ses.post("/api/auth/login", json={"username": "boss", "password": "p"})
+    assert c_ses.get("/api/plans").status_code == 200  # session 过
+
+
+def test_orgs_全链_建租户加成员改plan设覆盖(app):
+    _a, store = app
+    store.create_user(username="boss", password="p", superadmin=True)
+    store.create_user(username="alice", password="pass-2")
+    c = client_of(_a)
+
+    r = c.post("/api/orgs", json={"name": "深蓝科技", "plan_name": "pro"})
+    assert r.status_code == 200
+    slug = r.json()["org"]["slug"]
+    assert slug and slug != ""
+
+    # 建租户时 owner(session 的 superadmin)自动入组
+    d = c.get(f"/api/orgs/{slug}").json()
+    assert d["plan"]["name"] == "pro"
+    assert any(m["username"] == "boss" and m["role"] == "owner" for m in d["members"])
+
+    # 加成员(已存在的 alice)+ 改角色 + 移除
+    r = c.post(f"/api/orgs/{slug}/members",
+               json={"username": "alice", "password": "pass-2", "role": "member"})
+    assert r.status_code == 200
+    assert c.post(f"/api/orgs/{slug}/members",
+                  json={"username": "alice", "password": "pass-2",
+                        "role": "member"}).status_code == 409  # 重复加
+    assert c.patch(f"/api/orgs/{slug}/members/{r.json()['member']['user_id']}",
+                   json={"role": "admin"}).status_code == 200
+    # owner 不可移除
+    boss_id = next(m["user_id"] for m in
+                   c.get(f"/api/orgs/{slug}").json()["members"]
+                   if m["username"] == "boss")
+    assert c.delete(f"/api/orgs/{slug}/members/{boss_id}").status_code == 400
+
+    # plan 切换 + 限额覆盖(null 清除)
+    assert c.patch(f"/api/orgs/{slug}",
+                   json={"plan_name": "ent", "ovr_max_members": 20}).status_code == 200
+    d = c.get(f"/api/orgs/{slug}").json()
+    assert d["plan"]["name"] == "ent"
+    assert d["org"]["ovr"]["max_members"] == 20
+    assert c.patch(f"/api/orgs/{slug}",
+                   json={"ovr_max_members": None}).status_code == 200
+    assert c.get(f"/api/orgs/{slug}").json()["org"]["ovr"]["max_members"] is None
+
+
+def test_隔离_成员视角只含本租户(app):
+    _a, store = app
+    u1 = store.create_user(username="u1", password="p")
+    u2 = store.create_user(username="u2", password="p")
+    t1 = store.create_tenant(name="甲", slug="a", owner_user_id=u1.id)
+    t2 = store.create_tenant(name="乙", slug="b", owner_user_id=u2.id)
+    store.add_member(t2.id, u1.id, "member")  # u1 跨租户(业界常态)
+    m1 = store.members_of(t1.id)
+    m2 = store.members_of(t2.id)
+    assert [m.username for m in m1] == ["u1"]
+    assert sorted(m.username for m in m2) == ["u1", "u2"]
+    assert all(m.role == "owner" for m in m1)
+    # owner 保护
+    assert store.remove_member(t1.id, u1.id) is False
+    assert store.remove_member(t2.id, u1.id) is True

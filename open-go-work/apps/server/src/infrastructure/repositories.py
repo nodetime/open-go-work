@@ -95,10 +95,15 @@ class ProjectRow(Base):
     __table_args__ = (UniqueConstraint("sender", "name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    sender: Mapped[str] = mapped_column(String(64), index=True)
+    # 微信回信地址(e020 起语义降级:归属在 tenant_id,列转可空——IM 通道
+    # 子域的投递配置,不配拥有特殊位;现有代码路径照填,行为零变化)
+    sender: Mapped[str | None] = mapped_column(String(64), index=True)
     name: Mapped[str] = mapped_column(String(32))
     cwd: Mapped[str] = mapped_column(String(256))
     executor: Mapped[str] = mapped_column(String(16), default="local")
+    # 归属换血(e020 多租户):租户 + 所有者才是归属主键
+    tenant_id: Mapped[int | None] = mapped_column(default=None, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(default=None)
     # 指针语义由 store 层维护(失效允许、有回退),不加库级 FK 与迁移对齐
     # (e008 迁移即裸列;SQLite 补 FK 需重建表,代价大于收益)
     current_session_id: Mapped[int | None] = mapped_column(default=None)
@@ -265,7 +270,7 @@ class SqliteProjectStore:
 
     @staticmethod
     def _to_domain(r: ProjectRow) -> Project:
-        return Project(id=r.id, sender=r.sender, name=r.name, cwd=r.cwd,
+        return Project(id=r.id, sender=r.sender or "", name=r.name, cwd=r.cwd,
                        executor=r.executor,
                        langfuse_project_id=r.langfuse_project_id,
                        observability_enabled=bool(r.observability_enabled))

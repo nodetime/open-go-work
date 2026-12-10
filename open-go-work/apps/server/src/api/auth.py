@@ -35,14 +35,38 @@ def admin_key_accepted(admin_key: str, supplied: str, client_host: str) -> bool:
 
 
 def require_admin(request: Request) -> None:
-    """管理台鉴权:路由直调或 Depends(require_admin) 皆可。"""
+    """管理台鉴权:路由直调或 Depends(require_admin) 皆可。
+
+    双轨(P0 多租户基座):X-Admin-Key(原有,前端 localStorage)∥
+    ogw_session cookie(session 登录,superadmin 等价)。任一过即放行;
+    都不过按原语义报 401。"""
     key = request.app.state.settings.admin_key
     host = request.client.host if request.client else ""
     if admin_key_accepted(key, request.headers.get("x-admin-key") or "", host):
         return
+    user = current_session_user(request)
+    if user is not None and user.is_superadmin:
+        return
     if not key:
         raise HTTPException(401, "管理台未设置 admin_key,仅允许本机访问")
     raise HTTPException(401, "无效的 X-Admin-Key")
+
+
+SESSION_COOKIE = "ogw_session"
+
+
+def current_session_user(request: Request):
+    """ogw_session cookie → 有效会话的 user;无/过期/未装配返回 None。
+
+    SQLite 同步查,登录低频且单行主键查,事件循环里的这一跳可忽略;
+    装配缺失(旧测试 app)静默降级为「无 session」。"""
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    store = getattr(request.app.state, "tenant_store", None)
+    if store is None:
+        return None
+    return request.app.state.tenant_store.user_of_session(token)
 
 
 def admin_gate(inner, settings):
