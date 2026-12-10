@@ -69,7 +69,7 @@ def is_allowed(target: str, method: str, raw_path: str) -> bool:
     if routes is None:
         return False
     path, _ = split_path_and_query(raw_path)
-    return any(method.upper() == allowed and pattern.match(path) for allowed, pattern in routes)
+    return any(method.upper() == allowed and pattern.fullmatch(path) for allowed, pattern in routes)
 
 
 def outbound_headers(node_headers: Mapping[str, str]) -> dict[str, str]:

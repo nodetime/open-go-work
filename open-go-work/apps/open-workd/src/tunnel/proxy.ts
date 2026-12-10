@@ -15,6 +15,7 @@ export const METHOD_TUNNEL_REQUEST = "tunnel.request";
 export const METHOD_TUNNEL_CANCEL = "tunnel.cancel";
 export const TUNNEL_LINK_LOST_ERROR = "control link lost";
 
+const HTTP_FORBIDDEN = 403;
 const HTTP_NOT_FOUND = 404;
 const HTTP_PAYLOAD_TOO_LARGE = 413;
 const HTTP_BAD_GATEWAY = 502;
@@ -170,7 +171,22 @@ export class TunnelProxy {
     state.wake?.();
   }
 
+  // Browsers on this machine can reach loopback too; the control plane injects real credentials, so a web
+  // page must not be able to drive the tunnel (cross-origin POST, DNS rebinding). CC sends none of these.
+  private isBrowserOrForeign(request: IncomingMessage): boolean {
+    if (request.headers.origin !== undefined) return true;
+    const fetchSite = request.headers["sec-fetch-site"];
+    if (fetchSite !== undefined && fetchSite !== "none") return true;
+    const port = (this.server.address() as AddressInfo | null)?.port;
+    const host = request.headers.host;
+    return host !== `127.0.0.1:${port}` && host !== `localhost:${port}`;
+  }
+
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (this.isBrowserOrForeign(request)) {
+      sendJsonError(response, HTTP_FORBIDDEN, "forbidden");
+      return;
+    }
     const route = resolveRoute(request.url ?? "");
     if (!route) {
       sendJsonError(response, HTTP_NOT_FOUND, "not found");

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { request as httpRequest } from "node:http";
 import { test } from "node:test";
 import { ensureLayout, resolveHome } from "../src/paths.ts";
 import { TunnelProxy, type TunnelTransport } from "../src/tunnel/proxy.ts";
@@ -268,5 +269,48 @@ test("should not send tunnel.cancel when the stream completed normally", async (
     await response.text();
     await tick(50);
     assert.deepEqual(transport.notifications, []);
+  });
+});
+
+function rawRequest(port: number, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: "127.0.0.1", port, path: "/gateway/v1/models", method: "GET", headers }, (response) => {
+      response.resume();
+      resolve(response.statusCode ?? 0);
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+test("should return 403 when the request carries an Origin header", async () => {
+  await withProxy(async (_proxy, base, transport) => {
+    const status = await rawRequest(Number(new URL(base).port), { origin: "https://evil.example" });
+    assert.equal(status, 403);
+    assert.equal(transport.calls.length, 0);
+  });
+});
+
+test("should return 403 when Host is not the loopback listen address", async () => {
+  await withProxy(async (_proxy, base, transport) => {
+    const port = Number(new URL(base).port);
+    for (const host of [`evil.example:${port}`, `127.0.0.1:${port + 1}`, "127.0.0.1"]) {
+      assert.equal(await rawRequest(port, { host }), 403, host);
+    }
+    assert.equal(transport.calls.length, 0);
+  });
+});
+
+test("should return 403 when Sec-Fetch-Site marks a browser cross-site request", async () => {
+  await withProxy(async (_proxy, base) => {
+    assert.equal(await rawRequest(Number(new URL(base).port), { "sec-fetch-site": "cross-site" }), 403);
+  });
+});
+
+test("should forward when Host is localhost with the listen port", async () => {
+  await withProxy(async (_proxy, base, transport) => {
+    const port = Number(new URL(base).port);
+    assert.equal(await rawRequest(port, { host: `localhost:${port}` }), 200);
+    assert.equal(transport.calls.length, 1);
   });
 });

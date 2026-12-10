@@ -267,6 +267,8 @@ def test_should_forward_verdict_long_poll_path_when_approvals_get(tenv: TunnelEn
         ("gateway", "GET", "/v1/messages"),
         ("gateway", "POST", "/v1/messages/count_tokens/extra"),
         ("gateway", "POST", "/v1/messages/../key/list"),
+        ("gateway", "POST", "/v1/messages\n"),
+        ("approvals", "GET", "/api/internal/approvals/1/verdict\n"),
         ("gateway", "POST", "/api/internal/approvals"),
         ("approvals", "POST", "/v1/messages"),
         ("approvals", "GET", "/api/internal/approvals"),
