@@ -57,6 +57,24 @@ is-active 不算数。看带管理台 key 的 `/api/build`,commit 不等于目�
 1. 体检里「微信通道」是否 running;`apps/server/data/creds.json` 丢了 = 掉线,管理台重新扫码绑定。
 2. 消息进了没回:看 `/api/messages` 流水与 `/api/im-busy`;某轮卡住或 CC 池满时,先问用户再处理。
 
+## 升级 Node 大版本(终端是新的、服务还是旧的)
+
+nvm 只管交互式 shell;systemd unit 里写死的是 node 绝对路径,不改则服务与它拉起的 CC 子进程仍跑旧 Node。三处一起动,顺序如下:
+
+1. **新版本下装齐全局包**(nvm 各版本目录隔离):`nvm install <新>` 后对照旧版本 `npm ls -g --depth=0` 补装;claude-code 换大版本必须重装。pnpm 的全局包/store 在 `~/.local/share/pnpm`,跨 Node 版本共享,无需迁移。
+2. `nvm alias default <新>`(只管交互式终端)。
+3. **逐个改本机自建 unit 里写死的 node 路径**:`systemctl --user cat <unit>` 现场核对——open-go-work 只有 `Environment=PATH` 一处;带绝对路径 `ExecStart` 的自建 unit(如本机 open-websearch 搜索 MCP)有 PATH+ExecStart 两处。改完 `systemctl --user daemon-reload` 再逐个重启。
+
+验证看生效值,别信 is-active:
+
+- unit 主进程:`tr '\0' '\n' < /proc/$(systemctl --user show <unit> -p MainPID --value)/environ | grep ^PATH=`
+- 重启后新拉起的 CC 子进程:`readlink /proc/<pid>/exe`(应指向新版本 node_modules 下的 claude-code)
+- `/health` 200;前端在新 Node 下 `npm run build` 实跑一遍。
+
+回退 = 三处反向改回(unit 改完同样要 daemon-reload + 重启)。
+
+> 实践记录:线上 2026-12-11 从 22.23.2 升 24.24.0,上述三处(open-websearch 两处)全改、全验证通过;新 shell 的 `nvm use default` 由 `.bashrc` 末尾静默执行,非交互 login shell 不加载 nvm,属预期。
+
 ## 禁止动作
 
 - `kill -9` 服务主进程(绕过优雅关停,在途轮全部变残影)。
