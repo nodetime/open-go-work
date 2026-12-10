@@ -49,17 +49,17 @@ export function setKey(key: string): void {
   localStorage.setItem(KEY_STORAGE, key)
 }
 
-/** 账号密码登录,成功后保存发放的 key。 */
+/** 账号密码登录(多租户 P0):HttpOnly cookie 会话,前端不再持有 key
+ *  (BFF;e020 起校验 users 表,旧 settings 单管理员已播种成 superadmin)。 */
 export async function login(username: string, password: string): Promise<void> {
   const res = await fetch("/api/auth/login", {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ username, password }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
   })
-  if (res.status === 401) throw new Error("账号或密码错误")
+  if (res.status === 401) throw new Error("用户名或密码不正确")
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { ok: boolean; key: string }
-  setKey(data.key)
+  setKey("") // 清旧 key 残留(cookie 生效后不再依赖)
 }
 
 async function getJson<T>(url: string): Promise<T> {

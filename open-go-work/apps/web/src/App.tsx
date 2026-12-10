@@ -9,6 +9,7 @@ import { PacksPage } from "@/pages/PacksPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
 import { SchedulesPage } from "@/pages/SchedulesPage"
 import { SettingsPage } from "@/pages/SettingsPage"
+import { TenantsPage } from "@/pages/TenantsPage"
 import { SitesPage } from "@/pages/SitesPage"
 import {
   fetchMessages,
@@ -53,6 +54,7 @@ const MPacksPage = memo(PacksPage)
 const MSchedulesPage = memo(SchedulesPage)
 const MSitesPage = memo(SitesPage)
 const MSettingsPage = memo(SettingsPage)
+const MTenantsPage = memo(TenantsPage)
 
 /** 内容相同不换引用:5s 轮询的 setState 不再连环触发全树重渲染。
  * status 的 uptime_sec 归一到分钟再比(侧栏显示本来就是分钟粒度)。 */
@@ -358,6 +360,7 @@ export default function App() {
             )}
             {n.key === "schedules" && <MSchedulesPage />}
             {n.key === "sites" && <MSitesPage />}
+            {n.key === "tenants" && <MTenantsPage />}
           </div>
         ))}
       </main>

@@ -255,15 +255,10 @@ async def contacts_set(request: Request, sender: str, name: str) -> dict:
     return {"ok": True, "sender": sender, "name": name.strip()[:64]}
 
 
-@router.post("/api/auth/login")
-async def auth_login(
-    request: Request, username: str = Form(...), password: str = Form(...)
-) -> dict:
-    """管理台登录:校验账号密码,发放 X-Admin-Key(表单提交,与前端一致)。"""
-    settings = state(request).settings
-    if username != settings.admin_user or password != settings.admin_password:
-        raise HTTPException(401, "账号或密码错误")
-    return {"ok": True, "key": settings.admin_key, "user": username}
+# /api/auth/login 已退役(多租户 P0):同名端点迁至 api/routers/tenant.py
+# ——session 登录(JSON body,HttpOnly cookie,校验 users 表;e020 把
+# settings.admin_user/admin_password 播种成 superadmin,登录体验不变)。
+# 旧 Form→key 形态不再支持;X-Admin-Key 直填仍可用(require_admin 双轨)。
 
 
 @router.post("/api/login/start")
