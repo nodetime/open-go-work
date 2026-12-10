@@ -11,6 +11,7 @@ import difflib
 import io
 import json
 import logging
+import posixpath
 import re
 import time
 from contextlib import AbstractAsyncContextManager
@@ -40,6 +41,14 @@ from starlette.datastructures import State
 
 from api.auth import admin_key_accepted  # 鉴权核心(WS 首条消息同源校验)
 from api.auth import require_admin as _require_admin  # 单一鉴权原语(2026-11-23 收敛)
+from api.exec_routing import (  # 项目执行归属路由(服务器 / 远端节点)
+    browser_of,
+    check_usable,
+    ensure_usable,
+    machine_unavailable_http,
+    project_or_404,
+    reject_remote,
+)
 from api.routers.git import router as _git_router  # git 域(12-05 拆分)
 from api.routers.models import _pack_items  # 技能包清单辅助(项目挂包端点在用)
 from api.routers.models import router as _models_router  # 模型目录+技能包域(12-05 拆分)
@@ -95,7 +104,8 @@ from api.schemas import (
     UsageRow,
 )
 from api.state import state  # 类型化服务定位器(12-05)
-from application.plan_service import PlanService
+from application.file_access import ThreadedFileBrowser
+from application.plan_service import PlanService, plan_owner
 from application.ports import (
     ClaudeExecutionError,
     ClaudeRunner,
@@ -111,6 +121,7 @@ from application.ports import (
 )
 from application.rewind_service import RewindError, rewind_session
 from application.session_issuer import issue_for_turn
+from domain.execution import MachineUnavailable, placement_kwargs
 from domain.item_class import item_class
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import session_model_alias
@@ -123,6 +134,7 @@ from modules.open_workd import (
     CwdNotAllowed,
     NodeNotFound,
     NodeRevoked,
+    OpenWorkdError,
     WorkDirsUnavailable,
 )
 
@@ -385,7 +397,8 @@ async def send_file(request: Request, to: str, path: str,
     f = Path(path).resolve()
     allowed = any(
         (Path(p.cwd) / "deliver").resolve() in f.parents
-        for p in projects.list_all() if Path(p.cwd).is_dir()
+        for p in projects.list_all()
+        if p.node_id is None and Path(p.cwd).is_dir()  # 远端 cwd 是节点路径,不在白名单
     )
     if not allowed or not f.is_file():
         raise HTTPException(404, "文件不存在或不在 deliver/ 白名单内")
@@ -434,6 +447,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     )
     if project is None:
         raise HTTPException(404, f"项目 {body.project_id} 不存在")
+    ensure_usable(request, project, write=True)  # 派新任务:归属机器须可用(17.3)
     sessions_store: SessionStore = state(request).sessions
     if body.session_id is not None:
         session = sessions_store.get(body.session_id)
@@ -457,7 +471,8 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         start = time.monotonic()
         try:
             await claude.compact(
-                session.cc_session_id, cwd=project.cwd, model=compact_model)
+                session.cc_session_id, cwd=project.cwd, model=compact_model,
+                **placement_kwargs(project.node_id))
         except Exception as e:
             raise HTTPException(502, f"压缩失败:{e}") from e
         return ChatOut(
@@ -481,12 +496,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         from application.process_message import PLAN_MODE_HINT
         prompt = PLAN_MODE_HINT + prompt
     # 附件(项目内相对路径,防穿越校验):与微信链同语义拼进 prompt
-    paths: list[str] = []
-    for rel in body.attachments:
-        ap = (Path(project.cwd) / rel).resolve()
-        root = Path(project.cwd).resolve()
-        if root in ap.parents and ap.is_file():
-            paths.append(str(ap))
+    paths = await _attachment_paths(request, project, body.attachments)
     if paths:
         # 附件是外部数据:数据/指令边界与微信链同款(防文档内容注入)
         prompt = (
@@ -508,7 +518,8 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     # 幂等播种(ADR-002 D4):web 链与 IM 链同款,每消息一次(几趟 stat,
     # 幂等)——存量项目靠它补齐三流与项目级 hooks(ADR-003 二期)
     seed_layout = getattr(request.app.state, "seed_layout", None)
-    if seed_layout:
+    # 三流播种写控制面本机目录:远端项目的工作区在节点上,不播种
+    if seed_layout and project.node_id is None:
         seed_layout(project.cwd, project.name)
     # 事件流与微信链同构(ADR-001):web 轮次也落 turn_event——否则 turns
     # 非空时前端不再回退转录,网页消息刷新即"消失"(2026-10-05 用户实报)。
@@ -533,9 +544,11 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     # 注入(防腐层属 infra),缺失时 nullcontext 降级。构造在受理前、进出在
     # 后台轮内(P4:上下文随整轮走,不再挂在 HTTP 请求上)
     wf_watch = getattr(request.app.state, "workflow_watch", None)
+    # workflow 外化轮询的是本机 ~/.claude/projects 转录:远端项目暂不支持,静默不挂
     wf_ctx = (wf_watch(recorder, project.cwd, session.cc_session_id,
                        sharer=getattr(request.app.state, "sharer", None))
-              if wf_watch and recorder else contextlib.nullcontext())
+              if wf_watch and recorder and project.node_id is None
+              else contextlib.nullcontext())
     # P5 提交落库:提交池之前写 queued——发送即返回后,这一行是「消息没被
     # 静默丢掉」的真源(重启由 startup 清扫标 interrupted,不重投)
     subs: MessageSubmissionStore | None = getattr(
@@ -601,6 +614,7 @@ async def _chat_turn(
                 approval=True,  # 审批桥常驻(Orca 姿势):bypassPermissions 下仅交互类递卡,
                 # 网页链路与微信 _run_with_heartbeat 同语义——漏传即不挂桥(06:49 实报根因)
                 interrupt=interrupt,  # Interrupt & send:忙会话打断转向
+                **placement_kwargs(project.node_id),  # 归属机器:远端项目经节点执行
             )
     except asyncio.CancelledError:
         # 服务关停/任务取消:半途轮诚实标记,不留"发了没下文"的僵尸轮;
@@ -629,6 +643,27 @@ async def _chat_turn(
         # 经 HTTP 返回——前端经 /api/chat/pending-plan 轮询挂卡
         plans.create_pending("web", result.text, result.session_id, project.cwd)
     _mark("settled")
+
+
+async def _attachment_paths(request: Request, project: Project, attachments) -> list[str]:
+    """对话附件:项目内相对路径 -> 绝对路径(防穿越)。远端项目经文件端口确认存在,
+    得到的是节点上的路径——CC 在节点上读它。"""
+    paths: list[str] = []
+    if project.node_id is None:
+        root = Path(project.cwd).resolve()
+        for rel in attachments:
+            ap = (root / rel).resolve()
+            if root in ap.parents and ap.is_file():
+                paths.append(str(ap))
+        return paths
+    browser = _browser_of(request, project)
+    for rel in attachments:
+        try:
+            if await browser.exists(rel):
+                paths.append(posixpath.normpath(posixpath.join(project.cwd, rel)))
+        except PermissionError:
+            continue  # 越界附件:与本机分支同样静默丢弃
+    return paths
 
 
 def _record_turn_error(recorder: TurnRecorder | None, text: str) -> None:
@@ -671,6 +706,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
     )
     if project is None:
         raise HTTPException(404, f"项目 {body.project_id} 不存在")
+    ensure_usable(request, project, write=True)
     sessions_store: SessionStore = state(request).sessions
     if body.session_id is not None:
         session = sessions_store.get(body.session_id)
@@ -696,7 +732,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
             # 自动降级回两段式 pending(approve 按钮老路)
             plan = await svc.create_hot(
                 sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
-                model=model, recorder=recorder,
+                model=model, recorder=recorder, **placement_kwargs(project.node_id),
             )
             # 热线独立:plan 新 CC 会话不锚聊天会话(chat 轮 resume 到
             # plan 会话会被粘滞成只读);时间线仍落本 db session(recorder)。
@@ -705,7 +741,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
         plan = await svc.create(
             sender="web", prompt=prompt, packs=packs, cwd=project.cwd,
             model=model, session_id=session.cc_session_id,
-            recorder=recorder,
+            recorder=recorder, **placement_kwargs(project.node_id),
         )
     except asyncio.CancelledError:
         # 与 chat 同款:半途 plan 轮诚实标记(发送方中断)
@@ -723,7 +759,11 @@ async def plans_approve(request: Request, plan_id: int) -> PlanItem:
     """批准:pending → running,后台 resume 同一会话切 bypassPermissions 执行;轮询取终态。"""
     _admin(request)
     svc: PlanService = state(request).plan_service
-    plan = svc.approve(plan_id)
+    pending = svc.get(plan_id)
+    owner = plan_owner(state(request).projects, pending.cwd) if pending else None
+    if owner is not None:
+        ensure_usable(request, owner, write=True)
+    plan = svc.approve(plan_id, **placement_kwargs(owner.node_id if owner else None))
     if plan is None:
         existing = svc.get(plan_id)
         if existing is None:
@@ -857,8 +897,8 @@ async def bridge_verdict(request: Request, aid: int, wait: float = 105.0) -> dic
 
 # ---------------------------------------------------------------- 文件(项目工作区)
 def _browser_of(request: Request, project) -> FileBrowser:
-    """按项目 cwd 现建浏览器(轻对象);类型见 main 装配的 make_browser。"""
-    return state(request).make_browser(Path(project.cwd))
+    """按项目归属现建浏览器(轻对象):服务器项目本机,远端项目 fs.*(见 exec_routing)。"""
+    return browser_of(request, project)
 
 
 def _file_errors(e: Exception) -> HTTPException:
@@ -876,12 +916,10 @@ def _file_errors(e: Exception) -> HTTPException:
 async def files_list(request: Request, project_id: int, path: str = "") -> list[FileEntryItem]:
     """目录列表(一层):目录在前、名称排序,含点文件,上限 500 条。"""
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=False)
     try:
-        entries = _browser_of(request, project).list_dir(path)
+        entries = await _browser_of(request, project).list_dir(path)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return [FileEntryItem(**asdict(e)) for e in entries]
@@ -896,11 +934,9 @@ async def file_search(
     q 空 = 空结果;truncated/partial 语义见 schema——超限与未搜完都如实报。
     """
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
-    r = _browser_of(request, project).search_names(q)
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=False)
+    r = await _browser_of(request, project).search_names(q)
     return FileSearchResponse(
         items=[FileSearchItemItem(path=i.path, is_dir=i.is_dir, size=i.size) for i in r.items],
         truncated=r.truncated,
@@ -915,11 +951,9 @@ async def file_grep(request: Request, project_id: int, q: str) -> GrepResponse:
     q <2 字符 = 空结果(与 Orca 同阈:短查询噪音大且扫描贵)。
     """
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
-    r = _browser_of(request, project).search_text(q)
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=False)
+    r = await _browser_of(request, project).search_text(q)
     return GrepResponse(
         hits=[GrepHitItem(path=h.path, line=h.line, text=h.text) for h in r.hits],
         truncated=r.truncated,
@@ -930,7 +964,7 @@ async def file_grep(request: Request, project_id: int, q: str) -> GrepResponse:
 async def pack_file_search(request: Request, name: str, q: str) -> FileSearchResponse:
     """插件目录按文件名搜索(同一 UI 能力,root 锁插件内)。"""
     _admin(request)
-    r = _pack_browser(request, name).search_names(q)
+    r = await _pack_browser(request, name).search_names(q)
     return FileSearchResponse(
         items=[FileSearchItemItem(path=i.path, is_dir=i.is_dir, size=i.size) for i in r.items],
         truncated=r.truncated,
@@ -942,7 +976,7 @@ async def pack_file_search(request: Request, name: str, q: str) -> FileSearchRes
 async def pack_file_grep(request: Request, name: str, q: str) -> GrepResponse:
     """插件目录全文搜索(root 锁插件内)。"""
     _admin(request)
-    r = _pack_browser(request, name).search_text(q)
+    r = await _pack_browser(request, name).search_text(q)
     return GrepResponse(
         hits=[GrepHitItem(path=h.path, line=h.line, text=h.text) for h in r.hits],
         truncated=r.truncated,
@@ -953,12 +987,10 @@ async def pack_file_grep(request: Request, name: str, q: str) -> GrepResponse:
 async def file_read(request: Request, project_id: int, path: str) -> FileContentItem:
     """文件内容:text(64KB 截断)/ image(data URL)/ binary(只标识)。"""
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=False)
     try:
-        c = _browser_of(request, project).read_file(path)
+        c = await _browser_of(request, project).read_file(path)
     except (PermissionError, FileNotFoundError, IsADirectoryError) as e:
         raise _file_errors(e) from e
     return FileContentItem(**asdict(c))
@@ -968,14 +1000,12 @@ async def file_read(request: Request, project_id: int, path: str) -> FileContent
 async def file_save(request: Request, project_id: int, body: FileSaveIn) -> dict:
     """编辑保存:父目录自动建;20MB 上限;path 越界 404。"""
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=True)
     if len(body.content.encode("utf-8")) > 20 * 1024 * 1024:
         raise HTTPException(413, "内容超过 20MB 上限")
     try:
-        _browser_of(request, project).write_text(body.path, body.content)
+        await _browser_of(request, project).write_text(body.path, body.content)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
@@ -994,10 +1024,8 @@ async def file_upload(
     返回 path 为项目相对路径,调用方(对话附件/文件面板)直接引用。
     """
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=True)
     data = await file.read(20 * 1024 * 1024 + 1)
     if len(data) > 20 * 1024 * 1024:
         raise HTTPException(413, "文件超过 20MB 上限")
@@ -1005,15 +1033,16 @@ async def file_upload(
     stamp = to_display(now_utc(), "%Y%m%d%H%M%S")
     dest = f"uploads/{stamp}_{name}"
     seq = 0
-    while _browser_of(request, project).exists(dest):  # 同秒同名:序号防覆盖
+    while await _browser_of(request, project).exists(dest):  # 同秒同名:序号防覆盖
         seq += 1
         dest = f"uploads/{stamp}_{seq}_{name}"
     try:
-        _browser_of(request, project).save_bytes(dest, data)
+        await _browser_of(request, project).save_bytes(dest, data)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     mirror = getattr(request.app.state, "attach_mirror", None)  # ADR-009 双写
-    if mirror is not None:
+    # OSS 镜像读的是控制面本机文件:远端项目的上传只落节点,不做镜像
+    if mirror is not None and project.node_id is None:
         mirror.spawn_push(
             Path(project.cwd) / dest, root=Path(project.cwd),
             tag=Path(project.cwd).name)
@@ -1023,12 +1052,10 @@ async def file_upload(
 @router.post("/api/projects/{project_id}/mkdir")
 async def file_mkdir(request: Request, project_id: int, body: MkdirIn) -> dict:
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=True)
     try:
-        _browser_of(request, project).mkdir(body.path)
+        await _browser_of(request, project).mkdir(body.path)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
@@ -1038,12 +1065,10 @@ async def file_mkdir(request: Request, project_id: int, body: MkdirIn) -> dict:
 async def file_delete(request: Request, project_id: int, path: str) -> dict:
     """删除:目录递归删(前端强确认);项目根不可删;越界 404。"""
     _admin(request)
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=True)
     try:
-        _browser_of(request, project).delete(path)
+        await _browser_of(request, project).delete(path)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
@@ -1062,6 +1087,7 @@ async def project_latest_plan(request: Request, project_id: int) -> dict:
         None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
+    reject_remote(project, "latest_plan", "远端项目暂不支持计划文件定位")
     rel = state(request).latest_plan_file(project.cwd)
     if rel is None:
         raise HTTPException(404, "该项目还没有计划文件")
@@ -1077,6 +1103,7 @@ async def project_plan_dir_get(request: Request, project_id: int) -> dict:
         None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
+    reject_remote(project, "plan_dir", "远端项目暂不支持计划目录设置")
     return {
         "plan_dir": state(request).read_plan_dir(project.cwd),
         "fallback": getattr(request.app.state, "plan_dir_default",
@@ -1095,6 +1122,7 @@ async def project_plan_dir_put(
         None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
+    reject_remote(project, "plan_dir", "远端项目暂不支持计划目录设置")
     try:
         state(request).write_plan_dir(project.cwd, body.plan_dir)
     except ValueError as e:
@@ -1125,6 +1153,9 @@ async def project_delete(request: Request, project_id: int) -> dict:
         if sid and getattr(claude, "is_busy", None) and claude.is_busy(sid):
             raise HTTPException(409, "该项目有任务在跑,先停止再删除")
     delete_transcript = getattr(request.app.state, "delete_transcript", None)
+    # 远端项目的转录在节点上:本机清理无从下手(也不能按 sid 误删本机同名文件)
+    if project.node_id is not None:
+        delete_transcript = None
     for s in lines:
         sid = s.cc_session_id
         sessions.delete(s.id)
@@ -1178,6 +1209,7 @@ async def observability_toggle(request: Request, project_id: int,
     project = projects.get_of(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
+    reject_remote(project, "observability", "远端项目暂不支持可观测开关")
     creds = state(request).creds  # 组装根代持(架构红线:api 不碰 infrastructure)
     enabled = bool(body.get("enabled"))
     # 观测链涉及外部服务(tRPC/凭证/env 写),异常带原文返回——不留裸 500
@@ -1239,6 +1271,7 @@ async def observability_delete(request: Request, project_id: int) -> dict:
     project = projects.get_of(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
+    reject_remote(project, "observability", "远端项目暂不支持可观测开关")
     creds = state(request).creds
     import logging as _logging
     try:
@@ -1282,9 +1315,15 @@ async def asset_preview(request: Request, path: str = Query(...)) -> Response:
     if not p.is_absolute():
         raise HTTPException(404, "附件路径须为绝对路径")
     settings = state(request).settings
+    all_projects = state(request).projects.list_all()
+    # 远端项目的文件在节点上:本机按同名路径直回会读到控制面的无关文件;OSS 镜像也不覆盖
+    for pr in all_projects:
+        if pr.node_id is not None and posixpath.normpath(path).startswith(
+                posixpath.normpath(pr.cwd) + "/"):
+            reject_remote(pr, "asset", "远端项目暂不支持附件预览")
     roots: list[tuple[Path, str]] = [
         (Path(pr.cwd), Path(pr.cwd).name)
-        for pr in state(request).projects.list_all()
+        for pr in all_projects if pr.node_id is None
     ]
     roots.append((Path(settings.upload_root).resolve(), "wx"))
     tag = next((t for root, t in roots if _within(p, root)), None)
@@ -1557,10 +1596,11 @@ async def project_commands(request: Request, project_id: int) -> list[CommandIte
         CommandItem(name="cost", pack="", kind="native",
                     description="查看本会话费用与时长统计"),
     ]
-    out.extend(
-        CommandItem(name=c.name, pack="", description=c.description)
-        for c in state(request).read_dir_commands(Path(project.cwd) / ".claude")
-    )
+    if project.node_id is None:  # 远端项目的 .claude/commands 在节点上:本期不列,其余照常
+        out.extend(
+            CommandItem(name=c.name, pack="", description=c.description)
+            for c in state(request).read_dir_commands(Path(project.cwd) / ".claude")
+        )
     for pk in state(request).skill_packs.packs_of(project_id):
         try:
             detail = state(request).read_pack(pk.name)
@@ -1602,7 +1642,7 @@ def _pack_browser(request: Request, name: str) -> FileBrowser:
     if not name or "/" in name or "\\" in name or Path(name).name != name:
         raise HTTPException(404, f"插件 {name} 不存在")
     try:
-        return state(request).pack_browser(name)
+        return ThreadedFileBrowser(state(request).pack_browser(name))
     except (PermissionError, FileNotFoundError):
         raise HTTPException(404, f"插件 {name} 不存在") from None
 
@@ -1612,7 +1652,7 @@ async def pack_files_list(request: Request, name: str, path: str = "") -> list[F
     """插件目录列表(一层):技能/指令/专家等全部文件可见。"""
     _admin(request)
     try:
-        entries = _pack_browser(request, name).list_dir(path)
+        entries = await _pack_browser(request, name).list_dir(path)
     except (PermissionError, FileNotFoundError, IsADirectoryError) as e:
         raise _file_errors(e) from e
     return [FileEntryItem(**asdict(e)) for e in entries]
@@ -1622,7 +1662,7 @@ async def pack_files_list(request: Request, name: str, path: str = "") -> list[F
 async def pack_file_read(request: Request, name: str, path: str) -> FileContentItem:
     _admin(request)
     try:
-        c = _pack_browser(request, name).read_file(path)
+        c = await _pack_browser(request, name).read_file(path)
     except (PermissionError, FileNotFoundError, IsADirectoryError) as e:
         raise _file_errors(e) from e
     return FileContentItem(**asdict(c))
@@ -1635,7 +1675,7 @@ async def pack_file_save(request: Request, name: str, body: FileSaveIn) -> dict:
     if len(body.content.encode("utf-8")) > 20 * 1024 * 1024:
         raise HTTPException(413, "内容超过 20MB 上限")
     try:
-        _pack_browser(request, name).write_text(body.path, body.content)
+        await _pack_browser(request, name).write_text(body.path, body.content)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
@@ -1655,7 +1695,7 @@ async def pack_file_upload(
     fname = Path(file.filename or "upload.bin").name
     dest = f"{path}/{fname}" if path else fname
     try:
-        _pack_browser(request, name).save_bytes(dest, data)
+        await _pack_browser(request, name).save_bytes(dest, data)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True, "name": fname}
@@ -1665,7 +1705,7 @@ async def pack_file_upload(
 async def pack_file_mkdir(request: Request, name: str, body: MkdirIn) -> dict:
     _admin(request)
     try:
-        _pack_browser(request, name).mkdir(body.path)
+        await _pack_browser(request, name).mkdir(body.path)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
@@ -1676,7 +1716,7 @@ async def pack_file_delete(request: Request, name: str, path: str) -> dict:
     """删除插件内文件/目录(递归,前端强确认)。"""
     _admin(request)
     try:
-        _pack_browser(request, name).delete(path)
+        await _pack_browser(request, name).delete(path)
     except (PermissionError, FileNotFoundError) as e:
         raise _file_errors(e) from e
     return {"ok": True}
@@ -1783,10 +1823,20 @@ async def sessions_delete(request: Request, session_id: int) -> object:
         if hasattr(claude, "close_session"):
             await claude.close_session(sid)
         delete_transcript = getattr(request.app.state, "delete_transcript", None)
+        owner = _project_of_session(request, session)
+        if owner is not None and owner.node_id is not None:
+            delete_transcript = None  # 转录在节点上:本机不清理,也不按 sid 误删本机同名文件
         if delete_transcript:
             with contextlib.suppress(Exception):
                 delete_transcript(sid)
     return {"ok": True}
+
+
+def _project_of_session(request: Request, session) -> Project | None:
+    if session is None:
+        return None
+    return next(
+        (p for p in state(request).projects.list_all() if p.id == session.project_id), None)
 
 
 @router.get("/api/sessions/{session_id}/history")
@@ -1803,6 +1853,10 @@ async def session_history(
     cc = session.cc_session_id if session else None
     if not cc:
         return []
+    owner = _project_of_session(request, session)
+    if owner is not None:
+        # 转录在归属节点上;主路径 /turns(事件账本)不受影响,这里只是旧兜底
+        reject_remote(owner, "history", "远端项目暂不支持读取 CC 转录历史")
     hist = await asyncio.to_thread(  # P1-2:转录定位+解析离循环
         state(request).read_history, cc, limit)
     return _attach_im_deliveries(request, hist, session_id)
@@ -2047,6 +2101,7 @@ async def session_rewind(request: Request, session_id: int, body: RewindIn) -> d
     )
     if project is None:
         raise HTTPException(404, f"项目 {session.project_id} 不存在")
+    reject_remote(project, "rewind", "远端项目暂不支持回滚(对话转录在归属机器上)")
     transcript = getattr(request.app.state, "rewind_transcript", None)
     if transcript is None:
         raise HTTPException(500, "rewind 未装配:组装根缺 rewind_transcript 注入")
@@ -2276,9 +2331,28 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
     cols = cols_c if _safe_size(cols_c, 80) else 80
     terminals = websocket.app.state.terminals
     try:
-        term = await terminals.acquire(project_id, project.cwd, rows, cols)
+        check_usable(websocket.app.state, project, write=True)
+    except MachineUnavailable as exc:
+        # WS 无 HTTP 状态码:错误帧带与 HTTP 409 同形的 detail,前端一处解析
+        await websocket.send_json({
+            "type": "error", "detail": machine_unavailable_http(exc).detail})
+        await websocket.close(code=1008)
+        return
+    factory = None
+    if project.node_id is not None:
+        remote = websocket.app.state.open_workd.remote
+        node_id = project.node_id
+        factory = lambda cwd: remote.terminal(node_id, cwd)  # noqa: E731
+    try:
+        term = await terminals.acquire(project_id, project.cwd, rows, cols, factory=factory)
     except (FileNotFoundError, OSError):
         await websocket.send_json({"type": "error", "detail": "工作目录不存在"})
+        await websocket.close(code=1011)
+        return
+    except OpenWorkdError as exc:
+        logging.getLogger(__name__).info(
+            "远端终端打开失败 project=%s: %s", project_id, type(exc).__name__)
+        await websocket.send_json({"type": "error", "detail": "归属机器无法打开终端"})
         await websocket.close(code=1011)
         return
     q = term.subscribe()

@@ -575,6 +575,7 @@ class CronJobItem(BaseModel):
     enabled: bool
     last_run_at: str | None = None
     next_run_at: str | None = None
+    project_id: int | None = None  # 归属项目;空 = 全局默认工作区
 
 
 class ScriptItem(BaseModel):
@@ -714,6 +715,7 @@ class CronCreateIn(BaseModel):
     prompt: str
     packs: list[str] = []
     kind: str = "prompt"  # prompt=数字员工指令 / script=受控脚本(此时 prompt 为脚本名)
+    project_id: int | None = None  # 归属项目:在其工作区/归属机器上执行
 
 
 class CronToggleIn(BaseModel):
@@ -728,6 +730,7 @@ class CronUpdateIn(BaseModel):
     prompt: str
     packs: list[str] = []
     kind: str = "prompt"
+    project_id: int | None = None
 
 
 class CronRunItem(BaseModel):

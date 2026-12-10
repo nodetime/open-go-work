@@ -18,10 +18,12 @@ from api.auth import admin_gate  # 鉴权原语(挂载门用)
 from api.routes import router
 from application.aggregator import MessageAggregator
 from application.cc_version_service import CCVersionService
+from application.file_access import ThreadedFileBrowser
 from application.lanes import SenderLanes
 from application.ledgered_replier import LedgeredReplier
 from application.plan_service import PlanService
 from application.process_message import APPROVE_WORDS, CANCEL_WORDS, ProcessMessage
+from application.remote_uploads import RemoteUploader
 from application.schedule_service import ScheduleService
 from config import Settings
 from domain.reply_policy import ReplyPolicy
@@ -169,7 +171,6 @@ async def lifespan(app: FastAPI):
     # 必须在下方两处使用之前定义,先行引用会 UnboundLocalError 起不来
     from infrastructure.transcript import transcript_path
     _t_exists = lambda cwd, sid: Path(transcript_path(cwd, sid)).exists()  # noqa: E731
-    claude_runner = ClaudeCliRunner(settings, gateway=gateway)
 
     class _WxAlerter:  # 失败告警发给绑定机主(首个联系人)
         def __init__(self, b, cs) -> None:
@@ -220,6 +221,20 @@ async def lifespan(app: FastAPI):
             ),
         ),
     )
+    open_workd: OpenWorkdService = app.state.open_workd
+    # 远端项目(归属 open-workd 节点)的 CC 进程经节点 session.* 启动;服务器项目照旧本机子进程
+    claude_runner = ClaudeCliRunner(settings, gateway=gateway, remote=open_workd.remote)
+
+    def _machine_gate(project) -> None:
+        # 派任务入口(IM / 定时任务)的归属机器闸门;服务器项目不经过
+        if project.node_id is not None:
+            open_workd.ensure_usable(project.node_id, write=True)
+
+    def _project_browser(project):
+        if project.node_id is None:
+            return ThreadedFileBrowser(SafeFileBrowser(Path(project.cwd)))
+        return open_workd.remote.browser(project.node_id, project.cwd)
+
     # 12-05 类型化第一步:独立构造(原先内联,组装根只能回挖私有属性)
     sharer = OssShareSharer()  # workflow 战报分享链(ADR-003)
     turn_events_store = SqliteTurnEventStore(engine)
@@ -250,6 +265,8 @@ async def lifespan(app: FastAPI):
         assets=project_assets,
         site_service=app.state.site_service,
         site_base_url=settings.site_base_url or "http://127.0.0.1",
+        machine_gate=_machine_gate,
+        remote_uploads=RemoteUploader(_project_browser, settings.upload_root),
     )
     app.state.settings = settings
     app.state.bridge = bridge
@@ -323,6 +340,9 @@ async def lifespan(app: FastAPI):
     _gitops = GitOps()
     app.state.gitops = _gitops  # 人类 git 操作(导入/状态/提交/同步)
     app.state.git_error = GitError  # 类也挂上:routes 精确捕获且不见 infra
+    # 远端项目的 git:同一 GitOps 逻辑,命令经节点 git.run(白名单子命令)执行
+    app.state.remote_gitops = lambda node_id: GitOps(
+        runner=open_workd.remote.git_runner(node_id))
     app.state.repo_name = repo_name_of  # 远端地址 → 缺省项目名
     app.state.process_message = process_message
     app.state.claude = claude_runner  # web 对话端点直接复用同一 runner
@@ -352,6 +372,7 @@ async def lifespan(app: FastAPI):
         claude=claude_runner, alerter=_WxAlerter(bridge, contacts),
         scripts=scripts,
         models=models, env_default_model=settings.claude_model,
+        projects=projects, machine_gate=_machine_gate,
     )
     app.state.schedule = schedule
     app.state.scripts = scripts

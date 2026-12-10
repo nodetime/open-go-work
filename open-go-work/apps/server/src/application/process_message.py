@@ -15,6 +15,7 @@ import json
 import logging
 import shlex
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
@@ -22,6 +23,7 @@ from uuid import uuid4
 
 from application.ledgered_replier import current_outbound_id
 from application.pending_choices import PendingChoices
+from application.plan_service import plan_owner
 from application.ports import (
     ClaudeExecutionError,
     ClaudeResult,
@@ -39,6 +41,7 @@ from application.ports import (
 )
 from application.rewind_service import RewindError, rewind_session
 from application.session_issuer import issue_for_turn
+from domain.execution import MachineUnavailable, RemoteUnsupported, placement_kwargs
 from domain.message import InboundMessage
 from domain.message_router import MessageRouter, Parsed, split_workflow
 from domain.model_router import session_model_alias
@@ -71,6 +74,10 @@ PLAN_MODE_HINT = (
     "计划写清楚步骤、涉及文件与验证方式,等用户批准后再执行。\n\n"
 )
 
+
+# 远端项目附件上送:暂存区本机路径 -> 节点上的绝对路径(组装根经 fs.* 实现)
+RemoteUploads = Callable[[Project, Sequence[str]], Awaitable[tuple[str, ...]]]
+REMOTE_REWIND_UNSUPPORTED = "远端项目暂不支持回滚(对话转录在归属机器上)"
 
 class _SiteOps(Protocol):
     """站点服务端口(ADR-013 §0 契约;真身 application/site_service.py,
@@ -116,7 +123,11 @@ class ProcessMessage:
         file_sender=None,  # callable(to, Path) -> None:微信文件消息(rootless 迁移新能力)
         site_service: _SiteOps | None = None,  # 站点服务(ADR-013);缺省 = 未装配
         site_base_url: str = "",  # 站点 URL 前缀(如 http://192.168.1.5);空则回环兜底
+        machine_gate: Callable[[Project], None] | None = None,  # 归属机器可用性闸门
+        remote_uploads: RemoteUploads | None = None,  # 远端项目附件上送(fs.*)
     ) -> None:
+        self._machine_gate = machine_gate
+        self._remote_uploads = remote_uploads
         self._policy = policy
         self._claude = claude
         self._turn_events = turn_events
@@ -177,6 +188,11 @@ class ProcessMessage:
                 await self._handle_command(msg, in_id, parsed)
                 return "replied"
             return await self._run_turn(msg, in_id, start, parsed)
+        except (MachineUnavailable, RemoteUnsupported) as e:
+            # 归属机器不可用/远端暂不支持:确定性拒绝,给原因不给故障码
+            await self._reply_quietly(msg, f"❌ {e.message}")
+            self._record_failure(in_id, msg, start, e.message)
+            return "failed"
         except ClaudeExecutionError as e:
             text = str(e)
             # 急停类终止是用户动作不是故障:runner 给的 ⏹ 文案直用,不包 ❌
@@ -197,12 +213,10 @@ class ProcessMessage:
         """主路径:项目/技能/模型路由 → CC 执行(事件流落账)→ 两段式回复。"""
         started_at = now_utc()  # 档案尾用真实时刻(monotonic 只算差值)
         project, rest_tags = self._resolve_project(msg.sender, parsed.tags)
-        if self._assets:
+        self._gate(project)
+        if self._assets and project.node_id is None:
             self._assets.seed_layout(project.cwd, project.name)  # 一级布局(幂等)
-        attachments = (
-            tuple(self._assets.adopt_uploads(project.cwd, msg.attachments))
-            if self._assets else msg.attachments
-        )
+        attachments = await self._adopt(project, msg.attachments)
         owned = self._packs.packs_of(project.id) if self._packs else []
         selection = self._skill_router.select(parsed.prompt, owned, rest_tags)
         # /workflow 前缀(ADR-003 D7):编排意图只做提示增强,判断留给 CC
@@ -254,7 +268,7 @@ class ProcessMessage:
             msg, session.cc_session_id, prompt, selection.packs, project.cwd,
             model=model, recorder=recorder,
             permission_mode=cc_arg(session.permission_mode),
-            new_session_id=new_sid, msg_uuid=msg_uuid,
+            new_session_id=new_sid, msg_uuid=msg_uuid, node_id=project.node_id,
         )
         if result.session_id:
             self._sessions.save_cc_session(
@@ -315,6 +329,8 @@ class ProcessMessage:
         self, msg: InboundMessage, project, text: str, started_at: datetime
     ) -> None:
         """本轮 deliver/ 新增且正文提及的文件 → 微信文件消息(至多 3 个)。"""
+        if project.node_id is not None:
+            return  # deliver/ 在节点上,微信文件通道读本机文件:远端项目暂不推送
         deliver = Path(project.cwd) / "deliver"
         if not deliver.is_dir():
             return
@@ -608,9 +624,10 @@ class ProcessMessage:
         if session is None or not session.cc_session_id:
             return "这条线还没开过轮,上下文是空的,无需压缩。"
         try:
+            self._gate(project)
             await self._claude.compact(
                 session.cc_session_id, cwd=project.cwd,
-                model=self._session_model(project))
+                model=self._session_model(project), **placement_kwargs(project.node_id))
         except Exception as e:
             return f"❌ 压缩失败:{e}"
         return "✅ 已压缩:历史浓缩为摘要,接着聊不受影响。"
@@ -624,6 +641,8 @@ class ProcessMessage:
         """
         if self._turn_events is None or self._rewind_transcript is None:
             return "❌ 回滚未装配:组装根缺事件流/转录注入"
+        if project.node_id is not None:
+            return f"❌ {REMOTE_REWIND_UNSUPPORTED}"
         session = self._sessions.current_of(project.id)
         if session is None or not session.cc_session_id:
             return "这条线还没开过轮,没有可回滚的历史。"
@@ -655,6 +674,8 @@ class ProcessMessage:
         文本锚定:某轮 CC 启动失败会让事件轮号与转录错一位,不锚定
         会静默截错——不重合即拒,宁可不回滚也不回错。
         """
+        if project.node_id is not None:
+            return f"❌ {REMOTE_REWIND_UNSUPPORTED}"  # 转录在节点上,截断只能在本机做
         expect = ""
         if self._turn_events is not None:
             expect = next(
@@ -830,18 +851,17 @@ class ProcessMessage:
             return
         inner = self._message_router.parse(task)  # 任务文本里允许 #项目 直达
         project, rest_tags = self._resolve_project(msg.sender, inner.tags)
+        self._gate(project)
         owned = self._packs.packs_of(project.id) if self._packs else []
         selection = self._skill_router.select(inner.prompt, owned, rest_tags)
         # 与主轮同构:附件先进项目 uploads/(ADR-002 唯一流入口)——
         # plan 批准窗口 24h,暂存区先被清理的话执行轮 Read 直接失败
-        attachments = msg.attachments
-        if self._assets:
-            attachments = tuple(
-                self._assets.adopt_uploads(project.cwd, msg.attachments))
+        attachments = await self._adopt(project, msg.attachments)
         prompt = self._compose_prompt(selection.prompt, attachments)
         result = await self._run_with_heartbeat(
             msg, None, prompt, selection.packs, project.cwd,
             model=self._session_model(project), permission_mode="plan",
+            node_id=project.node_id,
         )
         self._plans.create_pending(msg.sender, result.text, result.session_id, project.cwd)
         await self._reply_plan_text(
@@ -861,6 +881,11 @@ class ProcessMessage:
         await self._reply_quietly(msg, "🚀 按批准的方案开工…")
         # 执行轮模型与方案创建轮同源(发起人当前项目/会话的普通轮同款解析)
         project, _tags = self._resolve_project(msg.sender, ())
+        # 执行轮必须与出方案同机(--resume 的转录在那台机器上):按方案 cwd 反查归属
+        # 未装配远端路由(无闸门)= 只有服务器项目,不必反查
+        owner = plan_owner(self._projects, plan.cwd) if self._machine_gate else None
+        if owner is not None:
+            self._gate(owner)
         result = await self._run_with_heartbeat(
             msg,
             plan.session_id,
@@ -871,6 +896,7 @@ class ProcessMessage:
             # 批准后的执行轮要真干活:Bash/装依赖/跑测试都是 default/acceptEdits
             # 拒之门外的(只放行文件编辑);微信通道无人点确认,全放行
             permission_mode="bypassPermissions",
+            node_id=owner.node_id if owner is not None else None,
         )
         await self._reply_plan_text(msg, in_id, result.text, start_time=start)
         return "replied"
@@ -939,6 +965,7 @@ class ProcessMessage:
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
         approval: bool = True,
+        node_id: int | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
@@ -955,8 +982,9 @@ class ProcessMessage:
         # Workflow 外化(ADR-003):run 期间 watch CC 编排产物 → turn_event;
         # 工厂由 main 注入(防腐层属 infra,上层只认可调用);无产物/解析
         # 失败一律静默降级,不阻塞执行
+        # 远端项目的 CC 转录在节点上,本机轮询无从读起:不挂(暂不支持,静默降级)
         wf_ctx = (self._workflow_watch(recorder, cwd or "", session_id, sharer=self._sharer)
-                  if self._workflow_watch else contextlib.nullcontext())
+                  if self._workflow_watch and node_id is None else contextlib.nullcontext())
         async with wf_ctx:
             task = asyncio.create_task(
                 self._claude.run(
@@ -970,6 +998,7 @@ class ProcessMessage:
                     new_session_id=new_session_id or None,
                     msg_uuid=msg_uuid,
                     approval=approval,
+                    **placement_kwargs(node_id),
                 )
             )
             if interval <= 0:
@@ -981,6 +1010,23 @@ class ProcessMessage:
                     return task.result()
                 waited += interval
                 await self._reply_quietly(msg, self._policy.heartbeat_text(waited // 60))
+
+    def _gate(self, project: Project) -> None:
+        """归属机器可用性闸门:服务器项目恒放行;不可用抛 MachineUnavailable。"""
+        if project.node_id is not None and self._machine_gate is not None:
+            self._machine_gate(project)
+
+    async def _adopt(self, project: Project, paths: Sequence[str]) -> tuple[str, ...]:
+        """附件归一:服务器项目搬进本机 uploads/;远端项目经 fs.* 上送到节点 uploads/。"""
+        if project.node_id is None:
+            if self._assets:
+                return tuple(self._assets.adopt_uploads(project.cwd, paths))
+            return tuple(paths)
+        if not paths:
+            return ()
+        if self._remote_uploads is None:
+            raise RemoteUnsupported("im_attachments", "远端项目暂不支持微信附件")
+        return await self._remote_uploads(project, paths)
 
     async def _acknowledge_quietly(self, msg: InboundMessage, in_id: int) -> None:
         """开工回执:消息真正开始处理时(排队转执行的时点)告知用户。

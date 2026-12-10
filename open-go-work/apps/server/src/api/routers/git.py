@@ -6,11 +6,20 @@
 gitops 经 app.state 注入(路由不见 infra);GitError 类也挂 state,
 精确捕获后 message 原样透传——它本就是面向用户措辞的。
 """
+import posixpath
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from api.auth import require_admin as _admin  # 薄代理同源(api/routes._admin 的本体)
+from api.exec_routing import (
+    browser_of,
+    ensure_usable,
+    gitops_of,
+    is_remote,
+    project_or_404,
+    remote_errors,
+)
 from api.schemas import (
     GitCommitIn,
     GitDiffItem,
@@ -50,29 +59,57 @@ async def projects_import(request: Request, body: GitImportIn) -> object:
     return {"ok": True, "project": {"id": p.id, "name": p.name, "branch": branch}}
 
 
-def _git_project(request: Request, project_id: int):
-    projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
-    if project is None:
-        raise HTTPException(404, f"项目 {project_id} 不存在")
+def _git_project(request: Request, project_id: int, *, write: bool = False):
+    project = project_or_404(request, project_id)
+    ensure_usable(request, project, write=write)
     return project
 
 
-def _repo_dir(project, repo: str) -> Path:
+def _repo_dir(project, repo: str) -> str:
     """git 端点的操作目录:repo 空 = 项目根;否则相对项目根的仓库路径。
 
     resolve 后必须仍在项目内(防 ../ 穿越),且目录要真实存在;
     pathspec/diff 的 path 都相对此目录——选了子仓库即相对子仓库根。
+    远端项目只做字符串级规范化(节点再按白名单与 realpath 校验),
+    目录存在性交给节点上的 git 自己报错。
     """
-    root = Path(project.cwd).resolve()
+    if is_remote(project):
+        root = posixpath.normpath(project.cwd)
+        if not repo:
+            return root
+        candidate = posixpath.normpath(posixpath.join(root, repo))
+        if posixpath.isabs(repo) or not candidate.startswith(root + "/"):
+            raise HTTPException(400, "非法仓库路径")
+        return candidate
+    local_root = Path(project.cwd).resolve()
     if not repo:
-        return root
-    p = (root / repo).resolve()
-    if not p.is_relative_to(root):
+        return str(local_root)
+    p = (local_root / repo).resolve()
+    if not p.is_relative_to(local_root):
         raise HTTPException(400, "非法仓库路径")
     if not p.is_dir():
         raise HTTPException(404, f"仓库 {repo} 不存在")
-    return p
+    return str(p)
+
+
+def _same_dir(project, left: str, right: str) -> bool:
+    if is_remote(project):
+        return posixpath.normpath(left) == posixpath.normpath(right)
+    return Path(left).resolve() == Path(right).resolve()
+
+
+async def _repo_candidates(request: Request, project) -> list[str]:
+    """repos/ 直属子目录名:本机走目录遍历;远端经文件端口(fs.list)取,同一归属路由。"""
+    if not is_remote(project):
+        repos_dir = Path(project.cwd) / "repos"
+        if not repos_dir.is_dir():
+            return []
+        return [d.name for d in sorted(repos_dir.iterdir()) if d.is_dir()]
+    try:
+        entries = await browser_of(request, project).list_dir("repos")
+    except (FileNotFoundError, PermissionError):
+        return []
+    return sorted(e.name for e in entries if e.is_dir)
 
 
 @router.get("/api/projects/{project_id}/git/repos", response_model=GitRepoList)
@@ -86,20 +123,19 @@ async def git_repos(request: Request, project_id: int) -> GitRepoList:
     """
     _admin(request)
     project = _git_project(request, project_id)
-    gitops = state(request).gitops
+    gitops = gitops_of(request, project)
 
-    async def is_repo_root(p: Path) -> bool:
-        root = await gitops.repo_root(str(p))
-        return root is not None and Path(root).resolve() == p.resolve()
+    async def is_repo_root(path: str) -> bool:
+        root = await gitops.repo_root(path)
+        return root is not None and _same_dir(project, root, path)
 
     out: list[GitRepoItem] = []
-    if await is_repo_root(Path(project.cwd)):
-        out.append(GitRepoItem(path="", name="项目根"))
-    repos_dir = Path(project.cwd) / "repos"
-    if repos_dir.is_dir():
-        for d in sorted(repos_dir.iterdir()):
-            if d.is_dir() and await is_repo_root(d):
-                out.append(GitRepoItem(path=f"repos/{d.name}", name=d.name))
+    with remote_errors(request, project):
+        if await is_repo_root(_repo_dir(project, "")):
+            out.append(GitRepoItem(path="", name="项目根"))
+        for name in await _repo_candidates(request, project):
+            if await is_repo_root(_repo_dir(project, f"repos/{name}")):
+                out.append(GitRepoItem(path=f"repos/{name}", name=name))
     return GitRepoList(repos=out)
 
 
@@ -110,19 +146,21 @@ async def git_status(
     """工作区状态:分支/领先落后/改动清单(mark 语义同 Cursor SCM)。"""
     _admin(request)
     project = _git_project(request, project_id)
-    gitops = state(request).gitops
-    cwd = str(_repo_dir(project, repo))
-    root = await gitops.repo_root(cwd)
+    gitops = gitops_of(request, project)
+    cwd = _repo_dir(project, repo)
+    with remote_errors(request, project):
+        root = await gitops.repo_root(cwd)
     if root is None:
         return GitStatusItem(is_repo=False, branch="", ahead=0, behind=0, entries=[])
-    if Path(root).resolve() != Path(cwd).resolve():
+    if not _same_dir(project, root, cwd):
         # 嵌在外层仓库里(典型:work 目录落在大仓的忽略区):status 只会
         # 反映外层且永远看不到本项目文件——如实相告,不装作空仓库
         return GitStatusItem(
             is_repo=False, nested_root=root, branch="", ahead=0, behind=0, entries=[]
         )
     try:
-        st = await gitops.status(cwd)
+        with remote_errors(request, project):
+            st = await gitops.status(cwd)
     except state(request).git_error as e:
         raise HTTPException(502, str(e)) from e
     return GitStatusItem(
@@ -142,7 +180,8 @@ async def git_diff(
     _admin(request)
     project = _git_project(request, project_id)
     try:
-        d = await state(request).gitops.diff(str(_repo_dir(project, repo)), path or None)
+        with remote_errors(request, project):
+            d = await gitops_of(request, project).diff(_repo_dir(project, repo), path or None)
     except state(request).git_error as e:
         raise HTTPException(502, str(e)) from e
     return GitDiffItem(diff=d)
@@ -154,11 +193,12 @@ async def git_commit(
 ) -> GitResultItem:
     """提交:paths 空 = 全部(smart commit,同 Cursor);返回 oneline 摘要。"""
     _admin(request)
-    project = _git_project(request, project_id)
+    project = _git_project(request, project_id, write=True)
     try:
-        summary = await state(request).gitops.commit(
-            str(_repo_dir(project, repo)), body.message, body.paths or None
-        )
+        with remote_errors(request, project):
+            summary = await gitops_of(request, project).commit(
+                _repo_dir(project, repo), body.message, body.paths or None
+            )
     except state(request).git_error as e:
         raise HTTPException(400, str(e)) from e
     return GitResultItem(summary=summary)
@@ -170,9 +210,10 @@ async def git_discard(
 ) -> object:
     """放弃改动(Codex per-file revert 语义):跟踪文件还原 HEAD,未跟踪删除。"""
     _admin(request)
-    project = _git_project(request, project_id)
+    project = _git_project(request, project_id, write=True)
     try:
-        await state(request).gitops.discard(str(_repo_dir(project, repo)), body.paths)
+        with remote_errors(request, project):
+            await gitops_of(request, project).discard(_repo_dir(project, repo), body.paths)
     except state(request).git_error as e:
         raise HTTPException(400, str(e)) from e
     return {"ok": True}
@@ -184,10 +225,10 @@ async def git_sync(
 ) -> GitResultItem:
     """push / pull(--ff-only,不制造惊喜 merge)。"""
     _admin(request)
-    project = _git_project(request, project_id)
+    project = _git_project(request, project_id, write=True)
     try:
-        summary = await state(request).gitops.sync(
-            str(_repo_dir(project, repo)), body.op)
+        with remote_errors(request, project):
+            summary = await gitops_of(request, project).sync(_repo_dir(project, repo), body.op)
     except state(request).git_error as e:
         raise HTTPException(502, str(e)) from e
     return GitResultItem(summary=summary)

@@ -13,10 +13,12 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from application.ports import ClaudeRunner, PlanStore
+from application.ports import ClaudeRunner, PlanStore, ProjectStore
 from application.session_issuer import issue_session_id
+from domain.execution import placement_kwargs
 from domain.model_router import session_model_alias
 from domain.plan import PlanRequest
+from domain.project import Project
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -30,6 +32,18 @@ HOT_TAIL = (
     "\n\n(工作方式:先只读调研并制定计划;计划写好后调用 ExitPlanMode 工具"
     "提交计划等待批准——批准通过后立即按计划执行并汇报结果,不要等待口头确认。)"
 )
+
+
+def plan_owner(projects: ProjectStore, cwd: str | None) -> Project | None:
+    """方案的归属项目:plan_request 只存了出方案时的工作区,按 cwd 反查(唯一命中才认)。
+
+    批准执行要在同一台机器上 --resume 同一会话,归属机器从这里来;
+    多个项目同 cwd(理论上不该有)时不猜,返回 None 由调用方按服务器处理。
+    """
+    if not cwd:
+        return None
+    owners = [p for p in projects.list_all() if p.cwd == cwd]
+    return owners[0] if len(owners) == 1 else None
 
 
 class PlanService:
@@ -62,11 +76,12 @@ class PlanService:
         model: str | None = None,
         session_id: str | None = None,
         recorder=None,
+        node_id: int | None = None,
     ) -> PlanRequest:
         result = await self._claude.run(
             prompt, session_id=session_id, packs=tuple(packs), cwd=cwd,
             model=model, permission_mode="plan",
-            recorder=recorder,
+            recorder=recorder, **placement_kwargs(node_id),
         )
         pid = self._plans.create_pending(sender, result.text, result.session_id, cwd)
         plan = self._plans.get(pid)
@@ -82,6 +97,7 @@ class PlanService:
         cwd: str | None = None,
         model: str | None = None,
         recorder=None,
+        node_id: int | None = None,
     ) -> PlanRequest:
         """热审批:独立新会话 + 后台跑,前端轮询终态。
 
@@ -102,7 +118,7 @@ class PlanService:
         t = asyncio.create_task(self._run_hot(
             pid, prompt, packs=tuple(packs), cwd=cwd, model=model,
             recorder=recorder,
-            new_session_id=new_sid))
+            new_session_id=new_sid, node_id=node_id))
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         plan = self._plans.get(pid)
@@ -111,13 +127,14 @@ class PlanService:
 
     async def _run_hot(self, pid: int, prompt: str, *, packs, cwd, model,
                        recorder,
-                       new_session_id: str | None = None) -> None:
+                       new_session_id: str | None = None,
+                       node_id: int | None = None) -> None:
         try:
             result = await self._claude.run(
                 prompt + HOT_TAIL, session_id=None, packs=packs, cwd=cwd,
                 model=model, permission_mode="plan",
                 recorder=recorder, approval=True,
-                new_session_id=new_session_id,
+                new_session_id=new_session_id, **placement_kwargs(node_id),
             )
         except Exception as e:
             self._plans.update_status(pid, "failed", f"{type(e).__name__}: {e}")
@@ -133,13 +150,16 @@ class PlanService:
             self._plans.update_text(pid, result.text)
             self._plans.update_status(pid, "pending")
 
-    def approve(self, plan_id: int) -> PlanRequest | None:
-        """pending → running 并后台执行;非 pending/不存在返回 None(路由转 409/404)。"""
+    def approve(self, plan_id: int, *, node_id: int | None = None) -> PlanRequest | None:
+        """pending → running 并后台执行;非 pending/不存在返回 None(路由转 409/404)。
+
+        node_id:方案归属机器(调用方经 plan_owner 解析并已过可用性闸门)。
+        """
         plan = self._plans.get(plan_id)
         if plan is None or plan.status != "pending":
             return None
         self._plans.update_status(plan_id, "running")
-        t = asyncio.create_task(self._execute(plan))
+        t = asyncio.create_task(self._execute(plan, node_id))
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         running = self._plans.get(plan_id)
@@ -159,7 +179,7 @@ class PlanService:
     def get(self, plan_id: int) -> PlanRequest | None:
         return self._plans.get(plan_id)
 
-    async def _execute(self, plan: PlanRequest) -> None:
+    async def _execute(self, plan: PlanRequest, node_id: int | None = None) -> None:
         # 执行轮模型:目录默认(plan_request 无别名列,二期 D5 再随会话;
         # ADR-014 D1:显式别名,漏给 runner 就是裸跑风险)
         model = session_model_alias(
@@ -173,6 +193,7 @@ class PlanService:
                 packs=(), cwd=plan.cwd, model=model,
                 permission_mode="bypassPermissions",
                 approval=True,  # 执行轮同样常驻审批桥:交互类可递卡(与微信执行轮同语义)
+                **placement_kwargs(node_id),
             )
             self._plans.update_status(plan.id, "done", result.text)
         except Exception as e:

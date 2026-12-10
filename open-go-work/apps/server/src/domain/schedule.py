@@ -26,6 +26,8 @@ class CronJob:
     enabled: bool = True
     last_run_at: str | None = None  # ISO 文本,展示用
     next_run_at: str | None = None
+    # 归属项目:指令任务在该项目工作区(及其归属机器)执行;None = 全局默认工作区(原行为)
+    project_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
