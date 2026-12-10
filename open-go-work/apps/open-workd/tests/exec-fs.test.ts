@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ERROR_CODES, FS_READ_MAX_BYTES } from "@ogw/open-workd-protocol";
@@ -259,4 +259,74 @@ test("should reject everything with -32002 when the node has no work dirs", asyn
     },
     { work_dirs: [] },
   );
+});
+
+test("should reject fs.write overwrite with -32002 when the final component is a dangling symlink to outside", async () => {
+  await withExecRig(async (rig) => {
+    symlinkSync(join(rig.outside, "planted.txt"), join(rig.work, "dl"));
+    await assert.rejects(call(rig, "fs.write", { path: join(rig.work, "dl"), data_base64: b64("x"), mode: "overwrite" }), outOfBounds);
+    assert.ok(!existsSync(join(rig.outside, "planted.txt")));
+  });
+});
+
+test("should reject fs.write create with -32002 when the final component is a dangling symlink to outside", async () => {
+  await withExecRig(async (rig) => {
+    symlinkSync(join(rig.outside, "planted.txt"), join(rig.work, "dl"));
+    await assert.rejects(call(rig, "fs.write", { path: join(rig.work, "dl"), data_base64: b64("x"), mode: "create" }), outOfBounds);
+    assert.ok(!existsSync(join(rig.outside, "planted.txt")));
+  });
+});
+
+test("should reject fs.write and fs.mkdir with -32002 when a dangling symlink is an intermediate component", async () => {
+  await withExecRig(async (rig) => {
+    symlinkSync(join(rig.outside, "gone"), join(rig.work, "dl"));
+    await assert.rejects(call(rig, "fs.write", { path: join(rig.work, "dl", "f.txt"), data_base64: b64("x"), mode: "overwrite" }), outOfBounds);
+    await assert.rejects(call(rig, "fs.mkdir", { path: join(rig.work, "dl", "sub") }), outOfBounds);
+    assert.ok(!existsSync(join(rig.outside, "gone")));
+  });
+});
+
+test("should reject fs.write with -32002 when a symlink to an existing outside file is the final component", async () => {
+  await withExecRig(async (rig) => {
+    writeFileSync(join(rig.outside, "victim.txt"), "keep");
+    symlinkSync(join(rig.outside, "victim.txt"), join(rig.work, "ln"));
+    for (const mode of ["create", "overwrite"]) {
+      await assert.rejects(call(rig, "fs.write", { path: join(rig.work, "ln"), data_base64: b64("x"), mode }), outOfBounds);
+    }
+    assert.equal(readFileSync(join(rig.outside, "victim.txt"), "utf8"), "keep");
+  });
+});
+
+test("should replace only the link when fs.rename targets a symlink destination pointing outside", async () => {
+  await withExecRig(async (rig) => {
+    writeFileSync(join(rig.outside, "victim.txt"), "keep");
+    writeFileSync(join(rig.work, "a.txt"), "new");
+    symlinkSync(join(rig.outside, "victim.txt"), join(rig.work, "ln"));
+    await call(rig, "fs.rename", { from: join(rig.work, "a.txt"), to: join(rig.work, "ln") });
+    assert.equal(readFileSync(join(rig.outside, "victim.txt"), "utf8"), "keep");
+    assert.equal(readFileSync(join(rig.work, "ln"), "utf8"), "new");
+  });
+});
+
+test("should reject fs.rename with -32002 when the destination is a work dir root", async () => {
+  await withExecRig(async (rig) => {
+    mkdirSync(join(rig.work, "d"));
+    await assert.rejects(call(rig, "fs.rename", { from: join(rig.work, "d"), to: rig.work }), outOfBounds);
+  });
+});
+
+test("should remove only the dangling link when fs.remove targets it", async () => {
+  await withExecRig(async (rig) => {
+    symlinkSync(join(rig.outside, "gone"), join(rig.work, "dl"));
+    await call(rig, "fs.remove", { path: join(rig.work, "dl"), recursive: false });
+    assert.throws(() => lstatSync(join(rig.work, "dl")));
+  });
+});
+
+test("should still write a brand new file in a new subdirectory when no symlink is involved", async () => {
+  await withExecRig(async (rig) => {
+    mkdirSync(join(rig.work, "sub"));
+    await call(rig, "fs.write", { path: join(rig.work, "sub", "new.txt"), data_base64: b64("ok"), mode: "overwrite" });
+    assert.equal(readFileSync(join(rig.work, "sub", "new.txt"), "utf8"), "ok");
+  });
 });

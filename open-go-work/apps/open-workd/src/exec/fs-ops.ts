@@ -1,4 +1,4 @@
-import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { basename, join } from "node:path";
 import type { z } from "zod";
 import {
@@ -27,8 +27,10 @@ type RemoveParams = z.infer<typeof FsRemoveParamsSchema>;
 type RenameParams = z.infer<typeof FsRenameParamsSchema>;
 
 const WRITE_MODE_CREATE = "create";
-const FLAG_CREATE_EXCLUSIVE = "wx";
-const FLAG_OVERWRITE = "w";
+const WRITE_FILE_MODE = 0o666;
+const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
+const CREATE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW;
+const OVERWRITE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NO_FOLLOW;
 
 /** Filesystem errors the caller can act on become invalid-params; anything else stays an internal error. */
 function mapFsError(error: unknown, path: string): never {
@@ -117,8 +119,17 @@ export class FsOps {
 
   write(params: WriteParams): { ok: true } {
     const path = this.guard.resolveInside(params.path);
-    const flag = params.mode === WRITE_MODE_CREATE ? FLAG_CREATE_EXCLUSIVE : FLAG_OVERWRITE;
-    guarded(params.path, () => writeFileSync(path, Buffer.from(params.data_base64, "base64"), { flag }));
+    // O_NOFOLLOW: the path is already resolved, so a symlink at the final component can only have been swapped
+    // in after the check; refusing to follow it closes that window.
+    const flags = params.mode === WRITE_MODE_CREATE ? CREATE_FLAGS : OVERWRITE_FLAGS;
+    guarded(params.path, () => {
+      const fd = openSync(path, flags, WRITE_FILE_MODE);
+      try {
+        writeFileSync(fd, Buffer.from(params.data_base64, "base64"));
+      } finally {
+        closeSync(fd);
+      }
+    });
     return { ok: true };
   }
 
@@ -138,6 +149,7 @@ export class FsOps {
   rename(params: RenameParams): { ok: true } {
     const from = this.guard.resolveEntry(params.from);
     const to = this.guard.resolveEntry(params.to);
+    if (this.guard.isRoot(to)) throw new RpcError(ERROR_CODES.pathOutOfBounds, `refusing to replace a work dir root: ${params.to}`);
     if (this.guard.isRoot(from)) throw new RpcError(ERROR_CODES.pathOutOfBounds, `refusing to rename a work dir root: ${params.from}`);
     guarded(params.from, () => renameSync(from, to));
     return { ok: true };

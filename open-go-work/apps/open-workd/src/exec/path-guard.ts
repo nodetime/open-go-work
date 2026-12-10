@@ -8,6 +8,14 @@ function contains(root: string, target: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function outOfBounds(path: string): RpcError {
   return new RpcError(ERROR_CODES.pathOutOfBounds, `path is outside the node work dirs: ${path}`);
 }
@@ -54,6 +62,9 @@ export class PathGuard {
         const code = (error as NodeJS.ErrnoException).code;
         // ENOTDIR/ELOOP are not "missing": treat as unusable instead of walking past them.
         if (code !== "ENOENT") throw outOfBounds(path);
+        // realpath also fails ENOENT on a dangling symlink, whose target would be created on write: never a
+        // "not yet existing" name. Rejecting it covers every component, since the walk visits each one.
+        if (isSymlink(probe)) throw outOfBounds(path);
         const parent = dirname(probe);
         if (parent === probe) throw outOfBounds(path);
         remainder.unshift(basename(probe));
@@ -72,13 +83,7 @@ export class PathGuard {
   resolveEntry(path: string): string {
     if (!isAbsolute(path) || path.includes("\0")) throw outOfBounds(path);
     const absolute = resolve(path);
-    let isLink = false;
-    try {
-      isLink = lstatSync(absolute).isSymbolicLink();
-    } catch {
-      isLink = false;
-    }
-    if (!isLink) return this.resolveInside(absolute);
+    if (!isSymlink(absolute)) return this.resolveInside(absolute);
     return join(this.resolveInside(dirname(absolute)), basename(absolute));
   }
 

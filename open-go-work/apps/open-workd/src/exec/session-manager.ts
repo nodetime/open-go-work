@@ -184,7 +184,7 @@ export class SessionManager {
       for await (const line of lines) {
         // Durable first: the log is the source of truth, the live frame is only a best-effort copy of it.
         const { seq, ts } = streams.append(channel, line, STDOUT_KIND);
-        await sink()?.notify("session.output", { channel, seq, ts, data: line }).catch(() => undefined);
+        await sink()?.notify("session.output", { channel, seq, ts, data: line }).catch((error: unknown) => log?.(`session.output for ${channel} not delivered: ${errorMessage(error)}`));
         // Backlog over the limit means the control plane is not acking; stop reading so the pipe applies backpressure.
         while (streams.overBacklog(channel) && child.exitCode === null) {
           await new Promise((resolve) => setTimeout(resolve, BACKLOG_POLL_MS));

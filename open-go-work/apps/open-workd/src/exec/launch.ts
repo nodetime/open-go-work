@@ -74,7 +74,7 @@ function syncedPackDirs(layout: NodeLayout): string[] {
   for (const name of readdirSync(layout.packsDir).sort()) {
     if (TRANSIENT_PACK_ENTRY.test(name)) continue;
     const dir = packDir(layout, name);
-    if (statSync(dir).isDirectory()) dirs.push(dir);
+    if (statSync(dir, { throwIfNoEntry: false })?.isDirectory()) dirs.push(dir);
   }
   return dirs;
 }
