@@ -3,5 +3,6 @@
   "work_dirs": [
     "/srv/work"
   ],
-  "inherit_local_resources": true
+  "inherit_local_resources": true,
+  "model_source": "subscription"
 }

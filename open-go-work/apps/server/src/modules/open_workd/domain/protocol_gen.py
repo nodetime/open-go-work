@@ -65,11 +65,17 @@ class Challenge(BaseModel):
     type: Literal['challenge']
 
 
+class Label(StrEnum):
+    local = 'local'
+    remote = 'remote'
+
+
 class EnrollRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     assessment: Assessment
+    label: Label | None = None
     name: Annotated[
         str, Field(max_length=64, min_length=1, pattern='^[A-Za-z0-9._-]+$')
     ]
@@ -124,12 +130,168 @@ class ErrorResponse(BaseModel):
     jsonrpc: Literal['2.0']
 
 
+class Kind(StrEnum):
+    file = 'file'
+    dir = 'dir'
+    symlink = 'symlink'
+
+
+class FsEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: Kind
+    mtime_ms: Annotated[int, Field(ge=0, le=9007199254740991)]
+    name: str
+    path: Annotated[str, Field(min_length=1)]
+    size: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class FsListParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    depth: Annotated[int | None, Field(ge=1, le=3)] = None
+    path: Annotated[str, Field(min_length=1)]
+
+
+class FsListResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    entries: list[FsEntry]
+
+
+class FsMkdirParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    path: Annotated[str, Field(min_length=1)]
+
+
+class FsMkdirResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class FsReadParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    length: Annotated[int | None, Field(ge=1, le=8388608)] = None
+    offset: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    path: Annotated[str, Field(min_length=1)]
+
+
+class FsReadResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    data_base64: str
+    total_size: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class FsRemoveParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    path: Annotated[str, Field(min_length=1)]
+    recursive: bool
+
+
+class FsRemoveResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class FsRenameParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    from_: Annotated[str, Field(alias='from', min_length=1)]
+    to: Annotated[str, Field(min_length=1)]
+
+
+class FsRenameResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class FsStatParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    path: Annotated[str, Field(min_length=1)]
+
+
+class FsStatResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: Kind
+    mtime_ms: Annotated[int, Field(ge=0, le=9007199254740991)]
+    name: str
+    path: Annotated[str, Field(min_length=1)]
+    size: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class Mode(StrEnum):
+    create = 'create'
+    overwrite = 'overwrite'
+
+
+class FsWriteParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    data_base64: str
+    mode: Mode
+    path: Annotated[str, Field(min_length=1)]
+
+
+class FsWriteResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class GitRunParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    args: list[str]
+    cwd: Annotated[str, Field(min_length=1)]
+    timeout_ms: Annotated[int | None, Field(ge=1, le=9007199254740991)] = None
+
+
+class GitRunResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    code: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    stderr: str
+    stdout: str
+
+
+class ModelSource(StrEnum):
+    gateway = 'gateway'
+    subscription = 'subscription'
+
+
 class GovConfigureParams(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     inherit_local_resources: bool | None = None
     max_concurrency: Annotated[int | None, Field(ge=1, le=8)] = None
+    model_source: ModelSource | None = None
     work_dirs: list[str] | None = None
 
 
@@ -201,6 +363,10 @@ class Channel(BaseModel):
     max_seq: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
+class WorkDir(RootModel[str]):
+    root: Annotated[str, Field(min_length=1)]
+
+
 class NodeHelloParams(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -213,6 +379,7 @@ class NodeHelloParams(BaseModel):
     open_workd_version: str
     os: str
     protocol_version: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    work_dirs: list[WorkDir] | None = None
 
 
 class NodeHelloResult(BaseModel):
@@ -243,6 +410,116 @@ class Notification(BaseModel):
     params: dict[str, Any]
 
 
+class PacksManifestParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+
+
+class Pack(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: Annotated[str, Field(min_length=1)]
+    sha256: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+
+
+class PacksManifestResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    packs: list[Pack]
+
+
+class File(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    data_base64: str
+    mode: Annotated[int, Field(ge=0, le=9007199254740991)]
+    path: Annotated[str, Field(min_length=1)]
+
+
+class PacksPutParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    files: list[File]
+    name: Annotated[str, Field(min_length=1)]
+    sha256: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+
+
+class PacksPutResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class PtyCloseParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    pty_id: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,64}$')]
+
+
+class PtyCloseResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class PtyExitParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    code: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    pty_id: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,64}$')]
+
+
+class PtyInputParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    data_base64: str
+    pty_id: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,64}$')]
+
+
+class PtyOpenParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cols: Annotated[int, Field(ge=1, le=9007199254740991)]
+    cwd: Annotated[str, Field(min_length=1)]
+    pty_id: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,64}$')]
+    rows: Annotated[int, Field(ge=1, le=9007199254740991)]
+
+
+class PtyOpenResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class PtyOutputParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    data_base64: str
+    pty_id: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,64}$')]
+
+
+class PtyResizeParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cols: Annotated[int, Field(ge=1, le=9007199254740991)]
+    pty_id: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,64}$')]
+    rows: Annotated[int, Field(ge=1, le=9007199254740991)]
+
+
 class Ready(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -270,6 +547,35 @@ class Request(BaseModel):
     params: dict[str, Any]
 
 
+class SessionCloseStdinParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    channel: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,128}$')]
+
+
+class Code(RootModel[int]):
+    root: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+
+
+class SessionExitParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    channel: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,128}$')]
+    code: Code | None
+    signal: str | None
+    stderr_tail: str
+
+
+class SessionInputParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    channel: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,128}$')]
+    data: str
+
+
 class SessionOutputParams(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -278,6 +584,46 @@ class SessionOutputParams(BaseModel):
     data: str
     seq: Annotated[int, Field(ge=1, le=9007199254740991)]
     ts: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+
+
+class Signal(StrEnum):
+    SIGINT = 'SIGINT'
+    SIGTERM = 'SIGTERM'
+    SIGKILL = 'SIGKILL'
+
+
+class SessionSignalParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    channel: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,128}$')]
+    signal: Signal
+
+
+class SessionSignalResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
+class SessionStartParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    channel: Annotated[str, Field(pattern='^[A-Za-z0-9._-]{1,128}$')]
+    claude_args: list[str]
+    cwd: Annotated[str, Field(min_length=1)]
+    env: dict[str, str]
+    model_source: ModelSource
+    resume_session_id: str | None = None
+
+
+class SessionStartResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    pid: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
 class StreamAckParams(BaseModel):
@@ -310,6 +656,48 @@ class SuccessResponse(BaseModel):
     id: Annotated[str, Field(min_length=1)]
     jsonrpc: Literal['2.0']
     result: Any
+
+
+class TunnelChunkParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    data_base64: str
+    seq: Annotated[int, Field(ge=0, le=9007199254740991)]
+    stream_id: Annotated[str, Field(min_length=1)]
+
+
+class TunnelEndParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    error: str | None = None
+    stream_id: Annotated[str, Field(min_length=1)]
+
+
+class Target(StrEnum):
+    gateway = 'gateway'
+    approvals = 'approvals'
+
+
+class TunnelRequestParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    body_base64: str
+    headers: dict[str, str]
+    method: Annotated[str, Field(min_length=1)]
+    path: Annotated[str, Field(min_length=1)]
+    stream_id: Annotated[str, Field(min_length=1)]
+    target: Target
+
+
+class TunnelRequestResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    headers: dict[str, str]
+    status: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
 class NodeHeartbeatParams(BaseModel):

@@ -122,6 +122,13 @@
         "assessment": {
           "$ref": "#/$defs/Assessment"
         },
+        "label": {
+          "enum": [
+            "local",
+            "remote"
+          ],
+          "type": "string"
+        },
         "name": {
           "maxLength": 64,
           "minLength": 1,
@@ -241,6 +248,341 @@
       ],
       "type": "object"
     },
+    "FsEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "file",
+            "dir",
+            "symlink"
+          ],
+          "type": "string"
+        },
+        "mtime_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "kind",
+        "size",
+        "mtime_ms"
+      ],
+      "type": "object"
+    },
+    "FsListParams": {
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "maximum": 3,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FsListResult": {
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/FsEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "type": "object"
+    },
+    "FsMkdirParams": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FsMkdirResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "FsReadParams": {
+      "additionalProperties": false,
+      "properties": {
+        "length": {
+          "maximum": 8388608,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FsReadResult": {
+      "additionalProperties": false,
+      "properties": {
+        "data_base64": {
+          "type": "string"
+        },
+        "total_size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "data_base64",
+        "total_size"
+      ],
+      "type": "object"
+    },
+    "FsRemoveParams": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "recursive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "recursive"
+      ],
+      "type": "object"
+    },
+    "FsRemoveResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "FsRenameParams": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "to": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "FsRenameResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "FsStatParams": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FsStatResult": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "file",
+            "dir",
+            "symlink"
+          ],
+          "type": "string"
+        },
+        "mtime_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "kind",
+        "size",
+        "mtime_ms"
+      ],
+      "type": "object"
+    },
+    "FsWriteParams": {
+      "additionalProperties": false,
+      "properties": {
+        "data_base64": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "create",
+            "overwrite"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "data_base64",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "FsWriteResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "GitRunParams": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeout_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cwd",
+        "args"
+      ],
+      "type": "object"
+    },
+    "GitRunResult": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "stdout",
+        "stderr"
+      ],
+      "type": "object"
+    },
     "GovConfigureParams": {
       "additionalProperties": false,
       "properties": {
@@ -251,6 +593,13 @@
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
+        },
+        "model_source": {
+          "enum": [
+            "gateway",
+            "subscription"
+          ],
+          "type": "string"
         },
         "work_dirs": {
           "items": {
@@ -468,6 +817,13 @@
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
           "type": "integer"
+        },
+        "work_dirs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -537,6 +893,246 @@
         "jsonrpc",
         "method",
         "params"
+      ],
+      "type": "object"
+    },
+    "PacksManifestParams": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "PacksManifestResult": {
+      "additionalProperties": false,
+      "properties": {
+        "packs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "packs"
+      ],
+      "type": "object"
+    },
+    "PacksPutParams": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "data_base64": {
+                "type": "string"
+              },
+              "mode": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "data_base64",
+              "mode"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "sha256",
+        "files"
+      ],
+      "type": "object"
+    },
+    "PacksPutResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "PtyCloseParams": {
+      "additionalProperties": false,
+      "properties": {
+        "pty_id": {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pty_id"
+      ],
+      "type": "object"
+    },
+    "PtyCloseResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "PtyExitParams": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "pty_id": {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pty_id",
+        "code"
+      ],
+      "type": "object"
+    },
+    "PtyInputParams": {
+      "additionalProperties": false,
+      "properties": {
+        "data_base64": {
+          "type": "string"
+        },
+        "pty_id": {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pty_id",
+        "data_base64"
+      ],
+      "type": "object"
+    },
+    "PtyOpenParams": {
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "pty_id": {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pty_id",
+        "cwd",
+        "cols",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "PtyOpenResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "PtyOutputParams": {
+      "additionalProperties": false,
+      "properties": {
+        "data_base64": {
+          "type": "string"
+        },
+        "pty_id": {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pty_id",
+        "data_base64"
+      ],
+      "type": "object"
+    },
+    "PtyResizeParams": {
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pty_id": {
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pty_id",
+        "cols",
+        "rows"
       ],
       "type": "object"
     },
@@ -613,6 +1209,73 @@
       ],
       "type": "object"
     },
+    "SessionCloseStdinParams": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "type": "object"
+    },
+    "SessionExitParams": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "type": "string"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stderr_tail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "code",
+        "signal",
+        "stderr_tail"
+      ],
+      "type": "object"
+    },
+    "SessionInputParams": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "data"
+      ],
+      "type": "object"
+    },
     "SessionOutputParams": {
       "additionalProperties": false,
       "properties": {
@@ -638,6 +1301,101 @@
         "seq",
         "ts",
         "data"
+      ],
+      "type": "object"
+    },
+    "SessionSignalParams": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "type": "string"
+        },
+        "signal": {
+          "enum": [
+            "SIGINT",
+            "SIGTERM",
+            "SIGKILL"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "signal"
+      ],
+      "type": "object"
+    },
+    "SessionSignalResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "SessionStartParams": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "pattern": "^[A-Za-z0-9._-]{1,128}$",
+          "type": "string"
+        },
+        "claude_args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "model_source": {
+          "enum": [
+            "gateway",
+            "subscription"
+          ],
+          "type": "string"
+        },
+        "resume_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "cwd",
+        "claude_args",
+        "env",
+        "model_source"
+      ],
+      "type": "object"
+    },
+    "SessionStartResult": {
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid"
       ],
       "type": "object"
     },
@@ -708,6 +1466,114 @@
         "jsonrpc",
         "id",
         "result"
+      ],
+      "type": "object"
+    },
+    "TunnelChunkParams": {
+      "additionalProperties": false,
+      "properties": {
+        "data_base64": {
+          "type": "string"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stream_id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream_id",
+        "seq",
+        "data_base64"
+      ],
+      "type": "object"
+    },
+    "TunnelEndParams": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "stream_id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream_id"
+      ],
+      "type": "object"
+    },
+    "TunnelRequestParams": {
+      "additionalProperties": false,
+      "properties": {
+        "body_base64": {
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "method": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "stream_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "target": {
+          "enum": [
+            "gateway",
+            "approvals"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream_id",
+        "target",
+        "method",
+        "path",
+        "headers",
+        "body_base64"
+      ],
+      "type": "object"
+    },
+    "TunnelRequestResult": {
+      "additionalProperties": false,
+      "properties": {
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "status": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "headers"
       ],
       "type": "object"
     }

@@ -1,0 +1,12 @@
+{
+  "channel": "c1",
+  "cwd": "/srv/work",
+  "claude_args": [
+    "--print"
+  ],
+  "env": {
+    "A": "b"
+  },
+  "model_source": "gateway",
+  "resume_session_id": "abc"
+}

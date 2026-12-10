@@ -1,5 +1,5 @@
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "open_workd_version": "0.1.0",
   "os": "linux",
   "arch": "x64",
@@ -31,5 +31,8 @@
         "fix": "install docker"
       }
     ]
-  }
+  },
+  "work_dirs": [
+    "/srv/work"
+  ]
 }

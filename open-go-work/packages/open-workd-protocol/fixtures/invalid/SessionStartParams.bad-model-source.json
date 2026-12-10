@@ -1,0 +1,7 @@
+{
+  "channel": "c1",
+  "cwd": "/srv",
+  "claude_args": [],
+  "env": {},
+  "model_source": "api"
+}

@@ -20,5 +20,6 @@
         "fix": "install docker"
       }
     ]
-  }
+  },
+  "label": "remote"
 }

@@ -112,7 +112,7 @@ test("should complete the handshake with a verifiable signature and send hello w
     assert.deepEqual(rig.plane.authResults, [true]);
     assert.equal(rig.plane.authFrames[0]!.node_id, NODE_ID);
     const params = hello.params as Frame;
-    assert.equal(params.protocol_version, 1);
+    assert.equal(params.protocol_version, 2);
     assert.deepEqual(params.channels, [{ channel: "ch-a", max_seq: 2 }]);
     assert.deepEqual(params.assessment, ASSESSMENT);
     link.stop();

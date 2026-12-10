@@ -141,3 +141,31 @@ def test_should_match_ts_when_comparing_doctor_fake_markers() -> None:
         "capability": protocol.DOCTOR_FAKE_CAPABILITY,
         "itemId": protocol.DOCTOR_FAKE_ITEM_ID,
     }
+
+
+def _ts_list(export_name: str) -> tuple[str, ...]:
+    match = re.search(rf"export const {export_name} = \[(.*?)\] as const;", CONSTANTS_TS, re.S)
+    assert match, f"constants.ts 缺少 {export_name}"
+    return tuple(re.findall(r'"([^"]*)"', match.group(1)))
+
+
+def test_should_match_ts_when_comparing_v2_enum_lists() -> None:
+    assert _ts_list("ENROLL_LABELS") == protocol.ENROLL_LABELS
+    assert _ts_list("MODEL_SOURCES") == protocol.MODEL_SOURCES
+    assert _ts_list("TUNNEL_TARGETS") == protocol.TUNNEL_TARGETS
+    assert _ts_list("SESSION_SIGNALS") == protocol.SESSION_SIGNALS
+    assert _ts_list("FS_WRITE_MODES") == protocol.FS_WRITE_MODES
+    assert _ts_list("FS_ENTRY_KINDS") == protocol.FS_ENTRY_KINDS
+
+
+def test_should_match_ts_when_comparing_git_allowed_subcommands() -> None:
+    assert _ts_list("GIT_ALLOWED_SUBCOMMANDS") == protocol.GIT_ALLOWED_SUBCOMMANDS
+
+
+def test_should_match_ts_when_comparing_v2_patterns_and_fs_limits() -> None:
+    assert _ts_scalar("CHANNEL_PATTERN") == protocol.CHANNEL_PATTERN
+    assert _ts_scalar("PTY_ID_PATTERN") == protocol.PTY_ID_PATTERN
+    assert _ts_scalar("SHA256_PATTERN") == protocol.SHA256_PATTERN
+    assert int(_ts_scalar("FS_LIST_DEPTH_MIN")) == protocol.FS_LIST_DEPTH_MIN
+    assert int(_ts_scalar("FS_LIST_DEPTH_MAX")) == protocol.FS_LIST_DEPTH_MAX
+    assert _ts_scalar("FS_READ_MAX_BYTES") == f"{protocol.FS_READ_MAX_BYTES // protocol.MIB} * MIB"

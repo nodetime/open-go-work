@@ -1,0 +1,11 @@
+{
+  "entries": [
+    {
+      "name": "a.txt",
+      "path": "/srv/work/a.txt",
+      "kind": "file",
+      "size": 3,
+      "mtime_ms": 1700000000000
+    }
+  ]
+}

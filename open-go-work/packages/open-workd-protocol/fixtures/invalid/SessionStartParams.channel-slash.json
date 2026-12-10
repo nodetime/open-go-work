@@ -1,0 +1,7 @@
+{
+  "channel": "a/b",
+  "cwd": "/srv",
+  "claude_args": [],
+  "env": {},
+  "model_source": "gateway"
+}

@@ -1,0 +1,8 @@
+{
+  "packs": [
+    {
+      "name": "base",
+      "sha256": "xyz"
+    }
+  ]
+}

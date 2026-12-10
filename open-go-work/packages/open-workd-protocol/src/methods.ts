@@ -1,5 +1,19 @@
 import { z } from "zod";
-import { CONFIGURE_LIMITS, NODE_STATES } from "./constants.ts";
+import {
+  CHANNEL_PATTERN,
+  CONFIGURE_LIMITS,
+  FS_ENTRY_KINDS,
+  FS_LIST_DEPTH_MAX,
+  FS_LIST_DEPTH_MIN,
+  FS_READ_MAX_BYTES,
+  FS_WRITE_MODES,
+  MODEL_SOURCES,
+  NODE_STATES,
+  PTY_ID_PATTERN,
+  SESSION_SIGNALS,
+  SHA256_PATTERN,
+  TUNNEL_TARGETS,
+} from "./constants.ts";
 import { AssessmentSchema } from "./assessment.ts";
 
 export const NodeStateSchema = z.enum(NODE_STATES);
@@ -17,6 +31,7 @@ export const NodeHelloParamsSchema = z.strictObject({
   capabilities: z.array(z.string()),
   channels: z.array(z.strictObject({ channel: z.string(), max_seq: z.int() })),
   assessment: AssessmentSchema,
+  work_dirs: z.array(z.string().min(1)).optional(),
 });
 export const NodeHelloResultSchema = z.strictObject({
   accepted: z.literal(true),
@@ -47,6 +62,7 @@ export const GovConfigureParamsSchema = z.strictObject({
     .optional(),
   work_dirs: z.array(z.string()).optional(),
   inherit_local_resources: z.boolean().optional(),
+  model_source: z.enum(MODEL_SOURCES).optional(),
 });
 export const GovConfigureResultSchema = okResult();
 
@@ -68,6 +84,157 @@ export const SessionOutputParamsSchema = z.strictObject({
   data: z.string(),
 });
 
+// ---------------------------------------------------------------- 协议 v2:远端执行
+const channelName = () => z.string().regex(new RegExp(CHANNEL_PATTERN));
+const ptyId = () => z.string().regex(new RegExp(PTY_ID_PATTERN));
+const sha256Hex = () => z.string().regex(new RegExp(SHA256_PATTERN));
+const stringMap = () => z.record(z.string(), z.string());
+// 路径一律是节点上的绝对路径;Windows 节点的盘符路径也合法,故这里只要求非空,绝对性由节点校验。
+const nodePath = () => z.string().min(1);
+const terminalSize = () => z.int().min(1);
+
+export const SessionStartParamsSchema = z.strictObject({
+  channel: channelName(),
+  cwd: nodePath(),
+  claude_args: z.array(z.string()),
+  env: stringMap(),
+  model_source: z.enum(MODEL_SOURCES),
+  resume_session_id: z.string().optional(),
+});
+export const SessionStartResultSchema = z.strictObject({ pid: z.int() });
+
+export const SessionInputParamsSchema = z.strictObject({ channel: channelName(), data: z.string() });
+
+export const SessionSignalParamsSchema = z.strictObject({
+  channel: channelName(),
+  signal: z.enum(SESSION_SIGNALS),
+});
+export const SessionSignalResultSchema = okResult();
+
+export const SessionCloseStdinParamsSchema = z.strictObject({ channel: channelName() });
+
+export const SessionExitParamsSchema = z.strictObject({
+  channel: channelName(),
+  code: z.int().nullable(),
+  signal: z.string().nullable(),
+  stderr_tail: z.string(),
+});
+
+export const FsEntrySchema = z.strictObject({
+  name: z.string(),
+  path: nodePath(),
+  kind: z.enum(FS_ENTRY_KINDS),
+  size: z.int().min(0),
+  mtime_ms: z.int().min(0),
+});
+
+export const FsListParamsSchema = z.strictObject({
+  path: nodePath(),
+  depth: z.int().min(FS_LIST_DEPTH_MIN).max(FS_LIST_DEPTH_MAX).optional(),
+});
+export const FsListResultSchema = z.strictObject({ entries: z.array(FsEntrySchema) });
+
+export const FsStatParamsSchema = z.strictObject({ path: nodePath() });
+export const FsStatResultSchema = z.strictObject({ ...FsEntrySchema.shape });
+
+export const FsReadParamsSchema = z.strictObject({
+  path: nodePath(),
+  offset: z.int().min(0).optional(),
+  length: z.int().min(1).max(FS_READ_MAX_BYTES).optional(),
+});
+export const FsReadResultSchema = z.strictObject({
+  data_base64: z.string(),
+  total_size: z.int().min(0),
+});
+
+export const FsWriteParamsSchema = z.strictObject({
+  path: nodePath(),
+  data_base64: z.string(),
+  mode: z.enum(FS_WRITE_MODES),
+});
+export const FsWriteResultSchema = okResult();
+
+export const FsMkdirParamsSchema = z.strictObject({ path: nodePath() });
+export const FsMkdirResultSchema = okResult();
+
+export const FsRemoveParamsSchema = z.strictObject({ path: nodePath(), recursive: z.boolean() });
+export const FsRemoveResultSchema = okResult();
+
+export const FsRenameParamsSchema = z.strictObject({ from: nodePath(), to: nodePath() });
+export const FsRenameResultSchema = okResult();
+
+export const PtyOpenParamsSchema = z.strictObject({
+  pty_id: ptyId(),
+  cwd: nodePath(),
+  cols: terminalSize(),
+  rows: terminalSize(),
+});
+export const PtyOpenResultSchema = okResult();
+
+export const PtyInputParamsSchema = z.strictObject({ pty_id: ptyId(), data_base64: z.string() });
+
+export const PtyResizeParamsSchema = z.strictObject({
+  pty_id: ptyId(),
+  cols: terminalSize(),
+  rows: terminalSize(),
+});
+
+export const PtyCloseParamsSchema = z.strictObject({ pty_id: ptyId() });
+export const PtyCloseResultSchema = okResult();
+
+export const PtyOutputParamsSchema = z.strictObject({ pty_id: ptyId(), data_base64: z.string() });
+
+export const PtyExitParamsSchema = z.strictObject({ pty_id: ptyId(), code: z.int() });
+
+export const GitRunParamsSchema = z.strictObject({
+  cwd: nodePath(),
+  args: z.array(z.string()),
+  timeout_ms: z.int().min(1).optional(),
+});
+export const GitRunResultSchema = z.strictObject({
+  code: z.int(),
+  stdout: z.string(),
+  stderr: z.string(),
+});
+
+export const TunnelRequestParamsSchema = z.strictObject({
+  stream_id: z.string().min(1),
+  target: z.enum(TUNNEL_TARGETS),
+  method: z.string().min(1),
+  path: z.string().min(1),
+  headers: stringMap(),
+  body_base64: z.string(),
+});
+export const TunnelRequestResultSchema = z.strictObject({
+  status: z.int(),
+  headers: stringMap(),
+});
+
+export const TunnelChunkParamsSchema = z.strictObject({
+  stream_id: z.string().min(1),
+  seq: z.int().min(0),
+  data_base64: z.string(),
+});
+
+export const TunnelEndParamsSchema = z.strictObject({
+  stream_id: z.string().min(1),
+  error: z.string().optional(),
+});
+
+export const PacksManifestParamsSchema = emptyParams();
+export const PacksManifestResultSchema = z.strictObject({
+  packs: z.array(z.strictObject({ name: z.string().min(1), sha256: sha256Hex() })),
+});
+
+export const PacksPutParamsSchema = z.strictObject({
+  name: z.string().min(1),
+  sha256: sha256Hex(),
+  files: z.array(
+    z.strictObject({ path: z.string().min(1), data_base64: z.string(), mode: z.int().min(0) }),
+  ),
+});
+export const PacksPutResultSchema = okResult();
+
 export type MethodKind = "request" | "notification";
 export type MethodDirection = "up" | "down" | "both";
 
@@ -81,6 +248,30 @@ export const METHODS = {
   "stream.ack": { kind: "notification", direction: "down" },
   "stream.resume": { kind: "request", direction: "down" },
   "session.output": { kind: "notification", direction: "up" },
+  "session.start": { kind: "request", direction: "down" },
+  "session.input": { kind: "notification", direction: "down" },
+  "session.signal": { kind: "request", direction: "down" },
+  "session.close_stdin": { kind: "notification", direction: "down" },
+  "session.exit": { kind: "notification", direction: "up" },
+  "fs.list": { kind: "request", direction: "down" },
+  "fs.stat": { kind: "request", direction: "down" },
+  "fs.read": { kind: "request", direction: "down" },
+  "fs.write": { kind: "request", direction: "down" },
+  "fs.mkdir": { kind: "request", direction: "down" },
+  "fs.remove": { kind: "request", direction: "down" },
+  "fs.rename": { kind: "request", direction: "down" },
+  "pty.open": { kind: "request", direction: "down" },
+  "pty.input": { kind: "notification", direction: "down" },
+  "pty.resize": { kind: "notification", direction: "down" },
+  "pty.close": { kind: "request", direction: "down" },
+  "pty.output": { kind: "notification", direction: "up" },
+  "pty.exit": { kind: "notification", direction: "up" },
+  "git.run": { kind: "request", direction: "down" },
+  "tunnel.request": { kind: "request", direction: "up" },
+  "tunnel.chunk": { kind: "notification", direction: "down" },
+  "tunnel.end": { kind: "notification", direction: "down" },
+  "packs.manifest": { kind: "request", direction: "down" },
+  "packs.put": { kind: "request", direction: "down" },
 } as const satisfies Record<string, { kind: MethodKind; direction: MethodDirection }>;
 
 export type MethodName = keyof typeof METHODS;

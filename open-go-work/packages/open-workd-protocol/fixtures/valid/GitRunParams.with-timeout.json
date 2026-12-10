@@ -1,0 +1,8 @@
+{
+  "cwd": "/srv/work",
+  "args": [
+    "status",
+    "--porcelain"
+  ],
+  "timeout_ms": 30000
+}

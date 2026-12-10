@@ -1,0 +1,11 @@
+{
+  "name": "base",
+  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "data_base64": "IyBoaQ==",
+      "mode": 420
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ENROLL_NAME_MAX_LENGTH, WS_PATH } from "./constants.ts";
+import { ENROLL_LABELS, ENROLL_NAME_MAX_LENGTH, WS_PATH } from "./constants.ts";
 import { AssessmentSchema } from "./assessment.ts";
 import { base64Bytes32 } from "./handshake.ts";
 
@@ -18,6 +18,7 @@ export const EnrollRequestSchema = z.strictObject({
   name: nodeName,
   public_key: base64Bytes32,
   assessment: AssessmentSchema,
+  label: z.enum(ENROLL_LABELS).optional(),
 });
 
 export const EnrollResponseSchema = z.strictObject({

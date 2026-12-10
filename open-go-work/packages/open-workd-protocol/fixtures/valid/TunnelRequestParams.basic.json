@@ -1,0 +1,10 @@
+{
+  "stream_id": "s1",
+  "target": "gateway",
+  "method": "POST",
+  "path": "/v1/messages",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body_base64": "e30="
+}

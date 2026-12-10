@@ -15,6 +15,23 @@ from modules.open_workd.domain.protocol_gen import (  # noqa: F401
     EnrollTokenRequest,
     EnrollTokenResponse,
     ErrorResponse,
+    FsEntry,
+    FsListParams,
+    FsListResult,
+    FsMkdirParams,
+    FsMkdirResult,
+    FsReadParams,
+    FsReadResult,
+    FsRemoveParams,
+    FsRemoveResult,
+    FsRenameParams,
+    FsRenameResult,
+    FsStatParams,
+    FsStatResult,
+    FsWriteParams,
+    FsWriteResult,
+    GitRunParams,
+    GitRunResult,
     GovConfigureParams,
     GovConfigureResult,
     GovDisconnectParams,
@@ -28,17 +45,40 @@ from modules.open_workd.domain.protocol_gen import (  # noqa: F401
     NodeHelloResult,
     NodeState,
     Notification,
+    PacksManifestParams,
+    PacksManifestResult,
+    PacksPutParams,
+    PacksPutResult,
+    PtyCloseParams,
+    PtyCloseResult,
+    PtyExitParams,
+    PtyInputParams,
+    PtyOpenParams,
+    PtyOpenResult,
+    PtyOutputParams,
+    PtyResizeParams,
     Ready,
     Rejected,
     Request,
+    SessionCloseStdinParams,
+    SessionExitParams,
+    SessionInputParams,
     SessionOutputParams,
+    SessionSignalParams,
+    SessionSignalResult,
+    SessionStartParams,
+    SessionStartResult,
     StreamAckParams,
     StreamResumeParams,
     StreamResumeResult,
     SuccessResponse,
+    TunnelChunkParams,
+    TunnelEndParams,
+    TunnelRequestParams,
+    TunnelRequestResult,
 )
 
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 2
 WS_PATH: Final = "/api/open-workd/ws"
 
 MIB: Final = 1024 * 1024
@@ -59,6 +99,25 @@ STREAM_RETENTION_DAYS_AFTER_ACKED: Final = 7
 MAX_CONCURRENCY_MIN: Final = 1
 MAX_CONCURRENCY_MAX: Final = 8
 ENROLL_NAME_MAX_LENGTH: Final = 64
+ENROLL_LABELS: Final = ("local", "remote")
+
+FS_READ_MAX_BYTES: Final = 8 * MIB
+FS_LIST_DEPTH_MIN: Final = 1
+FS_LIST_DEPTH_MAX: Final = 3
+
+CHANNEL_PATTERN: Final = "^[A-Za-z0-9._-]{1,128}$"
+PTY_ID_PATTERN: Final = "^[A-Za-z0-9._-]{1,64}$"
+SHA256_PATTERN: Final = "^[0-9a-f]{64}$"
+
+MODEL_SOURCES: Final = ("gateway", "subscription")
+TUNNEL_TARGETS: Final = ("gateway", "approvals")
+SESSION_SIGNALS: Final = ("SIGINT", "SIGTERM", "SIGKILL")
+FS_WRITE_MODES: Final = ("create", "overwrite")
+FS_ENTRY_KINDS: Final = ("file", "dir", "symlink")
+GIT_ALLOWED_SUBCOMMANDS: Final = (
+    "status", "log", "diff", "show", "branch", "checkout", "add", "commit", "reset", "restore",
+    "stash", "fetch", "pull", "push", "remote", "rev-parse", "ls-files", "clone", "init", "config",
+)
 
 ERROR_UNAUTHENTICATED: Final = -32001
 ERROR_PATH_OUT_OF_BOUNDS: Final = -32002

@@ -1,0 +1,8 @@
+{
+  "stream_id": "s1",
+  "target": "internet",
+  "method": "GET",
+  "path": "/",
+  "headers": {},
+  "body_base64": ""
+}

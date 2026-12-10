@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { authPayload, METHODS, PROTOCOL_VERSION, SCHEMA_REGISTRY } from "../src/index.ts";
 
 const FIXTURE_ROOT = new URL("../fixtures/", import.meta.url);
-const MIN_INVALID_FIXTURES = 8;
+const MIN_INVALID_FIXTURES = 24;
 
 interface Fixture {
   file: string;
@@ -64,6 +64,6 @@ test("should join nonce, node id and timestamp with dots when building the auth 
   assert.equal(authPayload("abc", 7, 1700000000000), "abc.7.1700000000000");
 });
 
-test("should expose protocol version 1 when constants are imported", () => {
-  assert.equal(PROTOCOL_VERSION, 1);
+test("should expose protocol version 2 when constants are imported", () => {
+  assert.equal(PROTOCOL_VERSION, 2);
 });

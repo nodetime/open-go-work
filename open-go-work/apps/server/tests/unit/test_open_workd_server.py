@@ -171,7 +171,7 @@ class Env:
 
 def hello_params(**overrides: Any) -> dict[str, Any]:
     params: dict[str, Any] = {
-        "protocol_version": 1, "open_workd_version": "0.1.0", "os": "linux", "arch": "x64",
+        "protocol_version": 2, "open_workd_version": "0.1.0", "os": "linux", "arch": "x64",
         "node_runtime": "v24.0.0", "capabilities": [], "channels": [],
         "assessment": assessment(),
     }
@@ -405,7 +405,7 @@ def test_should_reject_when_auth_not_sent_before_timeout(fast_env: Env) -> None:
 # ------------------------------------------------------------------ RPC 循环
 def test_should_close_with_32005_when_hello_protocol_version_incompatible(env: Env) -> None:
     with env.online(env.enroll()) as ws:
-        reply = rpc(ws, "1", "node.hello", hello_params(protocol_version=2))
+        reply = rpc(ws, "1", "node.hello", hello_params(protocol_version=1))
         assert reply["error"]["code"] == -32005
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
