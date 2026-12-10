@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ENROLL_LABELS } from "@ogw/open-workd-protocol";
 import { enrollNode, type EnrollDeps } from "../identity/enroll.ts";
-import { KV_NAME, KV_NODE_ID, KV_SERVER_URL } from "../identity/keys.ts";
+import { KV_NAME, KV_NODE_ID, KV_SERVER_URL, removeIdentity } from "../identity/keys.ts";
 import { ensureLayout, resolveHome, type NodeLayout } from "../paths.ts";
 import { openDatabase } from "../store/db.ts";
 import { getKv } from "../store/repos.ts";
@@ -24,7 +24,7 @@ export const EXIT_BLOCKED = 2;
 export const EXIT_ALREADY_ENROLLED = 3;
 export const EXIT_ENROLL_FAILED = 5;
 export const INSTALL_USAGE =
-  "usage: open-workd install --server URL --name NAME --node-bin PATH [--label local|remote] [--work-dir PATH] [--supervisor auto|process|systemd-user|systemd-system]\n" +
+  "usage: open-workd install --server URL --name NAME --node-bin PATH [--label local|remote] [--work-dir PATH] [--supervisor auto|process|systemd-user|systemd-system] [--reinstall]\n" +
   "the enrollment token is read from the first line of stdin (never from argv)\n";
 const DEFAULT_WORK_DIR = "~/workspace";
 
@@ -107,6 +107,17 @@ export function guardOutputStreams(): () => void {
   };
 }
 
+function discardLocalIdentity(layout: NodeLayout): void {
+  const db = openDatabase(layout.dbFile);
+  try {
+    removeIdentity(layout, db);
+  } finally {
+    db.close();
+  }
+  // 托管标记一并清掉:重装要重新走完托管步骤
+  rmSync(layout.supervisorFile, { force: true });
+}
+
 function switchCurrentLink(layout: NodeLayout, bundleDir: string): void {
   const temporary = `${layout.currentLink}.tmp`;
   rmSync(temporary, { force: true });
@@ -127,18 +138,18 @@ export async function runInstallCommand(args: string[], deps: InstallDeps = {}):
   const writeError = deps.writeError ?? ((text: string) => void process.stderr.write(text));
   const emit = (line: string): void => write(`${line}\n`);
 
-  let values: { server?: string; name?: string; "node-bin"?: string; label?: string; "work-dir"?: string; supervisor?: string };
+  let values: { server?: string; name?: string; "node-bin"?: string; label?: string; "work-dir"?: string; supervisor?: string; reinstall?: boolean };
   try {
     ({ values } = parseArgs({
       args,
-      options: { server: { type: "string" }, name: { type: "string" }, "node-bin": { type: "string" }, label: { type: "string" }, "work-dir": { type: "string" }, supervisor: { type: "string" } },
+      options: { server: { type: "string" }, name: { type: "string" }, "node-bin": { type: "string" }, label: { type: "string" }, "work-dir": { type: "string" }, supervisor: { type: "string" }, reinstall: { type: "boolean" } },
       strict: true,
     }));
   } catch (error) {
     writeError(`${error instanceof Error ? error.message : String(error)}\n${INSTALL_USAGE}`);
     return EXIT_FAILED;
   }
-  const { server, name, "node-bin": nodeBin, label, supervisor: supervisorFlag = "auto" } = values;
+  const { server, name, "node-bin": nodeBin, label, supervisor: supervisorFlag = "auto", reinstall = false } = values;
   if (!server || !name || !nodeBin) {
     writeError(`--server, --name and --node-bin are required\n${INSTALL_USAGE}`);
     return EXIT_FAILED;
@@ -164,6 +175,11 @@ export async function runInstallCommand(args: string[], deps: InstallDeps = {}):
   //    touch nothing, so a repeated click never disturbs a running node. Enrolled under this name
   //    against this control plane but never supervised (a later step failed): finish the job below
   //    without registering again, otherwise the user is stuck (name taken / already enrolled).
+  if (reinstall && existingIdentity(layout)) {
+    // 控制台已吊销旧节点:本机身份还在(节点离线时收不到自毁指令),清掉它才能用同名重新注册
+    discardLocalIdentity(layout);
+    emit("OGW-STEP enroll 重装:已清除本机旧身份");
+  }
   const identity = existingIdentity(layout);
   if (identity) {
     const sameNode = identity.name === name && trimTrailingSlashes(identity.serverUrl) === trimTrailingSlashes(server);
@@ -175,7 +191,7 @@ export async function runInstallCommand(args: string[], deps: InstallDeps = {}):
     }
     emit(`OGW-STEP enroll 本机已注册为 ${name},补做常驻托管`);
     emit(`OGW-ENROLLED node_id=${identity.nodeId}`);
-    return finishInstall(layout, { deps, emit, token, nodeBin, supervisorFlag });
+    return finishInstall(layout, { deps, emit, token, nodeBin, supervisorFlag, restart: reinstall });
   }
 
   // 2. Work dir: a fresh machine has no ~/workspace, and doctor treats a missing work dir as a hard failure.
@@ -204,7 +220,7 @@ export async function runInstallCommand(args: string[], deps: InstallDeps = {}):
   }
   emit(`OGW-STEP enroll 已注册为 ${name}`);
   emit(`OGW-ENROLLED node_id=${result.nodeId}`);
-  return finishInstall(layout, { deps, emit, token, nodeBin, supervisorFlag });
+  return finishInstall(layout, { deps, emit, token, nodeBin, supervisorFlag, restart: reinstall });
 }
 
 interface FinishContext {
@@ -213,11 +229,12 @@ interface FinishContext {
   token: string;
   nodeBin: string;
   supervisorFlag: SupervisorFlag;
+  restart: boolean;
 }
 
 /** From here the node is registered: any failure leaves it enrolled but not supervised, which a re-run repairs. */
 async function finishInstall(layout: NodeLayout, context: FinishContext): Promise<number> {
-  const { deps, emit, token, nodeBin, supervisorFlag } = context;
+  const { deps, emit, token, nodeBin, supervisorFlag, restart } = context;
   // 4. From here the node is registered: any failure leaves it enrolled but not supervised, so say so precisely.
   try {
     switchCurrentLink(layout, deps.bundleDir ?? defaultBundleDir());
@@ -226,7 +243,7 @@ async function finishInstall(layout: NodeLayout, context: FinishContext): Promis
     const supervisorDeps = deps.supervisor ?? createSystemSupervisorDeps();
     const kind: SupervisorKind = supervisorFlag === "auto" ? await chooseSupervisor(supervisorDeps.env) : supervisorFlag;
     const pathEnv = [dirname(nodeBin), (deps.env ?? process.env).PATH].filter(Boolean).join(":");
-    const installed = await installSupervisor(kind, { nodeBin, cliPath: join(layout.currentLink, "src", "cli.ts"), home: layout.home, pathEnv }, supervisorDeps);
+    const installed = await installSupervisor(kind, { nodeBin, cliPath: join(layout.currentLink, "src", "cli.ts"), home: layout.home, pathEnv }, supervisorDeps, { restart });
     writeFileSync(layout.supervisorFile, `${installed.kind}\n`);
     if (installed.warning) emit(`[WARN] ${installed.warning}`);
     rmSync(layout.incomingDir, { recursive: true, force: true });

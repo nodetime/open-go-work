@@ -372,3 +372,25 @@ def test_should_never_touch_real_systemd_or_real_home_when_installing(
     installer = [c for c in world.commands if " install " in c]
     assert installer and all("--supervisor process" in c for c in installer)
     assert not any("systemctl" in c or "/etc/systemd" in c for c in world.commands)
+
+
+def test_should_revoke_old_node_and_reinstall_under_same_name_when_reinstall_requested(
+    plane: ControlPlane, world: _SshWorld,
+) -> None:
+    """一键「吊销并重装」:旧节点在线也能被吊销(它会收到自毁指令),
+    机器上换成新身份、同名重新上线,旧的 node_id 保持已吊销。"""
+    first = _wait_job(plane, _start_job(plane, _body(plane, world)))
+    assert first["state"] == "done"
+    old_id = first["node_id"]
+
+    again = _wait_job(plane, _start_job(plane, {**_body(plane, world), "reinstall": True}))
+    assert again["state"] == "done", json.dumps(again, ensure_ascii=False)[:2000]
+    new_id = again["node_id"]
+    assert new_id != old_id
+
+    store = plane.service._store
+    old = store.get_node(old_id)
+    assert old is not None and old.revoked_at is not None
+    nodes = httpx.get(f"{plane.base_url}/api/open-workd/nodes", headers=ADMIN).json()
+    row = next(n for n in nodes if n["id"] == new_id)
+    assert row["online"] is True and row["name"] == "ssh-box"

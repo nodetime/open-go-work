@@ -116,7 +116,17 @@ async function runSystemctl(deps: SupervisorDeps, scope: string[], args: string[
   }
 }
 
-export async function installSupervisor(kind: SupervisorKind, spec: ServiceSpec, deps: SupervisorDeps): Promise<{ kind: SupervisorKind; warning?: string }> {
+export interface InstallSupervisorOptions {
+  /** Reinstall: the old process still runs the old identity, and `enable --now` leaves a running service untouched. */
+  restart?: boolean;
+}
+
+export async function installSupervisor(
+  kind: SupervisorKind,
+  spec: ServiceSpec,
+  deps: SupervisorDeps,
+  options: InstallSupervisorOptions = {},
+): Promise<{ kind: SupervisorKind; warning?: string }> {
   if (kind === "process") {
     deps.spawnDetached(spec.nodeBin, [spec.cliPath, "run"], {
       logFile: join(spec.home, "logs", "node.log"),
@@ -130,6 +140,7 @@ export async function installSupervisor(kind: SupervisorKind, spec: ServiceSpec,
   const scope = kind === "systemd-user" ? ["--user"] : [];
   await runSystemctl(deps, scope, ["daemon-reload"]);
   await runSystemctl(deps, scope, ["enable", "--now", UNIT_NAME]);
+  if (options.restart) await runSystemctl(deps, scope, ["restart", UNIT_NAME]);
   return { kind };
 }
 

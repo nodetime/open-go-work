@@ -55,6 +55,8 @@ class EnrollJobSpec:
     work_dir: str
     server_url: str
     replace_host_key: bool = False
+    # 吊销同名旧节点、清掉远端旧身份后重新注册(破坏性,界面二次确认)
+    reinstall: bool = False
 
 
 @dataclass(frozen=True)

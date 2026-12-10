@@ -291,3 +291,32 @@ test("should_ignore_write_errors_on_closed_output_after_guarding_streams", () =>
   }
   assert.throws(() => process.stdout.emit("error", new Error("write EPIPE")), /EPIPE/);
 });
+
+test("should_replace_existing_identity_and_restart_service_when_reinstall_flag_given", async () => {
+  await withInstall(async (ctx) => {
+    assert.equal(await runInstallCommand(args(ctx), deps(ctx)), 0);
+    ctx.systemctlCalls.length = 0;
+    ctx.out.length = 0;
+    // 控制台已吊销旧节点:本机身份还在(节点离线时收不到自毁指令),重装必须清掉它重新注册
+    const code = await runInstallCommand(args(ctx, ["--reinstall"]), deps(ctx));
+    assert.equal(code, 0);
+    assert.equal(ctx.plane.enrollRequests.length, 2);
+    assert.notEqual(ctx.plane.enrollRequests[0]?.body.public_key, ctx.plane.enrollRequests[1]?.body.public_key);
+    assert.ok(ctx.systemctlCalls.some((call) => call.includes("restart")), "the running service must pick up the new identity");
+  });
+});
+
+test("should_install_normally_when_reinstall_flag_given_on_a_clean_machine", async () => {
+  await withInstall(async (ctx) => {
+    assert.equal(await runInstallCommand(args(ctx, ["--reinstall"]), deps(ctx)), 0);
+    assert.equal(ctx.plane.enrollRequests.length, 1);
+  });
+});
+
+test("should_keep_failing_with_already_enrolled_when_reinstall_flag_absent", async () => {
+  await withInstall(async (ctx) => {
+    assert.equal(await runInstallCommand(args(ctx), deps(ctx)), 0);
+    assert.equal(await runInstallCommand(args(ctx), deps(ctx)), 3);
+    assert.equal(ctx.plane.enrollRequests.length, 1);
+  });
+});

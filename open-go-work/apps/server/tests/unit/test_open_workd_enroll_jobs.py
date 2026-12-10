@@ -73,8 +73,13 @@ def _happy() -> dict[str, Stage]:
 
 
 class FakeSession:
-    def __init__(self, stages: dict[str, Stage], calls: list[tuple[str, bytes | None]]) -> None:
-        self._stages, self._calls = stages, calls
+    def __init__(
+        self,
+        stages: dict[str, Stage],
+        calls: list[tuple[str, bytes | None]],
+        events: list[str] | None = None,
+    ) -> None:
+        self._stages, self._calls, self._events = stages, calls, events
         self.closed = False
 
     async def run(
@@ -89,6 +94,8 @@ class FakeSession:
             key = "prepare"
         else:
             key = "install"
+            if self._events is not None:
+                self._events.append("install")
         stage = self._stages[key]
         for line in stage.lines:
             on_line(line)
@@ -109,6 +116,7 @@ class FakeConnector:
         self.sessions: list[FakeSession] = []
         self.replace_flags: list[bool] = []
         self.hang_on: str | None = None
+        self.events: list[str] | None = None
 
     async def connect(
         self, target: SshTarget, credential: SshCredential, *, replace_host_key: bool
@@ -116,7 +124,7 @@ class FakeConnector:
         self.replace_flags.append(replace_host_key)
         if self.connect_error is not None:
             raise self.connect_error
-        session = FakeSession(self.stages, self.calls)
+        session = FakeSession(self.stages, self.calls, self.events)
         self.sessions.append(session)
         return session
 
@@ -127,6 +135,10 @@ class FakeConnector:
 class FakeHost:
     def __init__(self) -> None:
         self.names: set[str] = set()
+        self.replaceable: set[str] = set()  # 同名、SSH 目标一致(不论在线)的节点
+        self.revoked: list[str] = []
+        self.events: list[str] = []
+        self.old_node_ids: list[int] = []  # 同一 SSH 目标上已吊销的旧节点
         self.resumable: set[str] = set()  # 同名、离线、来自同一 SSH 目标的节点
         self.saved: dict[int, SshTargetInfo] = {}
         self.online_after_polls = 2
@@ -149,6 +161,16 @@ class FakeHost:
     def can_resume(self, name: str, host: str, port: int, user: str) -> bool:
         self.resume_queries.append((name, host, port, user))
         return name in self.resumable
+
+    def can_replace(self, name: str, host: str, port: int, user: str) -> bool:
+        return name in self.replaceable
+
+    async def revoke_for_reinstall(self, name: str) -> None:
+        self.events.append("revoke")
+        self.revoked.append(name)
+
+    def revoked_node_ids_at(self, host: str, port: int, user: str) -> list[int]:
+        return list(self.old_node_ids)
 
     def record_ssh_target(self, node_id: int, target: SshTargetInfo) -> None:
         self.saved[node_id] = target
@@ -586,3 +608,99 @@ async def test_should_still_raise_name_taken_when_existing_node_is_not_resumable
     with pytest.raises(NodeNameTaken):
         rig.service.start(_spec())
     assert rig.host.resume_queries  # 确实问过「能不能续装」
+
+
+def _reinstall_spec() -> EnrollJobSpec:
+    base = _spec()
+    return EnrollJobSpec(**{**base.__dict__, "reinstall": True})
+
+
+async def test_should_revoke_existing_node_after_ssh_checks_and_before_installer(rig: Rig) -> None:
+    """吊销是破坏性的:必须等 SSH 连上、自检和解压都过了、马上要装的时候才做,
+    否则连不上机器时用户白白丢了一个好节点。"""
+    events: list[str] = []
+    rig.host.events = events
+    rig.connector.events = events
+    rig.host.names.add("box-1")
+    rig.host.replaceable.add("box-1")
+    view = await rig.run_job(_reinstall_spec())
+    assert view.state is JobState.DONE
+    assert rig.host.revoked == ["box-1"]
+    assert events == ["revoke", "install"]
+    assert rig.connector.calls[3][0].endswith("--reinstall")
+
+
+async def test_should_not_revoke_when_ssh_fails_before_installer(rig: Rig) -> None:
+    rig.host.names.add("box-1")
+    rig.host.replaceable.add("box-1")
+    rig.connector.connect_error = SshUnreachable("refused")
+    view = await rig.run_job(_reinstall_spec())
+    assert view.state is JobState.FAILED and rig.host.revoked == []
+
+
+async def test_should_not_revoke_when_prepare_stage_fails(rig: Rig) -> None:
+    rig.host.names.add("box-1")
+    rig.host.replaceable.add("box-1")
+    rig.connector.stages["prepare"] = Stage(["boom"], code=6)
+    view = await rig.run_job(_reinstall_spec())
+    assert view.state is JobState.FAILED and rig.host.revoked == []
+
+
+async def test_should_reject_reinstall_when_existing_node_has_other_ssh_target(rig: Rig) -> None:
+    """同名节点不是这个 SSH 目标装出来的:持有 SSH 凭据不等于有权吊销别的机器的节点。"""
+    rig.host.names.add("box-1")
+    with pytest.raises(NodeNameTaken):
+        rig.service.start(_reinstall_spec())
+
+
+async def test_should_install_fresh_when_reinstall_requested_but_no_node_exists(rig: Rig) -> None:
+    view = await rig.run_job(_reinstall_spec())
+    assert view.state is JobState.DONE and rig.host.revoked == []
+    assert rig.connector.calls[3][0].endswith("--reinstall")  # 清远端旧身份仍然需要
+
+
+async def test_should_not_pass_reinstall_flag_when_not_requested(rig: Rig) -> None:
+    await rig.run_job()
+    assert "--reinstall" not in rig.connector.calls[3][0]
+
+
+async def test_should_move_projects_from_revoked_nodes_to_new_node_after_reinstall(
+    tmp_path: Path,
+) -> None:
+    moved: list[tuple[int, int]] = []
+    host, connector = FakeHost(), FakeConnector()
+    host.old_node_ids = [3, 5]
+    service = EnrollJobService(
+        host,
+        connector,
+        BundleStore(_make_dist(tmp_path / "dist")),
+        poll_interval=0.01,
+        node_replaced=lambda old, new: moved.append((old, new)),
+    )
+    job_id = service.start(_reinstall_spec())
+    for _ in range(300):
+        view = service.get(job_id)
+        if view and view.state is JobState.DONE:
+            break
+        await asyncio.sleep(0.01)
+    assert moved == [(3, 7), (5, 7)]
+
+
+async def test_should_not_move_projects_when_not_reinstall(tmp_path: Path) -> None:
+    moved: list[tuple[int, int]] = []
+    host, connector = FakeHost(), FakeConnector()
+    host.old_node_ids = [3]
+    service = EnrollJobService(
+        host,
+        connector,
+        BundleStore(_make_dist(tmp_path / "dist")),
+        poll_interval=0.01,
+        node_replaced=lambda old, new: moved.append((old, new)),
+    )
+    job_id = service.start(_spec())
+    for _ in range(300):
+        view = service.get(job_id)
+        if view and view.state is JobState.DONE:
+            break
+        await asyncio.sleep(0.01)
+    assert moved == []

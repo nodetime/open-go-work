@@ -200,8 +200,14 @@ class OpenWorkdService:
         return self._store.latest_assessment(node_id)
 
     def has_node_named(self, name: str) -> bool:
-        """名称是否已被占用。吊销节点的名称已被改写(含 #revoked-),不会撞名。"""
-        return any(summary.node.name == name for summary in self._store.list_nodes())
+        """名称是否被「未吊销」的节点占用。
+
+        吊销节点的名称要等同名新节点注册时才会被改写(含 #revoked-),在那之前它仍叫原名,
+        所以必须显式排除已吊销的,否则吊销之后同名重新接入会被误判成重名。"""
+        return any(
+            summary.node.name == name and summary.node.revoked_at is None
+            for summary in self._store.list_nodes()
+        )
 
     def can_resume(self, name: str, host: str, port: int, user: str) -> bool:
         """同名节点能否「续装」:它离线,且正是这个 SSH 目标一键接入时注册的。
@@ -218,6 +224,41 @@ class OpenWorkdService:
             )
             return matches and not self.node_online(node.id)
         return False
+
+    def can_replace(self, name: str, host: str, port: int, user: str) -> bool:
+        """「吊销并重装」能否替换这个同名节点:它必须是这个 SSH 目标一键接入时注册的。
+
+        不看在线与否(在线的正在跑旧身份,正是要被替换的)。持有这台机器的 SSH 凭据,
+        才有资格吊销它上面的节点,不能借重装去吊销别的机器的同名节点。"""
+        for summary in self._store.list_nodes():
+            node = summary.node
+            if node.name == name and node.revoked_at is None:
+                target = node.ssh_target
+                return target is not None and (target.host, target.port, target.user) == (
+                    host, port, user,
+                )
+        return False
+
+    async def revoke_for_reinstall(self, name: str) -> None:
+        """按名称吊销未吊销的节点;不存在或已吊销都视为成功(幂等,便于失败后重试)。"""
+        for summary in self._store.list_nodes():
+            if summary.node.name == name and summary.node.revoked_at is None:
+                await self.revoke_node(summary.node.id)
+                return
+
+    def revoked_node_ids_at(self, host: str, port: int, user: str) -> list[int]:
+        """同一 SSH 目标上已吊销的旧节点 id:重装成功后据此把项目迁到新节点。
+
+        按 SSH 目标而不是任务内存里的 id 找:吊销之后安装失败、用户再点一次时
+        任务已不是同一个,旧 id 只能从库里按目标反查。"""
+        return [
+            summary.node.id
+            for summary in self._store.list_nodes()
+            if summary.node.revoked_at is not None
+            and summary.node.ssh_target is not None
+            and (summary.node.ssh_target.host, summary.node.ssh_target.port,
+                 summary.node.ssh_target.user) == (host, port, user)
+        ]
 
     def record_ssh_target(self, node_id: int, target: SshTargetInfo) -> None:
         self._store.save_ssh_target(node_id, target)

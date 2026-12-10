@@ -11,6 +11,7 @@ import {
   isLoopbackServerUrl,
   isTerminal,
   nodeIdFromMessage,
+  REINSTALL_CONFIRM,
   progressStatuses,
   validateEnrollForm,
   type EnrollForm,
@@ -93,13 +94,13 @@ export function OneClickEnroll({ onFinished, onViewMachine, onClose }: OneClickE
 
   const patch = (changes: Partial<EnrollForm>) => setForm((current) => ({ ...current, ...changes }))
 
-  async function submit(replaceHostKey: boolean) {
+  async function submit(replaceHostKey: boolean, reinstall = false) {
     const problem = validateEnrollForm(form)
     if (problem) return setMsg(problem)
     setBusy(true)
     setMsg("")
     try {
-      const created = await startEnrollJob(buildEnrollJobBody(form, replaceHostKey))
+      const created = await startEnrollJob(buildEnrollJobBody(form, replaceHostKey, reinstall))
       setView(null)
       setJobId(created.job_id)
     } catch (e) {
@@ -147,6 +148,11 @@ export function OneClickEnroll({ onFinished, onViewMachine, onClose }: OneClickE
     } catch (e) {
       if (!(e instanceof NeedKeyError)) setMsg(errorText(e, "取消失败"))
     }
+  }
+
+  function reinstallNow() {
+    // 破坏性操作:先说清楚后果再做
+    if (window.confirm(REINSTALL_CONFIRM)) void submit(false, true)
   }
 
   function backToForm() {
@@ -334,6 +340,11 @@ export function OneClickEnroll({ onFinished, onViewMachine, onClose }: OneClickE
         {described?.action === "retry" && (
           <button onClick={() => void submit(false)} disabled={busy} className={PRIMARY_BUTTON}>
             重新检查并接入
+          </button>
+        )}
+        {described?.reinstallable && (
+          <button onClick={reinstallNow} disabled={busy} className={SECONDARY_BUTTON}>
+            吊销并重装
           </button>
         )}
         {described?.action === "trust_host_key" && (

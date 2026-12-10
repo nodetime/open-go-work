@@ -374,7 +374,8 @@ class _StarletteConnection:
     async def close(self, code: int) -> None:
         try:
             await self._ws.close(code=code)
-        except RuntimeError:
+        except (RuntimeError, WebSocketDisconnect):
+            # 对端先走了(如节点收到吊销指令后自毁并断开):已经关闭,不是错误
             logger.debug("open-workd websocket already closed (code=%s)", code)
 
 
@@ -415,6 +416,8 @@ class EnrollJobBody(BaseModel):
     server_url: Annotated[str, Field(pattern=SERVER_URL_PATTERN, max_length=512)]
     # 远端重装系统后主机指纹必变:用户确认后带 true 覆盖旧记录
     replace_host_key: bool = False
+    # 吊销同名旧节点并清掉远端旧身份后重装(要求同名节点来自同一 SSH 目标)
+    reinstall: bool = False
 
 
 class EnrollJobCreated(BaseModel):
@@ -481,6 +484,7 @@ async def enroll_job_create(request: Request, body: EnrollJobBody) -> EnrollJobC
         work_dir=body.work_dir,
         server_url=body.server_url,
         replace_host_key=body.replace_host_key,
+        reinstall=body.reinstall,
     )
     try:
         return EnrollJobCreated(job_id=_jobs(request).start(spec))

@@ -155,7 +155,7 @@ test("should_build_body_with_password_auth", () => {
   const body = buildEnrollJobBody(form({ name: " ali-prod ", host: " 203.0.113.9 " }), false)
   assert.deepEqual(body, {
     name: "ali-prod", label: "remote", work_dir: "~/workspace", server_url: "https://ogw.example.com",
-    replace_host_key: false,
+    replace_host_key: false, reinstall: false,
     ssh: { host: "203.0.113.9", port: 22, user: "root", auth: { method: "password", password: "pw" } },
   })
 })
@@ -183,4 +183,24 @@ test("should_set_replace_host_key_only_when_requested", () => {
 test("should_extract_node_id_from_already_enrolled_message", () => {
   assert.equal(nodeIdFromMessage("already enrolled name=old node_id=3(退出码 3)"), 3)
   assert.equal(nodeIdFromMessage("no id here"), null)
+})
+
+test("should_offer_reinstall_for_errors_a_reinstall_can_fix", () => {
+  for (const code of ["already_enrolled", "online_timeout", "install_failed"]) {
+    assert.equal(describeJobError({ code, message: "x" }).reinstallable, true, code)
+  }
+  for (const code of ["ssh_auth_failed", "ssh_unreachable", "env_blocked", "bundle_missing", "name_taken", "unsupported_platform"]) {
+    assert.equal(describeJobError({ code, message: "x" }).reinstallable, false, code)
+  }
+})
+
+test("should_set_reinstall_only_when_requested", () => {
+  assert.equal(buildEnrollJobBody(form(), false).reinstall, false)
+  assert.equal(buildEnrollJobBody(form(), false, true).reinstall, true)
+})
+
+test("should_keep_replace_host_key_independent_of_reinstall", () => {
+  const body = buildEnrollJobBody(form(), true, true)
+  assert.equal(body.replace_host_key, true)
+  assert.equal(body.reinstall, true)
 })

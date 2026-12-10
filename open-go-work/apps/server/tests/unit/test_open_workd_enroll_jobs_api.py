@@ -351,3 +351,52 @@ def test_should_resume_only_when_node_is_offline_and_ssh_target_matches(rig: Rig
 def test_should_not_resume_when_node_was_enrolled_by_hand_without_ssh_target(rig: Rig) -> None:
     rig.env.enroll("n1")
     assert rig.env.service.can_resume("n1", "203.0.113.9", 22, "root") is False
+
+
+def test_should_accept_reinstall_flag_in_request_body(rig: Rig) -> None:
+    rig.host.names.add("box-1")
+    rig.host.replaceable.add("box-1")
+    response = rig.post({**body(), "reinstall": True})
+    assert response.status_code == 200
+    final = rig.wait_state(response.json()["job_id"], {"done", "failed"})
+    assert final["state"] == "done" and rig.host.revoked == ["box-1"]
+
+
+def test_should_return_409_when_reinstall_targets_node_from_other_machine(rig: Rig) -> None:
+    rig.host.names.add("box-1")
+    response = rig.post({**body(), "reinstall": True})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_taken"
+
+
+def test_should_replace_regardless_of_online_state_when_ssh_target_matches(rig: Rig) -> None:
+    node = rig.env.enroll("n1")
+    service = rig.env.service
+    service.record_ssh_target(node.node_id, SshTargetInfo("203.0.113.9", 22, "root", "key", "/k"))
+    assert service.can_replace("n1", "203.0.113.9", 22, "root") is True
+    assert service.can_replace("n1", "203.0.113.10", 22, "root") is False
+    assert service.can_replace("ghost", "203.0.113.9", 22, "root") is False
+
+
+async def test_should_revoke_node_by_name_and_free_the_name(rig: Rig) -> None:
+    node = rig.env.enroll("n1")
+    await rig.env.service.revoke_for_reinstall("n1")
+    assert rig.env.service.has_node_named("n1") is False
+    await rig.env.service.revoke_for_reinstall("n1")  # 幂等:已吊销/不存在都不报错
+    record = SqliteOpenWorkdStore(rig.env.engine).get_node(node.node_id)
+    assert record is not None and record.revoked_at is not None
+
+
+def test_should_list_revoked_node_ids_with_same_ssh_target_only(rig: Rig) -> None:
+    first = rig.env.enroll("n1")
+    second = rig.env.enroll("n2")
+    service = rig.env.service
+    service.record_ssh_target(
+        first.node_id, SshTargetInfo("203.0.113.9", 22, "root", "password", None)
+    )
+    service.record_ssh_target(
+        second.node_id, SshTargetInfo("203.0.113.77", 22, "root", "password", None)
+    )
+    SqliteOpenWorkdStore(rig.env.engine).mark_revoked(first.node_id, rig.env.clock())
+    assert service.revoked_node_ids_at("203.0.113.9", 22, "root") == [first.node_id]
+    assert service.revoked_node_ids_at("203.0.113.77", 22, "root") == []  # 未吊销的不算

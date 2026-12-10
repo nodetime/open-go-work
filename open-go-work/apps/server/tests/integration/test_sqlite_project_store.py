@@ -44,3 +44,19 @@ def test_按名查找与当前指针(tmp_path):
 
 # 旧「项目单槽位会话」用例已随 ProjectStore.session_of/save_session/clear_sessions
 # 移除(T3);会话语义由 tests/unit/test_session_store.py 全量承接。
+
+
+def test_重装后旧节点的项目整体迁到新节点(tmp_path):
+    """一键吊销并重装会换节点身份(新 node_id);项目的 cwd 在远端机器上原封不动,
+    只需要把归属改到新节点,否则项目会挂在已吊销的节点上不可用。"""
+    st = make_store(tmp_path)
+    st.create("u", "p1", node_id=3, cwd="/srv/p1")
+    st.create("u", "p2", node_id=3, cwd="/srv/p2")
+    st.create("u", "other", node_id=9, cwd="/srv/other")
+    assert st.reassign_node(3, 7) == 2
+    owners = {p.name: p.node_id for p in st.list_all() if p.name in {"p1", "p2", "other"}}
+    assert owners == {"p1": 7, "p2": 7, "other": 9}
+
+
+def test_迁移归属时旧节点没有项目则返回0(tmp_path):
+    assert make_store(tmp_path).reassign_node(3, 7) == 0

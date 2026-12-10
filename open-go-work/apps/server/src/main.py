@@ -240,6 +240,8 @@ async def lifespan(app: FastAPI):
             if settings.open_workd_dist
             else Path(__file__).resolve().parents[2] / "open-workd" / "dist"
         ),
+        # 一键重装换了节点身份:项目的归属跟着迁到新节点
+        node_replaced=lambda old, new: projects.reassign_node(old, new),
     )
     # 远端项目(归属 open-workd 节点)的 CC 进程经节点 session.* 启动;服务器项目照旧本机子进程
     claude_runner = ClaudeCliRunner(settings, gateway=gateway, remote=open_workd.remote)

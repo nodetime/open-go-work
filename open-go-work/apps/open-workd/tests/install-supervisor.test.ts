@@ -144,3 +144,27 @@ test("should_return_reboot_warning_when_using_process", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("should_restart_service_after_enable_when_restart_requested", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ogw-sup-"));
+  try {
+    const env = fakeEnv();
+    // 重装:旧进程还在跑旧身份,enable --now 对已在运行的服务什么都不做,必须显式 restart
+    await installSupervisor("systemd-user", SPEC, depsWith(env, root), { restart: true });
+    const lines = env.calls.map((call) => call.join(" "));
+    assert.ok(lines.indexOf("systemctl --user restart open-workd.service") > lines.indexOf("systemctl --user enable --now open-workd.service"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("should_not_restart_service_when_restart_not_requested", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ogw-sup-"));
+  try {
+    const env = fakeEnv();
+    await installSupervisor("systemd-user", SPEC, depsWith(env, root));
+    assert.equal(env.calls.some((call) => call.includes("restart")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

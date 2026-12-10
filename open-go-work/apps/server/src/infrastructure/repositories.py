@@ -176,6 +176,20 @@ class SqliteProjectStore:
             rows = session.scalars(select(ProjectRow).order_by(ProjectRow.id)).all()
         return [self._to_domain(r) for r in rows]
 
+    def reassign_node(self, old_node_id: int, new_node_id: int) -> int:
+        """把归属旧节点的项目整体改到新节点,返回迁移的项目数。
+
+        一键「吊销并重装」会换节点身份(新 node_id),项目的 cwd 在远端机器上原封不动,
+        只需要改归属;否则项目会挂在已吊销的节点上不可用。"""
+        with Session(self._engine) as session:
+            result = session.execute(
+                sa_update(ProjectRow)
+                .where(ProjectRow.node_id == old_node_id)
+                .values(node_id=new_node_id)
+            )
+            session.commit()
+            return int(result.rowcount or 0)  # type: ignore[attr-defined]  # update() 返回 CursorResult
+
     def get(self, project_id: int) -> Project | None:
         """按 id 反查(ADR-016 D2:审批归属桥端点用)。"""
         with Session(self._engine) as session:

@@ -96,6 +96,12 @@ class EnrollJobHost(Protocol):
 
     def can_resume(self, name: str, host: str, port: int, user: str) -> bool: ...
 
+    def can_replace(self, name: str, host: str, port: int, user: str) -> bool: ...
+
+    async def revoke_for_reinstall(self, name: str) -> None: ...
+
+    def revoked_node_ids_at(self, host: str, port: int, user: str) -> list[int]: ...
+
     def record_ssh_target(self, node_id: int, target: SshTargetInfo) -> None: ...
 
     def node_online(self, node_id: int) -> bool: ...
@@ -161,6 +167,7 @@ class EnrollJobService:
         terminal_ttl: float = DEFAULT_TERMINAL_TTL,
         poll_interval: float = DEFAULT_POLL_INTERVAL,
         installer_extra_args: tuple[str, ...] = (),
+        node_replaced: Callable[[int, int], object] | None = None,
     ) -> None:
         self._host, self._connector, self._bundles = host, connector, bundles
         self._clock = clock
@@ -168,6 +175,8 @@ class EnrollJobService:
         self._max_concurrent, self._terminal_ttl = max_concurrent, terminal_ttl
         self._poll_interval = poll_interval
         self._installer_extra_args = installer_extra_args
+        # 重装成功后回调 (旧节点 id, 新节点 id):由装配方负责把项目迁到新节点
+        self._node_replaced = node_replaced
         self._jobs: dict[str, _Job] = {}
 
     # --- 对外 ---
@@ -181,8 +190,14 @@ class EnrollJobService:
             raise NodeNameTaken(f"node name already in use: {spec.name}")
         if self._host.has_node_named(spec.name):
             target = spec.target
-            # 同名节点是上次接入留下的半成品(离线、同一 SSH 目标)就放行去续装
-            if not self._host.can_resume(spec.name, target.host, target.port, target.user):
+            # 同名节点是上次接入留下的半成品(离线、同一 SSH 目标)就放行去续装;
+            # 重装则要求它确实来自这个 SSH 目标,才允许后面去吊销它
+            allowed = (
+                self._host.can_replace(spec.name, target.host, target.port, target.user)
+                if spec.reinstall
+                else self._host.can_resume(spec.name, target.host, target.port, target.user)
+            )
+            if not allowed:
                 raise NodeNameTaken(f"node name already in use: {spec.name}")
         if len(active) >= self._max_concurrent:
             raise TooManyJobs(f"too many concurrent enroll jobs (limit {self._max_concurrent})")
@@ -308,11 +323,30 @@ class EnrollJobService:
                 JobError(ErrorCode.INSTALL_FAILED, "引导脚本没有报告 Node 与运行包位置")
             )
 
+        if spec.reinstall and self._host.has_node_named(spec.name):
+            # 吊销是破坏性的:放在 SSH 连上、自检与解压都通过、马上要装的时候才做,
+            # 连不上机器就不会白白丢掉一个好节点
+            await self._host.revoke_for_reinstall(spec.name)
         await self._install(job)
+        if spec.reinstall:
+            self._move_projects(job)
         # 节点已经注册并常驻:SSH 到此为止,后面只等它自己回连
         await self._close(job)
         await self._wait_online(job)
         await self._assess(job)
+
+    def _move_projects(self, job: _Job) -> None:
+        """重装成功后,把同一 SSH 目标上所有已吊销旧节点的项目迁到新节点。"""
+        if self._node_replaced is None or job.node_id is None:
+            return
+        target = job.spec.target
+        for old_id in self._host.revoked_node_ids_at(target.host, target.port, target.user):
+            try:
+                self._node_replaced(old_id, job.node_id)
+            except Exception:
+                logger.exception(
+                    "moving projects failed: job=%s old=%s new=%s", job.job_id, old_id, job.node_id
+                )
 
     # --- 阶段 ---
 
@@ -348,6 +382,7 @@ class EnrollJobService:
                 "--node-bin",
                 shlex.quote(job.node_bin),
                 *(shlex.quote(arg) for arg in self._installer_extra_args),
+                *(("--reinstall",) if spec.reinstall else ()),
             ]
         )
         job.steps_seen.clear()
