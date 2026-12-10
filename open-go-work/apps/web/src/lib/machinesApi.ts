@@ -1,5 +1,6 @@
 /** 机器(open-workd)API 客户端:列表/详情/改名/改模型来源/吊销/复检/签发启动令牌。 */
 import { getKey, NeedKeyError } from "@/lib/api"
+import type { EnrollJobBody, EnrollJobView } from "@/lib/enrollJob"
 import {
   ApiRequestError,
   parseApiError,
@@ -55,3 +56,11 @@ export const issueEnrollToken = (name: string) =>
 
 export const assessMachine = (nodeId: string) =>
   call<unknown>("POST", `${BASE}/nodes/${encodeURIComponent(nodeId)}/assess`)
+
+/** 一键接入(SSH):发起任务 / 轮询进度 / 取消。凭据只在 POST 请求体里出现一次。 */
+export const startEnrollJob = (body: EnrollJobBody) => call<{ job_id: string }>("POST", `${BASE}/enroll-jobs`, body)
+
+export const fetchEnrollJob = (jobId: string) => call<EnrollJobView>("GET", `${BASE}/enroll-jobs/${encodeURIComponent(jobId)}`)
+
+export const cancelEnrollJob = (jobId: string) =>
+  call<{ cancelled: boolean }>("POST", `${BASE}/enroll-jobs/${encodeURIComponent(jobId)}/cancel`)

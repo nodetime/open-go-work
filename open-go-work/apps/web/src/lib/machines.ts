@@ -8,6 +8,15 @@ export type Availability = "available" | "readonly" | "unassigned"
 export type ModelSource = "gateway" | "subscription"
 export type EnrollLabel = "local" | "remote"
 
+/** 一键接入用过的连接信息(后端 SshTargetView):不含密码与私钥内容。 */
+export interface SshTarget {
+  host: string
+  port: number
+  user: string
+  auth: "password" | "key"
+  key_path: string | null
+}
+
 export interface Machine {
   id: string
   kind: MachineKind
@@ -23,6 +32,8 @@ export interface Machine {
   project_count: number
   availability: Availability
   reason: string
+  /** 经一键接入创建的节点才有;手动接入为 null(旧接口缺省为 undefined) */
+  ssh_target?: SshTarget | null
 }
 
 export interface AssessmentItem {
@@ -149,6 +160,17 @@ export function formatRelative(iso: string | null, now: Date = new Date()): stri
   if (sec < HOUR) return `${Math.floor(sec / MINUTE)} 分钟前`
   if (sec < DAY) return `${Math.floor(sec / HOUR)} 小时前`
   return `${Math.floor(sec / DAY)} 天前`
+}
+
+/** 机器行副标题:系统/架构 · 版本 · SSH 地址(仅一键接入的机器)。 */
+export function machineSubline(m: Machine): string {
+  const target = m.ssh_target
+  const parts = [
+    m.os && m.arch ? `${m.os}/${m.arch}` : m.os,
+    m.open_workd_version ? `v${m.open_workd_version}` : null,
+    target ? `${target.user}@${target.host}:${target.port}` : null,
+  ]
+  return parts.filter(Boolean).join(" · ")
 }
 
 export interface EnrollCommandInput {

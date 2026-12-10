@@ -7,6 +7,7 @@ import {
   gradeItem,
   groupMachines,
   isValidMachineName,
+  machineSubline,
   parseApiError,
   projectBadge,
   projectLock,
@@ -169,4 +170,14 @@ test("should_disable_send_when_locked_and_idle", () => {
 
 test("should_enable_send_when_not_locked", () => {
   assert.equal(sendButtonDisabled({ locked: false }, false), false)
+})
+
+test("should_append_ssh_address_to_subline_when_machine_has_ssh_target", () => {
+  const withSsh = machine({ os: "linux", arch: "x64", open_workd_version: "0.1.0", ssh_target: { host: "203.0.113.9", port: 22, user: "root", auth: "password", key_path: null } })
+  assert.equal(machineSubline(withSsh), "linux/x64 · v0.1.0 · root@203.0.113.9:22")
+})
+
+test("should_keep_subline_unchanged_when_machine_has_no_ssh_target", () => {
+  assert.equal(machineSubline(machine({ os: "linux", arch: "x64", open_workd_version: "0.1.0" })), "linux/x64 · v0.1.0")
+  assert.equal(machineSubline(machine({ os: null, arch: null, open_workd_version: null, ssh_target: null })), "")
 })

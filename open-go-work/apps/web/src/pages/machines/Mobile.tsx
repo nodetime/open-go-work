@@ -109,7 +109,15 @@ export function MachinesMobile({ active }: MachinesPageProps) {
         </div>
       )}
 
-      <EnrollDialog open={enrollOpen} onClose={() => setEnrollOpen(false)} onIssued={() => void reload()} />
+      <EnrollDialog
+        open={enrollOpen}
+        onClose={() => setEnrollOpen(false)}
+        onIssued={() => void reload()}
+        onViewMachine={(id) => {
+          setSelectedId(id)
+          setEnrollOpen(false)
+        }}
+      />
     </div>
   )
 }

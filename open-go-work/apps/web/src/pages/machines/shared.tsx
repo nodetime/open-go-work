@@ -13,10 +13,10 @@ import {
   formatRelative,
   gradeItem,
   isValidMachineName,
+  machineSubline,
   sortAssessmentItems,
   stateBadge,
   verdictBadge,
-  type AssessmentGrade,
   type Badge,
   type EnrollLabel,
   type Machine,
@@ -34,6 +34,8 @@ import {
   type EnrollToken,
 } from "@/lib/machinesApi"
 import { cn } from "@/lib/utils"
+import { GradeChip } from "./GradeChip"
+import { OneClickEnroll } from "./OneClickEnroll"
 
 /** 列表轮询间隔:心跳 30s 一次,5s 足够让「失联」及时翻出来。 */
 const LIST_POLL_MS = 5000
@@ -180,29 +182,8 @@ export function KindTag({ kind }: { kind: Machine["kind"] }) {
   )
 }
 
-const GRADE_CLASS: Record<AssessmentGrade, string> = {
-  PASS: "text-grow-ink",
-  WARN: "text-accent-foreground bg-accent/20",
-  FAIL: "text-destructive bg-destructive/10",
-}
-
-export function GradeChip({ grade }: { grade: AssessmentGrade }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex w-12 shrink-0 justify-center rounded-sm px-1 py-0.5 font-mono text-[10px] font-semibold",
-        GRADE_CLASS[grade],
-      )}
-    >
-      {grade}
-    </span>
-  )
-}
-
-export function machineSubline(m: Machine): string {
-  const parts = [m.os && m.arch ? `${m.os}/${m.arch}` : m.os, m.open_workd_version ? `v${m.open_workd_version}` : null]
-  return parts.filter(Boolean).join(" · ")
-}
+// 副标题规则在 lib/machines.ts(纯函数,有单测);Desktop/Mobile 仍从这里取
+export { machineSubline }
 
 export function heartbeatText(m: Machine, now: Date): string {
   return m.kind === "server" ? "控制面进程内" : formatRelative(m.last_heartbeat_at, now)
@@ -246,7 +227,20 @@ function CopyBlock({ text }: { text: string }) {
   )
 }
 
-export function EnrollDialog({ open, onClose, onIssued }: { open: boolean; onClose: () => void; onIssued: () => void }) {
+type EnrollMode = "oneclick" | "manual"
+
+export function EnrollDialog({
+  open,
+  onClose,
+  onIssued,
+  onViewMachine,
+}: {
+  open: boolean
+  onClose: () => void
+  onIssued: () => void
+  onViewMachine: (machineId: string) => void
+}) {
+  const [mode, setMode] = useState<EnrollMode>("oneclick")
   const [name, setName] = useState("")
   const [label, setLabel] = useState<EnrollLabel>("local")
   const [phase, setPhase] = useState<EnrollPhase>({ kind: "form" })
@@ -255,6 +249,7 @@ export function EnrollDialog({ open, onClose, onIssued }: { open: boolean; onClo
 
   useEffect(() => {
     if (open) return
+    setMode("oneclick")
     setName("")
     setLabel("local")
     setPhase({ kind: "form" })
@@ -304,7 +299,25 @@ export function EnrollDialog({ open, onClose, onIssued }: { open: boolean; onClo
           </button>
         </div>
 
-        {phase.kind === "form" ? (
+        <div className="mx-5 mb-3 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+          {(["oneclick", "manual"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setMode(key)}
+              className={cn(
+                "rounded-md py-1.5 text-[13px] transition-colors",
+                mode === key ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {key === "oneclick" ? "一键接入(SSH)" : "手动接入"}
+            </button>
+          ))}
+        </div>
+
+        {mode === "oneclick" ? (
+          <OneClickEnroll onFinished={onIssued} onViewMachine={onViewMachine} onClose={onClose} />
+        ) : phase.kind === "form" ? (
           <div className="space-y-3.5 px-5 pb-5">
             <label className="block space-y-1.5 text-xs text-muted-foreground">
               机器名称
