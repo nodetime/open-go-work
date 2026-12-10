@@ -2,8 +2,8 @@
 import { useState } from "react"
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react"
 import { groupMachines, type Machine } from "@/lib/machines"
+import { EnrollDialog } from "./EnrollDialog"
 import {
-  EnrollDialog,
   KindTag,
   MachineDetailPanel,
   ToneBadge,

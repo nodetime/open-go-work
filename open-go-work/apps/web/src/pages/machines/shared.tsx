@@ -1,15 +1,12 @@
-/** 机器页共享层(desktop/mobile 同源,只分皮):数据 hooks、签发令牌对话框、
+/** 机器页共享层(desktop/mobile 同源,只分皮):数据 hooks、接入对话框入口、
  *  详情面板(评估/模型来源/改名/项目/吊销)。两版 UI 只做布局,禁止复制逻辑。 */
 import { useCallback, useEffect, useState } from "react"
-import { Check, Copy, Loader2, RefreshCw, Server, X } from "lucide-react"
+import { Loader2, RefreshCw, Server } from "lucide-react"
 import { NeedKeyError } from "@/lib/api"
 import {
-  ENROLL_TOKEN_NOTE,
-  INSTALL_HINT,
   KIND_LABEL,
   MODEL_SOURCE_HINT,
   MODEL_SOURCE_LABEL,
-  buildEnrollCommand,
   formatRelative,
   gradeItem,
   isValidMachineName,
@@ -28,21 +25,16 @@ import {
   assessMachine,
   fetchMachine,
   fetchMachines,
-  issueEnrollToken,
   patchMachine,
   revokeMachine,
-  type EnrollToken,
 } from "@/lib/machinesApi"
 import { cn } from "@/lib/utils"
 import { GradeChip } from "./GradeChip"
-import { OneClickEnroll } from "./OneClickEnroll"
 
 /** 列表轮询间隔:心跳 30s 一次,5s 足够让「失联」及时翻出来。 */
 const LIST_POLL_MS = 5000
 /** 相对时间的重绘节拍:秒级精度要求每秒刷新。 */
 const NOW_TICK_MS = 1000
-/** 复制成功提示停留时长。 */
-const COPIED_FLASH_MS = 1500
 
 export interface MachinesPageProps {
   /** 页面当前是否可见(保活渲染下隐藏时停轮询) */
@@ -198,196 +190,7 @@ export function machineBadges(m: Machine): { state: Badge; verdict: Badge | null
 
 // ------------------------------------------------------------------ 接入对话框
 
-type EnrollPhase = { kind: "form" } | { kind: "issued"; token: EnrollToken; name: string; label: EnrollLabel }
-
-function CopyBlock({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), COPIED_FLASH_MS)
-    } catch {
-      // 非安全上下文拿不到剪贴板:提示手动选中,不吞错
-      window.alert("浏览器禁止自动复制,请手动选中命令复制")
-    }
-  }
-  return (
-    <div className="relative rounded-md bg-muted/70">
-      <pre className="whitespace-pre-wrap break-all px-3 py-2.5 pr-10 font-mono text-[11.5px] leading-relaxed">{text}</pre>
-      <button
-        type="button"
-        aria-label="复制命令"
-        onClick={() => void copy()}
-        className="absolute right-1.5 top-1.5 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-      >
-        {copied ? <Check className="size-3.5 text-grow-ink" /> : <Copy className="size-3.5" />}
-      </button>
-    </div>
-  )
-}
-
-type EnrollMode = "oneclick" | "manual"
-
-export function EnrollDialog({
-  open,
-  onClose,
-  onIssued,
-  onViewMachine,
-}: {
-  open: boolean
-  onClose: () => void
-  onIssued: () => void
-  onViewMachine: (machineId: string) => void
-}) {
-  const [mode, setMode] = useState<EnrollMode>("oneclick")
-  const [name, setName] = useState("")
-  const [label, setLabel] = useState<EnrollLabel>("local")
-  const [phase, setPhase] = useState<EnrollPhase>({ kind: "form" })
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState("")
-
-  useEffect(() => {
-    if (open) return
-    setMode("oneclick")
-    setName("")
-    setLabel("local")
-    setPhase({ kind: "form" })
-    setMsg("")
-  }, [open])
-
-  if (!open) return null
-
-  async function issue() {
-    const trimmed = name.trim()
-    if (!isValidMachineName(trimmed)) {
-      setMsg("名称只能用字母、数字、点、下划线、短横线(1-64 位)")
-      return
-    }
-    setBusy(true)
-    setMsg("")
-    try {
-      const token = await issueEnrollToken(trimmed)
-      setPhase({ kind: "issued", token, name: trimmed, label })
-      onIssued()
-    } catch (e) {
-      setMsg(errorText(e, "签发失败"))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 backdrop-blur-[2px] sm:items-center sm:p-6"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-label="接入新机器"
-        className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-card shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-5 pb-3 pt-4">
-          <h2 className="text-[15px] font-semibold">接入新机器</h2>
-          <button
-            aria-label="关闭"
-            onClick={onClose}
-            className="rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-
-        <div className="mx-5 mb-3 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-          {(["oneclick", "manual"] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setMode(key)}
-              className={cn(
-                "rounded-md py-1.5 text-[13px] transition-colors",
-                mode === key ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {key === "oneclick" ? "一键接入(SSH)" : "手动接入"}
-            </button>
-          ))}
-        </div>
-
-        {mode === "oneclick" ? (
-          <OneClickEnroll onFinished={onIssued} onViewMachine={onViewMachine} onClose={onClose} />
-        ) : phase.kind === "form" ? (
-          <div className="space-y-3.5 px-5 pb-5">
-            <label className="block space-y-1.5 text-xs text-muted-foreground">
-              机器名称
-              <input
-                className="h-9 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[13px] text-foreground outline-none focus:border-primary/50"
-                placeholder="如 mac-studio"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && !busy && void issue()}
-              />
-            </label>
-            <fieldset className="space-y-1.5">
-              <legend className="text-xs text-muted-foreground">机器类别</legend>
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-                {(["local", "remote"] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setLabel(key)}
-                    className={cn(
-                      "rounded-md py-1.5 text-[13px] transition-colors",
-                      label === key ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {KIND_LABEL[key]}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                本机 = 和你同一网络的个人电脑;远端 = 云主机或他人托管的机器。仅作标签,可事后修改。
-              </p>
-            </fieldset>
-            {msg && <p className="text-[11px] text-destructive">{msg}</p>}
-            <div className="flex justify-end pt-1">
-              <button
-                onClick={() => void issue()}
-                disabled={busy}
-                className="flex h-9 items-center gap-1.5 rounded-md bg-primary px-4 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {busy && <Loader2 className="size-3.5 animate-spin" />}
-                签发启动令牌
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3 px-5 pb-5">
-            <p className="text-[13px] text-foreground/85">{INSTALL_HINT}</p>
-            <CopyBlock
-              text={buildEnrollCommand({
-                serverOrigin: window.location.origin,
-                token: phase.token.token,
-                name: phase.name,
-                label: phase.label,
-              })}
-            />
-            <p className="rounded-md bg-accent/15 px-2.5 py-2 text-[12px] text-accent-foreground">{ENROLL_TOKEN_NOTE}</p>
-            <div className="flex justify-end pt-1">
-              <button
-                onClick={onClose}
-                className="h-9 rounded-md border border-border px-4 text-[13px] transition-colors hover:bg-muted"
-              >
-                完成
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
+// 对话框本体在 EnrollDialog.tsx(Desktop/Mobile 直接引用)
 
 // ------------------------------------------------------------------ 详情面板
 

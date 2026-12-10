@@ -3,8 +3,8 @@ import { useState } from "react"
 import { Plus } from "lucide-react"
 import { groupMachines, type Machine } from "@/lib/machines"
 import { cn } from "@/lib/utils"
+import { EnrollDialog } from "./EnrollDialog"
 import {
-  EnrollDialog,
   KindTag,
   MachineDetailPanel,
   ToneBadge,

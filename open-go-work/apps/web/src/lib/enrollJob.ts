@@ -136,18 +136,38 @@ function parsePort(raw: string): number | null {
   return port >= 1 && port <= MAX_PORT ? port : null
 }
 
+/** 会出错的表单字段;私钥内容与私钥路径二选一,错误统一挂在私钥内容上。 */
+export type EnrollField = "name" | "host" | "port" | "user" | "password" | "privateKey" | "serverUrl"
+export type EnrollFieldErrors = Partial<Record<EnrollField, string>>
+
+/** 字段在界面上的先后:validateEnrollForm 报的「第一条」就按这个顺序取,两者不会说法不一。 */
+export const ENROLL_FIELD_ORDER: readonly EnrollField[] = ["name", "host", "port", "user", "password", "privateKey", "serverUrl"]
+
+/** 一次给出所有字段的错误,供表单内联展示;通过的字段不出现在结果里。 */
+export function enrollFieldErrors(form: EnrollForm): EnrollFieldErrors {
+  const errors: EnrollFieldErrors = {}
+  if (!isValidMachineName(form.name.trim())) errors.name = "名称只能用字母、数字、点、下划线、短横线(1-64 位)"
+  if (form.host.trim() === "") errors.host = "请填写主机地址"
+  if (parsePort(form.port) === null) errors.port = `端口必须是 1-${MAX_PORT} 的整数`
+  if (form.user.trim() === "") errors.user = "请填写用户名"
+  if (form.authMethod === "password" && form.password === "") errors.password = "请填写密码"
+  if (form.authMethod === "key" && form.privateKey.trim() === "" && form.keyPath.trim() === "") {
+    errors.privateKey = "请粘贴私钥内容,或填写控制面机器上的私钥文件路径"
+  }
+  if (!/^https?:\/\/\S+$/.test(form.serverUrl.trim())) errors.serverUrl = "回连地址必须是 http:// 或 https:// 开头的地址"
+  return errors
+}
+
 /** 返回第一条错误文案;通过则为 null。 */
 export function validateEnrollForm(form: EnrollForm): string | null {
-  if (!isValidMachineName(form.name.trim())) return "名称只能用字母、数字、点、下划线、短横线(1-64 位)"
-  if (form.host.trim() === "") return "请填写主机地址"
-  if (parsePort(form.port) === null) return `端口必须是 1-${MAX_PORT} 的整数`
-  if (form.user.trim() === "") return "请填写用户名"
-  if (form.authMethod === "password" && form.password === "") return "请填写密码"
-  if (form.authMethod === "key" && form.privateKey.trim() === "" && form.keyPath.trim() === "") {
-    return "请粘贴私钥内容,或填写控制面机器上的私钥文件路径"
-  }
-  if (!/^https?:\/\/\S+$/.test(form.serverUrl.trim())) return "回连地址必须是 http:// 或 https:// 开头的地址"
-  return null
+  const errors = enrollFieldErrors(form)
+  const first = ENROLL_FIELD_ORDER.find((field) => errors[field] !== undefined)
+  return first === undefined ? null : (errors[first] ?? null)
+}
+
+/** 端口留空按 22 处理;非法返回 null。展示层拼 SSH 地址时复用,保证与请求体一致。 */
+export function effectivePort(raw: string): number | null {
+  return parsePort(raw)
 }
 
 export type EnrollJobAuth =
@@ -182,6 +202,14 @@ function buildAuth(form: EnrollForm): EnrollJobAuth {
 export const REINSTALL_CONFIRM =
   "吊销并重装会:吊销控制台里这台机器的旧节点、清除机器上的旧身份并重新注册;" +
   "原来绑定在它上面的项目会自动迁到新节点,正在进行的远端会话会中断。继续吗?"
+
+/** 同一份后果拆成条目,给应用内确认面板逐条列出(与 REINSTALL_CONFIRM 说的是同一件事)。 */
+export const REINSTALL_EFFECTS: readonly string[] = [
+  "吊销控制台里这台机器的旧节点",
+  "清除机器上的旧身份并重新注册",
+  "原来绑定在它上面的项目自动迁到新节点",
+  "正在进行的远端会话会中断",
+]
 
 /** 前置条件:validateEnrollForm 已通过。 */
 export function buildEnrollJobBody(form: EnrollForm, replaceHostKey: boolean, reinstall = false): EnrollJobBody {

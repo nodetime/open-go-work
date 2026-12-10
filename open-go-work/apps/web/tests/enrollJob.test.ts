@@ -5,7 +5,9 @@ import {
   ENROLL_PROGRESS,
   DEFAULT_WORK_DIR,
   buildEnrollJobBody,
+  ENROLL_FIELD_ORDER,
   describeJobError,
+  enrollFieldErrors,
   isLoopbackServerUrl,
   nodeIdFromMessage,
   progressStatuses,
@@ -203,4 +205,35 @@ test("should_keep_replace_host_key_independent_of_reinstall", () => {
   const body = buildEnrollJobBody(form(), true, true)
   assert.equal(body.replace_host_key, true)
   assert.equal(body.reinstall, true)
+})
+
+// --- 逐字段校验(内联错误用;与 validateEnrollForm 同源) ---
+
+test("should_return_no_field_errors_when_form_valid", () => {
+  assert.deepEqual(enrollFieldErrors(form()), {})
+})
+
+test("should_report_every_invalid_field_at_once", () => {
+  const errors = enrollFieldErrors(form({ name: "", host: " ", port: "0", user: "", password: "", serverUrl: "x" }))
+  assert.deepEqual(Object.keys(errors).sort(), ["host", "name", "password", "port", "serverUrl", "user"])
+})
+
+test("should_attach_key_error_to_private_key_field_when_method_is_key", () => {
+  const errors = enrollFieldErrors(form({ authMethod: "key", privateKey: "", keyPath: "" }))
+  assert.deepEqual(Object.keys(errors), ["privateKey"])
+})
+
+test("should_keep_validate_enroll_form_equal_to_first_field_error_in_order", () => {
+  const samples = [
+    form({ name: "", port: "x" }),
+    form({ host: "", password: "" }),
+    form({ user: "", serverUrl: "" }),
+    form({ authMethod: "key", privateKey: "", keyPath: "", serverUrl: "ftp://x" }),
+    form(),
+  ]
+  for (const sample of samples) {
+    const errors = enrollFieldErrors(sample)
+    const first = ENROLL_FIELD_ORDER.find((field) => errors[field] !== undefined)
+    assert.equal(validateEnrollForm(sample), first === undefined ? null : errors[first])
+  }
 })

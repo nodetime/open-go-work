@@ -32,6 +32,7 @@
   --sidebar-active: oklch(0.34 0.06 130);
   --grow: oklch(0.83 0.21 128); /* 亮柠檬 #A6E01B:在线/成功/进行态的点与面 */
   --grow-ink: oklch(0.42 0.10 127); /* 橄榄 #55700A:绿系文字(lime 亮,字必须深) */
+  --paper: #f7fbef; /* 纸面:日志、命令块等「机器吐出来的字」的底,比 muted 亮半档 */
   --chart-1: oklch(0.83 0.21 128);
   --chart-2: oklch(0.76 0.115 72);
   --radius: 0.5rem;
@@ -59,6 +60,7 @@
   --color-ring: var(--ring);
   --color-grow: var(--grow);
   --color-grow-ink: var(--grow-ink);
+  --color-paper: var(--paper);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-muted: var(--sidebar-muted);
@@ -144,6 +146,59 @@ body {
 .anim-slide-left { animation: ogw-slide-in-left 0.22s cubic-bezier(0.16, 1, 0.3, 1); }
 @media (prefers-reduced-motion: reduce) {
   .anim-slide-left { animation: none; }
+}
+
+/* ============ 一键接入的动效(2026-12-11) ============
+ * 只给三类时刻动效:轨道往前长(步骤完成)、正在干活的那一步在呼吸
+ * (琥珀 = 干活中,与品牌约定一致)、终态落定一次。其余一律静止。
+ * 减弱动效时:呼吸/描勾/弹出全部关掉,落定退化为淡入。 */
+@keyframes ogw-breathe {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--accent) 55%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 7px color-mix(in oklch, var(--accent) 0%, transparent); }
+}
+@keyframes ogw-check-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes ogw-node-pop {
+  from { transform: scale(0.6); }
+  to { transform: none; }
+}
+@keyframes ogw-settle {
+  from { opacity: 0; transform: scale(0.72); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ogw-ripple {
+  from { box-shadow: 0 0 0 0 color-mix(in oklch, var(--grow) 60%, transparent); }
+  to { box-shadow: 0 0 0 14px color-mix(in oklch, var(--grow) 0%, transparent); }
+}
+@keyframes ogw-nudge {
+  0%, 100% { transform: none; }
+  30% { transform: translateX(-2px); }
+  60% { transform: translateX(2px); }
+}
+@keyframes ogw-line-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+.anim-breathe { animation: ogw-breathe 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+.anim-node-pop { animation: ogw-node-pop 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.25); }
+/* 勾的 path 带 pathLength=1,dasharray 1 即整条线长 */
+.anim-check-draw path {
+  stroke-dasharray: 1;
+  animation: ogw-check-draw 0.34s 0.08s cubic-bezier(0.65, 0, 0.35, 1) backwards;
+}
+.anim-settle { animation: ogw-settle 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards; }
+.anim-settle-ripple {
+  animation:
+    ogw-settle 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards,
+    ogw-ripple 0.9s 0.25s ease-out;
+}
+.anim-nudge { animation: ogw-nudge 0.32s ease-in-out; }
+.anim-line-in { animation: ogw-line-in 0.18s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-breathe, .anim-node-pop, .anim-nudge, .anim-line-in, .anim-check-draw path { animation: none; }
+  .anim-settle, .anim-settle-ripple { animation: ogw-fade 0.16s ease-out; }
 }
 
 /* ============ 滚动条品牌化(2026-12-05,01:09 实报"原生太丑") ============
