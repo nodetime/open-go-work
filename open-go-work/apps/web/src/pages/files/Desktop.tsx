@@ -113,7 +113,7 @@ export function FilePanelDesktop({ source, onClose, pendingOpen, pendingDiff }: 
         >
           项目空间
         </button>
-        {source?.projectId != null && (
+        {source?.projectId != null && !source.lockReason && (
           <button
             onClick={() => fp.setTab("git")}
             className={cn(
@@ -139,7 +139,7 @@ export function FilePanelDesktop({ source, onClose, pendingOpen, pendingDiff }: 
             站点
           </button>
         )}
-        {source?.projectId != null && (
+        {source?.projectId != null && !source.lockReason && (
           <button
             onClick={() => fp.setTab("terminal")}
             title="项目工作区开终端(全屏,闲置 10 分钟回收)"

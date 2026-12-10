@@ -6,7 +6,8 @@
  *  表单逻辑复用 pages/projects/shared 的 hooks(逻辑零变化,只重排 UI)。 */
 import { useState } from "react"
 import { FolderPlus, GitBranch, Plus, X } from "lucide-react"
-import { useGitImportForm, useNewProjectForm } from "@/pages/projects/shared"
+import { useGitImportForm, useMachineChoices, useNewProjectForm } from "@/pages/projects/shared"
+import { KIND_LABEL } from "@/lib/machines"
 
 type Tab = "manual" | "git"
 
@@ -86,6 +87,7 @@ export function NewProjectDialog({
 /** 手动创建:竖排表单(联系人/项目名),创建钮右下独占行。 */
 function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void }) {
   const f = useNewProjectForm(senders, onDone)
+  const machines = useMachineChoices()
   return (
     <div className="space-y-3.5">
       <label className="block space-y-1.5 text-xs text-muted-foreground">
@@ -113,10 +115,43 @@ function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void
           onKeyDown={(e) => e.key === "Enter" && f.submit()}
         />
       </label>
-      <p className="flex items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
-        <FolderPlus className="size-3.5 shrink-0" strokeWidth={1.75} />
-        工作区文件夹:创建时自动分配在服务器 data/work/ 下,暂不开放自定义位置
-      </p>
+      {machines.length > 0 && (
+        <label className="block space-y-1.5 text-xs text-muted-foreground">
+          归属机器
+          <select
+            aria-label="归属机器"
+            className="h-9 w-full rounded-md border border-input bg-background px-2 text-[13px] text-foreground outline-none focus:border-primary/50"
+            value={f.machineId}
+            onChange={(e) => f.setMachineId(e.target.value)}
+          >
+            {machines.map((m) => (
+              <option key={m.id} value={m.id} disabled={m.availability === "readonly"}>
+                {m.name}({KIND_LABEL[m.kind]}
+                {m.availability === "readonly" ? ",当前不可用" : ""})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {f.onNode ? (
+        <label className="block space-y-1.5 text-xs text-muted-foreground">
+          机器上的工作目录(绝对路径,必填)
+          <input
+            className="h-9 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12px] text-foreground outline-none focus:border-primary/50"
+            placeholder="如 /home/dev/work/shop"
+            value={f.cwd}
+            onChange={(e) => f.setCwd(e.target.value)}
+          />
+          <span className="block text-[11px] text-muted-foreground/80">
+            必须位于该机器 open-workd 配置的 work_dirs 之内,创建时由服务端校验
+          </span>
+        </label>
+      ) : (
+        <p className="flex items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+          <FolderPlus className="size-3.5 shrink-0" strokeWidth={1.75} />
+          工作区文件夹:创建时自动分配在服务器 data/work/ 下,暂不开放自定义位置
+        </p>
+      )}
       {f.msg && <p className="text-[11px] text-destructive">{f.msg}</p>}
       <div className="flex justify-end pt-1">
         <button

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { MachineBadge } from "@/components/MachineBadge"
 import { Input } from "@/components/ui/input"
 import { SitesCard } from "@/features/site/SitesCard"
 import type { Project } from "@/lib/projectsApi"
@@ -237,8 +238,11 @@ function ProjectDetailMobile({
             <dd className="min-w-0 flex-1 break-all font-mono text-[11px]">{project.cwd}</dd>
           </div>
           <div className="flex gap-2">
-            <dt className="w-16 shrink-0 text-muted-foreground">执行器</dt>
-            <dd className="min-w-0 flex-1 break-all font-mono text-[11px]">{project.executor}</dd>
+            <dt className="w-16 shrink-0 text-muted-foreground">归属机器</dt>
+            <dd className="flex min-w-0 flex-1 items-center gap-1.5">
+              <MachineBadge machine={project.machine} />
+              <span className="font-mono text-[10px] text-muted-foreground/70">{project.executor}</span>
+            </dd>
           </div>
           <div className="flex gap-2">
             <dt className="w-16 shrink-0 text-muted-foreground">可观测</dt>

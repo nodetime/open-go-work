@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom"
 import { ChevronDown, FolderCog, Plus, Trash2 } from "lucide-react"
 import { deleteSession, fetchSessions, type ChatSession } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
+import { MachineBadge } from "@/components/MachineBadge"
 import { cn } from "@/lib/utils"
 
 const RECENT_KEY = "open-go-work.recentChats"
@@ -171,6 +172,7 @@ export function ProjectTree({
                   )}
                 >
                   <span className="truncate">{p.name}</span>
+                  {p.machine && p.machine.kind !== "server" && <MachineBadge machine={p.machine} className="border-sidebar-active text-sidebar-muted" />}
                   <span className="shrink-0 text-[10px] font-normal tabular-nums text-sidebar-muted/50">
                     {list.length}
                   </span>

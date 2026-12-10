@@ -63,6 +63,7 @@ import {
   turnsFromBlocks,
   type Turn,
 } from "@/lib/turns"
+import { projectLock } from "@/lib/machines"
 import { clipboardFiles } from "@/lib/clipboard"
 import { serializeQuotes, type FileQuote } from "@/lib/quote"
 
@@ -561,6 +562,7 @@ export function useChat({
   const enabledModels = models.filter((m) => m.enabled)
 
   // 文件栏数据源:当前项目工作区(useMemo 稳定引用,key 切换时重挂载归零)
+  const lockReason = projectLock(project?.machine).locked ? projectLock(project?.machine).reason : ""
   const projectFileSource = useMemo(
     () =>
       projectId == null
@@ -571,12 +573,17 @@ export function useChat({
             file: (path: string) => fetchFile(projectId, path),
             search: (q: string) => fetchFileSearch(projectId, q),
             grep: (q: string) => fetchFileGrep(projectId, q),
-            save: (path: string, content: string) => saveFile(projectId, path, content),
-            upload: (path: string, f: File) => uploadFile(projectId, path, f),
-            mkdir: (path: string) => mkdir(projectId, path),
-            remove: (path: string) => removeEntry(projectId, path),
+            // 归属机器不可用 = 只读:省略写方法,文件栏据此不渲染保存/上传/新建/删除入口
+            ...(lockReason
+              ? { lockReason }
+              : {
+                  save: (path: string, content: string) => saveFile(projectId, path, content),
+                  upload: (path: string, f: File) => uploadFile(projectId, path, f),
+                  mkdir: (path: string) => mkdir(projectId, path),
+                  remove: (path: string) => removeEntry(projectId, path),
+                }),
           },
-    [projectId]
+    [projectId, lockReason]
   )
 
   // 上下文占用:锚点变化(切会话)或新一轮回复落定(turns 长度变)时刷新
@@ -988,6 +995,7 @@ export function useChat({
   async function send(textArg?: string, opts?: { interrupt?: boolean }) {
     const raw = (textArg ?? input).trim()
     if (!raw || !project) return // busy 不再拦截:进行中发送=池内排队
+    if (projectLock(project.machine).locked) return // 归属机器不可用:UI 已禁用,这里兜底
     const planTask = raw.match(/^\/plan\s+([\s\S]+)$/) // 从 raw 提取,勿用序列化后文本
     if (planTask) {
       const task = planTask ? planTask[1].trim() : raw

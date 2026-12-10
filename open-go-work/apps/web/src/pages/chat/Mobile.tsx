@@ -2,6 +2,9 @@
  *  全屏会话列表(替代桌面左树)+ 全宽消息流/输入卡/审批卡。逻辑全在
  *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
  *  点按)、长文本 truncate/break-all、密度收紧(延续 open-go-work 设计语言)。 */
+import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
+import { projectLock, REMOTE_UNSUPPORTED_TEXT } from "@/lib/machines"
+import { toast } from "sonner"
 import { useEffect, useState } from "react"
 import { Activity, ArrowUp, CheckCircle2, ChevronDown, FastForward, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
@@ -61,6 +64,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
   } = chat
 
   const { data: resData, summary: resSummary, open: resOpen, setOpen: resSetOpen } = useSessionResources(sessionId)
+  const lock = projectLock(project?.machine)
   const senders = [...new Set(chat.projects.map((p) => p.sender))]
 
   // 事件桥接线(B5,§5.2,与 Desktop 同款):消息流 file:line 链接 / 引用
@@ -252,7 +256,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
               projectId={project?.id}
               sessionId={sessionId ?? undefined}
               onPlanAction={planAction}
-              onRewind={rewindTo}
+              onRewind={lock.remote ? async () => { toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`) } : rewindTo}
               onFollowUp={followUp}
               onEdit={refill}
               live={statusSlotFor(t, i, statusCtx)}
@@ -312,7 +316,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           <textarea
             ref={inputRef}
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none"
-            placeholder={sessionMode === "plan"
+            placeholder={lock.locked ? lock.reason : sessionMode === "plan"
               ? "方案模式:只出方案,批准后才动手…"
               : sessionMode === "bypass"
                 ? "全放权模式:零询问自动执行…"
@@ -322,6 +326,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             onChange={handleInputChange}
             onPaste={handleInputPaste}
             onKeyDown={handleInputKeyDown}
+            disabled={lock.locked}
           />
         </div>
         <div className="mt-1 flex min-w-0 flex-nowrap items-center gap-0.5 overflow-hidden border-t border-foreground/15 pl-2 pr-1.5 pt-1.5">
@@ -415,6 +420,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           <button
             title={busy ? "强制停止任务" : "发送"}
             aria-label={busy ? "强制停止任务" : "发送"}
+            disabled={lock.locked}
             onClick={() => (busy ? void killRunning() : void send())}
             className={cn(
               "flex size-11 shrink-0 items-center justify-center rounded-full transition-colors",
@@ -434,6 +440,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
         </div>
         </div>
         {/* 项目上下文区(2026-11-26,与 Desktop 同款;快切形态为底部 sheet) */}
+        <div className="mt-1.5"><MachineLockBanner machine={project?.machine} /></div>
         <div className="mt-1.5 flex items-center gap-2 px-1 text-[11px]">
           <button
             title="切换项目"
@@ -445,6 +452,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             <span className="max-w-32 truncate">{project?.name ?? "…"}</span>
             <ChevronDown className="size-3 opacity-70" strokeWidth={2} />
           </button>
+          <MachineBadge machine={project?.machine} />
           <span className="min-w-0 truncate text-muted-foreground" title={project?.cwd ?? ""}>
             <span className="font-medium text-foreground/70">{session?.title || "新对话"}</span>线
             <span className="mx-1 text-muted-foreground/40">·</span>
@@ -459,7 +467,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
           {/* 上下文构成(用户定调 2026-11-26:输入卡下方、发送按钮正下方
               那行的最右端):此处无 overflow-hidden,absolute 弹卡不被裁,
               右对齐防溢出屏缘 */}
-          {ctxUsage && ctxUsage.requests > 0 && (
+          {!lock.remote && ctxUsage && ctxUsage.requests > 0 && (
             <div ref={ctxMenuRef} className="relative shrink-0">
               {ctxMenu && <CtxPopup usage={ctxUsage} align="right" />}
               <button
@@ -499,6 +507,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
                 >
                   <FolderOpen className="size-4 shrink-0" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
+                  {p.machine && p.machine.kind !== "server" && <MachineBadge machine={p.machine} />}
                   {p.id === projectId && (
                     <span className="shrink-0 rounded-full border border-primary/30 px-1.5 py-px text-[10px]">当前</span>
                   )}

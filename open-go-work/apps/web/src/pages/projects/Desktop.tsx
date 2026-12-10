@@ -3,6 +3,8 @@ import { Input } from "@/components/ui/input"
 import { SitesCard } from "@/features/site/SitesCard"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
+import { MachineBadge } from "@/components/MachineBadge"
+import { projectLock, REMOTE_UNSUPPORTED_TEXT } from "@/lib/machines"
 import { cn } from "@/lib/utils"
 import { Pencil, Plus, Trash2, X } from "lucide-react"
 import {
@@ -218,8 +220,13 @@ export function ProjectDetail({
             <dd className="truncate font-mono text-[11px]">{project.cwd}</dd>
           </div>
           <div className="flex gap-2">
-            <dt className="text-muted-foreground">执行器</dt>
-            <dd className="font-mono text-[11px]">{project.executor}</dd>
+            <dt className="text-muted-foreground">归属机器</dt>
+            <dd className="flex min-w-0 items-center gap-1.5">
+              <MachineBadge machine={project.machine} />
+              {project.machine?.reason && (
+                <span className="truncate text-[11px] text-muted-foreground">{project.machine.reason}</span>
+              )}
+            </dd>
           </div>
           <div className="flex gap-2">
             <dt className="text-muted-foreground">可观测</dt>
@@ -326,11 +333,13 @@ export function ProjectDetail({
             <dt className="text-muted-foreground">Token 消耗</dt>
             <dd
               className="tabular-nums"
-              title={d.usage ? `请求 ${d.usage.requests} 次\n输入 ${d.usage.input_tokens.toLocaleString()}\n输出 ${d.usage.output_tokens.toLocaleString()}\n缓存读 ${d.usage.cache_read.toLocaleString()}` : undefined}
+              title={projectLock(project.machine).remote ? undefined : d.usage ? `请求 ${d.usage.requests} 次\n输入 ${d.usage.input_tokens.toLocaleString()}\n输出 ${d.usage.output_tokens.toLocaleString()}\n缓存读 ${d.usage.cache_read.toLocaleString()}` : undefined}
             >
-              {d.usage
-                ? `${fmtTokens(d.usage.total)}(${d.usage.requests} 次)`
-                : "—"}
+              {projectLock(project.machine).remote
+                ? REMOTE_UNSUPPORTED_TEXT
+                : d.usage
+                  ? `${fmtTokens(d.usage.total)}(${d.usage.requests} 次)`
+                  : "—"}
             </dd>
           </div>
         </dl>
@@ -366,6 +375,14 @@ export function ProjectDetail({
           </div>
         )}
       </section>
+
+      <details className="text-[12px]">
+        <summary className="cursor-pointer text-muted-foreground">高级信息</summary>
+        <dl className="mt-2 flex gap-2">
+          <dt className="text-muted-foreground">执行器</dt>
+          <dd className="font-mono text-[11px]">{project.executor}</dd>
+        </dl>
+      </details>
 
       <SitesCard projectId={project.id} />
 

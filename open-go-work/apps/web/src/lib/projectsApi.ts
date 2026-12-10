@@ -1,5 +1,6 @@
 /** 项目(控制平面)API 客户端。 */
 import { getKey, NeedKeyError } from "@/lib/api"
+import { ApiRequestError, parseApiError, type MachineRef } from "@/lib/machines"
 
 export interface Project {
   id: number
@@ -10,6 +11,9 @@ export interface Project {
   current: boolean
   pack_count: number
   has_session: boolean
+  /** 归属节点;null/缺省 = 服务器项目 */
+  node_id?: number | null
+  machine?: MachineRef | null
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -30,11 +34,27 @@ export function fetchProjects(sender?: string): Promise<Project[]> {
   return getJson<Project[]>(`/api/projects${q}`)
 }
 
-export async function createProject(sender: string, name: string): Promise<void> {
-  const res = await post(
-    `/api/projects?sender=${encodeURIComponent(sender)}&name=${encodeURIComponent(name)}`
-  )
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+export interface CreateProjectOptions {
+  /** 归属节点;缺省 = 服务器项目 */
+  nodeId?: number
+  /** 节点上的工作目录(节点项目必填,须在节点 work_dirs 内) */
+  cwd?: string
+}
+
+/** 409 machine_unavailable / remote_unsupported 等以 ApiRequestError 抛出(带 code)。 */
+export async function createProject(
+  sender: string,
+  name: string,
+  options: CreateProjectOptions = {},
+): Promise<void> {
+  const params = new URLSearchParams({ sender, name })
+  if (options.nodeId != null) params.set("node_id", String(options.nodeId))
+  if (options.cwd) params.set("cwd", options.cwd)
+  const res = await post(`/api/projects?${params.toString()}`)
+  if (!res.ok) {
+    const parsed = parseApiError(await res.json().catch(() => null), res.status)
+    throw new ApiRequestError(parsed, res.status)
+  }
 }
 
 export async function selectProject(projectId: number, sender: string): Promise<void> {

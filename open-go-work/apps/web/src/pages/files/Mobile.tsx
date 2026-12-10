@@ -95,7 +95,7 @@ export function FilePanelMobile({ source, onClose, pendingOpen, pendingDiff }: F
         >
           项目空间
         </button>
-        {source?.projectId != null && (
+        {source?.projectId != null && !source.lockReason && (
           <button
             onClick={() => fp.setTab("git")}
             className={cn(
@@ -121,7 +121,7 @@ export function FilePanelMobile({ source, onClose, pendingOpen, pendingDiff }: F
             站点
           </button>
         )}
-        {source?.projectId != null && (
+        {source?.projectId != null && !source.lockReason && (
           <button
             onClick={() => fp.setTab("terminal")}
             className={cn(
