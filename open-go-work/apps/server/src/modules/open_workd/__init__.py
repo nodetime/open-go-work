@@ -4,6 +4,7 @@
 协议模型来自 domain/protocol_gen.py(由 JSON Schema 生成,勿手写副本)。
 """
 from modules.open_workd.api.routes import router as open_workd_router  # noqa: F401
+from modules.open_workd.application.enroll_job_service import EnrollJobService  # noqa: F401
 from modules.open_workd.application.open_workd_service import OpenWorkdService  # noqa: F401
 from modules.open_workd.application.tunnel_service import TunnelService, TunnelTargets  # noqa: F401
 from modules.open_workd.domain.node import (  # noqa: F401
@@ -18,5 +19,8 @@ from modules.open_workd.domain.node import (  # noqa: F401
     WorkDirsUnavailable,
 )
 from modules.open_workd.domain.protocol import HEARTBEAT_INTERVAL_SECONDS  # noqa: F401
+from modules.open_workd.infrastructure.bundle_store import BundleStore  # noqa: F401
 from modules.open_workd.infrastructure.open_workd_store import SqliteOpenWorkdStore  # noqa: F401
+from modules.open_workd.infrastructure.ssh_connector import AsyncsshConnector  # noqa: F401
+from modules.open_workd.infrastructure.ssh_host_keys import HostKeyStore  # noqa: F401
 from modules.open_workd.infrastructure.tunnel_upstream import HttpxTunnelUpstream  # noqa: F401

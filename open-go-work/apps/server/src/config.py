@@ -148,6 +148,8 @@ class Settings(BaseSettings):
     # 仅测试:允许带 doctor_fake 标记的节点注册/握手(端到端测试在无 Docker 的机器上用);
     # 生产必须保持 False,否则节点可绕过接管评估
     open_workd_allow_doctor_fake: bool = False
+    # 节点运行包目录(deploy/node_bundle.py 的产出);空 = 缺省探测 apps/open-workd/dist
+    open_workd_dist: str = ""
 
     # 能力隧道的模型网关上游地址;空 = 用 infrastructure/model_gateway 解析出的网关 base URL。
     # 端到端测试用它指向假网关(真实凭据仍由控制面注入)

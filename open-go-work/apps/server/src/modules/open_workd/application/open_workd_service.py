@@ -46,6 +46,7 @@ from modules.open_workd.domain.node import (
     OpenWorkdError,
     RpcRemoteError,
     RpcTimeout,
+    SshTargetInfo,
     TokenInvalid,
     WorkDirsUnavailable,
     assessment_items_json,
@@ -197,6 +198,35 @@ class OpenWorkdService:
 
     def latest_assessment(self, node_id: int) -> AssessmentRecord | None:
         return self._store.latest_assessment(node_id)
+
+    def has_node_named(self, name: str) -> bool:
+        """名称是否已被占用。吊销节点的名称已被改写(含 #revoked-),不会撞名。"""
+        return any(summary.node.name == name for summary in self._store.list_nodes())
+
+    def can_resume(self, name: str, host: str, port: int, user: str) -> bool:
+        """同名节点能否「续装」:它离线,且正是这个 SSH 目标一键接入时注册的。
+
+        注册成功但托管/上线失败的机器,用户点「重新检查并接入」时同名节点已经存在;
+        不放行就会 409 把人堵死。手动接入的节点没有 ssh_target,不在此列。"""
+        for summary in self._store.list_nodes():
+            node = summary.node
+            if node.name != name or node.revoked_at is not None:
+                continue
+            target = node.ssh_target
+            matches = target is not None and (target.host, target.port, target.user) == (
+                host, port, user,
+            )
+            return matches and not self.node_online(node.id)
+        return False
+
+    def record_ssh_target(self, node_id: int, target: SshTargetInfo) -> None:
+        self._store.save_ssh_target(node_id, target)
+
+    def node_online(self, node_id: int) -> bool:
+        try:
+            return self.get_node_view(node_id)[2]
+        except NodeNotFound:
+            return False
 
     def machine_refs(self, node_ids: Iterable[int | None]) -> dict[int | None, MachineRef]:
         """批量版 machine_ref:项目列表一次读全部节点,避免每个项目各查一次库。"""

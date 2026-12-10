@@ -71,6 +71,10 @@ from infrastructure.workflow_watcher import nudge as workflow_nudge
 from infrastructure.workflow_watcher import watching_workflow
 from modules.mcp import create_site_mcp, mcp_router  # MCP 域门面
 from modules.open_workd import (  # open-workd 域门面
+    AsyncsshConnector,
+    BundleStore,
+    EnrollJobService,
+    HostKeyStore,
     HttpxTunnelUpstream,
     OpenWorkdService,
     SqliteOpenWorkdStore,
@@ -227,6 +231,16 @@ async def lifespan(app: FastAPI):
         ),
     )
     open_workd: OpenWorkdService = app.state.open_workd
+    # 一键接入:SSH 只在接入时用;主机指纹记在数据目录下自己的文件里,不碰 ~/.ssh
+    app.state.enroll_jobs = EnrollJobService(
+        open_workd,
+        AsyncsshConnector(HostKeyStore(settings.db_path.parent / "open-workd" / "known_hosts")),
+        BundleStore(
+            Path(settings.open_workd_dist)
+            if settings.open_workd_dist
+            else Path(__file__).resolve().parents[2] / "open-workd" / "dist"
+        ),
+    )
     # 远端项目(归属 open-workd 节点)的 CC 进程经节点 session.* 启动;服务器项目照旧本机子进程
     claude_runner = ClaudeCliRunner(settings, gateway=gateway, remote=open_workd.remote)
 

@@ -20,6 +20,17 @@ NODE_REPORTABLE_STATES = frozenset(
 
 
 @dataclass(frozen=True)
+class SshTargetInfo:
+    """一键接入时用过的 SSH 连接信息。不含密码与私钥内容:私钥只记路径,方便下次重试。"""
+
+    host: str
+    port: int
+    user: str
+    auth: str  # "password" | "key"
+    key_path: str | None = None
+
+
+@dataclass(frozen=True)
 class NodeRecord:
     id: int
     name: str
@@ -36,6 +47,8 @@ class NodeRecord:
     model_source: str = "gateway"
     # 节点最近一次 node.hello 上报的工作目录白名单;None = 从未上报(旧节点)
     work_dirs: tuple[str, ...] | None = None
+    # 经一键接入创建的节点才有;手动接入为 None
+    ssh_target: SshTargetInfo | None = None
 
 
 @dataclass(frozen=True)

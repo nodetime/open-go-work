@@ -32,6 +32,7 @@ from fastapi import FastAPI
 from config import MIN_OPEN_WORKD_STALE_AFTER_SEC, Settings
 from infrastructure.db import make_engine
 from modules.open_workd import OpenWorkdService, SqliteOpenWorkdStore, open_workd_router
+from modules.open_workd.application.node_session import SessionConfig
 
 SERVER_ROOT = Path(__file__).resolve().parents[2]
 OPEN_WORKD_ROOT = SERVER_ROOT.parent / "open-workd"
@@ -81,10 +82,13 @@ def _node_major() -> int | None:
 
 
 _MAJOR = _node_major()
-pytestmark = pytest.mark.skipif(
-    _MAJOR is None or _MAJOR < MIN_NODE_MAJOR,
-    reason=f"需要 Node >= {MIN_NODE_MAJOR}(当前: {_MAJOR})",
-)
+pytestmark = [
+    pytest.mark.e2e,
+    pytest.mark.skipif(
+        _MAJOR is None or _MAJOR < MIN_NODE_MAJOR,
+        reason=f"需要 Node >= {MIN_NODE_MAJOR}(当前: {_MAJOR})",
+    ),
+]
 
 
 def _free_port() -> int:
@@ -107,7 +111,7 @@ class ControlPlane:
     """后台线程里的 uvicorn;自己持有事件循环,便于测试向其投递协程。"""
 
     def __init__(self, tmp_path: Path) -> None:
-        engine = make_engine(f"sqlite:///{tmp_path}/e2e.db")
+        self.engine = engine = make_engine(f"sqlite:///{tmp_path}/e2e.db")
         store = SqliteOpenWorkdStore(engine)  # 建表
         # 与应用启动同口径:库由 Store 建全量表后 stamp 到 head
         cfg = Config(str(SERVER_ROOT / "alembic.ini"))
@@ -123,8 +127,10 @@ class ControlPlane:
             store,
             stale_after_sec=settings.open_workd_stale_after_sec,
             allow_doctor_fake=settings.open_workd_allow_doctor_fake,
+            # 本夹具会关停真实节点;缩短失联宽限以验证 wait() 收尾,无需等生产的 90 秒。
+            session_config=SessionConfig(session_lost_grace=2.0),
         )
-        app = FastAPI()
+        self.app = app = FastAPI()
         app.include_router(open_workd_router)
         app.state.settings = settings
         app.state.open_workd = self.service
@@ -159,7 +165,8 @@ class ControlPlane:
 
 
 @pytest.fixture()
-def control_plane(tmp_path: Path) -> Iterator[ControlPlane]:
+def control_plane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ControlPlane]:
+    monkeypatch.setenv("OGW_DB_PATH", str(tmp_path / "e2e.db"))
     plane = ControlPlane(tmp_path)
     plane.start()
     try:

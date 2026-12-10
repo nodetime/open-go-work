@@ -20,6 +20,7 @@ from modules.open_workd.domain.node import (
     NodeNameTaken,
     NodeRecord,
     NodeSummary,
+    SshTargetInfo,
     TokenInvalid,
 )
 
@@ -48,6 +49,8 @@ class OpenWorkdNodeRow(Base):
         String(16), default="gateway", server_default="gateway"
     )
     work_dirs_json: Mapped[str | None] = mapped_column(Text, default=None)
+    # e022:一键接入用过的 SSH 连接信息(JSON,不含密码与私钥内容)
+    ssh_target_json: Mapped[str | None] = mapped_column(Text, default=None)
 
 
 class OpenWorkdEnrollTokenRow(Base):
@@ -93,6 +96,19 @@ def _decode_work_dirs(raw: str | None) -> tuple[str, ...] | None:
     return tuple(str(item) for item in json.loads(raw))
 
 
+def _decode_ssh_target(raw: str | None) -> SshTargetInfo | None:
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    return SshTargetInfo(
+        host=str(data["host"]),
+        port=int(data["port"]),
+        user=str(data["user"]),
+        auth=str(data["auth"]),
+        key_path=data.get("key_path"),
+    )
+
+
 def _to_record(row: OpenWorkdNodeRow) -> NodeRecord:
     return NodeRecord(
         id=row.id,
@@ -109,6 +125,7 @@ def _to_record(row: OpenWorkdNodeRow) -> NodeRecord:
         label=row.label,
         model_source=row.model_source,
         work_dirs=_decode_work_dirs(row.work_dirs_json),
+        ssh_target=_decode_ssh_target(row.ssh_target_json),
     )
 
 
@@ -293,6 +310,16 @@ class SqliteOpenWorkdStore:
 
     def mark_revoked(self, node_id: int, now: datetime) -> None:
         self._update_node(node_id, revoked_at=now)
+
+    def save_ssh_target(self, node_id: int, target: SshTargetInfo) -> None:
+        payload = {
+            "host": target.host,
+            "port": target.port,
+            "user": target.user,
+            "auth": target.auth,
+            "key_path": target.key_path,
+        }
+        self._update_node(node_id, ssh_target_json=json.dumps(payload))
 
     def _update_node(self, node_id: int, **values: object) -> None:
         with Session(self._engine) as session:

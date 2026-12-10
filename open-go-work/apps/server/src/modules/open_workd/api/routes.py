@@ -3,15 +3,23 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from starlette.websockets import WebSocketDisconnect
 
 from api.auth import require_admin
 from domain.timeutil import to_display_iso
+from modules.open_workd.application.enroll_job_service import EnrollJobService
 from modules.open_workd.application.open_workd_service import AssessFailed, OpenWorkdService
+from modules.open_workd.domain.enroll_job import (
+    BundleMissing,
+    EnrollJobSpec,
+    ErrorCode,
+    JobView,
+    TooManyJobs,
+)
 from modules.open_workd.domain.machine import (
     SERVER_MACHINE_ID,
     MachineKind,
@@ -41,6 +49,7 @@ from modules.open_workd.domain.protocol import (
     NodeAssessResult,
 )
 from modules.open_workd.domain.protocol_gen import Label, ModelSource
+from modules.open_workd.domain.ssh import SshCredential, SshTarget
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -57,6 +66,16 @@ class NodeItem(BaseModel):
     last_heartbeat_at: str | None
     latest_verdict: str | None
     online: bool
+
+
+class SshTargetView(BaseModel):
+    """一键接入用过的连接信息;不含密码与私钥内容。"""
+
+    host: str
+    port: int
+    user: str
+    auth: str
+    key_path: str | None
 
 
 class MachineItem(BaseModel):
@@ -76,6 +95,7 @@ class MachineItem(BaseModel):
     project_count: int
     availability: str
     reason: str
+    ssh_target: SshTargetView | None = None
 
 
 class MachineProject(BaseModel):
@@ -231,6 +251,17 @@ def _node_item_of(summary: Any, state: str, online: bool, count: int) -> Machine
         project_count=count,
         availability=availability.status.value,
         reason=availability.reason,
+        ssh_target=(
+            None
+            if node.ssh_target is None
+            else SshTargetView(
+                host=node.ssh_target.host,
+                port=node.ssh_target.port,
+                user=node.ssh_target.user,
+                auth=node.ssh_target.auth,
+                key_path=node.ssh_target.key_path,
+            )
+        ),
     )
 
 
@@ -345,6 +376,144 @@ class _StarletteConnection:
             await self._ws.close(code=code)
         except RuntimeError:
             logger.debug("open-workd websocket already closed (code=%s)", code)
+
+
+# ---------------------------------------------------------------- 一键接入(SSH)
+NAME_PATTERN = "^[A-Za-z0-9._-]{1,64}$"
+SERVER_URL_PATTERN = r"^https?://\S+$"
+DEFAULT_WORK_DIR = "~/workspace"
+
+
+class SshAuthBody(BaseModel):
+    method: Literal["password", "key"]
+    password: str | None = None
+    private_key: str | None = None  # 私钥内容
+    key_path: str | None = None  # 控制面机器上的私钥文件路径
+    passphrase: str | None = None
+
+    @model_validator(mode="after")
+    def _credential_present(self) -> SshAuthBody:
+        if self.method == "password" and not self.password:
+            raise ValueError("password is required when method is 'password'")
+        if self.method == "key" and not (self.private_key or self.key_path):
+            raise ValueError("private_key or key_path is required when method is 'key'")
+        return self
+
+
+class SshBody(BaseModel):
+    host: Annotated[str, Field(min_length=1, max_length=253)]
+    port: Annotated[int, Field(ge=1, le=65535)] = 22
+    user: Annotated[str, Field(min_length=1, max_length=64)]
+    auth: SshAuthBody
+
+
+class EnrollJobBody(BaseModel):
+    name: Annotated[str, Field(pattern=NAME_PATTERN)]
+    label: Label = Label.remote
+    ssh: SshBody
+    work_dir: Annotated[str, Field(min_length=1, max_length=512)] = DEFAULT_WORK_DIR
+    server_url: Annotated[str, Field(pattern=SERVER_URL_PATTERN, max_length=512)]
+    # 远端重装系统后主机指纹必变:用户确认后带 true 覆盖旧记录
+    replace_host_key: bool = False
+
+
+class EnrollJobCreated(BaseModel):
+    job_id: str
+
+
+class JobLogItem(BaseModel):
+    seq: int
+    text: str
+
+
+class JobErrorItem(BaseModel):
+    code: str
+    message: str
+
+
+class EnrollJobResponse(BaseModel):
+    state: str
+    step: str | None
+    log: list[JobLogItem]
+    error: JobErrorItem | None
+    assessment: dict[str, Any] | None
+    node_id: int | None
+
+
+class EnrollJobCancelled(BaseModel):
+    cancelled: bool
+
+
+def _jobs(request: Request) -> EnrollJobService:
+    jobs: EnrollJobService | None = getattr(request.app.state, "enroll_jobs", None)
+    if jobs is None:
+        raise HTTPException(503, "一键接入能力未装配")
+    return jobs
+
+
+def _job_response(view: JobView) -> EnrollJobResponse:
+    return EnrollJobResponse(
+        state=view.state.value,
+        step=view.step,
+        log=[JobLogItem(seq=line.seq, text=line.text) for line in view.log],
+        error=None if view.error is None else JobErrorItem(
+            code=view.error.code, message=view.error.message
+        ),
+        assessment=view.assessment,
+        node_id=view.node_id,
+    )
+
+
+@router.post("/api/open-workd/enroll-jobs", response_model=EnrollJobCreated)
+async def enroll_job_create(request: Request, body: EnrollJobBody) -> EnrollJobCreated:
+    _admin(request)
+    auth = body.ssh.auth
+    spec = EnrollJobSpec(
+        name=body.name,
+        label=body.label.value,
+        target=SshTarget(host=body.ssh.host, port=body.ssh.port, user=body.ssh.user),
+        credential=SshCredential(
+            password=auth.password if auth.method == "password" else None,
+            private_key=auth.private_key if auth.method == "key" else None,
+            key_path=auth.key_path if auth.method == "key" else None,
+            passphrase=auth.passphrase if auth.method == "key" else None,
+        ),
+        work_dir=body.work_dir,
+        server_url=body.server_url,
+        replace_host_key=body.replace_host_key,
+    )
+    try:
+        return EnrollJobCreated(job_id=_jobs(request).start(spec))
+    except NodeNameTaken as exc:
+        raise HTTPException(
+            409, {"code": ErrorCode.NAME_TAKEN.value, "message": str(exc)}
+        ) from exc
+    except TooManyJobs as exc:
+        raise HTTPException(
+            409, {"code": ErrorCode.TOO_MANY_JOBS.value, "message": str(exc)}
+        ) from exc
+    except BundleMissing as exc:
+        raise HTTPException(
+            503, {"code": ErrorCode.BUNDLE_MISSING.value, "message": str(exc)}
+        ) from exc
+
+
+@router.get("/api/open-workd/enroll-jobs/{job_id}", response_model=EnrollJobResponse)
+async def enroll_job_get(request: Request, job_id: str) -> EnrollJobResponse:
+    _admin(request)
+    view = _jobs(request).get(job_id)
+    if view is None:
+        raise HTTPException(404, f"enroll job {job_id} not found")
+    return _job_response(view)
+
+
+@router.post("/api/open-workd/enroll-jobs/{job_id}/cancel", response_model=EnrollJobCancelled)
+async def enroll_job_cancel(request: Request, job_id: str) -> EnrollJobCancelled:
+    _admin(request)
+    jobs = _jobs(request)
+    if jobs.get(job_id) is None:
+        raise HTTPException(404, f"enroll job {job_id} not found")
+    return EnrollJobCancelled(cancelled=jobs.cancel(job_id))
 
 
 @router.websocket(WS_PATH)

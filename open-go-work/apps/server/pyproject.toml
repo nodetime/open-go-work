@@ -24,6 +24,7 @@ dependencies = [
     "markdown>=3.10",
     # open-workd 握手验签(ed25519);此前仅为传递依赖
     "cryptography>=50.0.1",
+    "asyncssh[bcrypt]>=2.24.2",
 ]
 
 # 网关可选组:litellm 体积大,运行时探测(未装则网关 off,CC 降级直连)。
@@ -43,6 +44,7 @@ dev = [
     "mypy==2.3.1",  # 精确锁版:CI 新版规则漂移会把绿灯打红(2026-11-20 实案)
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "pytest-xdist>=3.8.0",
     "ruff==0.16.7",  # 同上,与本地 .venv 验证过的版本一致
 ]
 
@@ -50,6 +52,10 @@ dev = [
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["src"]
+# e2e = 会起真实进程(节点、SSH 服务端)的端到端测试:慢,且对时序敏感。
+# 默认排除,本地日常 `pytest` 不用等;要跑用 `pytest -m e2e`(CI 里是单独的任务)。
+markers = ["e2e: 起真实进程的端到端测试(默认排除,用 -m e2e 运行)"]
+addopts = "-m 'not e2e'"
 
 [tool.ruff]
 line-length = 100

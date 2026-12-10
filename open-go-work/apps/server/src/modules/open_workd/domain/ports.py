@@ -5,7 +5,12 @@ from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 from typing import Protocol
 
-from modules.open_workd.domain.node import AssessmentRecord, NodeRecord, NodeSummary
+from modules.open_workd.domain.node import (
+    AssessmentRecord,
+    NodeRecord,
+    NodeSummary,
+    SshTargetInfo,
+)
 
 
 class ConnectionClosed(Exception):
@@ -83,6 +88,8 @@ class OpenWorkdStore(Protocol):
         ...
 
     def mark_revoked(self, node_id: int, now: datetime) -> None: ...
+
+    def save_ssh_target(self, node_id: int, target: SshTargetInfo) -> None: ...
 
 
 class TunnelUpstreamError(Exception):
