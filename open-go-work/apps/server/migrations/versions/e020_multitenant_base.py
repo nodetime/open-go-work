@@ -79,7 +79,7 @@ def upgrade() -> None:
             sa.Column("id", sa.Integer, primary_key=True),
             sa.Column("name", sa.String(64), nullable=False),
             sa.Column("slug", sa.String(48), nullable=False, unique=True),
-            sa.Column("plan_id", sa.Integer, sa.ForeignKey("plan.id"), nullable=True),
+            sa.Column("plan_id", sa.Integer, sa.ForeignKey("plan.id"), nullable=False),
             sa.Column("owner_user_id", sa.Integer,
                       sa.ForeignKey("users.id"), nullable=False),
             sa.Column("is_personal", sa.Integer, nullable=False, server_default="0"),
@@ -127,6 +127,13 @@ def upgrade() -> None:
     from infrastructure.tenant_store import seed_multitenant_legacy
 
     seed_multitenant_legacy(bind)
+    # 评审 #5:plan NOT NULL(执法无第三态)。seed 后所有 tenant 已挂
+    # free/显式 plan,此处收紧;重跑(create_all 建的列已非空)时跳过
+    cols_t = [c for c in sa.inspect(bind).get_columns("tenant")
+              if c["name"] == "plan_id"]
+    if cols_t and cols_t[0]["nullable"]:
+        with op.batch_alter_table("tenant") as b:
+            b.alter_column("plan_id", existing_type=sa.Integer, nullable=False)
 
 
 def downgrade() -> None:

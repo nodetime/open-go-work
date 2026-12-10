@@ -45,8 +45,11 @@ def require_admin(request: Request) -> None:
     if admin_key_accepted(key, request.headers.get("x-admin-key") or "", host):
         return
     user = current_session_user(request)
-    if user is not None and user.is_superadmin:
-        return
+    if user is not None:
+        if user.is_superadmin:
+            return
+        # 已登录但非超管:身份已认证,是权限问题不是凭证问题(评审 #7)
+        raise HTTPException(403, "已登录但无管理员权限")
     if not key:
         raise HTTPException(401, "管理台未设置 admin_key,仅允许本机访问")
     raise HTTPException(401, "无效的 X-Admin-Key")

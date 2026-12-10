@@ -9,6 +9,7 @@ P2,此处不建。
 """
 from __future__ import annotations
 
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -67,7 +68,7 @@ class TenantRow(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64))
     slug: Mapped[str] = mapped_column(String(48), unique=True)
-    plan_id: Mapped[int | None] = mapped_column(ForeignKey("plan.id"), default=None)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("plan.id"))
     owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     is_personal: Mapped[int] = mapped_column(default=0)
     enabled: Mapped[int] = mapped_column(default=1)
@@ -184,6 +185,12 @@ class SqliteTenantStore:
 
     def create_user(self, *, username: str, password: str, display_name: str = "",
                     superadmin: bool = False) -> User:
+        if superadmin:
+            with Session(self._engine) as s:
+                hit = s.execute(select(UserRow).where(
+                    UserRow.is_superadmin == 1)).scalar_one_or_none()
+                if hit is not None:
+                    raise ValueError("superadmin 已存在(硬上限 1,评审 #1)")
         with Session(self._engine) as s:
             r = UserRow(username=username, password_hash=hash_password(password),
                         display_name=display_name or username,
@@ -258,7 +265,15 @@ class SqliteTenantStore:
 
     def create_tenant(self, *, name: str, slug: str, owner_user_id: int,
                       plan_id: int | None = None, personal: bool = False) -> Tenant:
+        """建租户(含 owner membership)。plan_id 缺省挂 free(评审 #5:
+        无 plan=执法第三态,仓储层保证恒有 plan)。"""
         with Session(self._engine) as s:
+            if plan_id is None:
+                free = s.execute(select(PlanRow).where(
+                    PlanRow.name == "free")).scalar_one_or_none()
+                if free is None:
+                    raise ValueError("free plan 未播种,无法默认挂靠")
+                plan_id = free.id
             r = TenantRow(name=name, slug=slug, plan_id=plan_id,
                           owner_user_id=owner_user_id,
                           is_personal=1 if personal else 0)
@@ -321,7 +336,9 @@ class SqliteTenantStore:
                                role=r.role) for r in rows]
 
     def add_member(self, tenant_id: int, user_id: int, role: str) -> Membership | None:
-        if role not in ("owner", "admin", "member"):
+        """入组;owner 角色不可经此授予(只能由 create_tenant 出生,
+        未来走独立的所有权转移 API——评审 #2:防双源分叉)。"""
+        if role not in ("admin", "member"):
             return None
         with Session(self._engine) as s:
             hit = s.execute(select(MembershipRow).where(
@@ -335,13 +352,15 @@ class SqliteTenantStore:
             return Membership(id=r.id, tenant_id=tenant_id, user_id=user_id, role=role)
 
     def set_role(self, tenant_id: int, user_id: int, role: str) -> bool:
+        """改角色;owner 不可经此降级(所有权转移是独立操作,评审 #2:
+        双源分裂的唯一收口——role=owner 只由 create_tenant 出生)。"""
         if role not in ("owner", "admin", "member"):
             return False
         with Session(self._engine) as s:
             r = s.execute(select(MembershipRow).where(
                 MembershipRow.tenant_id == tenant_id,
                 MembershipRow.user_id == user_id)).scalar_one_or_none()
-            if r is None:
+            if r is None or r.role == "owner":
                 return False
             r.role = role
             s.commit()
@@ -388,6 +407,18 @@ class SqliteTenantStore:
             u = s.get(UserRow, r.user_id)
             return _user(u) if u else None
 
+    def purge_expired_sessions(self) -> int:
+        """清过期会话行(启动时扫一次;登录低频,行数量级无害)。"""
+        with Session(self._engine) as s:
+            n = int(s.execute(select(func.count()).select_from(
+                UserSessionRow).where(
+                UserSessionRow.expires_at < datetime.now(UTC))).scalar() or 0)
+            if n:
+                s.execute(sa_delete(UserSessionRow).where(
+                    UserSessionRow.expires_at < datetime.now(UTC)))
+            s.commit()
+            return n
+
     def close_session(self, token: str) -> None:
         with Session(self._engine) as s:
             s.execute(sa_delete(UserSessionRow).where(UserSessionRow.token == token))
@@ -414,7 +445,7 @@ _SEED_PLANS = [
     dict(name="pro", price_monthly=199, max_members=10, max_projects=10,
          max_concurrent_turns=3, monthly_token_quota=300000),
     dict(name="ent", price_monthly=0, max_members=99, max_projects=99,
-         max_concurrent_turns=5, monthly_token_quota=250000),
+         max_concurrent_turns=5, monthly_token_quota=1000000),  # 100亿>pro,price=0=按需
 ]
 
 
@@ -467,10 +498,36 @@ def seed_multitenant_legacy(bind) -> None:
         senders = [r[0] for r in s.execute(
             select(ProjectRow.sender).where(ProjectRow.sender.is_not(None))
             .distinct().order_by(ProjectRow.sender)).all()]
-        has_default = {r[0] for r in s.execute(
-            select(ProjectRow.sender).where(ProjectRow.name == "默认")).all()}
-        first_sender = s.execute(
-            select(ProjectRow.sender).order_by(ProjectRow.id).limit(1)).scalar()
+
+        # 管理员判定(评审修复:「默认」项目是任何人首条消息的自动开户痕迹,
+        # 不是管理员标记——多 sender 库按旧启发式会全员提权)。判定序:
+        # ① OGW_ADMIN_SENDER 显式指定(唯一可信)
+        # ② 有且仅有一个 sender 持有「默认」项目(单管理员系统的常见形态)
+        # ③ 库里只有一个 sender
+        # 多义不猜:不提权任何人,留警告人工处理。superadmin 硬上限 1。
+        admin_sender = os.environ.get("OGW_ADMIN_SENDER", "").strip()
+        default_holders = {r[0] for r in s.execute(
+            select(ProjectRow.sender).where(
+                ProjectRow.name == "默认",
+                ProjectRow.sender.is_not(None))).all()}
+        if not admin_sender:
+            if len(default_holders) == 1:
+                admin_sender = next(iter(default_holders))
+            elif len(senders) == 1:
+                admin_sender = senders[0]
+        elif admin_sender not in senders:
+            logging.getLogger(__name__).warning(
+                "OGW_ADMIN_SENDER=%s 不在任何项目的 sender 里,忽略",
+                admin_sender)
+            admin_sender = ""
+        if not admin_sender and len(senders) > 1:
+            logging.getLogger(__name__).warning(
+                "多 sender(%d 个)且无法唯一判定管理员(配置 OGW_ADMIN_SENDER"
+                " 后重跑迁移可补):本次不播种 superadmin,全部按普通 user 迁入",
+                len(senders))
+        if s.execute(select(UserRow).where(
+                UserRow.is_superadmin == 1)).scalar_one_or_none() is not None:
+            admin_sender = ""  # 已有超管:硬上限 1,不再提权
 
         for sender in senders:
             exist = s.execute(select(UserIdentityRow).where(
@@ -481,13 +538,15 @@ def seed_multitenant_legacy(bind) -> None:
             cr = s.get(ContactRow, sender)
             display = (cr.display_name if cr and cr.display_name
                        else sender.split("@")[0])[:64]
-            is_admin = sender in has_default or sender == first_sender
+            is_admin = sender == admin_sender
             username = (admin_user if is_admin else sender.split("@")[0])[:64]
             if s.execute(select(UserRow).where(
                     UserRow.username == username)).scalar_one_or_none() is not None:
                 username = sender.split("@")[0][:64]  # 登录名被占:退 wxid 段
             u = UserRow(
                 username=username,
+                # 密码只落在超管一个人身上(评审 #1:非管理员 wechat user
+                # 不落 password_hash——空=本地登录禁用)
                 password_hash=hash_password(admin_pass) if is_admin else "",
                 display_name=display,
                 is_superadmin=1 if is_admin else 0)

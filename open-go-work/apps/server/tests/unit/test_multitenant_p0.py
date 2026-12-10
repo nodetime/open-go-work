@@ -60,10 +60,21 @@ def test_e020_数据迁移_归属换血与超管播种(tmp_path, monkeypatch):
         names = [r[0] for r in c.execute(sa.text(
             "SELECT name FROM plan ORDER BY id")).all()]
         assert names == ["free", "pro", "ent"]
-        # 两个 user:管理员(superadmin,登录名取 settings)+ e2e
+        # ent 月 token 必须 > pro(seed 数值反了的回归锁)
+        pro_q, ent_q = c.execute(sa.text(
+            "SELECT (SELECT monthly_token_quota FROM plan WHERE name='pro'),"
+            " (SELECT monthly_token_quota FROM plan WHERE name='ent')")).one()
+        assert ent_q > pro_q
+        # 两个 user:「默认」唯一持有者=管理员(评审 #1);e2e 不提权不落密码
         rows = c.execute(sa.text(
-            "SELECT username, is_superadmin FROM users ORDER BY id")).all()
-        assert ("boss", 1) in rows and ("wxid_e2e", 0) in rows
+            "SELECT username, is_superadmin, password_hash FROM users"
+            " ORDER BY id")).all()
+        assert ("boss", 1, rows[0][2]) in rows and ("wxid_e2e", 0, "") in rows
+        assert sum(r[1] for r in rows) == 1  # superadmin 硬上限 1
+        # plan_id 全部 NOT NULL 已挂(评审 #5)
+        nulls = c.execute(sa.text(
+            "SELECT COUNT(*) FROM tenant WHERE plan_id IS NULL")).scalar()
+        assert nulls == 0
         # 微信身份挂在 user 上(通道身份→人)
         ident = c.execute(sa.text(
             "SELECT u.username, i.provider FROM user_identity i"
@@ -85,6 +96,26 @@ def test_e020_数据迁移_归属换血与超管播种(tmp_path, monkeypatch):
         c.execute(sa.text(
             "INSERT INTO project (sender,name,cwd,executor,created_at)"
             " VALUES (NULL,'web-only','/tmp/d','local',CURRENT_TIMESTAMP)"))
+    eng.dispose()
+
+
+def test_e020_多sender歧义_不提权任何人(tmp_path, monkeypatch):
+    """评审 #1:两个 sender 都有「默认」项目(自动开户痕迹),无法唯一
+    判定管理员 → 不播种 superadmin、不落任何密码,留人工配置
+    OGW_ADMIN_SENDER 重跑补——绝不静默提权。"""
+    monkeypatch.delenv("OGW_ADMIN_SENDER", raising=False)
+    db = tmp_path / "db.sqlite"
+    eng = base_at_e019(db, monkeypatch)
+    with eng.begin() as c:
+        c.execute(sa.text(
+            "INSERT INTO project (sender,name,cwd,executor,created_at) VALUES"
+            " ('wxid_a','默认','/tmp/a','local',CURRENT_TIMESTAMP),"
+            " ('wxid_b','默认','/tmp/b','local',CURRENT_TIMESTAMP)"))
+    run(db, "e020", monkeypatch)
+    with eng.begin() as c:
+        rows = c.execute(sa.text(
+            "SELECT is_superadmin, password_hash FROM users")).all()
+        assert rows and all(r == (0, "") for r in rows)  # 全普通、无密码
     eng.dispose()
 
 
@@ -111,6 +142,13 @@ def test_e020_幂等_重复跑不重复造人(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------- 密码
+
+def test_superadmin_硬上限1(app):
+    _a, store = app
+    store.create_user(username="boss", password="p", superadmin=True)
+    with pytest.raises(ValueError):
+        store.create_user(username="second", password="p", superadmin=True)
+
 
 def test_密码_往返与坏格式():
     from domain.tenant import hash_password, verify_password
@@ -209,13 +247,20 @@ def test_orgs_全链_建租户加成员改plan设覆盖(app):
     assert c.post(f"/api/orgs/{slug}/members",
                   json={"username": "alice", "password": "pass-2",
                         "role": "member"}).status_code == 409  # 重复加
-    assert c.patch(f"/api/orgs/{slug}/members/{r.json()['member']['user_id']}",
+    alice_id = r.json()["member"]["user_id"]
+    assert c.patch(f"/api/orgs/{slug}/members/{alice_id}",
                    json={"role": "admin"}).status_code == 200
-    # owner 不可移除
+    # owner 不可移除、不可经 set_role 降级(评审 #2:双源分裂收口)
     boss_id = next(m["user_id"] for m in
                    c.get(f"/api/orgs/{slug}").json()["members"]
                    if m["username"] == "boss")
     assert c.delete(f"/api/orgs/{slug}/members/{boss_id}").status_code == 400
+    assert c.patch(f"/api/orgs/{slug}/members/{boss_id}",
+                   json={"role": "member"}).status_code == 404
+    # 第二 owner 不可经 member_add 授予
+    assert c.post(f"/api/orgs/{slug}/members",
+                  json={"username": "alice2", "password": "pass-3",
+                        "role": "owner"}).status_code == 409
 
     # plan 切换 + 限额覆盖(null 清除)
     assert c.patch(f"/api/orgs/{slug}",
@@ -240,6 +285,8 @@ def test_隔离_成员视角只含本租户(app):
     assert [m.username for m in m1] == ["u1"]
     assert sorted(m.username for m in m2) == ["u1", "u2"]
     assert all(m.role == "owner" for m in m1)
-    # owner 保护
+    # owner 保护:不可移除、不可降级(评审 #2)
     assert store.remove_member(t1.id, u1.id) is False
+    assert store.set_role(t1.id, u1.id, "member") is False
+    assert store.add_member(t1.id, u2.id, "owner") is None  # 第二 owner 拒
     assert store.remove_member(t2.id, u1.id) is True
