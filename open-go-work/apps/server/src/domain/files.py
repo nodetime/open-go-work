@@ -2,6 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
+
+# 本地与远端浏览器共用的搜索跳过目录;.claude 特意不在名单(ADR-003:hooks 配置用户要能核对)
+SEARCH_SKIP_DIRS: Final = frozenset({
+    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+    ".next", ".nuxt", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".vite",
+    "target", ".idea", ".vscode", ".turbo", "coverage", ".cache", ".gradle",
+    ".terraform", ".sass-cache", ".parcel-cache",
+})
 
 
 @dataclass(frozen=True, slots=True)

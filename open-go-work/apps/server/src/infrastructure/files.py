@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 from domain.files import (
+    SEARCH_SKIP_DIRS,
     FileContent,
     FileEntry,
     FileSearchItem,
@@ -33,13 +34,7 @@ GREP_PER_FILE_LIMIT = 20         # 单文件命中上限
 GREP_FILE_LIMIT = 512 * 1024     # 全文只扫 <512KB 的文件
 GREP_LINE_LIMIT = 200            # 命中行截断长度(字符)
 
-# 递归搜索跳过的目录:.claude 特意不在名单(ADR-003:hooks 配置用户要能核对)
-_SKIP_DIRS = {
-    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
-    ".next", ".nuxt", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".vite",
-    "target", ".idea", ".vscode", ".turbo", "coverage", ".cache", ".gradle",
-    ".terraform", ".sass-cache", ".parcel-cache",
-}
+_SKIP_DIRS = SEARCH_SKIP_DIRS
 
 # 全文搜索跳过的后缀(明摆着的二进制/图片/压缩包,先按后缀免读)
 _GREP_SKIP_EXTS = {

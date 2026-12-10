@@ -15,6 +15,8 @@ import contextlib
 import re
 from dataclasses import dataclass, field
 
+from application.ports import GitCommandResult, GitCommandRunner
+
 _FETCH_TIMEOUT = 240  # 大仓完整 fetch 的分钟级预算
 _FAST_TIMEOUT = 30  # status/diff/commit 本地操作
 _SYNC_TIMEOUT = 60  # push/pull 走网络
@@ -46,17 +48,14 @@ def repo_name_of(url: str) -> str:
     return re.sub(r"\.git$", "", tail) or "导入项目"
 
 
-class GitOps:
-    def __init__(self, fetch_timeout: int = _FETCH_TIMEOUT) -> None:
-        self._fetch_timeout = fetch_timeout
+class LocalGitRunner:
+    """本机 git 子进程(GitCommandRunner 的本地实现)。"""
 
-    async def _run(
-        self, cwd: str | None, *args: str, timeout: int = _FAST_TIMEOUT
-    ) -> str:
+    async def run(self, cwd: str | None, args: list[str], timeout: int) -> GitCommandResult:
         argv = ["git"]
         if cwd:
             argv += ["-C", cwd]
-        argv += list(args)
+        argv += args
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdout=asyncio.subprocess.PIPE,
@@ -66,14 +65,33 @@ class GitOps:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
         except TimeoutError:
             proc.kill()
+            raise
+        return GitCommandResult(
+            proc.returncode if proc.returncode is not None else -1,
+            out.decode("utf-8", "replace"),
+            err.decode("utf-8", "replace"),
+        )
+
+
+class GitOps:
+    def __init__(
+        self, fetch_timeout: int = _FETCH_TIMEOUT, *, runner: GitCommandRunner | None = None
+    ) -> None:
+        self._fetch_timeout = fetch_timeout
+        # 命令执行端口:服务器项目走本机子进程,远端项目注入节点 git.run 实现
+        self._runner = runner or LocalGitRunner()
+
+    async def _run(
+        self, cwd: str | None, *args: str, timeout: int = _FAST_TIMEOUT
+    ) -> str:
+        try:
+            result = await self._runner.run(cwd, list(args), timeout)
+        except TimeoutError:
             raise GitError(f"git {args[0]} 超时({timeout}s),远端可能无响应") from None
-        if proc.returncode != 0:
-            detail = (
-                err.decode("utf-8", "replace").strip()
-                or out.decode("utf-8", "replace").strip()
-            )
-            raise GitError(detail[:500] or f"git {args[0]} 退出码 {proc.returncode}")
-        return out.decode("utf-8", "replace")
+        if result.code != 0:
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise GitError(detail[:500] or f"git {args[0]} 退出码 {result.code}")
+        return result.stdout
 
     async def is_repo(self, cwd: str) -> bool:
         try:
