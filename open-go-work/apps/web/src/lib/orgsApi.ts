@@ -36,6 +36,7 @@ export interface OrgMember {
   username: string
   display_name: string
   role: string
+  is_superadmin: boolean
   providers: string[]
 }
 
@@ -109,4 +110,11 @@ export function setMemberRole(slug: string, userId: number, role: string) {
 export function removeMember(slug: string, userId: number) {
   return req(`/api/orgs/${encodeURIComponent(slug)}/members/${userId}`, {
     method: "DELETE" })
+}
+
+/** 重置成员密码为默认值 123456(平台管理员找回入口)。 */
+export function resetMemberPassword(slug: string, userId: number) {
+  return req<{ ok: boolean; password: string }>(
+    `/api/orgs/${encodeURIComponent(slug)}/members/${userId}/reset-password`,
+    { method: "POST" })
 }

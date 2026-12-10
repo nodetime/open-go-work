@@ -19,6 +19,11 @@ PROVIDERS = ("local", "wechat", "wework", "feishu", "dingtalk")
 # 角色三档(Sentry/Vercel 共识;billing 并入 owner)
 ROLES = ("owner", "admin", "member")
 
+# 平台管理员特别账号(is_superadmin):平台级角色,凌驾全部租户,
+# 拥有全部功能(登录管理台/管租户/重置密码);与租户内 role 无关。
+# 成员密码重置的默认值(管理台便捷操作,业界惯例:弱默认+引导尽快改密)。
+RESET_PASSWORD = "123456"
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -76,12 +81,14 @@ class Membership:
 
 @dataclass(frozen=True)
 class MemberView:
-    """管理台成员行(user+identity 汇总,一次查询拼好)。"""
+    """管理台成员行(user+identity 汇总,一次查询拼好)。
+    is_superadmin=平台管理员特别账号(拥有全部功能,与租户内角色无关)。"""
 
     user_id: int
     username: str
     display_name: str
     role: str
+    is_superadmin: bool = False
     providers: tuple[str, ...] = field(default_factory=tuple)
 
 

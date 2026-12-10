@@ -317,7 +317,8 @@ class SqliteTenantStore:
                 pmap.setdefault(uid, set()).add(prov)
             return [MemberView(
                 user_id=u.id, username=u.username, display_name=u.display_name,
-                role=m.role, providers=tuple(sorted(pmap.get(u.id, ()))))
+                role=m.role, is_superadmin=bool(u.is_superadmin),
+                providers=tuple(sorted(pmap.get(u.id, ()))))
                 for m, u in rows]
 
     def membership_of(self, tenant_id: int, user_id: int) -> Membership | None:

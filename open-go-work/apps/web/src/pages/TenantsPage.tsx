@@ -14,6 +14,7 @@ import {
   fetchOrgs,
   fetchPlans,
   removeMember,
+  resetMemberPassword,
   setMemberRole,
   type OrgDetail,
   type OrgItem,
@@ -44,6 +45,7 @@ function OrgDetailDrawer({ slug, plans, onClose, onChanged }: {
 }) {
   const [detail, setDetail] = useState<OrgDetail | null>(null)
   const [err, setErr] = useState("")
+  const [msg, setMsg] = useState("")
   const [invUser, setInvUser] = useState("")
   const [invPass, setInvPass] = useState("")
   const [invRole, setInvRole] = useState("member")
@@ -112,6 +114,7 @@ function OrgDetailDrawer({ slug, plans, onClose, onChanged }: {
         </div>
 
         {err && <p className="px-4 pt-2 text-xs text-destructive">{err}</p>}
+        {msg && <p className="px-4 pt-2 text-xs text-emerald-600">{msg}</p>}
         {!detail ? (
           <p className="p-4 text-sm text-muted-foreground">载入中…</p>
         ) : (
@@ -182,39 +185,59 @@ function OrgDetailDrawer({ slug, plans, onClose, onChanged }: {
                   <div
                     key={m.user_id}
                     className={cn(
-                      "flex items-center gap-2 px-3 py-2 text-[13px]",
+                      "flex flex-wrap items-center gap-2 px-3 py-2 text-[13px]",
                       i > 0 && "border-t border-border")}
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{m.display_name || m.username}</p>
-                      <p className="truncate text-[11px] text-muted-foreground">
-                        @{m.username}
+                      <p className="truncate font-medium">
+                        {m.display_name || m.username}
+                        {m.is_superadmin && (
+                          <span className="ml-1.5 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+                            平台管理员
+                          </span>
+                        )}
+                      </p>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        {m.username}
                         {m.providers.length > 0 && ` · ${m.providers.map((p) => PROVIDER_LABEL[p] ?? p).join("/")}`}
                       </p>
                     </div>
-                    {m.role === "owner" ? (
+                    {m.role === "owner" && (
                       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-600">所有者</span>
-                    ) : (
-                      <>
-                        <select
-                          value={m.role}
-                          onChange={(e) => {
-                            void setMemberRole(slug, m.user_id, e.target.value)
-                              .then(load).catch((x) => setErr(x.message))
-                          }}
-                          className="rounded-md border border-border bg-transparent px-1.5 py-1 text-xs"
-                        >
-                          <option value="admin">管理员</option>
-                          <option value="member">成员</option>
-                        </select>
-                        <button
-                          onClick={() => void removeMember(slug, m.user_id)
-                            .then(load).catch((x) => setErr(x.message))}
-                          className="text-xs text-muted-foreground hover:text-destructive"
-                        >
-                          移除
-                        </button>
-                      </>
+                    )}
+                    {m.role !== "owner" && (
+                      <select
+                        value={m.role}
+                        onChange={(e) => {
+                          void setMemberRole(slug, m.user_id, e.target.value)
+                            .then(load).catch((x) => setErr(x.message))
+                        }}
+                        className="rounded-md border border-border bg-transparent px-1.5 py-1 text-xs"
+                      >
+                        <option value="admin">管理员</option>
+                        <option value="member">成员</option>
+                      </select>
+                    )}
+                    <button
+                      onClick={() => void resetMemberPassword(slug, m.user_id)
+                        .then((r) => {
+                          setErr("")
+                          setMsg(`已重置 ${m.username} 的密码为 ${r.password}`)
+                        })
+                        .catch((x) => { setMsg(""); setErr(x.message) })}
+                      className="text-xs text-muted-foreground hover:text-foreground"
+                      title="重置为默认密码 123456"
+                    >
+                      重置密码
+                    </button>
+                    {m.role !== "owner" && (
+                      <button
+                        onClick={() => void removeMember(slug, m.user_id)
+                          .then(load).catch((x) => setErr(x.message))}
+                        className="text-xs text-muted-foreground hover:text-destructive"
+                      >
+                        移除
+                      </button>
                     )}
                   </div>
                 ))}

@@ -193,6 +193,7 @@ async def org_detail(request: Request, slug: str) -> dict:
                  if plan else None),
         "members": [{"user_id": m.user_id, "username": m.username,
                      "display_name": m.display_name, "role": m.role,
+                     "is_superadmin": m.is_superadmin,
                      "providers": list(m.providers)} for m in members],
     }
 
@@ -298,6 +299,29 @@ async def member_role(request: Request, slug: str, user_id: int, body: RoleIn) -
     if not ok:
         raise HTTPException(404, "成员不在该租户中")
     return {"ok": True}
+
+
+@router.post("/api/orgs/{slug}/members/{user_id}/reset-password")
+async def member_reset_password(
+    request: Request, slug: str, user_id: int
+) -> dict:
+    """重置成员登录密码为默认值(123456)——平台管理员找回入口。
+    只重置本地密码(password_hash),不动 identity;superadmin 自己
+    也可被重置(排障场景)。"""
+    _admin(request)
+    store = _store(request)
+    t = await asyncio.to_thread(store.tenant_by_slug, slug)
+    if t is None:
+        raise HTTPException(404, "租户不存在")
+    m = await asyncio.to_thread(store.membership_of, t.id, user_id)
+    if m is None:
+        raise HTTPException(404, "成员不在该租户中")
+    from domain.tenant import RESET_PASSWORD
+
+    ok = await asyncio.to_thread(store.set_password, user_id, RESET_PASSWORD)
+    if not ok:
+        raise HTTPException(404, "用户不存在")
+    return {"ok": True, "password": RESET_PASSWORD}
 
 
 @router.delete("/api/orgs/{slug}/members/{user_id}")

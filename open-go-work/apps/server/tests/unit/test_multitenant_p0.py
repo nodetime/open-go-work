@@ -143,6 +143,31 @@ def test_e020_幂等_重复跑不重复造人(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- 密码
 
+def test_重置密码_默认123456_重置后可登录(app):
+    _a, store = app
+    boss = store.create_user(username="boss", password="p", superadmin=True)
+    u = store.create_user(username="alice", password="pass-2")
+    c = client_of(_a)
+    t = store.create_tenant(name="甲", slug="a", owner_user_id=boss.id)
+    store.add_member(t.id, u.id, "member")
+    # 详情带账号与平台管理员徽章位
+    d = c.get("/api/orgs/a").json()
+    row = next(m for m in d["members"] if m["username"] == "boss")
+    assert row["is_superadmin"] is True
+    row_alice = next(m for m in d["members"] if m["username"] == "alice")
+    assert row_alice["is_superadmin"] is False
+    # 重置为默认密码
+    r = c.post(f"/api/orgs/a/members/{u.id}/reset-password")
+    assert r.status_code == 200 and r.json()["password"] == "123456"
+    c2 = TestClient(_a)
+    lr = c2.post("/api/auth/login",
+                 json={"username": "alice", "password": "123456"})
+    assert lr.status_code == 200  # 新密码可登录
+    # 非成员 404
+    other = store.create_user(username="ghost", password="pass-9")
+    assert c.post(f"/api/orgs/a/members/{other.id}/reset-password").status_code == 404
+
+
 def test_superadmin_硬上限1(app):
     _a, store = app
     store.create_user(username="boss", password="p", superadmin=True)
