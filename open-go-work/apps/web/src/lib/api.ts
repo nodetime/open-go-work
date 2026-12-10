@@ -96,6 +96,16 @@ export async function renameContact(sender: string, name: string): Promise<void>
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
+/** 控制台会话登出(P0 多租户):服务端删 session 行 + 清 cookie。
+ *  必须等服务端成功再重载——只清 localStorage 的话 HttpOnly cookie
+ *  还在,重载后仍是登录态(退出登录=没退)。 */
+export async function sessionLogout(): Promise<void> {
+  try {
+    await fetch("/api/auth/logout", { method: "POST" })
+  } catch { /* 网络失败也继续本地清理:cookie 到期自灭 */ }
+  setKey("")
+}
+
 /** 换绑:解绑当前微信号并清空会话;成功后引导到 /login 重新扫码。 */
 export async function logout(): Promise<{ ok: boolean; msg: string }> {
   const res = await fetch("/api/logout", {

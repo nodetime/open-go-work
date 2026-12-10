@@ -126,7 +126,7 @@ function SectionMobile({ leaf, status, onChanged }: SettingsSkinProps & { leaf: 
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 退出后需重新输入账号密码
               </p>
-              <Button variant="outline" className="mt-3 min-h-[40px] w-full" onClick={signOut}>
+              <Button variant="outline" className="mt-3 min-h-[40px] w-full" onClick={() => void signOut()}>
                 退出登录
               </Button>
             </section>

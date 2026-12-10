@@ -125,7 +125,7 @@ function SectionDesktop({ leaf, status, onChanged }: SettingsSkinProps & { leaf:
                   <div className="text-sm font-medium">控制台会话</div>
                   <p className="mt-0.5 text-xs text-muted-foreground">退出后需重新输入账号密码</p>
                 </div>
-                <Button variant="outline" size="sm" onClick={signOut}>
+                <Button variant="outline" size="sm" onClick={() => void signOut()}>
                   退出登录
                 </Button>
               </div>
