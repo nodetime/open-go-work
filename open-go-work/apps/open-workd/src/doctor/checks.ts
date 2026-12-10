@@ -218,6 +218,12 @@ async function checkMemory(context: CheckContext): Promise<CheckOutcome> {
 
 async function checkSupervisor(context: CheckContext): Promise<CheckOutcome> {
   if (context.probe.platform() === "darwin") return pass("macOS 使用 launchd");
+  if (context.probe.username() === "root") {
+    // root 的托管是系统级 systemd 单元:不依赖 systemd user,也不需要 linger
+    const system = await exec(context, "systemctl", ["is-system-running"]);
+    if (/^(running|degraded)$/.test(system.stdout.trim())) return pass("systemd 系统级可用(root)");
+    return failed("systemd 系统级不可用(root)", "在使用 systemd 的发行版上运行节点;否则节点只能以后台进程方式运行,机器重启后不会自启");
+  }
   const fix = "启用 systemd user 与 linger(需要 sudo,仅提示):sudo loginctl enable-linger $USER";
   const state = await exec(context, "systemctl", ["--user", "is-system-running"]);
   // "degraded" still means the user manager is up; only unreachable/offline states are a problem.
@@ -226,6 +232,12 @@ async function checkSupervisor(context: CheckContext): Promise<CheckOutcome> {
   const linger = await exec(context, "loginctl", ["show-user", context.probe.username(), "-p", "Linger"]);
   if (linger.code !== 0 || !/Linger=yes/.test(linger.stdout)) return failed("systemd user 可用但未开启 linger", fix);
   return pass("systemd user 可用且已开启 linger");
+}
+
+async function checkPty(context: CheckContext): Promise<CheckOutcome> {
+  const error = await context.probe.ptyLoadError();
+  if (error === undefined) return pass("node-pty 可加载,终端可用");
+  return failed(`终端不可用(其余功能正常):${error}`, "node-pty 现场编译产物绑定构建机的 glibc,在更旧的系统上无法加载;升级系统,或在远端安装 build-essential 后重装节点");
 }
 
 export const CHECKS: CheckDefinition[] = [
@@ -251,5 +263,6 @@ export const CHECKS: CheckDefinition[] = [
   { id: "disk", level: "soft", run: checkDisk },
   { id: "memory", level: "soft", run: checkMemory },
   { id: "supervisor", level: "soft", run: checkSupervisor },
+  { id: "pty", level: "soft", run: checkPty },
 ];
 

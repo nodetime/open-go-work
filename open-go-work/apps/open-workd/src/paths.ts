@@ -16,6 +16,16 @@ export interface NodeLayout {
   runDir: string;
   packsDir: string;
   logsDir: string;
+  /** Unpacked runtime bundles, one directory per `<version>-<commit>`. */
+  versionsDir: string;
+  /** Wrapper scripts so a user can run `open-workd ...` without knowing where Node lives. */
+  binDir: string;
+  /** Symlink to the bundle that is currently running. */
+  currentLink: string;
+  /** Which supervisor was installed (systemd-system | systemd-user | process). */
+  supervisorFile: string;
+  /** Scratch space for the control plane's uploads (bundle tarball); removed after a successful install. */
+  incomingDir: string;
 }
 
 export function resolveHome(env: NodeJS.ProcessEnv = process.env): NodeLayout {
@@ -29,6 +39,11 @@ export function resolveHome(env: NodeJS.ProcessEnv = process.env): NodeLayout {
     runDir: join(home, "run"),
     packsDir: join(home, "packs"),
     logsDir: join(home, "logs"),
+    versionsDir: join(home, "versions"),
+    binDir: join(home, "bin"),
+    currentLink: join(home, "current"),
+    supervisorFile: join(home, "supervisor"),
+    incomingDir: join(home, "incoming"),
   };
 }
 

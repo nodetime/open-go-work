@@ -154,8 +154,30 @@ function discardPendingKey(layout: NodeLayout, db: DatabaseSync): void {
   clearPendingEnrollment(db);
 }
 
+/** Everything the enroll flow needs, minus argv parsing: shared by `open-workd enroll` and `open-workd install`. */
+export interface EnrollInput {
+  server: string;
+  token: string;
+  name: string;
+  workDir?: string;
+  label?: EnrollLabel;
+}
+
+export type EnrollResult =
+  | { kind: "enrolled"; nodeId: number; assessment: Assessment }
+  | { kind: "blocked"; assessment: Assessment }
+  // The machine already has (or is mid-way through) a different identity; nothing was sent.
+  | { kind: "refused"; message: string }
+  | { kind: "failed"; message: string };
+
+const EXIT_CODE_BY_RESULT: Record<EnrollResult["kind"], number> = {
+  enrolled: EXIT_OK,
+  blocked: EXIT_BLOCKED,
+  refused: EXIT_USAGE,
+  failed: EXIT_ENROLL_FAILED,
+};
+
 export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): Promise<number> {
-  const write = deps.write ?? ((text: string) => void process.stdout.write(text));
   const writeError = deps.writeError ?? ((text: string) => void process.stderr.write(text));
   let values: { server?: string; token?: string; name?: string; "work-dir"?: string; label?: string };
   try {
@@ -178,7 +200,20 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
     writeError(`--label must be one of: ${ENROLL_LABELS.join(", ")}\n${ENROLL_USAGE}`);
     return EXIT_USAGE;
   }
-  const serverUrl = server.replace(/\/+$/, "");
+  const result = await enrollNode({ server, token, name, workDir: values["work-dir"], label }, deps);
+  return EXIT_CODE_BY_RESULT[result.kind];
+}
+
+/** Human-readable reasons still go through deps.write/writeError exactly as before; the result carries them too. */
+export async function enrollNode(input: EnrollInput, deps: EnrollDeps = {}): Promise<EnrollResult> {
+  const write = deps.write ?? ((text: string) => void process.stdout.write(text));
+  const writeError = deps.writeError ?? ((text: string) => void process.stderr.write(text));
+  const { token, name, label } = input;
+  const serverUrl = input.server.replace(/\/+$/, "");
+  const failed = (message: string): EnrollResult => {
+    writeError(message.endsWith("\n") ? message : `${message}\n`);
+    return { kind: "failed", message: message.trimEnd() };
+  };
 
   const layout = resolveHome(deps.env ?? process.env);
   ensureLayout(layout);
@@ -187,11 +222,11 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
     const start = startPoint(layout, db, serverUrl, name);
     if (start.kind === "refuse") {
       writeError(`${start.message}\n`);
-      return EXIT_USAGE;
+      return { kind: "refused", message: start.message };
     }
 
     // Persisted below so later node.assess runs check the same directory regardless of the daemon's cwd.
-    const workDir = resolve(values["work-dir"] ?? process.cwd());
+    const workDir = resolve(input.workDir ?? process.cwd());
     const assessment = await runDoctor({
       probe: deps.probe ?? createSystemProbe(),
       workDir,
@@ -202,15 +237,14 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
     saveAssessment(db, assessment.verdict, assessment.items);
     if (assessment.verdict === "blocked") {
       writeError(`this machine cannot be taken over:\n${describeBlockers(assessment)}\n`);
-      return EXIT_BLOCKED;
+      return { kind: "blocked", assessment };
     }
 
     // Local config before the request: once the server accepts, nothing local may fail and strand the node.
     try {
       mergeConfig(layout, { work_dir: workDir });
     } catch (error) {
-      writeError(`enroll failed: cannot write local config: ${error instanceof Error ? error.message : String(error)}\n`);
-      return EXIT_ENROLL_FAILED;
+      return failed(`enroll failed: cannot write local config: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     const resumed = start.kind === "resume";
@@ -218,8 +252,7 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
     const pair = resumed ? readKeyPair(layout) : createPendingKey(layout, db, { server_url: serverUrl, name, token_sha256: tokenHash });
     if (resumed && pair.publicKeyBase64 !== start.pending.public_key) {
       // Sending a different key than the lost request did would register a second identity under one name.
-      writeError("enroll failed: the key file does not match the pending enrollment; ask an admin to check the node list, then `open-workd reset --yes`\n");
-      return EXIT_ENROLL_FAILED;
+      return failed("enroll failed: the key file does not match the pending enrollment; ask an admin to check the node list, then `open-workd reset --yes`");
     }
     const outcome = await sendEnrollRequest({
       serverUrl,
@@ -236,36 +269,32 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
         saveEnrollment(db, { nodeId: outcome.nodeId, serverUrl, name, publicKeyBase64: pair.publicKeyBase64, wsPath: outcome.wsPath });
       } catch (error) {
         // The server committed this key: deleting it would orphan the node, so keep everything for an admin to resolve.
-        writeError(
+        return failed(
           `enroll failed: control plane accepted node_id=${outcome.nodeId} but saving it locally failed: ` +
-            `${error instanceof Error ? error.message : String(error)}\n${KEPT_FOR_RETRY}\n`,
+            `${error instanceof Error ? error.message : String(error)}\n${KEPT_FOR_RETRY}`,
         );
-        return EXIT_ENROLL_FAILED;
       }
       write(`enrolled: node_id=${outcome.nodeId} name=${name} verdict=${assessment.verdict}\n`);
-      return EXIT_OK;
+      return { kind: "enrolled", nodeId: outcome.nodeId, assessment };
     }
 
     if (outcome.kind === "unknown") {
-      writeError(`enroll outcome unknown: ${outcome.message}\n${KEPT_FOR_RETRY}\n`);
-      return EXIT_ENROLL_FAILED;
+      return failed(`enroll outcome unknown: ${outcome.message}\n${KEPT_FOR_RETRY}`);
     }
 
     // Only a same-token 409/422 proves the earlier attempt committed nothing. A 401, or any refusal of a new token,
     // leaves open that our own lost request registered this key, so it must survive.
     if (resumed && (outcome.status === HTTP_UNAUTHORIZED || tokenHash !== start.pending.token_sha256)) {
-      writeError(
+      return failed(
         `enroll failed: ${outcome.message}\n` +
           "an earlier attempt from this machine may already have been accepted, so the node key and pending enrollment are kept.\n" +
           `ask an admin to check the node list for "${name}": if it is absent, issue a new token and re-run enroll with it; ` +
-          "if it is present, the admin decides whether to keep it (do not reset this machine) or revoke it, then issue a new token and retry\n",
+          "if it is present, the admin decides whether to keep it (do not reset this machine) or revoke it, then issue a new token and retry",
       );
-      return EXIT_ENROLL_FAILED;
     }
 
     discardPendingKey(layout, db);
-    writeError(`enroll failed: ${outcome.message}\n`);
-    return EXIT_ENROLL_FAILED;
+    return failed(`enroll failed: ${outcome.message}`);
   } finally {
     db.close();
   }

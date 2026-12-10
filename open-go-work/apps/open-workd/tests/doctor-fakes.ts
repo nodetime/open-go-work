@@ -15,6 +15,9 @@ export interface FakeOptions {
   accessOk?: boolean;
   exec?: Record<string, ExecHandler>;
   now?: number;
+  username?: string;
+  /** undefined = node-pty loads fine. */
+  ptyLoadError?: string;
 }
 
 export function ok(stdout: string): ExecResult {
@@ -55,7 +58,8 @@ export function fakeProbe(options: FakeOptions = {}): Probe {
     totalMem: () => options.totalMem ?? 8 * GIB,
     freeBytes: async () => options.free ?? 100 * GIB,
     access: async () => options.accessOk ?? true,
-    username: () => "tester",
+    username: () => options.username ?? "tester",
+    ptyLoadError: async () => options.ptyLoadError,
     now: () => options.now ?? Date.parse("2026-12-10T00:00:00Z"),
   };
 }

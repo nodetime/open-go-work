@@ -48,14 +48,14 @@ after(() => {
 test("should return ready when every check passes", async () => {
   const result = await assess({}, { server: healthyUrl });
   assert.equal(result.verdict, "ready");
-  assert.equal(result.items.length, 14);
+  assert.equal(result.items.length, 15);
   assert.ok(result.items.every((entry) => entry.ok));
 });
 
 test("should use the specified ids and levels", async () => {
   const result = await assess();
   const hard = ["os", "node", "docker", "compose", "docker_permission", "control_plane", "clock", "work_dir"];
-  const soft = ["docker_rootless", "claude", "git", "disk", "memory", "supervisor"];
+  const soft = ["docker_rootless", "claude", "git", "disk", "memory", "supervisor", "pty"];
   assert.deepEqual(result.items.filter((e) => e.level === "hard").map((e) => e.id), hard);
   assert.deepEqual(result.items.filter((e) => e.level === "soft").map((e) => e.id), soft);
 });
@@ -194,6 +194,37 @@ test("should fail supervisor when systemctl user is unavailable", async () => {
   assert.equal(item(result, "supervisor").ok, false);
 });
 
+test("should_pass_supervisor_when_root_and_system_systemd_running", async () => {
+  // root 的托管是系统级单元:不看 systemd user,也不要求 linger
+  const result = await assess({
+    username: "root",
+    exec: { systemctl: (args) => (args[0] === "is-system-running" ? ok("running\n") : fail("no user bus")), loginctl: () => ok("Linger=no\n") },
+  });
+  assert.equal(item(result, "supervisor").ok, true);
+  assert.match(item(result, "supervisor").detail, /系统级/);
+});
+
+test("should_fail_supervisor_with_fix_when_root_and_systemd_unavailable", async () => {
+  const result = await assess({ username: "root", exec: { systemctl: () => fail("System has not been booted with systemd") } });
+  assert.equal(item(result, "supervisor").ok, false);
+  assert.ok(item(result, "supervisor").fix);
+});
+
+test("should_pass_pty_when_native_module_loads", async () => {
+  const result = await assess();
+  assert.equal(item(result, "pty").ok, true);
+});
+
+test("should_warn_pty_as_soft_check_when_native_module_fails_to_load", async () => {
+  const result = await assess({ ptyLoadError: "Error: GLIBC_2.34 not found" });
+  assert.equal(item(result, "pty").ok, false);
+  assert.equal(item(result, "pty").level, "soft");
+  assert.match(item(result, "pty").detail, /终端不可用/);
+  assert.match(item(result, "pty").detail, /GLIBC_2\.34/);
+  // 软性检查:只降级为 conditional,不阻塞接管
+  assert.equal(result.verdict, "conditional");
+});
+
 test("should pass supervisor on macOS", async () => {
   const result = await assess({ platform: "darwin", exec: { systemctl: () => fail() } });
   assert.equal(item(result, "supervisor").ok, true);
@@ -249,7 +280,7 @@ test("should turn a throwing check into a failed item when probe throws", async 
   const result = await runDoctor({ probe, workDir: "/work" });
   assert.equal(item(result, "memory").ok, false);
   assert.match(item(result, "memory").detail, /检查执行失败: kaboom/);
-  assert.equal(result.items.length, 14);
+  assert.equal(result.items.length, 15);
 });
 
 test("should block when a hard check throws", async () => {

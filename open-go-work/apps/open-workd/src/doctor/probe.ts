@@ -24,6 +24,8 @@ export interface Probe {
   access(path: string): Promise<boolean>;
   username(): string;
   now(): number;
+  /** Why the native node-pty module cannot be loaded, or undefined when it loads (terminals need it). */
+  ptyLoadError(): Promise<string | undefined>;
 }
 
 export function createSystemProbe(): Probe {
@@ -59,5 +61,14 @@ export function createSystemProbe(): Probe {
     },
     username: () => process.env.USER || userInfo().username,
     now: () => Date.now(),
+    ptyLoadError: async () => {
+      try {
+        // Same lazy import pty-manager uses: a missing prebuild/glibc mismatch only breaks terminals, never startup.
+        await import("node-pty");
+        return undefined;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    },
   };
 }
