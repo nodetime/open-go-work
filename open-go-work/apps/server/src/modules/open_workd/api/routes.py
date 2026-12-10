@@ -1,21 +1,31 @@
-"""open-workd 域路由:启动令牌、注册、节点列表、按需评估、节点长连接 WS。"""
+"""open-workd 域路由:启动令牌、注册、节点列表、机器视图、按需评估、节点长连接 WS。"""
 from __future__ import annotations
 
+import json
 import logging
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from api.auth import require_admin
 from domain.timeutil import to_display_iso
 from modules.open_workd.application.open_workd_service import AssessFailed, OpenWorkdService
+from modules.open_workd.domain.machine import (
+    SERVER_MACHINE_ID,
+    MachineKind,
+    kind_of_label,
+    machine_availability,
+    server_availability,
+)
 from modules.open_workd.domain.node import (
     AssessmentBlocked,
     InvalidPublicKey,
     NodeNameTaken,
     NodeNotFound,
     NodeOffline,
+    NodeRevoked,
     RpcRemoteError,
     RpcTimeout,
     TokenInvalid,
@@ -30,6 +40,7 @@ from modules.open_workd.domain.protocol import (
     EnrollTokenResponse,
     NodeAssessResult,
 )
+from modules.open_workd.domain.protocol_gen import Label, ModelSource
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -46,6 +57,49 @@ class NodeItem(BaseModel):
     last_heartbeat_at: str | None
     latest_verdict: str | None
     online: bool
+
+
+class MachineItem(BaseModel):
+    """机器列表行:服务器(id="server")置顶,其后是纳管节点。"""
+
+    id: str
+    kind: str
+    name: str
+    online: bool
+    state: str | None
+    latest_verdict: str | None
+    model_source: str | None
+    open_workd_version: str | None
+    os: str | None
+    arch: str | None
+    last_heartbeat_at: str | None
+    project_count: int
+    availability: str
+    reason: str
+
+
+class MachineProject(BaseModel):
+    id: int
+    name: str
+
+
+class MachineAssessment(BaseModel):
+    checked_at: str | None
+    verdict: str
+    items: list[dict[str, Any]]
+
+
+class MachineDetail(MachineItem):
+    assessment: MachineAssessment | None
+    projects: list[MachineProject]
+
+
+class MachinePatch(BaseModel):
+    name: Annotated[
+        str | None, Field(min_length=1, max_length=64, pattern="^[A-Za-z0-9._-]+$")
+    ] = None
+    label: Label | None = None
+    model_source: ModelSource | None = None
 
 
 def _admin(request: Request) -> None:
@@ -115,6 +169,150 @@ async def node_assess(request: Request, node_id: int) -> NodeAssessResult:
         raise HTTPException(504, str(exc)) from exc
     except (RpcRemoteError, AssessFailed) as exc:
         raise HTTPException(502, str(exc)) from exc
+
+
+def _projects_by_node(request: Request) -> dict[int | None, list[MachineProject]]:
+    """按归属节点分组的项目(node_id 为空 = 服务器);一次读全量,避免逐机器查库。"""
+    store: Any = getattr(request.app.state, "projects", None)
+    grouped: dict[int | None, list[MachineProject]] = {}
+    if store is None:
+        return grouped
+    for project in store.list_all():
+        grouped.setdefault(project.node_id, []).append(
+            MachineProject(id=project.id, name=project.name)
+        )
+    return grouped
+
+
+def _server_item(service: OpenWorkdService, count: int) -> MachineItem:
+    availability = server_availability()
+    return MachineItem(
+        id=SERVER_MACHINE_ID,
+        kind=MachineKind.server.value,
+        name=service.server_name,
+        online=True,
+        state=None,
+        latest_verdict=None,
+        model_source=None,
+        open_workd_version=None,
+        os=None,
+        arch=None,
+        last_heartbeat_at=None,
+        project_count=count,
+        availability=availability.status.value,
+        reason=availability.reason,
+    )
+
+
+def _node_item(
+    service: OpenWorkdService, node_id: int, count: int
+) -> MachineItem:
+    summary, state, online = service.get_node_view(node_id)
+    return _node_item_of(summary, state, online, count)
+
+
+def _node_item_of(summary: Any, state: str, online: bool, count: int) -> MachineItem:
+    node = summary.node
+    availability = machine_availability(
+        state, summary.latest_verdict, node.revoked_at is not None
+    )
+    return MachineItem(
+        id=str(node.id),
+        kind=kind_of_label(node.label).value,
+        name=node.name,
+        online=online,
+        state=state,
+        latest_verdict=summary.latest_verdict,
+        model_source=node.model_source,
+        open_workd_version=node.open_workd_version,
+        os=node.os,
+        arch=node.arch,
+        last_heartbeat_at=to_display_iso(node.last_heartbeat_at),
+        project_count=count,
+        availability=availability.status.value,
+        reason=availability.reason,
+    )
+
+
+def _detail(request: Request, service: OpenWorkdService, machine_id: str) -> MachineDetail:
+    grouped = _projects_by_node(request)
+    if machine_id == SERVER_MACHINE_ID:
+        projects = grouped.get(None, [])
+        item = _server_item(service, len(projects))
+        return MachineDetail(**item.model_dump(), assessment=None, projects=projects)
+    if not machine_id.isdigit():
+        raise HTTPException(404, f"machine {machine_id} not found")
+    node_id = int(machine_id)
+    projects = grouped.get(node_id, [])
+    try:
+        item = _node_item(service, node_id, len(projects))
+    except NodeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    record = service.latest_assessment(node_id)
+    assessment = (
+        None
+        if record is None
+        else MachineAssessment(
+            checked_at=to_display_iso(record.checked_at),
+            verdict=record.verdict,
+            items=json.loads(record.items_json),
+        )
+    )
+    return MachineDetail(**item.model_dump(), assessment=assessment, projects=projects)
+
+
+@router.get("/api/open-workd/machines", response_model=list[MachineItem])
+async def machines_list(request: Request) -> list[MachineItem]:
+    _admin(request)
+    service = _service(request)
+    grouped = _projects_by_node(request)
+    items = [_server_item(service, len(grouped.get(None, [])))]
+    items.extend(
+        _node_item_of(summary, state, online, len(grouped.get(summary.node.id, [])))
+        for summary, state, online in service.list_nodes()
+    )
+    return items
+
+
+@router.get("/api/open-workd/machines/{machine_id}", response_model=MachineDetail)
+async def machine_get(request: Request, machine_id: str) -> MachineDetail:
+    _admin(request)
+    return _detail(request, _service(request), machine_id)
+
+
+@router.patch("/api/open-workd/machines/{node_id}", response_model=MachineDetail)
+async def machine_patch(request: Request, node_id: int, body: MachinePatch) -> MachineDetail:
+    _admin(request)
+    service = _service(request)
+    if body.name is None and body.label is None and body.model_source is None:
+        raise HTTPException(422, "no field to update")
+    try:
+        await service.update_node(
+            node_id,
+            name=body.name,
+            label=None if body.label is None else body.label.value,
+            model_source=None if body.model_source is None else body.model_source.value,
+        )
+    except NodeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (NodeRevoked, NodeNameTaken, NodeOffline) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except RpcTimeout as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except RpcRemoteError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return _detail(request, service, str(node_id))
+
+
+@router.post("/api/open-workd/machines/{node_id}/revoke", response_model=MachineDetail)
+async def machine_revoke(request: Request, node_id: int) -> MachineDetail:
+    _admin(request)
+    service = _service(request)
+    try:
+        await service.revoke_node(node_id)
+    except NodeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return _detail(request, service, str(node_id))
 
 
 class _StarletteConnection:

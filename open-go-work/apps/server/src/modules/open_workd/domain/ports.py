@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from modules.open_workd.domain.node import NodeRecord, NodeSummary
+from modules.open_workd.domain.node import AssessmentRecord, NodeRecord, NodeSummary
 
 
 class ConnectionClosed(Exception):
@@ -35,6 +35,7 @@ class OpenWorkdStore(Protocol):
         items_json: str,
         checked_at: datetime,
         now: datetime,
+        label: str = "remote",
     ) -> int:
         """同一事务:作废令牌 + 建节点(pending)+ 存评估;返回 node_id。
         令牌失效抛 TokenInvalid,名称被占抛 NodeNameTaken。"""
@@ -54,6 +55,7 @@ class OpenWorkdStore(Protocol):
         node_runtime: str,
         state: str,
         now: datetime,
+        work_dirs: list[str] | None = None,
     ) -> None: ...
 
     def mark_heartbeat(self, node_id: int, *, state: str, now: datetime) -> None: ...
@@ -65,3 +67,18 @@ class OpenWorkdStore(Protocol):
     def save_assessment(
         self, node_id: int, checked_at: datetime, verdict: str, items_json: str
     ) -> None: ...
+
+    def latest_assessment(self, node_id: int) -> AssessmentRecord | None: ...
+
+    def update_node_settings(
+        self,
+        node_id: int,
+        *,
+        name: str | None = None,
+        label: str | None = None,
+        model_source: str | None = None,
+    ) -> None:
+        """更新名称/标签/模型来源;名称被占抛 NodeNameTaken。"""
+        ...
+
+    def mark_revoked(self, node_id: int, now: datetime) -> None: ...

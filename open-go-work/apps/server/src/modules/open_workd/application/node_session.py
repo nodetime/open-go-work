@@ -281,6 +281,7 @@ class NodeSessionHandler:
             node_runtime=hello.node_runtime,
             state=state,
             now=self._clock(),
+            work_dirs=None if hello.work_dirs is None else [d.root for d in hello.work_dirs],
         )
         self._store.save_assessment(
             ctx.link.node_id,

@@ -33,6 +33,17 @@ class SkillPackItem(BaseModel):
     always_on: bool
 
 
+class MachineRef(BaseModel):
+    """项目归属机器的展示快照(id="server" 为服务器);availability 驱动前端禁用与提示。"""
+
+    id: str
+    kind: str
+    name: str
+    online: bool
+    availability: str
+    reason: str
+
+
 class ProjectItem(BaseModel):
     id: int
     sender: str
@@ -42,6 +53,8 @@ class ProjectItem(BaseModel):
     current: bool
     pack_count: int
     has_session: bool
+    node_id: int | None = None
+    machine: MachineRef | None = None
 
 
 class SessionItem(BaseModel):

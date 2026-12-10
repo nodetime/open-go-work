@@ -67,6 +67,7 @@ from api.schemas import (
     GrepResponse,
     HeatCell,
     LatencyHistogram,
+    MachineRef,
     MessageRecordItem,
     MkdirIn,
     PackDetailItem,
@@ -118,6 +119,12 @@ from domain.project import Project
 from domain.session import ChatSession
 from domain.skill_router import SkillRouter
 from domain.timeutil import now_utc, to_display, to_display_iso
+from modules.open_workd import (
+    CwdNotAllowed,
+    NodeNotFound,
+    NodeRevoked,
+    WorkDirsUnavailable,
+)
 
 router = APIRouter()
 router.include_router(_git_router)
@@ -2766,6 +2773,13 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
     store: ProjectStore = state(request).projects
     sessions: SessionStore = state(request).sessions
     packs_store = state(request).skill_packs
+    open_workd = getattr(request.app.state, "open_workd", None)
+
+    def machine_of(node_id: int | None) -> MachineRef | None:
+        if open_workd is None:
+            return None
+        return MachineRef(**asdict(open_workd.machine_ref(node_id)))
+
     all_projects = [p for p in store.list_all() if sender in (None, p.sender)]
     items: list[ProjectItem] = []
     for s in dict.fromkeys(p.sender for p in all_projects):
@@ -2777,19 +2791,44 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
                     executor=p.executor, current=p.id == current.id,
                     pack_count=len(packs_store.packs_of(p.id)),
                     has_session=sessions.current_of(p.id) is not None,
+                    node_id=p.node_id,
+                    machine=machine_of(p.node_id),
                 )
             )
     return items
 
 
 @router.post("/api/projects", response_model=None)
-async def projects_create(request: Request, sender: str, name: str) -> object:
+async def projects_create(
+    request: Request, sender: str, name: str, node_id: int | None = None, cwd: str | None = None
+) -> object:
+    """node_id 为空 = 服务器项目(原行为);非空 = 远端项目,cwd 必填且须在节点白名单内。"""
     _admin(request)
     store: ProjectStore = state(request).projects
     if store.find_by_name(sender, name.strip()[:32]):
         raise HTTPException(409, "同名项目已存在")
-    p = store.create(sender, name.strip()[:32])  # create 内播种三流(ADR-002)
-    return {"ok": True, "project": {"id": p.id, "name": p.name, "cwd": p.cwd}}
+    if node_id is None:
+        p = store.create(sender, name.strip()[:32])  # create 内播种三流(ADR-002)
+    else:
+        _validate_remote_placement(request, node_id, cwd)
+        p = store.create(sender, name.strip()[:32], node_id=node_id, cwd=cwd)
+    return {"ok": True, "project": {"id": p.id, "name": p.name, "cwd": p.cwd, "node_id": p.node_id}}
+
+
+def _validate_remote_placement(request: Request, node_id: int, cwd: str | None) -> None:
+    open_workd = getattr(request.app.state, "open_workd", None)
+    if open_workd is None:
+        raise HTTPException(503, "open-workd 能力未装配")
+    if not cwd:
+        raise HTTPException(422, "远端项目必须指定节点上的 cwd")
+    try:
+        open_workd.validate_project_placement(node_id, cwd)
+    except NodeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except NodeRevoked as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (WorkDirsUnavailable, CwdNotAllowed) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.delete("/api/projects", response_model=None)

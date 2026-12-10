@@ -49,7 +49,8 @@ class FakeProjects:
                 return p
         return mine[0]
 
-    def create(self, sender: str, name: str) -> Project:
+    def create(self, sender: str, name: str, *, node_id: int | None = None,
+               cwd: str | None = None) -> Project:
         p = Project(id=max((x.id for x in self.projects), default=0) + 1,
                     sender=sender, name=name, cwd=f"/w/{name}")
         self.projects.append(p)

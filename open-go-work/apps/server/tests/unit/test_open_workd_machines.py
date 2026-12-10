@@ -1,0 +1,474 @@
+"""机器与项目模型:可用性规则、机器接口、项目绑定节点、迁移 e021。"""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from test_open_workd_server import (
+    ADMIN,
+    SERVER_ROOT,
+    Env,
+    FakeClock,
+    FakeMonotonic,
+    Node,
+)
+
+from api.routes import router as api_router
+from config import Settings
+from infrastructure.db import make_engine
+from infrastructure.repositories import (
+    SqliteProjectStore,
+    SqliteSessionStore,
+    SqliteSkillPackStore,
+)
+from modules.open_workd import OpenWorkdService, SqliteOpenWorkdStore, open_workd_router
+from modules.open_workd.domain.machine import (
+    REASON_ASSESSMENT_BLOCKED,
+    REASON_DEGRADED,
+    REASON_OFFLINE,
+    REASON_PENDING,
+    REASON_REVOKED,
+    Availability,
+    AvailabilityStatus,
+    cwd_within_work_dirs,
+    machine_availability,
+)
+
+SERVER_NAME = "ogw-host"
+WORK_DIR = "/srv/work"
+
+
+@pytest.fixture()
+def env(tmp_path: Path) -> Iterator[Env]:
+    engine = make_engine(f"sqlite:///{tmp_path}/t.db")
+    clock = FakeClock()
+    service = OpenWorkdService(
+        SqliteOpenWorkdStore(engine), clock=clock, assess_timeout=2.0, server_name=SERVER_NAME
+    )
+    app = FastAPI()
+    app.include_router(open_workd_router)
+    app.include_router(api_router)
+    app.state.settings = Settings(_env_file=None, admin_key="k")
+    app.state.open_workd = service
+    app.state.projects = SqliteProjectStore(engine, work_root=tmp_path / "work")
+    app.state.sessions = SqliteSessionStore(engine)
+    app.state.skill_packs = SqliteSkillPackStore(engine)
+    with TestClient(app) as client:
+        yield Env(client, service, engine, clock, FakeMonotonic())
+
+
+def get(env: Env, path: str) -> Any:
+    response = env.client.get(path, headers=ADMIN)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def create_project(env: Env, name: str, **params: Any) -> Any:
+    return env.client.post(
+        "/api/projects", params={"sender": "u1", "name": name, **params}, headers=ADMIN
+    )
+
+
+def enroll_with_label(env: Env, name: str, label: str | None) -> Node:
+    key = Ed25519PrivateKey.generate()
+    body = env.enroll_body(env.issue_token(name), key, name)
+    if label is not None:
+        body["label"] = label
+    response = env.client.post("/api/open-workd/enroll", json=body)
+    assert response.status_code == 200, response.text
+    return Node(key, response.json()["node_id"])
+
+
+# ------------------------------------------------------------ 可用性规则(纯函数)
+@pytest.mark.parametrize(
+    ("state", "verdict", "revoked", "expected"),
+    [
+        ("running", "ready", False, Availability(AvailabilityStatus.available)),
+        ("running", "conditional", False, Availability(AvailabilityStatus.available)),
+        ("degraded", "ready", False, Availability(AvailabilityStatus.available, REASON_DEGRADED)),
+        ("waiting", "blocked", False,
+         Availability(AvailabilityStatus.readonly, REASON_ASSESSMENT_BLOCKED)),
+        ("running", "blocked", False,
+         Availability(AvailabilityStatus.readonly, REASON_ASSESSMENT_BLOCKED)),
+        ("stale", "ready", False, Availability(AvailabilityStatus.readonly, REASON_OFFLINE)),
+        ("disabled", "ready", False, Availability(AvailabilityStatus.readonly, REASON_OFFLINE)),
+        ("pending", None, False, Availability(AvailabilityStatus.readonly, REASON_PENDING)),
+        ("disabled", "ready", True, Availability(AvailabilityStatus.unassigned, REASON_REVOKED)),
+        ("running", "ready", True, Availability(AvailabilityStatus.unassigned, REASON_REVOKED)),
+        # 离线优先于评估未过:机器连不上时先告诉用户它离线
+        ("stale", "blocked", False, Availability(AvailabilityStatus.readonly, REASON_OFFLINE)),
+    ],
+)
+def test_should_follow_spec_17_3_when_computing_machine_availability(
+    state: str, verdict: str | None, revoked: bool, expected: Availability
+) -> None:
+    assert machine_availability(state, verdict, revoked) == expected
+
+
+@pytest.mark.parametrize(
+    ("cwd", "allowed"),
+    [
+        (WORK_DIR, True),
+        (f"{WORK_DIR}/proj/a", True),
+        (f"{WORK_DIR}/", True),
+        (f"{WORK_DIR}-other/x", False),
+        (f"{WORK_DIR}/../etc", False),
+        ("relative/path", False),
+        ("/srv", False),
+        ("D:\\work\\p1", False),
+    ],
+)
+def test_should_check_prefix_on_path_boundary_when_validating_posix_cwd(
+    cwd: str, allowed: bool
+) -> None:
+    assert cwd_within_work_dirs(cwd, [WORK_DIR]) is allowed
+
+
+def test_should_compare_windows_paths_case_insensitively_when_roots_are_drive_paths() -> None:
+    assert cwd_within_work_dirs("d:/Work/p1", ["D:\\work"]) is True
+    assert cwd_within_work_dirs("D:\\workshop", ["D:\\work"]) is False
+
+
+# ------------------------------------------------------------ 机器列表
+def test_should_put_server_first_with_hostname_when_listing_machines(env: Env) -> None:
+    env.enroll("n1")
+    machines = get(env, "/api/open-workd/machines")
+    server = machines[0]
+    assert (server["id"], server["kind"], server["name"], server["online"]) == (
+        "server", "server", SERVER_NAME, True)
+    assert server["availability"] == "available"
+    assert [m["name"] for m in machines[1:]] == ["n1"]
+
+
+def test_should_use_label_as_kind_and_default_remote_when_label_omitted(env: Env) -> None:
+    enroll_with_label(env, "mine", "local")
+    enroll_with_label(env, "box", None)
+    kinds = {m["name"]: m["kind"] for m in get(env, "/api/open-workd/machines")[1:]}
+    assert kinds == {"mine": "local", "box": "remote"}
+
+
+def test_should_count_projects_per_machine_when_listing(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        assert create_project(env, "srv").status_code == 200
+        assert create_project(
+            env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1").status_code == 200
+        assert create_project(
+            env, "r2", node_id=node.node_id, cwd=f"{WORK_DIR}/r2").status_code == 200
+    machines = get(env, "/api/open-workd/machines")
+    assert [(m["id"], m["project_count"]) for m in machines] == [
+        ("server", 1), (str(node.node_id), 2)]
+
+
+def test_should_expose_node_fields_when_listing_machines(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        item = get(env, "/api/open-workd/machines")[1]
+    assert (item["online"], item["state"], item["latest_verdict"], item["model_source"]) == (
+        True, "running", "ready", "gateway")
+    assert (item["os"], item["arch"], item["open_workd_version"]) == ("linux", "x64", "0.1.0")
+
+
+def test_should_require_admin_when_reading_machines(env: Env) -> None:
+    assert env.client.get("/api/open-workd/machines").status_code == 401
+
+
+# ------------------------------------------------------------ 机器详情
+def test_should_return_server_detail_without_assessment_when_id_is_server(env: Env) -> None:
+    create_project(env, "srv")
+    detail = get(env, "/api/open-workd/machines/server")
+    assert detail["assessment"] is None
+    assert [p["name"] for p in detail["projects"]] == ["srv"]
+
+
+def test_should_return_assessment_items_and_projects_when_node_detail(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        create_project(env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1")
+        detail = get(env, f"/api/open-workd/machines/{node.node_id}")
+    assert detail["assessment"]["verdict"] == "ready"
+    assert [i["id"] for i in detail["assessment"]["items"]] == ["node", "docker"]
+    assert [p["name"] for p in detail["projects"]] == ["r1"]
+
+
+def test_should_return_404_when_machine_unknown(env: Env) -> None:
+    assert env.client.get("/api/open-workd/machines/99", headers=ADMIN).status_code == 404
+    assert env.client.get("/api/open-workd/machines/nope", headers=ADMIN).status_code == 404
+
+
+# ------------------------------------------------------------ PATCH
+def patch(env: Env, node_id: int, body: dict[str, Any]) -> Any:
+    return env.client.patch(f"/api/open-workd/machines/{node_id}", json=body, headers=ADMIN)
+
+
+def test_should_update_name_and_label_when_patched(env: Env) -> None:
+    node = env.enroll("n1")
+    response = patch(env, node.node_id, {"name": "renamed", "label": "local"})
+    assert response.status_code == 200
+    assert (response.json()["name"], response.json()["kind"]) == ("renamed", "local")
+
+
+def test_should_return_409_when_patched_name_taken(env: Env) -> None:
+    env.enroll("n1")
+    other = env.enroll("n2")
+    assert patch(env, other.node_id, {"name": "n1"}).status_code == 409
+
+
+def test_should_return_422_when_patch_body_empty(env: Env) -> None:
+    node = env.enroll("n1")
+    assert patch(env, node.node_id, {}).status_code == 422
+
+
+def test_should_return_404_when_patching_unknown_node(env: Env) -> None:
+    assert patch(env, 99, {"name": "x"}).status_code == 404
+
+
+def test_should_persist_without_push_when_model_source_changed_offline(env: Env) -> None:
+    node = env.enroll("n1")
+    response = patch(env, node.node_id, {"model_source": "subscription"})
+    assert response.status_code == 200
+    assert response.json()["model_source"] == "subscription"
+
+
+def test_should_push_gov_configure_when_model_source_changed_online(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node) as ws:
+        outcome: dict[str, Any] = {}
+        worker = threading.Thread(
+            target=lambda: outcome.update(
+                response=patch(env, node.node_id, {"model_source": "subscription"})
+            )
+        )
+        worker.start()
+        request = ws.receive_json()
+        assert request["method"] == "gov.configure"
+        assert request["params"] == {"model_source": "subscription"}
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"], "result": {"ok": True}})
+        worker.join(timeout=5)
+    assert outcome["response"].status_code == 200
+    assert outcome["response"].json()["model_source"] == "subscription"
+
+
+def test_should_keep_old_model_source_when_node_rejects_configure(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node) as ws:
+        outcome: dict[str, Any] = {}
+        worker = threading.Thread(
+            target=lambda: outcome.update(
+                response=patch(env, node.node_id, {"model_source": "subscription"})
+            )
+        )
+        worker.start()
+        request = ws.receive_json()
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"],
+                      "error": {"code": -32602, "message": "nope"}})
+        worker.join(timeout=5)
+    assert outcome["response"].status_code == 502
+    assert get(env, f"/api/open-workd/machines/{node.node_id}")["model_source"] == "gateway"
+
+
+# ------------------------------------------------------------ 吊销
+def test_should_mark_revoked_without_push_when_node_offline(env: Env) -> None:
+    node = env.enroll("n1")
+    response = env.client.post(f"/api/open-workd/machines/{node.node_id}/revoke", headers=ADMIN)
+    assert response.status_code == 200
+    assert (response.json()["state"], response.json()["availability"]) == (
+        "disabled", "unassigned")
+
+
+def test_should_send_gov_revoke_then_mark_revoked_when_node_online(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node) as ws:
+        outcome: dict[str, Any] = {}
+        worker = threading.Thread(
+            target=lambda: outcome.update(response=env.client.post(
+                f"/api/open-workd/machines/{node.node_id}/revoke", headers=ADMIN))
+        )
+        worker.start()
+        request = ws.receive_json()
+        assert request["method"] == "gov.revoke"
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"], "result": {"ok": True}})
+        worker.join(timeout=5)
+    assert outcome["response"].status_code == 200
+    assert outcome["response"].json()["availability"] == "unassigned"
+
+
+def test_should_mark_revoked_when_node_returns_error_on_revoke(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node) as ws:
+        outcome: dict[str, Any] = {}
+        worker = threading.Thread(
+            target=lambda: outcome.update(response=env.client.post(
+                f"/api/open-workd/machines/{node.node_id}/revoke", headers=ADMIN))
+        )
+        worker.start()
+        request = ws.receive_json()
+        ws.send_json({"jsonrpc": "2.0", "id": request["id"],
+                      "error": {"code": -32603, "message": "boom"}})
+        worker.join(timeout=5)
+    assert outcome["response"].status_code == 200
+    assert outcome["response"].json()["state"] == "disabled"
+
+
+def test_should_report_project_unassigned_when_its_node_revoked(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        create_project(env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1")
+    env.client.post(f"/api/open-workd/machines/{node.node_id}/revoke", headers=ADMIN)
+    project = next(p for p in get(env, "/api/projects") if p["name"] == "r1")
+    assert project["node_id"] == node.node_id
+    assert project["machine"]["availability"] == "unassigned"
+
+
+def test_should_reject_handshake_when_node_revoked(env: Env) -> None:
+    node = env.enroll("n1")
+    env.client.post(f"/api/open-workd/machines/{node.node_id}/revoke", headers=ADMIN)
+    with env.connect(node) as ws:
+        assert ws.receive_json()["type"] == "rejected"
+
+
+def test_should_return_404_when_revoking_unknown_node(env: Env) -> None:
+    assert env.client.post("/api/open-workd/machines/99/revoke", headers=ADMIN).status_code == 404
+
+
+# ------------------------------------------------------------ hello 落库 work_dirs
+def test_should_persist_work_dirs_when_node_hello_reports_them(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR, "/data/x"]):
+        pass
+    stored = env.service._store.get_node(node.node_id)
+    assert stored is not None and stored.work_dirs == (WORK_DIR, "/data/x")
+
+
+# ------------------------------------------------------------ 项目
+def test_should_keep_server_project_behavior_when_node_id_omitted(env: Env) -> None:
+    response = create_project(env, "srv")
+    assert response.status_code == 200
+    project = response.json()["project"]
+    assert project["node_id"] is None
+    assert Path(project["cwd"]).is_dir()
+    listed = next(p for p in get(env, "/api/projects") if p["name"] == "srv")
+    assert listed["machine"]["id"] == "server"
+    assert listed["machine"]["availability"] == "available"
+
+
+def test_should_create_remote_project_when_cwd_in_whitelist_even_if_node_offline(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass  # 断开后离线,白名单仍在库里
+    response = create_project(env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1")
+    assert response.status_code == 200
+    assert response.json()["project"]["cwd"] == f"{WORK_DIR}/r1"
+    assert not Path(f"{WORK_DIR}/r1").exists()  # 控制面不建远端目录
+    listed = next(p for p in get(env, "/api/projects") if p["name"] == "r1")
+    assert listed["machine"]["availability"] == "readonly"
+    assert listed["machine"]["name"] == "n1"
+
+
+def test_should_return_422_when_remote_project_has_no_cwd(env: Env) -> None:
+    node = env.enroll("n1")
+    assert create_project(env, "r1", node_id=node.node_id).status_code == 422
+
+
+def test_should_return_422_when_cwd_outside_whitelist(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass
+    assert create_project(env, "r1", node_id=node.node_id, cwd="/etc").status_code == 422
+
+
+def test_should_return_422_when_node_never_reported_work_dirs(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node):
+        pass
+    response = create_project(env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1")
+    assert response.status_code == 422
+    assert "work_dirs" in response.json()["detail"]
+
+
+def test_should_return_404_when_binding_unknown_node(env: Env) -> None:
+    assert create_project(env, "r1", node_id=99, cwd=f"{WORK_DIR}/r1").status_code == 404
+
+
+def test_should_return_409_when_binding_revoked_node(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass
+    env.client.post(f"/api/open-workd/machines/{node.node_id}/revoke", headers=ADMIN)
+    assert create_project(
+        env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1").status_code == 409
+
+
+# ------------------------------------------------------------ 迁移 e021
+def alembic_cfg(db: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
+    monkeypatch.setenv("OGW_DB_PATH", str(db))
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
+    return cfg
+
+
+def seed_e020_schema(db: Path) -> None:
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE open_workd_node (id INTEGER PRIMARY KEY, name VARCHAR(128) NOT NULL UNIQUE,
+          public_key VARCHAR(64) NOT NULL, state VARCHAR(16) NOT NULL,
+          open_workd_version VARCHAR(64),
+          os VARCHAR(64), arch VARCHAR(64), node_runtime VARCHAR(64), last_heartbeat_at DATETIME,
+          created_at DATETIME NOT NULL, revoked_at DATETIME);
+        CREATE TABLE project (id INTEGER PRIMARY KEY AUTOINCREMENT, sender VARCHAR(64) NOT NULL,
+          name VARCHAR(32) NOT NULL, cwd VARCHAR(256) NOT NULL, executor VARCHAR(16) NOT NULL,
+          current_session_id INTEGER, langfuse_project_id VARCHAR(64),
+          observability_enabled INTEGER NOT NULL DEFAULT 0, created_at DATETIME NOT NULL,
+          UNIQUE (sender, name));
+        INSERT INTO project (sender, name, cwd, executor, created_at)
+          VALUES ('u', 'old', '/w/p1', 'local', '2026-01-01');
+        INSERT INTO open_workd_node (name, public_key, state, created_at)
+          VALUES ('n', 'k', 'running', '2026-01-01');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_should_add_columns_and_keep_existing_rows_when_upgrading_to_e021(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "m.sqlite"
+    seed_e020_schema(db)
+    cfg = alembic_cfg(db, monkeypatch)
+    command.stamp(cfg, "e020")
+    command.upgrade(cfg, "head")
+    conn = sqlite3.connect(db)
+    node = conn.execute(
+        "SELECT label, model_source, work_dirs_json FROM open_workd_node").fetchone()
+    project = conn.execute("SELECT name, node_id FROM project").fetchone()
+    foreign_keys = conn.execute("PRAGMA foreign_key_list(project)").fetchall()
+    conn.close()
+    assert node == ("remote", "gateway", None)
+    assert project == ("old", None)
+    assert [row[2] for row in foreign_keys] == ["open_workd_node"]
+
+
+def test_should_drop_added_columns_when_downgrading_from_e021(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "m.sqlite"
+    seed_e020_schema(db)
+    cfg = alembic_cfg(db, monkeypatch)
+    command.stamp(cfg, "e020")
+    command.upgrade(cfg, "e021")
+    command.downgrade(cfg, "e020")
+    inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
+    assert "node_id" not in {c["name"] for c in inspector.get_columns("project")}
+    assert "label" not in {c["name"] for c in inspector.get_columns("open_workd_node")}

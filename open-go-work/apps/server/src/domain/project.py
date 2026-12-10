@@ -18,3 +18,5 @@ class Project:
     # 项目级 Langfuse 观测(非必开能力):关联的 Langfuse 项目与开关
     langfuse_project_id: str | None = None
     observability_enabled: bool = False
+    # 归属节点(open_workd_node.id);None = 服务器。cwd 此时是节点上的绝对路径
+    node_id: int | None = None

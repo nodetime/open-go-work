@@ -5,5 +5,11 @@
 """
 from modules.open_workd.api.routes import router as open_workd_router  # noqa: F401
 from modules.open_workd.application.open_workd_service import OpenWorkdService  # noqa: F401
+from modules.open_workd.domain.node import (  # noqa: F401
+    CwdNotAllowed,
+    NodeNotFound,
+    NodeRevoked,
+    WorkDirsUnavailable,
+)
 from modules.open_workd.domain.protocol import HEARTBEAT_INTERVAL_SECONDS  # noqa: F401
 from modules.open_workd.infrastructure.open_workd_store import SqliteOpenWorkdStore  # noqa: F401

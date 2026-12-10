@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -14,7 +15,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from infrastructure.db_base import Base
-from modules.open_workd.domain.node import NodeNameTaken, NodeRecord, NodeSummary, TokenInvalid
+from modules.open_workd.domain.node import (
+    AssessmentRecord,
+    NodeNameTaken,
+    NodeRecord,
+    NodeSummary,
+    TokenInvalid,
+)
 
 STATE_PENDING = "pending"
 # 名称含 '#' 的值被协议名称正则禁止,吊销节点改名后不可能与新节点撞名
@@ -35,6 +42,12 @@ class OpenWorkdNodeRow(Base):
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(default=None)
     created_at: Mapped[datetime]
     revoked_at: Mapped[datetime | None] = mapped_column(default=None)
+    # e021:机器标签(local|remote)、模型来源(gateway|subscription)、hello 上报的工作目录白名单
+    label: Mapped[str] = mapped_column(String(16), default="remote", server_default="remote")
+    model_source: Mapped[str] = mapped_column(
+        String(16), default="gateway", server_default="gateway"
+    )
+    work_dirs_json: Mapped[str | None] = mapped_column(Text, default=None)
 
 
 class OpenWorkdEnrollTokenRow(Base):
@@ -74,6 +87,12 @@ def _required(value: datetime) -> datetime:
     return aware
 
 
+def _decode_work_dirs(raw: str | None) -> tuple[str, ...] | None:
+    if raw is None:
+        return None
+    return tuple(str(item) for item in json.loads(raw))
+
+
 def _to_record(row: OpenWorkdNodeRow) -> NodeRecord:
     return NodeRecord(
         id=row.id,
@@ -87,6 +106,9 @@ def _to_record(row: OpenWorkdNodeRow) -> NodeRecord:
         last_heartbeat_at=_aware(row.last_heartbeat_at),
         created_at=_required(row.created_at),
         revoked_at=_aware(row.revoked_at),
+        label=row.label,
+        model_source=row.model_source,
+        work_dirs=_decode_work_dirs(row.work_dirs_json),
     )
 
 
@@ -122,6 +144,7 @@ class SqliteOpenWorkdStore:
         items_json: str,
         checked_at: datetime,
         now: datetime,
+        label: str = "remote",
     ) -> int:
         with Session(self._engine) as session:
             # 条件 UPDATE 作为事务首写:并发下只有一个调用方能把 used_at 从 NULL 改掉,
@@ -140,7 +163,11 @@ class SqliteOpenWorkdStore:
                 raise TokenInvalid("enroll token missing, used or expired")
             self._release_revoked_name(session, name)
             node = OpenWorkdNodeRow(
-                name=name, public_key=public_key, state=STATE_PENDING, created_at=now
+                name=name,
+                public_key=public_key,
+                state=STATE_PENDING,
+                created_at=now,
+                label=label,
             )
             session.add(node)
             try:
@@ -180,6 +207,7 @@ class SqliteOpenWorkdStore:
         node_runtime: str,
         state: str,
         now: datetime,
+        work_dirs: list[str] | None = None,
     ) -> None:
         self._update_node(
             node_id,
@@ -189,6 +217,7 @@ class SqliteOpenWorkdStore:
             node_runtime=node_runtime,
             state=state,
             last_heartbeat_at=now,
+            work_dirs_json=None if work_dirs is None else json.dumps(work_dirs),
         )
 
     def mark_heartbeat(self, node_id: int, *, state: str, now: datetime) -> None:
@@ -219,6 +248,48 @@ class SqliteOpenWorkdStore:
                 )
             )
             session.commit()
+
+    def latest_assessment(self, node_id: int) -> AssessmentRecord | None:
+        with Session(self._engine) as session:
+            row = session.scalars(
+                select(OpenWorkdAssessmentRow)
+                .where(OpenWorkdAssessmentRow.node_id == node_id)
+                .order_by(OpenWorkdAssessmentRow.id.desc())
+                .limit(1)
+            ).first()
+            if row is None:
+                return None
+            return AssessmentRecord(_required(row.checked_at), row.verdict, row.items_json)
+
+    def update_node_settings(
+        self,
+        node_id: int,
+        *,
+        name: str | None = None,
+        label: str | None = None,
+        model_source: str | None = None,
+    ) -> None:
+        values = {
+            column: value
+            for column, value in (("name", name), ("label", label), ("model_source", model_source))
+            if value is not None
+        }
+        if not values:
+            return
+        with Session(self._engine) as session:
+            try:
+                session.execute(
+                    update(OpenWorkdNodeRow)
+                    .where(OpenWorkdNodeRow.id == node_id)
+                    .values(**values)
+                )
+                session.commit()
+            except IntegrityError as exc:
+                session.rollback()
+                raise NodeNameTaken(f"node name already in use: {name}") from exc
+
+    def mark_revoked(self, node_id: int, now: datetime) -> None:
+        self._update_node(node_id, revoked_at=now)
 
     def _update_node(self, node_id: int, **values: object) -> None:
         with Session(self._engine) as session:

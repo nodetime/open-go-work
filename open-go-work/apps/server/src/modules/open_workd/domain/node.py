@@ -32,6 +32,10 @@ class NodeRecord:
     last_heartbeat_at: datetime | None
     created_at: datetime
     revoked_at: datetime | None
+    label: str = "remote"
+    model_source: str = "gateway"
+    # 节点最近一次 node.hello 上报的工作目录白名单;None = 从未上报(旧节点)
+    work_dirs: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,15 @@ class NodeSummary:
 
     node: NodeRecord
     latest_verdict: str | None
+
+
+@dataclass(frozen=True)
+class AssessmentRecord:
+    """一次已落库的接管评估(items_json 是 assessment_items_json 的产物)。"""
+
+    checked_at: datetime
+    verdict: str
+    items_json: str
 
 
 class OpenWorkdError(Exception):
@@ -68,6 +81,18 @@ class InvalidPublicKey(OpenWorkdError):
 
 class NodeNotFound(OpenWorkdError):
     pass
+
+
+class NodeRevoked(OpenWorkdError):
+    """节点已吊销,不可再修改或绑定项目。"""
+
+
+class WorkDirsUnavailable(OpenWorkdError):
+    """节点从未上报工作目录白名单,无法校验项目 cwd。"""
+
+
+class CwdNotAllowed(OpenWorkdError):
+    """项目 cwd 不在节点工作目录白名单内。"""
 
 
 class NodeOffline(OpenWorkdError):

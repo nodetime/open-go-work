@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
+import socket
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, Final
@@ -14,22 +15,38 @@ from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry
 from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
 from modules.open_workd.application.stream_ack import StreamCursorBook
+from modules.open_workd.domain.machine import (
+    REASON_REVOKED,
+    SERVER_MACHINE_ID,
+    AvailabilityStatus,
+    MachineKind,
+    MachineRef,
+    cwd_within_work_dirs,
+    kind_of_label,
+    machine_availability,
+    server_availability,
+)
 from modules.open_workd.domain.node import (
     AssessmentBlocked,
+    AssessmentRecord,
+    CwdNotAllowed,
     DoctorFakeRejected,
     NodeNotFound,
     NodeOffline,
+    NodeRevoked,
     NodeSummary,
     OpenWorkdError,
     RpcRemoteError,
+    RpcTimeout,
     TokenInvalid,
+    WorkDirsUnavailable,
     assessment_items_json,
     compute_verdict,
     decode_public_key,
     has_doctor_fake_item,
     state_after_assessment,
 )
-from modules.open_workd.domain.ports import NodeConnection, OpenWorkdStore
+from modules.open_workd.domain.ports import ConnectionClosed, NodeConnection, OpenWorkdStore
 from modules.open_workd.domain.protocol import (
     ENROLL_TOKEN_TTL_SECONDS,
     STALE_AFTER_SECONDS,
@@ -38,7 +55,7 @@ from modules.open_workd.domain.protocol import (
     EnrollTokenResponse,
     NodeAssessResult,
 )
-from modules.open_workd.domain.protocol_gen import NodeState, Verdict
+from modules.open_workd.domain.protocol_gen import Label, NodeState, Verdict
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +64,11 @@ TOKEN_BYTES: Final = 32
 TOKEN_PREFIX: Final = "owt_"
 ASSESS_TIMEOUT_SECONDS: Final = 30.0
 METHOD_NODE_ASSESS: Final = "node.assess"
+METHOD_GOV_CONFIGURE: Final = "gov.configure"
+METHOD_GOV_REVOKE: Final = "gov.revoke"
+CONFIGURE_TIMEOUT_SECONDS: Final = 10.0
+REVOKE_TIMEOUT_SECONDS: Final = 10.0
+CLOSE_REVOKED: Final = 1008
 
 
 class AssessFailed(OpenWorkdError):
@@ -68,8 +90,11 @@ class OpenWorkdService:
         clock: Callable[[], datetime] = now_utc,
         assess_timeout: float = ASSESS_TIMEOUT_SECONDS,
         allow_doctor_fake: bool = False,
+        server_name: str | None = None,
     ) -> None:
         self._store = store
+        # 内置「服务器」机器的展示名:取主机名;测试可注入
+        self.server_name = server_name or socket.gethostname()
         self.registry = registry or ConnectionRegistry()
         self._stale_after = timedelta(seconds=stale_after_sec)
         self._clock = clock
@@ -115,6 +140,7 @@ class OpenWorkdService:
             assessment_items_json(request.assessment.items),
             request.assessment.checked_at,
             now,
+            (request.label or Label.remote).value,
         )
         logger.info("open-workd node enrolled: node_id=%s name=%s", node_id, request.name)
         return EnrollResponse(node_id=node_id, ws_path="/api/open-workd/ws")
@@ -126,22 +152,143 @@ class OpenWorkdService:
         吊销节点展示为 disabled。
         """
         now = self._clock()
-        result: list[tuple[NodeSummary, str, bool]] = []
-        for summary in self._store.list_nodes():
-            node = summary.node
-            beat = node.last_heartbeat_at
-            online = (
-                node.revoked_at is None
-                and self.registry.is_online(node.id)
-                and beat is not None
-                and now - beat <= self._stale_after
+        return [self._view(summary, now) for summary in self._store.list_nodes()]
+
+    def get_node_view(self, node_id: int) -> tuple[NodeSummary, str, bool]:
+        node = self._store.get_node(node_id)
+        if node is None:
+            raise NodeNotFound(f"node {node_id} not found")
+        return self._view(NodeSummary(node, self._store.latest_verdict(node_id)), self._clock())
+
+    def _view(self, summary: NodeSummary, now: datetime) -> tuple[NodeSummary, str, bool]:
+        node = summary.node
+        beat = node.last_heartbeat_at
+        online = (
+            node.revoked_at is None
+            and self.registry.is_online(node.id)
+            and beat is not None
+            and now - beat <= self._stale_after
+        )
+        if node.revoked_at is not None:
+            state = NodeState.disabled.value
+        else:
+            state = node.state if online else NodeState.stale.value
+        return summary, state, online
+
+    def latest_assessment(self, node_id: int) -> AssessmentRecord | None:
+        return self._store.latest_assessment(node_id)
+
+    def machine_ref(self, node_id: int | None) -> MachineRef:
+        """项目归属机器的展示快照;node_id 为空 = 服务器。"""
+        if node_id is None:
+            availability = server_availability()
+            return MachineRef(
+                id=SERVER_MACHINE_ID,
+                kind=MachineKind.server.value,
+                name=self.server_name,
+                online=True,
+                availability=availability.status.value,
+                reason=availability.reason,
             )
-            if node.revoked_at is not None:
-                state = NodeState.disabled.value
-            else:
-                state = node.state if online else NodeState.stale.value
-            result.append((summary, state, online))
-        return result
+        try:
+            summary, state, online = self.get_node_view(node_id)
+        except NodeNotFound:
+            # 悬空引用:按"无归属"处理,让前端引导重新指定机器
+            return MachineRef(
+                id=str(node_id),
+                kind=MachineKind.remote.value,
+                name=f"node-{node_id}",
+                online=False,
+                availability=AvailabilityStatus.unassigned.value,
+                reason=REASON_REVOKED,
+            )
+        node = summary.node
+        availability = machine_availability(
+            state, summary.latest_verdict, node.revoked_at is not None
+        )
+        return MachineRef(
+            id=str(node.id),
+            kind=kind_of_label(node.label).value,
+            name=node.name,
+            online=online,
+            availability=availability.status.value,
+            reason=availability.reason,
+        )
+
+    def validate_project_placement(self, node_id: int, cwd: str) -> None:
+        """远端项目建立前的闸门:节点存在且未吊销,cwd 在节点上报的工作目录白名单内。
+
+        白名单取 hello 时落库的值,节点离线也能校验;从未上报则拒绝并提示先在节点配置。
+        """
+        node = self._store.get_node(node_id)
+        if node is None:
+            raise NodeNotFound(f"node {node_id} not found")
+        if node.revoked_at is not None:
+            raise NodeRevoked(f"node {node_id} is revoked")
+        if not node.work_dirs:
+            raise WorkDirsUnavailable(
+                f"node {node.name} has not reported any work_dirs; configure them on the node first"
+            )
+        if not cwd_within_work_dirs(cwd, node.work_dirs):
+            raise CwdNotAllowed(f"cwd is outside the work_dirs of node {node.name}")
+
+    async def update_node(
+        self,
+        node_id: int,
+        *,
+        name: str | None = None,
+        label: str | None = None,
+        model_source: str | None = None,
+    ) -> None:
+        node = self._store.get_node(node_id)
+        if node is None:
+            raise NodeNotFound(f"node {node_id} not found")
+        if node.revoked_at is not None:
+            raise NodeRevoked(f"node {node_id} is revoked")
+        # 先下发再落库:节点拒绝或超时则库内保持旧值,不出现"库已改、节点没改"
+        if (
+            model_source is not None
+            and model_source != node.model_source
+            and self.registry.is_online(node_id)
+        ):
+            await self.registry.request(
+                node_id,
+                METHOD_GOV_CONFIGURE,
+                {"model_source": model_source},
+                CONFIGURE_TIMEOUT_SECONDS,
+            )
+        self._store.update_node_settings(
+            node_id, name=name, label=label, model_source=model_source
+        )
+        logger.info("open-workd node updated: node_id=%s", node_id)
+
+    async def revoke_node(self, node_id: int) -> None:
+        """在线先通知节点自毁凭据;无论回执如何都落库吊销(控制面的决定不依赖节点配合)。"""
+        node = self._store.get_node(node_id)
+        if node is None:
+            raise NodeNotFound(f"node {node_id} not found")
+        if node.revoked_at is not None:
+            return
+        if self.registry.is_online(node_id):
+            try:
+                await self.registry.request(
+                    node_id, METHOD_GOV_REVOKE, {}, REVOKE_TIMEOUT_SECONDS
+                )
+            except (NodeOffline, RpcTimeout, RpcRemoteError) as exc:
+                logger.warning(
+                    "open-workd revoke not acknowledged: node_id=%s reason=%s",
+                    node_id,
+                    type(exc).__name__,
+                )
+        self._store.mark_revoked(node_id, self._clock())
+        link = self.registry.get(node_id)
+        if link is not None:
+            # 已吊销的节点不应继续占着连接;重连会在握手被拒
+            try:
+                await link.close(CLOSE_REVOKED)
+            except ConnectionClosed:
+                logger.debug("open-workd node %s connection already closed", node_id)
+        logger.info("open-workd node revoked: node_id=%s", node_id)
 
     async def assess_node(self, node_id: int) -> NodeAssessResult:
         if self._store.get_node(node_id) is None:

@@ -1,0 +1,112 @@
+"""机器模型与项目可用性规则(纯 Python)。
+
+「机器」是用户视角的概念:服务器(控制面内置,恒可用)+ 已纳管的节点(本机 / 远端)。
+规则出处:设计文档 17.3「机器状态对项目的影响」。
+"""
+from __future__ import annotations
+
+import ntpath
+import posixpath
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, Final
+
+from modules.open_workd.domain.protocol_gen import Label, NodeState, Verdict
+
+# 服务器条目在机器列表里的固定 id(节点 id 是整数,不会冲突)
+SERVER_MACHINE_ID: Final = "server"
+
+_WINDOWS_DRIVE_PATH: Final = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+class MachineKind(StrEnum):
+    server = "server"
+    local = "local"
+    remote = "remote"
+
+
+class AvailabilityStatus(StrEnum):
+    available = "available"
+    readonly = "readonly"
+    unassigned = "unassigned"
+
+
+@dataclass(frozen=True)
+class Availability:
+    """reason 为空表示无需提示;available 带 reason 时是黄色提示(degraded)。"""
+
+    status: AvailabilityStatus
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class MachineRef:
+    """项目归属机器的展示快照:项目列表/详情附带,前端据 availability 禁用操作。"""
+
+    id: str
+    kind: str
+    name: str
+    online: bool
+    availability: str
+    reason: str
+
+
+AVAILABLE: Final = Availability(AvailabilityStatus.available)
+
+REASON_REVOKED: Final = "机器已吊销,请为项目重新指定机器"
+REASON_OFFLINE: Final = "机器离线,项目只读"
+REASON_PENDING: Final = "机器尚未完成接入,项目只读"
+REASON_ASSESSMENT_BLOCKED: Final = "机器接管评估未通过,项目只读;请按评估项修复后复检"
+REASON_DEGRADED: Final = "机器状态降级,项目可用但请留意"
+
+_OFFLINE_STATES = frozenset({NodeState.stale.value, NodeState.disabled.value})
+
+
+def kind_of_label(label: str) -> MachineKind:
+    return MachineKind.local if label == Label.local.value else MachineKind.remote
+
+
+def machine_availability(state: str, verdict: str | None, revoked: bool) -> Availability:
+    """state 取展示态(离线节点已是 stale)。判定顺序即严重度:吊销 > 离线 > 评估未过 > 降级。"""
+    if revoked:
+        return Availability(AvailabilityStatus.unassigned, REASON_REVOKED)
+    if state in _OFFLINE_STATES:
+        return Availability(AvailabilityStatus.readonly, REASON_OFFLINE)
+    if state == NodeState.pending.value:
+        return Availability(AvailabilityStatus.readonly, REASON_PENDING)
+    if state == NodeState.waiting.value or verdict == Verdict.blocked.value:
+        return Availability(AvailabilityStatus.readonly, REASON_ASSESSMENT_BLOCKED)
+    if state == NodeState.degraded.value:
+        return Availability(AvailabilityStatus.available, REASON_DEGRADED)
+    return AVAILABLE
+
+
+def server_availability() -> Availability:
+    return AVAILABLE
+
+
+def cwd_within_work_dirs(cwd: str, work_dirs: Sequence[str]) -> bool:
+    """cwd 须是节点上的绝对路径,且落在某个白名单目录内(含白名单目录本身)。
+
+    按路径形态选 Windows / POSIX 语义;先 normpath 消去 `..`,防止用 `/ok/../etc` 越界。
+    """
+    return any(_is_within(cwd, root) for root in work_dirs)
+
+
+def _is_within(cwd: str, root: str) -> bool:
+    path_mod: Any
+    if _WINDOWS_DRIVE_PATH.match(cwd) and _WINDOWS_DRIVE_PATH.match(root):
+        path_mod = ntpath
+    elif cwd.startswith("/") and root.startswith("/"):
+        path_mod = posixpath
+    else:
+        return False
+    normalized_cwd: str = path_mod.normcase(path_mod.normpath(cwd))
+    normalized_root: str = path_mod.normcase(path_mod.normpath(root))
+    if normalized_cwd == normalized_root:
+        return True
+    separator: str = path_mod.sep
+    prefix = normalized_root if normalized_root.endswith(separator) else normalized_root + separator
+    return normalized_cwd.startswith(prefix)

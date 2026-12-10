@@ -107,6 +107,9 @@ class ProjectRow(Base):
         String(64), default=None)
     observability_enabled: Mapped[int] = mapped_column(
         default=0, server_default="0")
+    # e021:归属节点,空 = 服务器。迁移里带 FK;ORM 不声明 FK,避免本表的
+    # create_all 依赖 open_workd 域表先入 metadata(同 current_session_id 的取舍)
+    node_id: Mapped[int | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
 
@@ -200,7 +203,11 @@ class SqliteProjectStore:
                 return p
         return mine[0]
 
-    def create(self, sender: str, name: str) -> Project:
+    def create(
+        self, sender: str, name: str, *, node_id: int | None = None, cwd: str | None = None
+    ) -> Project:
+        if node_id is not None:
+            return self._create_on_node(sender, name, node_id, cwd)
         with Session(self._engine) as session:
             row = ProjectRow(sender=sender, name=name, cwd="pending")
             session.add(row)
@@ -214,6 +221,18 @@ class SqliteProjectStore:
         from infrastructure.project_layout import seed_project_layout
         seed_project_layout(self._work_root / f"p{pid}", name)
         return Project(id=pid, sender=sender, name=name, cwd=cwd)
+
+    def _create_on_node(
+        self, sender: str, name: str, node_id: int, cwd: str | None
+    ) -> Project:
+        """远端项目:cwd 是节点上的路径(由调用方按白名单校验过),控制面不建目录、不播种三流。"""
+        if not cwd:
+            raise ValueError("cwd is required when node_id is set")
+        with Session(self._engine) as session:
+            row = ProjectRow(sender=sender, name=name, cwd=cwd, node_id=node_id)
+            session.add(row)
+            session.commit()
+            return self._to_domain(row)
 
     def find_by_name(self, sender: str, name: str) -> Project | None:
         with Session(self._engine) as session:
@@ -268,7 +287,8 @@ class SqliteProjectStore:
         return Project(id=r.id, sender=r.sender, name=r.name, cwd=r.cwd,
                        executor=r.executor,
                        langfuse_project_id=r.langfuse_project_id,
-                       observability_enabled=bool(r.observability_enabled))
+                       observability_enabled=bool(r.observability_enabled),
+                       node_id=r.node_id)
 
     def get_of(self, project_id: int) -> Project | None:
         with Session(self._engine) as session:
