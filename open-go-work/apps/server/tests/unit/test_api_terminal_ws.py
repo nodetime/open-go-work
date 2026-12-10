@@ -109,8 +109,8 @@ def test_WS鉴权双轨_session_cookie可进_空凭证拒(tmp_path):
     """2026-12-11 用户实报:session 登录后 localStorage 无 key,终端 WS
     单轨(只认首条消息 key)必拒。双轨修复:握手携带 ogw_session cookie
     (superadmin)等价放行;key 与 cookie 都无 → unauthorized。"""
-    from infrastructure.db_base import Base
     import infrastructure.repositories  # noqa: F401 -- 注册 Row
+    from infrastructure.db_base import Base
     from infrastructure.tenant_store import SqliteTenantStore
 
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
@@ -130,23 +130,26 @@ def test_WS鉴权双轨_session_cookie可进_空凭证拒(tmp_path):
     # 1) cookie 轨:key 空,靠 ogw_session cookie 进(注意 key 双轨在
     #    admin_key 为空串时仅放行回环——TestClient client.host 是 testclient
     #    字符串,非回环,空 key 必拒 → cookie 是唯一通路,正好测它)
-    with TestClient(app, cookies={"ogw_session": token}) as no_ck:
-        with no_ck.websocket_connect("/ws/terminal/1") as ws:
-            ws.send_text(_auth(key=""))
-            m = json.loads(ws.receive_text())
-            assert m["type"] == "replay"  # 进来了(cookie 生效)
+    with (
+        TestClient(app, cookies={"ogw_session": token}) as no_ck,
+        no_ck.websocket_connect("/ws/terminal/1") as ws,
+    ):
+        ws.send_text(_auth(key=""))
+        m = json.loads(ws.receive_text())
+        assert m["type"] == "replay"  # 进来了(cookie 生效)
     # 2) 无 cookie 且 key 空 → unauthorized
-    with TestClient(app) as c2:
-        with c2.websocket_connect("/ws/terminal/1") as ws:
-            ws.send_text(_auth(key=""))
-            m = json.loads(ws.receive_text())
-            assert m == {"type": "error", "detail": "unauthorized"}
+    with TestClient(app) as c2, c2.websocket_connect("/ws/terminal/1") as ws:
+        ws.send_text(_auth(key=""))
+        m = json.loads(ws.receive_text())
+        assert m == {"type": "error", "detail": "unauthorized"}
     # 3) cookie 有但非超管 → 拒(不因有 session 就放行)
     plain = store.create_user(username="muggle", password="p2")
     t2 = store.open_session(plain.id)
-    with TestClient(app, cookies={"ogw_session": t2}) as c3:
-        with c3.websocket_connect("/ws/terminal/1") as ws:
-            ws.send_text(_auth(key=""))
-            m = json.loads(ws.receive_text())
-            assert m == {"type": "error", "detail": "unauthorized"}
+    with (
+        TestClient(app, cookies={"ogw_session": t2}) as c3,
+        c3.websocket_connect("/ws/terminal/1") as ws,
+    ):
+        ws.send_text(_auth(key=""))
+        m = json.loads(ws.receive_text())
+        assert m == {"type": "error", "detail": "unauthorized"}
     store.close_session(token)

@@ -131,7 +131,6 @@ def test_端点透传via字段(tmp_path):
 def test_解读模型名兜底_空claude_model用默认alias(tmp_path, monkeypatch):
     """2026-12-11 实报:旧 .env 裸 CLAUDE_MODEL 读不到(env 前缀 OGW_)→
     空模型名发网关被 litellm 回 401。端点须兜底到模型表默认 alias。"""
-    from api.routers import ops
     src_model = None
     # 打桩 interpret:捕获收到的 model
     class Ch:
@@ -145,6 +144,7 @@ def test_解读模型名兜底_空claude_model用默认alias(tmp_path, monkeypat
             return "中文解读"
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from api.routes import router
     from config import Settings
 
@@ -166,8 +166,12 @@ def test_解读模型名兜底_空claude_model用默认alias(tmp_path, monkeypat
     class M:
         def list_all(self):
             class E:
-                alias = "glm-5.4"; enabled = True; is_default = 1
-                base_url = ""; api_key = ""; litellm_model = ""
+                alias = "glm-5.4"
+                enabled = True
+                is_default = 1
+                base_url = ""
+                api_key = ""
+                litellm_model = ""
             return [E()]
     app.state.gateway = GW()
     app.state.models = M()
