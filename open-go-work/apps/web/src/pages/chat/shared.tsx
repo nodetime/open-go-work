@@ -1226,6 +1226,11 @@ export function InputResizeBar({
       aria-orientation="horizontal"
       title="拖动调输入框高度(双击复位)"
       onPointerDown={(e) => {
+        // 指针类型门(2026-12-11 手机实报修复):触摸/触笔不吃把手——
+        // 通栏把手横在屏幕下半部,恰是拇指上滑起点区,触摸一旦 down 就被
+        // pointer capture 劫持整个手势:输入框被拖到 500px、消息区被挤
+        // 没、触顶加载永不触发。把手只认鼠标(桌面显式拖拽)。
+        if (e.pointerType !== "mouse") return
         e.currentTarget.setPointerCapture(e.pointerId)
         const el = textareaRef.current
         start.current = { y: e.clientY, h: baseH ?? el?.offsetHeight ?? 96, min: el?.offsetHeight ?? 96 }
