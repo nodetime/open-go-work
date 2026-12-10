@@ -2168,6 +2168,104 @@ async def _ws_tick_pump(websocket: WebSocket, state: State, session_id: int) -> 
         _ws_live_ticks -= 1
 
 
+# ---- 全局枢纽 WS(/ws/hub,2026-12-11 网络 20 倍)--------------------------
+HUB_TICK_SEC = 2.0  # 全局状态(status/im/approvals)变化不频繁:2s 探针够
+
+_hub_live_ticks = 0  # 在途 tick 计数:测试断言断开即归零(无泄漏任务)
+_hub_log = logging.getLogger(__name__)
+
+
+def _hub_fingerprint(a: State) -> tuple:
+    """便宜指纹(全内存读,无锁竞争压力小的路径):status 稳定字段 + IM
+    在途 + 审批队列 id。排除 uptime 类单调字段,防每拍都推;内容不带——
+    前端收到通知自己拉(HTTP 拉,同构复用),推送只是「变了」这一件事。
+    """
+    st = a.bridge.status()
+    lanes = getattr(a, "im_lanes", None)
+    running = lanes.snapshot() if lanes else []
+    try:
+        approval_ids = tuple(item.get("id") for item in a.approvals.list(None))
+    except Exception:
+        approval_ids = ()
+    return (
+        st.get("state"),
+        st.get("logged_in"),
+        st.get("qrcode_url"),
+        st.get("last_error"),
+        st.get("last_message_at"),
+        tuple(sorted((st.get("stats") or {}).items())),
+        st.get("queue_size"),
+        tuple((r.get("sender"), r.get("running")) for r in running),
+        approval_ids,
+    )
+
+
+@router.websocket("/ws/hub")
+async def ws_hub(websocket: WebSocket) -> None:
+    """全局枢纽通知:status / im-busy / approvals 任一指纹变化即推
+    {"type":"hub"}(不带数据)。前端各轮询点收到后立即拉一拍,对账轮询
+    从秒级拉长到 60s——轮询降为兜底,WS 成为主通道。
+
+    鉴权与 /ws/events 同款首条消息(type=auth,key),但不绑 session;
+    生命周期(双泵/断开收口)同款。
+    """
+    await websocket.accept()
+    try:
+        raw = await asyncio.wait_for(
+            websocket.receive_text(), timeout=WS_AUTH_TIMEOUT)
+        parsed = json.loads(raw)
+    except (TimeoutError, WebSocketDisconnect, ValueError):
+        parsed = None
+    auth = parsed if isinstance(parsed, dict) else {}
+    settings = websocket.app.state.settings
+    host = websocket.client.host if websocket.client else ""
+    if (
+        auth.get("type") != "auth"
+        or not ws_auth_accepted(
+            websocket.app, settings, str(auth.get("key") or ""), host, websocket.cookies)
+    ):
+        await websocket.send_json({"type": "error", "detail": "unauthorized"})
+        await websocket.close(code=1008)
+        return
+    async with anyio.create_task_group() as tg:
+
+        async def _read() -> None:
+            await _ws_read_pump(websocket)
+            tg.cancel_scope.cancel()
+
+        async def _hub_tick() -> None:
+            await _hub_tick_pump(websocket, websocket.app.state)
+            tg.cancel_scope.cancel()
+
+        tg.start_soon(_read)
+        tg.start_soon(_hub_tick)
+
+
+async def _hub_tick_pump(websocket: WebSocket, a: State) -> None:
+    """枢纽出站泵:指纹变了才推 hub 通知;25s 应用 ping 同 /ws/events。"""
+    global _hub_live_ticks
+    _hub_live_ticks += 1
+    try:
+        last: tuple | None = None
+        ping_at = time.monotonic()
+        while True:
+            fp = await asyncio.to_thread(_hub_fingerprint, a)
+            if fp != last:
+                await websocket.send_json({"type": "hub"})
+                last = fp
+            now = time.monotonic()
+            if now - ping_at >= WS_PING_SEC:
+                await websocket.send_json({"type": "ping"})
+                ping_at = now
+            await asyncio.sleep(HUB_TICK_SEC)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        _hub_log.warning("hub tick pump exited", exc_info=True)
+    finally:
+        _hub_live_ticks -= 1
+
+
 # ---- ADR-015 项目终端 WS(/ws/terminal/{project_id})----------------------
 TERM_OUT_FLUSH_SEC = 0.04  # output 合并窗:终端手感(比 P2 推送的 250ms 密)
 _term_ws = logging.getLogger(__name__)

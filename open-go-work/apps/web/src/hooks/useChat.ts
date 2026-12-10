@@ -2,6 +2,7 @@
  *  会话/轮次加载与 5s 轮询、busy 派生、im-busy、planMode、发送/方案流、
  *  附件暂存与上传、指令面板、模型切换、锚定 adopt……两版 UI 只做渲染,
  *  禁止复制逻辑。 */
+import { onHubChange } from "@/hooks/useHubSocket"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   ChangeEvent as ReactChangeEvent,
@@ -114,19 +115,16 @@ export function useChat({
         })
         .catch(() => {})
     tick()
-    // 2026-12-11 网络瘦身:页面隐藏整跳;平台闲(im 无任务且无活轮)时
-    // 每 5 拍才真发(=15s 兜底,微信通道手感靠忙时 3s + 事件驱动)
-    let n = 0
-    const idle = () =>
-      !imBusyRef.current && !turnsRef.current.some((t) => t.executing || t.queued)
+    // 2026-12-11 网络 20 倍:/ws/hub 指纹(im 在途)变化即推,这里收到
+    // 立即拉——轮询退位 60s 对账兜底(隐藏仍整跳)
     const t = setInterval(() => {
-      if (document.hidden) return
-      if (idle() && ++n % 5 !== 0) return
-      tick()
-    }, 3000)
+      if (!document.hidden) tick()
+    }, 60000)
+    const offHub = onHubChange(tick)
     return () => {
       alive = false
       clearInterval(t)
+      offHub()
     }
   }, [])
   // CC 长链接状态(ADR-004 池的观察口):5s 心跳,切会话即换锚重拉。声明在 busy
@@ -613,12 +611,12 @@ export function useChat({
     const tick = () => fetchCcLink(cc).then((l) => alive && setCcLink(l)).catch(() => {})
     ccTickRef.current = tick
     tick()
-    // 2026-12-11 网络瘦身:隐藏整跳;WS 推送健康时每 6 拍才真发(=30s 兜底;
-    // 发送收场的手动 ccTickRef 立刷不受影响)
+    // 2026-12-11 网络 20 倍:隐藏整跳;WS 推送健康时 60s 对账(收场的手动
+    // ccTickRef 立刷不受影响,忙时变化由收场路径自行对齐)
     let n = 0
     const t = setInterval(() => {
       if (document.hidden) return
-      if (wsSlowPollRef.current && ++n % 6 !== 0) return
+      if (wsSlowPollRef.current && ++n % 12 !== 0) return
       tick()
     }, 5000)
     return () => {

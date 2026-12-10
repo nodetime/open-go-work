@@ -23,10 +23,11 @@ export function useSessionResources(sessionId: number | null) {
         .catch(() => {}) // 401 由全局轮询兜底;瞬时失败保旧值
     }
     tick()
-    // 2026-12-11 网络瘦身:页面隐藏整跳(资源采样只在看的时候跑)
+    // 2026-12-11 网络瘦身:页面隐藏整跳;弹层开着 2s(实时看 CPU/内存),
+    // 关着 60s 对账(没有人在看)
     timer.current = window.setInterval(() => {
       if (!document.hidden) tick()
-    }, open ? 2000 : 10000)
+    }, open ? 2000 : 60000)
     return () => {
       alive = false
       window.clearInterval(timer.current)

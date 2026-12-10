@@ -14,10 +14,10 @@ export function useVitals(): Vitals | null {
         .then((d) => d && setV(d))
         .catch(() => {})
     tick()
-    // 30s:OSS 探针后端还有 300s 缓存;页面隐藏整跳(2026-12-11 网络瘦身)
+    // 120s:OSS 探针后端还有 300s 缓存,前端再快也是旧值;隐藏整跳
     const t = setInterval(() => {
       if (!document.hidden) tick()
-    }, 30000)
+    }, 120000)
     return () => clearInterval(t)
   }, [])
   return v

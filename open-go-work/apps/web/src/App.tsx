@@ -6,6 +6,7 @@ import { Sheet } from "@/components/Sheet"
 import { ProjectTree } from "@/components/ProjectTree"
 import { NewProjectDialog } from "@/components/NewProjectCard"
 import { panelHandleCls, usePanelWidth } from "@/hooks/usePanelWidth"
+import { onHubChange, useHubSocket } from "@/hooks/useHubSocket"
 import { ProjectsPage } from "@/pages/ProjectsPage"
 // 低频视图按需加载(2026-12-11 首屏瘦身):首访才拉 chunk,保活/memo 机制
 // 不变;recharts(用量图表)随设置页出主 chunk,聊天首屏不再背它
@@ -149,11 +150,11 @@ export default function App() {
       })
   }, [])
 
+  // 枢纽 WS(2026-12-11 网络 20 倍):status/projects/messages 的主通道变
+  // 事件驱动——后端指纹一变就推,这里收到立即拉;轮询退位 60s 对账兜底
+  useHubSocket()
   useEffect(() => {
     load()
-    // 2026-12-11 网络瘦身:5s→10s(status/projects 变化慢);页面隐藏整跳
-    // (后台标签不再持续打接口),回前台立即补拍;messages 只在消息视图
-    // 访问过后才随轮(其他视图白拉全量记录+投递回执)
     const tick = () => {
       if (document.hidden) return
       if (visitedRef.current.has("messages")) {
@@ -170,11 +171,13 @@ export default function App() {
           })
       }
     }
-    const timer = setInterval(tick, 10000)
+    const timer = setInterval(tick, 60000)
     const onVis = () => { if (!document.hidden) tick() }
+    const offHub = onHubChange(tick)
     document.addEventListener("visibilitychange", onVis)
     return () => {
       clearInterval(timer)
+      offHub()
       document.removeEventListener("visibilitychange", onVis)
     }
   }, [load])

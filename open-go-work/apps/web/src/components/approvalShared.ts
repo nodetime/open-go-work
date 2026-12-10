@@ -6,6 +6,7 @@
  * 3s 轮询与 ccLink 同节奏;空队列由 UI 决定整卡不出场。
  */
 import { useCallback, useEffect, useRef, useState } from "react"
+import { onHubChange } from "@/hooks/useHubSocket"
 import {
   decideApproval,
   listApprovals,
@@ -55,15 +56,16 @@ export function useApprovalQueue(sessionId?: string | null) {
 
   useEffect(() => {
     load()
-    // 2026-12-11 网络瘦身:页面隐藏整跳(审批卡只在看着时刷新);
-    // 无待审批项时降 12s 兜底(有项保持 3s——裁决手感优先)
-    let n = 0
+    // 2026-12-11 网络 20 倍:/ws/hub 指纹(审批队列 id)变化即推,这里收到
+    // 立即拉——轮询退位 60s 对账(隐藏仍整跳;裁决后的刷新由 decide 自调)
     const t = window.setInterval(() => {
-      if (document.hidden) return
-      if (itemsRef.current.length === 0 && ++n % 4 !== 0) return
-      load()
-    }, 3000)
-    return () => window.clearInterval(t)
+      if (!document.hidden) load()
+    }, 60000)
+    const offHub = onHubChange(load)
+    return () => {
+      window.clearInterval(t)
+      offHub()
+    }
   }, [load])
 
   /** 裁决:allow / deny / answer(代答,message 为用户选择);失败亮 msg。 */
