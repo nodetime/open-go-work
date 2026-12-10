@@ -19,6 +19,7 @@ import {
   readKeyPair,
   saveEnrollment,
   savePendingEnrollment,
+  tokenSha256,
   writePrivateKey,
   type GeneratedKeyPair,
   type PendingEnrollment,
@@ -34,7 +35,8 @@ const ENROLL_PATH = "/api/open-workd/enroll";
 const ENROLL_TIMEOUT_MS = 15_000;
 const HTTP_OK = 200;
 const HTTP_UNAUTHORIZED = 401;
-// Statuses where the control plane checked the token first and committed nothing: safe to discard the key.
+// Statuses where the control plane refused this request. Committed nothing for THIS token; whether an earlier,
+// lost request committed is only ruled out when it used the same token (the server checks the token first).
 const EXPLICIT_REJECTIONS: ReadonlySet<number> = new Set([HTTP_UNAUTHORIZED, 409, 422]);
 const KEPT_FOR_RETRY = "the node key and pending enrollment are kept; re-run `open-workd enroll` with the same --server and --name to retry with the same identity";
 
@@ -127,9 +129,9 @@ function startPoint(layout: NodeLayout, db: DatabaseSync, serverUrl: string, nam
 }
 
 /** Fresh: marker first, then the key, so a crash in between leaves a marker without key, which the next run discards. */
-function createPendingKey(layout: NodeLayout, db: DatabaseSync, serverUrl: string, name: string): GeneratedKeyPair {
+function createPendingKey(layout: NodeLayout, db: DatabaseSync, pending: Omit<PendingEnrollment, "public_key">): GeneratedKeyPair {
   const pair = generateKeyPair();
-  savePendingEnrollment(db, { server_url: serverUrl, name, public_key: pair.publicKeyBase64 });
+  savePendingEnrollment(db, { ...pending, public_key: pair.publicKeyBase64 });
   try {
     writePrivateKey(layout, pair.privateKey);
   } catch (error) {
@@ -200,7 +202,8 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
     }
 
     const resumed = start.kind === "resume";
-    const pair = resumed ? readKeyPair(layout) : createPendingKey(layout, db, serverUrl, name);
+    const tokenHash = tokenSha256(token);
+    const pair = resumed ? readKeyPair(layout) : createPendingKey(layout, db, { server_url: serverUrl, name, token_sha256: tokenHash });
     if (resumed && pair.publicKeyBase64 !== start.pending.public_key) {
       // Sending a different key than the lost request did would register a second identity under one name.
       writeError("enroll failed: the key file does not match the pending enrollment; ask an admin to check the node list, then `open-workd reset --yes`\n");
@@ -235,13 +238,14 @@ export async function runEnrollCommand(args: string[], deps: EnrollDeps = {}): P
       return EXIT_ENROLL_FAILED;
     }
 
-    if (resumed && outcome.status === HTTP_UNAUTHORIZED) {
-      // Our own earlier, lost request may have consumed this token: the key may already be a registered node's identity.
+    // Only a same-token 409/422 proves the earlier attempt committed nothing. A 401, or any refusal of a new token,
+    // leaves open that our own lost request registered this key, so it must survive.
+    if (resumed && (outcome.status === HTTP_UNAUTHORIZED || tokenHash !== start.pending.token_sha256)) {
       writeError(
         `enroll failed: ${outcome.message}\n` +
-          "an earlier attempt from this machine may already have been accepted and used up this token, so the node key and pending enrollment are kept.\n" +
+          "an earlier attempt from this machine may already have been accepted, so the node key and pending enrollment are kept.\n" +
           `ask an admin to check the node list for "${name}": if it is absent, issue a new token and re-run enroll with it; ` +
-          "if it is present, the admin must decide whether to keep it (do not reset this machine) or revoke it and issue a new token\n",
+          "if it is present, the admin decides whether to keep it (do not reset this machine) or revoke it, then issue a new token and retry\n",
       );
       return EXIT_ENROLL_FAILED;
     }

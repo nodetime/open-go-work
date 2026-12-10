@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -20,8 +20,9 @@ export const KV_WS_PATH = "ws_path";
 export const KV_PENDING_ENROLL = "pending_enroll";
 const IDENTITY_KV_KEYS = [KV_NODE_ID, KV_SERVER_URL, KV_NAME, KV_PUBLIC_KEY, KV_WS_PATH, KV_PENDING_ENROLL] as const;
 
-// Never holds the token: a pending enrollment is retried with whatever token the operator passes next.
-const PendingEnrollmentSchema = z.object({ server_url: z.string(), name: z.string(), public_key: z.string() });
+// Never holds the token itself, only its sha256: a retry with the same token proves a 409/422 means "not committed",
+// while a retry with a different token says nothing about whether the first request was committed.
+const PendingEnrollmentSchema = z.object({ server_url: z.string(), name: z.string(), public_key: z.string(), token_sha256: z.string() });
 export type PendingEnrollment = z.infer<typeof PendingEnrollmentSchema>;
 
 export interface GeneratedKeyPair {
@@ -69,6 +70,18 @@ export function writePrivateKey(layout: NodeLayout, privateKey: KeyObject): void
   // "wx": never overwrite an existing key; mode on create avoids a window with wider permissions.
   writeFileSync(path, privateKey.export({ format: "pem", type: "pkcs8" }), { mode: KEY_FILE_MODE, flag: "wx" });
   chmodSync(path, KEY_FILE_MODE);
+}
+
+const FINGERPRINT_HEX_CHARS = 16;
+
+export function tokenSha256(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+/** Short display form of a public key, for comparing against the node list without printing the whole key. */
+export function publicKeyFingerprint(publicKeyBase64: string): string {
+  const digest = createHash("sha256").update(Buffer.from(publicKeyBase64, "base64")).digest("hex");
+  return `sha256:${digest.slice(0, FINGERPRINT_HEX_CHARS)}`;
 }
 
 export function getPendingEnrollment(db: DatabaseSync): PendingEnrollment | undefined {

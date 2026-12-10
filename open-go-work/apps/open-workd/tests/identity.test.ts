@@ -3,11 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { verify } from "node:crypto";
+import { createHash, verify } from "node:crypto";
 import { authPayload } from "@ogw/open-workd-protocol";
 import { runEnrollCommand } from "../src/identity/enroll.ts";
 import { runResetCommand, runStatusCommand } from "../src/identity/status.ts";
-import { generateKeyPair, getPendingEnrollment, keyFilePath, publicKeyFromBase64, signAuth, type PendingEnrollment } from "../src/identity/keys.ts";
+import { generateKeyPair, getPendingEnrollment, keyFilePath, publicKeyFingerprint, publicKeyFromBase64, signAuth, type PendingEnrollment } from "../src/identity/keys.ts";
 import { ensureLayout, resolveHome } from "../src/paths.ts";
 import { openDatabase } from "../src/store/db.ts";
 import { getKv } from "../src/store/repos.ts";
@@ -35,8 +35,11 @@ interface EnrollContext {
   err: string[];
 }
 
-function enroll(ctx: EnrollContext, probeOptions = {}, options: { fetchImpl?: typeof fetch; name?: string } = {}): Promise<number> {
-  return runEnrollCommand(["--server", ctx.server, "--token", SECRET_TOKEN, "--name", options.name ?? "box-1", "--work-dir", ctx.home], {
+const OTHER_TOKEN = "tok-second-value";
+const sha256Hex = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+function enroll(ctx: EnrollContext, probeOptions = {}, options: { fetchImpl?: typeof fetch; name?: string; token?: string } = {}): Promise<number> {
+  return runEnrollCommand(["--server", ctx.server, "--token", options.token ?? SECRET_TOKEN, "--name", options.name ?? "box-1", "--work-dir", ctx.home], {
     probe: fakeProbe({ now: Date.now(), ...probeOptions }),
     env: { OPEN_WORKD_HOME: ctx.home },
     fetchImpl: options.fetchImpl,
@@ -199,7 +202,7 @@ test("should keep the key and pending enrollment when the server accepted but th
     assert.deepEqual(localState(ctx.home), {
       keyExists: true,
       nodeId: undefined,
-      pending: { server_url: ctx.server, name: "box-1", public_key: ctx.plane.publicKeyBase64 },
+      pending: { server_url: ctx.server, name: "box-1", public_key: ctx.plane.publicKeyBase64, token_sha256: sha256Hex(SECRET_TOKEN) },
     });
     assert.match(ctx.err.join(""), /outcome unknown[\s\S]*kept/);
     assert.equal(ctx.err.join("").includes(SECRET_TOKEN), false);
@@ -263,5 +266,46 @@ test("should refuse a different name while an earlier enrollment is unresolved",
     assert.equal(await enroll(ctx, {}, { name: "box-2" }), 1);
     assert.equal(ctx.plane.enrollRequests.length, 0);
     assert.match(ctx.err.join(""), /unresolved enrollment for name "box-1"/);
+  });
+});
+
+test("should keep the key when a resumed enrollment with a different token is answered 409", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: replyLost }), 3);
+    ctx.plane.enrollBehavior = { status: 409, body: { detail: "name taken" } };
+    assert.equal(await enroll(ctx, {}, { token: OTHER_TOKEN }), 3);
+    const state = localState(ctx.home);
+    assert.deepEqual({ keyExists: state.keyExists, pendingKey: state.pending?.public_key }, { keyExists: true, pendingKey: ctx.plane.publicKeyBase64 });
+    assert.match(ctx.err.join(""), /admin[\s\S]*node list/);
+  });
+});
+
+test("should clean up when a resumed enrollment with the same token is answered 409", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: unreachable }), 3);
+    ctx.plane.enrollBehavior = { status: 409, body: { detail: "name taken" } };
+    assert.equal(await enroll(ctx), 3);
+    assert.deepEqual(localState(ctx.home), { keyExists: false, nodeId: undefined, pending: undefined });
+  });
+});
+
+test("should show the pending enrollment when status runs before an unresolved enrollment finishes", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: unreachable }), 3);
+    const pendingKey = localState(ctx.home).pending?.public_key ?? "";
+    const out: string[] = [];
+    const deps = { env: { OPEN_WORKD_HOME: ctx.home }, write: (t: string) => void out.push(t), writeError: (t: string) => void out.push(t) };
+    assert.equal(runStatusCommand([], deps), 1);
+    assert.match(out.join(""), new RegExp(`pending enrollment: server=${ctx.server} name=box-1 public_key=${publicKeyFingerprint(pendingKey)}`));
+  });
+});
+
+test("should tell the operator to have an admin check the node list when reset discards a pending enrollment", async () => {
+  await withEnrollment(async (ctx) => {
+    assert.equal(await enroll(ctx, {}, { fetchImpl: replyLost }), 3);
+    const out: string[] = [];
+    assert.equal(runResetCommand(["--yes"], { env: { OPEN_WORKD_HOME: ctx.home }, write: (t) => void out.push(t), writeError: (t) => void out.push(t) }), 0);
+    assert.match(out.join(""), /pending enrollment[\s\S]*admin[\s\S]*node list/);
+    assert.deepEqual(localState(ctx.home), { keyExists: false, nodeId: undefined, pending: undefined });
   });
 });

@@ -268,6 +268,17 @@ test("should keep only the newest three backups when backing up repeatedly", () 
   assert.equal(kept.includes(oldest!), false);
 });
 
+test("should leave no partial file and keep every good backup when a backup fails", () => {
+  const db = openDatabase(dbPath);
+  for (let round = 0; round < BACKUPS_KEPT; round++) backupDatabase(db, dbPath, 1, 2);
+  const before = backups();
+  db.exec("BEGIN"); // VACUUM cannot run inside a transaction: a deterministic mid-backup failure
+  assert.throws(() => backupDatabase(db, dbPath, 1, 2), /backup .* failed/);
+  db.exec("ROLLBACK");
+  db.close();
+  assert.deepEqual(backups(), before);
+});
+
 test("should refuse with the delete and re-enroll hint when the database has the legacy schema_migrations layout", () => {
   createLegacyDatabase();
   assert.throws(

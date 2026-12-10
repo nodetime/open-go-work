@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { openDatabase } from "../store/db.ts";
 import { getKv, latestAssessment, listChannelCursors } from "../store/repos.ts";
-import { identityExists, KV_NAME, KV_NODE_ID, KV_SERVER_URL, removeIdentity } from "./keys.ts";
+import { getPendingEnrollment, identityExists, KV_NAME, KV_NODE_ID, KV_SERVER_URL, publicKeyFingerprint, removeIdentity, type PendingEnrollment } from "./keys.ts";
 
 export const EXIT_OK = 0;
 export const EXIT_USAGE = 1;
@@ -37,6 +37,11 @@ export function runStatusCommand(args: string[], deps: SimpleCommandDeps = {}): 
   try {
     const nodeId = getKv(db, KV_NODE_ID);
     if (nodeId === undefined) {
+      const pending = getPendingEnrollment(db);
+      if (pending) {
+        write(`${describePending(pending)}\nre-run \`open-workd enroll\` with the same --server and --name to finish it\n`);
+        return EXIT_NOT_ENROLLED;
+      }
       writeError("not enrolled; run `open-workd enroll` first\n");
       return EXIT_NOT_ENROLLED;
     }
@@ -75,10 +80,22 @@ export function runResetCommand(args: string[], deps: SimpleCommandDeps = {}): n
   const db = openDatabase(layout.dbFile);
   try {
     const existed = identityExists(layout, db);
+    const pending = getPendingEnrollment(db);
     removeIdentity(layout, db);
     write(existed ? "identity removed\n" : "no identity found; nothing to remove\n");
+    if (pending) {
+      // The control plane may have registered this key before the reply was lost; that node is now orphaned.
+      write(
+        `${describePending(pending)} was discarded; the control plane may already have registered it, ` +
+          "so ask an admin to check the node list and revoke it if present\n",
+      );
+    }
     return EXIT_OK;
   } finally {
     db.close();
   }
+}
+
+function describePending(pending: PendingEnrollment): string {
+  return `pending enrollment: server=${pending.server_url} name=${pending.name} public_key=${publicKeyFingerprint(pending.public_key)}`;
 }
