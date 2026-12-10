@@ -67,7 +67,7 @@ python3 .claude/skills/open-go-work-deploy/scripts/preflight.py --server   # 开
 |---|---|---|
 | uv | 0.11+ | Python 依赖与解释器管理 |
 | Python | 3.12+ | 不用装:uv 自动下载;系统 python3 只用来跑部署脚本 |
-| Node.js | 22.12+ | Vite 8 与前端测试的硬性要求 |
+| Node.js | 24+ | 前端构建、open-workd 节点原生跑 TypeScript 的硬性要求 |
 | Claude Code CLI | 2.1+ | 智能体执行核心 |
 | Git | 2.0+ | |
 | Docker | `docker compose` 可用 | 当前用户无需 sudo 即能跑 `docker info` |
@@ -82,8 +82,8 @@ python3 .claude/skills/open-go-work-deploy/scripts/preflight.py --server   # 开
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh          # uv,装到 ~/.local/bin
-nvm install 22                                            # Node.js(先装 nvm:https://github.com/nvm-sh/nvm)
-nvm alias default 22                                      # 从旧版本升级时必须,否则新开的 shell 仍是旧 Node
+nvm install 24                                            # Node.js(先装 nvm:https://github.com/nvm-sh/nvm)
+nvm alias default 24                                      # 从旧版本升级时必须,否则新开的 shell 仍是旧 Node
 npm install -g @anthropic-ai/claude-code                  # Claude Code;Node 换大版本后要重装
 sudo loginctl enable-linger "$USER"                       # 服务器:退出登录不停、开机自启(需 sudo,先问用户)
 ```

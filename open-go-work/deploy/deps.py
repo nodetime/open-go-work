@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """依赖前置检查与自动安装(幂等)——所有部署动作的第 0 步。
 
-检查项:python3 ≥3.12 / uv / node 22(nvm) / claude CLI。
+检查项:python3 ≥3.12 / uv / node 24(nvm) / claude CLI。
 缺什么装什么;已装跳过;--check 只报告不安装(体检口径,doctor 复用)。
 用法:python3 deploy/deps.py [--check]
 """
@@ -69,10 +69,10 @@ def ensure_node() -> str:
     if nb and (Path(nb) / "node").exists():
         ok(f"node 已装:{nb}")
         return nb
-    step("装 Node 22(nvm 用户级;一条命令内 source+install,免二次跑)")
+    step("装 Node 24(nvm 用户级;一条命令内 source+install,免二次跑)")
     run(["sh", "-c",
          "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash "
-         "&& export NVM_DIR=\"$HOME/.nvm\" && . \"$NVM_DIR/nvm.sh\" && nvm install 22"])
+         "&& export NVM_DIR=\"$HOME/.nvm\" && . \"$NVM_DIR/nvm.sh\" && nvm install 24"])
     nb = detect_node_bin()
     if not nb:
         warn("nvm 安装后未探测到 node:请重跑本脚本(幂等会接着走)")
@@ -102,7 +102,7 @@ def main() -> None:
     ensure_python()
     step("② uv")
     ensure_uv() if not (DRY or check_only) else (ok(detect_uv()) if detect_uv() else warn("uv 缺失"))
-    step("③ node 22(nvm)")
+    step("③ node 24(nvm)")
     ensure_node() if not (DRY or check_only) else (ok(detect_node_bin()) if detect_node_bin() else warn("node 缺失"))
     step("④ claude CLI")
     ensure_claude() if not (DRY or check_only) else (ok(detect_claude()) if detect_claude() else warn("claude CLI 缺失"))

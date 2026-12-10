@@ -48,6 +48,19 @@ def journal_tail(n: int = 25) -> str:
         return "(journalctl 不可用)"
 
 
+def node_bundle() -> None:
+    """构建节点运行包(一键接入用)。只告警不拦发版:它不是应用启动的前提。
+
+    不走 run():run 失败时 sys.exit,会把整个发版终止。"""
+    step("④c 节点运行包(一键接入用;失败只告警)")
+    try:
+        subprocess.run(
+            [sys.executable, str(Path(__file__).resolve().parent / "node_bundle.py")], check=True,
+        )
+    except (subprocess.CalledProcessError, OSError) as error:
+        warn(f"节点运行包未构建,一键接入暂不可用(手动接入不受影响): {error}")
+
+
 def migrate() -> None:
     step("⑤ 数据库迁移(alembic upgrade head——schema 先于新代码就位)")
     run(["uv", "run", "alembic", "upgrade", "head"], check=True, cwd=str(SERVER))
@@ -192,6 +205,7 @@ def main() -> None:
         check=True, cwd=str(SERVER))
     step("④ 前端构建")
     run(["npm", "run", "build", "--prefix", str(WEB)], check=True)
+    node_bundle()
     migrate()
     step("⑥a 等在途任务排空(重启会打断在跑的 CC 轮)")
     if wait_idle():

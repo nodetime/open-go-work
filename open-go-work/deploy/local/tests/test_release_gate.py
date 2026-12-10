@@ -35,6 +35,21 @@ def test_should_read_platform_packs_from_runner_source_when_smoke_checking() -> 
         assert skills and all((p / "SKILL.md").is_file() for p in skills), name
 
 
+def test_should_not_abort_release_when_node_bundle_build_fails(monkeypatch) -> None:
+    """节点运行包只服务一键接入:构建失败只告警,不能拦住发版。"""
+    import subprocess
+
+    def boom(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise subprocess.CalledProcessError(1, "node_bundle")
+
+    # 不能经 update.run:它失败时 sys.exit,会把发版整个终止
+    monkeypatch.setattr(update.subprocess, "run", boom)
+    warnings: list[str] = []
+    monkeypatch.setattr(update, "warn", warnings.append)
+    update.node_bundle()
+    assert warnings, "构建失败应当告警"
+
+
 def test_should_return_true_when_lanes_become_idle(monkeypatch) -> None:
     answers = iter([{"busy": True, "running": [{"running": True}]}, {"busy": False, "running": []}])
     monkeypatch.setattr(update, "http_json", lambda *a, **k: next(answers))

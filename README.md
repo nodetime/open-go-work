@@ -19,7 +19,7 @@ IM(微信 iLink 已通,飞书/钉钉在路)+ Web 工作台,背后是同一群云
 |---|---|---|
 | uv | 0.11+ | Python 依赖与解释器管理 |
 | Python | 3.12+ | 服务运行时。**无需手动安装**:由 uv 自动下载;机器上已有 3.12+ 会直接复用 |
-| Node.js | 22.12+ | 前端构建、Claude Code 运行时(Vite 8 与前端测试的硬性要求) |
+| Node.js | 24+ | 前端构建、open-workd 节点、Claude Code 运行时(节点原生跑 TypeScript 的硬性要求) |
 | Claude Code CLI | 2.1+ | 智能体执行核心 |
 | Git | 2.0+ | 项目导入与 git 操作 |
 | Docker(含 Compose v2) | `docker compose` 可用 | 模型网关:LiteLLM + PostgreSQL 两个容器 |
@@ -31,8 +31,8 @@ IM(微信 iLink 已通,飞书/钉钉在路)+ Web 工作台,背后是同一群云
 # uv(装完重开终端)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Node.js 22(推荐用 nvm 管理:https://github.com/nvm-sh/nvm)
-nvm install 22
+# Node.js 24(推荐用 nvm 管理:https://github.com/nvm-sh/nvm)
+nvm install 24
 
 # Claude Code CLI
 npm install -g @anthropic-ai/claude-code

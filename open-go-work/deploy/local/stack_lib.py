@@ -34,9 +34,11 @@ MIN_PYTHON = (3, 12)  # apps/server/pyproject.toml requires-python
 REQUIREMENTS: tuple[Requirement, ...] = (
     Requirement("uv", (0, 11), "Python 依赖与解释器管理(自动提供 Python 3.12)",
                 "curl -LsSf https://astral.sh/uv/install.sh | sh"),
-    # Vite 8 要求 ^20.19 || >=22.12;前端测试的 --experimental-strip-types 要求 22.6+
-    Requirement("node", (22, 12), "前端构建与 Claude Code 运行时",
-                "nvm install 22"),
+    # Node 24 是全仓统一基线(前端、CI、open-workd 节点同一个大版本):
+    # 节点用类型剥离原生跑 .ts、依赖稳定的 node:sqlite;Vite 8 在 24 上同样满足。
+    # 只写大版本 (24,) 以表示「24 及以上」,文档里显示为 24+。
+    Requirement("node", (24,), "前端构建、open-workd 节点与 Claude Code 运行时",
+                "nvm install 24"),
     Requirement("claude", (2, 1), "智能体执行核心(Claude Code CLI)",
                 "npm install -g @anthropic-ai/claude-code"),
     Requirement("git", (2, 0), "项目导入与 git 操作",

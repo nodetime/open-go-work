@@ -225,6 +225,14 @@ def cmd_setup(args: argparse.Namespace) -> None:
     else:
         passed("apps/web/dist 已存在(前端改了用 ./ogw up --rebuild 或 --dev)")
 
+    step("节点运行包(一键接入用,失败只告警)")
+    # 幂等:源码摘要没变就直接复用上次产物。它不是应用启动的前提,所以不用 run() 的 sys.exit
+    built = subprocess.run([sys.executable, str(PROJECT / "deploy" / "node_bundle.py")], check=False)
+    if built.returncode == 0:
+        passed("节点运行包就绪(或本机不支持构建,已跳过)")
+    else:
+        warn("节点运行包未构建,一键接入暂不可用;手动接入不受影响")
+
     step("网关镜像")
     # 只在本地缺镜像时拉:无条件 pull 每次都要连 registry 核对,慢网络下白等几分钟
     images = compose("config", "--images", capture=True).split()
