@@ -7,10 +7,26 @@ on:
   pull_request:
     branches: [main, "release/**"]
 
+# 最小权限:CI 只需要读代码。需要写权限(发 release、评论 PR)的任务再单独声明。
+permissions:
+  contents: read
+
+# 同一个 PR 反复推送时,取消还在跑的旧任务,省排队和费用。
+# main、release 分支与 tag 的构建不取消:每个提交都要有完整的结果可查。
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # ---------------------------------------------------------------------------
+  # 后端:静态检查 + 单元/集成测试(不含端到端)。
+  # 端到端要起真实进程、慢且对时序敏感,放在下面的 backend-e2e 里和本任务并行跑,
+  # 这样一次 PR 的总耗时取两者中较长的,而不是相加。
+  # ---------------------------------------------------------------------------
   backend:
-    name: 后端静态检查 + 测试(ruff / mypy / pytest)
+    name: 后端静态检查 + 测试(ruff / mypy / pytest 并行)
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # 防止测试卡死时占满 6 小时的默认上限
     defaults:
       run:
         working-directory: open-go-work/apps/server
@@ -19,18 +35,11 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - name: 同步依赖(dev 组 + gateway extra,与发版同参)
-        run: uv sync --group dev --extra gateway
-      # open-workd 端到端测试要起真实节点进程(Node 24 原生跑 .ts),无 Node 时该测试会 skip
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: 安装 open-workd 节点依赖(端到端测试用,协议包经 file 依赖一并安装)
-        working-directory: open-go-work/packages/open-workd-protocol
-        run: npm ci
-      - name: 安装 open-workd 节点依赖
-        working-directory: open-go-work/apps/open-workd
-        run: npm ci
+          enable-cache: true # 缓存 uv 下载的依赖,命中后同步依赖只要几秒
+          cache-dependency-glob: open-go-work/apps/server/uv.lock
+      # --locked:uv.lock 与 pyproject.toml 不一致就直接失败,避免 CI 悄悄装了和本地不同的版本
+      - name: 同步依赖(dev 组 + gateway extra,与发版同参,按锁文件严格安装)
+        run: uv sync --locked --group dev --extra gateway
       - name: 配置 git 身份(git 全链路测试需要 author)
         run: |
           git config --global user.email "ci@nodetime.dev"
@@ -39,16 +48,65 @@ jobs:
         run: uv run ruff check src tests
       - name: mypy(类型检查,domain strict)
         run: uv run mypy src
-      - name: pytest(全量)
-        run: uv run pytest -q
+      # -n auto:按 runner 的 CPU 数并行(pytest-xdist)。端到端已在 pyproject 里默认排除
+      # (addopts = -m 'not e2e'),由 backend-e2e 单独跑。
+      - name: pytest(单元 + 集成,并行)
+        run: uv run pytest -q -n auto
       - name: 部署脚本(ruff + 单测:含根 README「环境要求」与检查清单一致性)
         run: |
           uv run ruff check --line-length 120 ../../deploy/local
           uv run pytest ../../deploy/local/tests -c /dev/null -q
 
+  # ---------------------------------------------------------------------------
+  # 后端端到端:真实控制面 + 真实 open-workd 节点进程 + 进程内 SSH 服务端(一键接入)。
+  # 必须串行(不加 -n):这些用例对时序敏感,并行抢 CPU 会造成假失败。
+  # ---------------------------------------------------------------------------
+  backend-e2e:
+    name: 后端端到端(open-workd 节点 / SSH 一键接入)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: open-go-work/apps/server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: open-go-work/apps/server/uv.lock
+      - name: 同步依赖(dev 组 + gateway extra,按锁文件严格安装)
+        run: uv sync --locked --group dev --extra gateway
+      # 节点要用 Node 24 原生跑 .ts(类型剥离);版本与项目统一基线一致
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            open-go-work/packages/open-workd-protocol/package-lock.json
+            open-go-work/apps/open-workd/package-lock.json
+      # 先装协议包再装节点:节点经 file 依赖引用协议包。
+      # node-pty 需要现场编译(Linux 没有预编译产物),ubuntu-latest 自带 make / g++ / python3。
+      - name: 安装协议包依赖
+        working-directory: open-go-work/packages/open-workd-protocol
+        run: npm ci
+      - name: 安装节点依赖(含编译 node-pty;一键接入的运行包会复制这份 node_modules)
+        working-directory: open-go-work/apps/open-workd
+        run: npm ci
+      - name: 配置 git 身份(远端项目的 git 链路测试需要 author)
+        run: |
+          git config --global user.email "ci@nodetime.dev"
+          git config --global user.name "ci"
+      - name: pytest(只跑端到端,串行)
+        run: uv run pytest -q -m e2e
+
+  # ---------------------------------------------------------------------------
+  # 前端:类型检查 + 构建 + 单测。Node 24 是全仓统一基线。
+  # ---------------------------------------------------------------------------
   frontend:
     name: 前端构建 + 测试(tsc / vite / node --test)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: open-go-work/apps/web
@@ -56,7 +114,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: open-go-work/apps/web/package-lock.json
       - name: 安装依赖(npm ci 锁定语义)
@@ -66,9 +124,13 @@ jobs:
       - name: 单测(node --test)
         run: npm test
 
+  # ---------------------------------------------------------------------------
+  # open-workd:协议包 + 节点(类型检查 / lint / 单测)。
+  # ---------------------------------------------------------------------------
   open-workd:
     name: open-workd 协议包 + 节点(tsc / oxlint / node --test)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: open-go-work/packages/open-workd-protocol
