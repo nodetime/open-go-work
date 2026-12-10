@@ -23,3 +23,14 @@ def test_should_accept_stale_threshold_when_exactly_minimum() -> None:
 
 def test_should_accept_default_stale_threshold() -> None:
     assert Settings(_env_file=None).open_workd_stale_after_sec >= MIN_STALE_AFTER_SEC
+
+
+def test_should_default_tunnel_upstream_overrides_to_empty() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.open_workd_tunnel_gateway_url == ""
+    assert settings.open_workd_tunnel_approvals_url == ""
+
+
+def test_should_read_tunnel_gateway_url_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OGW_OPEN_WORKD_TUNNEL_GATEWAY_URL", "http://127.0.0.1:9")
+    assert Settings(_env_file=None).open_workd_tunnel_gateway_url == "http://127.0.0.1:9"

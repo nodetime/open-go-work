@@ -6,6 +6,8 @@ import { runDoctor } from "../doctor/run.ts";
 import { loadIdentity } from "../identity/keys.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { StreamLog } from "../streams/stream-log.ts";
+import { TunnelProxy } from "../tunnel/proxy.ts";
+import { clearTunnelPort, writeTunnelPort } from "../tunnel/state.ts";
 import { openDatabase } from "../store/db.ts";
 import { latestAssessment } from "../store/repos.ts";
 import { readConfig } from "./node-config.ts";
@@ -39,6 +41,7 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
   ensureLayout(layout);
   const db = openDatabase(layout.dbFile);
   const streams = new StreamLog(db, layout.streamsDir);
+  let tunnelStop: (() => Promise<void>) | undefined;
   try {
     const identity = loadIdentity(layout, db);
     if (!identity) {
@@ -47,6 +50,13 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
     }
     // Appends are only safe after recovery; do it before the link can serve stream.resume.
     streams.recover();
+    const tunnel = new TunnelProxy({ log });
+    const tunnelPort = await tunnel.start(readConfig(layout).tunnel_port ?? 0);
+    writeTunnelPort(layout, tunnelPort);
+    tunnelStop = async () => {
+      clearTunnelPort(layout);
+      await tunnel.stop();
+    };
     const probe = createSystemProbe();
     const link = new ControlLink({
       identity,
@@ -60,12 +70,14 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
         return parsed?.success ? parsed.data : undefined;
       },
       openWorkdVersion: readVersion(),
+      tunnel,
       timing: deps.timing,
       log,
     });
     deps.onReady?.(() => link.stop());
     return await link.run();
   } finally {
+    await tunnelStop?.();
     // Close flushes pending stream writes before the DB goes away.
     streams.close();
     db.close();

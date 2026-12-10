@@ -22,6 +22,7 @@ import type { NodeIdentity } from "../identity/keys.ts";
 import { signAuth } from "../identity/keys.ts";
 import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";
+import type { TunnelProxy } from "../tunnel/proxy.ts";
 import { nodeCapabilities } from "../doctor/fake.ts";
 import { getReceipt, putReceipt } from "../store/repos.ts";
 import { backoffDelayMs, type BackoffOptions } from "./backoff.ts";
@@ -75,6 +76,8 @@ export interface ControlLinkOptions {
   /** Most recent stored assessment; node.hello falls back to assess() when absent. */
   latestAssessment: () => Assessment | undefined;
   openWorkdVersion?: string;
+  /** Loopback capability tunnel; attached to each established session and detached when it ends. */
+  tunnel?: TunnelProxy;
   timing?: Partial<ControlLinkTiming>;
   now?: () => number;
   /** Waits out a backoff delay; resolves early (without error) when the signal aborts. */
@@ -226,6 +229,7 @@ export class ControlLink {
           clearTimeout(timer);
         }
         this.activeSocket = undefined;
+        this.options.tunnel?.detach();
         // Nothing can answer on a closed socket; fail waiters now instead of leaking them forever.
         for (const pending of pendingResponses.values()) pending.reject(new ConnectionClosedError());
         pendingResponses.clear();
@@ -284,6 +288,15 @@ export class ControlLink {
           throw new Error("unexpected hello response");
         }
         established = true;
+        this.options.tunnel?.attach({
+          request: async (method, params) => {
+            const reply = await request(method, params);
+            const success = SuccessResponseSchema.safeParse(reply);
+            if (success.success) return success.data.result;
+            const failure = ErrorResponseSchema.safeParse(reply);
+            throw new Error(failure.success ? `${method} refused (${failure.data.error.code})` : `unexpected ${method} response`);
+          },
+        });
         this.startHeartbeat(timers, sendQuietly, assessment);
       };
 
@@ -333,6 +346,11 @@ export class ControlLink {
       };
 
       const onNotification = (method: string, params: unknown): void => {
+        if (method === "tunnel.chunk" || method === "tunnel.end") {
+          if (method === "tunnel.chunk") this.options.tunnel?.handleChunk(params);
+          else this.options.tunnel?.handleEnd(params);
+          return;
+        }
         if (method !== "stream.ack") {
           this.log(`ignoring unknown notification ${method}`);
           return;

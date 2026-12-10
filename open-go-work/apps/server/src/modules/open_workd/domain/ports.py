@@ -1,6 +1,7 @@
 """open-workd 域端口:传输连接与仓储的抽象(infrastructure/api 实现)。"""
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 from typing import Protocol
 
@@ -82,3 +83,26 @@ class OpenWorkdStore(Protocol):
         ...
 
     def mark_revoked(self, node_id: int, now: datetime) -> None: ...
+
+
+class TunnelUpstreamError(Exception):
+    """上游(网关/审批接口)不可达或流中断;消息不得带请求体与凭据。"""
+
+
+class UpstreamResponse(Protocol):
+    status: int
+    headers: Mapping[str, str]
+
+    def chunks(self) -> AsyncIterator[bytes]:
+        """按到达顺序逐块产出;中途失败抛 TunnelUpstreamError。"""
+        ...
+
+    async def aclose(self) -> None: ...
+
+
+class TunnelUpstream(Protocol):
+    async def send(
+        self, method: str, url: str, headers: Mapping[str, str], body: bytes
+    ) -> UpstreamResponse:
+        """发出请求并在收到响应头后返回(响应体仍未读);连不上抛 TunnelUpstreamError。"""
+        ...

@@ -11,7 +11,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry, NodeLink
 from modules.open_workd.application.rpc import (
+    ERROR_INTERNAL,
     ERROR_INVALID_PARAMS,
     ERROR_INVALID_REQUEST,
     ERROR_METHOD_NOT_FOUND,
@@ -31,6 +32,7 @@ from modules.open_workd.application.rpc import (
     encode_success,
 )
 from modules.open_workd.application.stream_ack import ChannelAckState, StreamCursorBook
+from modules.open_workd.application.tunnel_service import TunnelService
 from modules.open_workd.domain.handshake import MS_PER_SECOND, HandshakeRejected, verify_auth
 from modules.open_workd.domain.node import (
     NODE_REPORTABLE_STATES,
@@ -40,7 +42,12 @@ from modules.open_workd.domain.node import (
     compute_verdict,
     has_doctor_fake_item,
 )
-from modules.open_workd.domain.ports import ConnectionClosed, NodeConnection, OpenWorkdStore
+from modules.open_workd.domain.ports import (
+    ConnectionClosed,
+    NodeConnection,
+    OpenWorkdStore,
+    TunnelUpstreamError,
+)
 from modules.open_workd.domain.protocol import (
     DOCTOR_FAKE_CAPABILITY,
     ERROR_ASSESSMENT_NOT_PASSED,
@@ -60,6 +67,10 @@ from modules.open_workd.domain.protocol import (
     StreamAckParams,
     StreamResumeParams,
     StreamResumeResult,
+    TunnelChunkParams,
+    TunnelEndParams,
+    TunnelRequestParams,
+    TunnelRequestResult,
 )
 from modules.open_workd.domain.protocol_gen import (
     ErrorResponse,
@@ -79,6 +90,10 @@ ACK_INTERVAL_SECONDS = 1.0
 RESUME_TIMEOUT_SECONDS = 300.0
 METHOD_STREAM_RESUME = "stream.resume"
 METHOD_NODE_HELLO = "node.hello"
+METHOD_TUNNEL_REQUEST = "tunnel.request"
+METHOD_TUNNEL_CHUNK = "tunnel.chunk"
+METHOD_TUNNEL_END = "tunnel.end"
+TUNNEL_UPSTREAM_ERROR = "upstream_error"
 STATE_RUNNING = "running"
 STATE_WAITING = "waiting"
 REJECT_MESSAGE = "authentication failed"
@@ -129,6 +144,7 @@ class NodeSessionHandler:
         *,
         allow_doctor_fake: bool = False,
         cursors: StreamCursorBook | None = None,
+        tunnel: TunnelService | None = None,
     ) -> None:
         self._store = store
         self._registry = registry
@@ -137,6 +153,7 @@ class NodeSessionHandler:
         self._clock = clock
         self._monotonic = monotonic
         self._allow_doctor_fake = allow_doctor_fake
+        self._tunnel = tunnel
         self._handlers: dict[str, Handler] = {
             METHOD_NODE_HELLO: NodeSessionHandler._on_hello,
             "node.heartbeat": NodeSessionHandler._on_heartbeat,
@@ -231,6 +248,14 @@ class NodeSessionHandler:
                 raise RpcFailure(
                     ERROR_INVALID_REQUEST, "node.hello required before other methods", close=True
                 )
+            if (
+                isinstance(message, Request)
+                and message.method == METHOD_TUNNEL_REQUEST
+                and self._tunnel is not None
+            ):
+                # 隧道请求会长时间占用(SSE/long-poll),必须脱离 RPC 循环,否则阻塞心跳与其他请求
+                self._spawn(ctx, self._serve_tunnel(ctx, message))
+                return True
             if handler is None:
                 raise RpcFailure(ERROR_METHOD_NOT_FOUND, f"method not found: {message.method}")
             result = await handler(self, ctx, message.params)
@@ -345,6 +370,70 @@ class NodeSessionHandler:
             self._channel_state(ctx, reported.channel)
             if reported.max_seq > after_seq:
                 ctx.pending_resumes.append((reported.channel, after_seq))
+
+    @staticmethod
+    def _spawn(ctx: _Context, coro: Coroutine[Any, Any, None]) -> None:
+        task = asyncio.create_task(coro)
+        ctx.background.add(task)
+        task.add_done_callback(ctx.background.discard)
+
+    async def _serve_tunnel(self, ctx: _Context, request: Request) -> None:
+        """应答 -> 逐块 tunnel.chunk -> tunnel.end;连接断开时本任务被取消,finally 关闭上游。"""
+        assert self._tunnel is not None
+        link = ctx.link
+        try:
+            params = TunnelRequestParams.model_validate(request.params)
+        except ValidationError as exc:
+            await self._send_quietly(
+                link,
+                encode_error(
+                    request.id,
+                    ERROR_INVALID_PARAMS,
+                    f"invalid params: {exc.error_count()} error(s)",
+                ),
+            )
+            return
+        try:
+            stream = await self._tunnel.open(link.node_id, params)
+        except Exception:
+            # 兜底:任何未预期失败都要让节点尽快得到应答,而不是挂到超时
+            logger.exception("open-workd node %s tunnel open failed", link.node_id)
+            await self._send_quietly(
+                link, encode_error(request.id, ERROR_INTERNAL, "tunnel internal error")
+            )
+            return
+        try:
+            result = TunnelRequestResult(status=stream.status, headers=stream.headers)
+            await link.send_text(encode_success(request.id, result.model_dump(mode="json")))
+            seq = 0
+            error: str | None = None
+            try:
+                async for data in stream.chunks:
+                    chunk = TunnelChunkParams(
+                        stream_id=params.stream_id,
+                        seq=seq,
+                        data_base64=base64.b64encode(data).decode(),
+                    )
+                    await link.send_text(
+                        encode_notification(METHOD_TUNNEL_CHUNK, chunk.model_dump(mode="json"))
+                    )
+                    seq += 1
+            except TunnelUpstreamError:
+                error = TUNNEL_UPSTREAM_ERROR
+            end = TunnelEndParams(stream_id=params.stream_id, error=error)
+            end_params = end.model_dump(mode="json", exclude_none=True)
+            await link.send_text(encode_notification(METHOD_TUNNEL_END, end_params))
+        except ConnectionClosed:
+            logger.debug("open-workd node %s tunnel dropped: connection closed", link.node_id)
+        finally:
+            await stream.close()
+
+    @staticmethod
+    async def _send_quietly(link: NodeLink, text: str) -> None:
+        try:
+            await link.send_text(text)
+        except ConnectionClosed:
+            logger.debug("open-workd node %s reply dropped: connection closed", link.node_id)
 
     def _start_pending_resumes(self, ctx: _Context) -> None:
         # 必须在独立任务里等应答:应答由本连接的 RPC 循环分发,在循环里 await 会死锁

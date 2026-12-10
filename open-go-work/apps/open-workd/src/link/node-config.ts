@@ -10,6 +10,8 @@ export interface NodeConfig {
   max_concurrency?: number;
   work_dirs?: string[];
   inherit_local_resources?: boolean;
+  /** Fixed loopback port for the capability tunnel; absent = pick a free port at startup. */
+  tunnel_port?: number;
 }
 
 export function readConfig(layout: NodeLayout): NodeConfig {

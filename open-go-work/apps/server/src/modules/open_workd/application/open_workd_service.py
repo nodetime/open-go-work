@@ -15,6 +15,7 @@ from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry
 from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
 from modules.open_workd.application.stream_ack import StreamCursorBook
+from modules.open_workd.application.tunnel_service import TunnelService
 from modules.open_workd.domain.machine import (
     REASON_REVOKED,
     SERVER_MACHINE_ID,
@@ -91,6 +92,7 @@ class OpenWorkdService:
         assess_timeout: float = ASSESS_TIMEOUT_SECONDS,
         allow_doctor_fake: bool = False,
         server_name: str | None = None,
+        tunnel: TunnelService | None = None,
     ) -> None:
         self._store = store
         # 内置「服务器」机器的展示名:取主机名;测试可注入
@@ -109,6 +111,7 @@ class OpenWorkdService:
             clock,
             allow_doctor_fake=allow_doctor_fake,
             cursors=self.stream_cursors,
+            tunnel=tunnel,
         )
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:

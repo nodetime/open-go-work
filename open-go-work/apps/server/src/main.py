@@ -65,8 +65,11 @@ from infrastructure.workflow_watcher import nudge as workflow_nudge
 from infrastructure.workflow_watcher import watching_workflow
 from modules.mcp import create_site_mcp, mcp_router  # MCP 域门面
 from modules.open_workd import (  # open-workd 域门面
+    HttpxTunnelUpstream,
     OpenWorkdService,
     SqliteOpenWorkdStore,
+    TunnelService,
+    TunnelTargets,
     open_workd_router,
 )
 from modules.site import site_router  # site 域门面(2026-11-23 域抽取)
@@ -74,6 +77,9 @@ from modules.site import site_router  # site 域门面(2026-11-23 域抽取)
 # T1:jsonl 双写(console→journald/容器 + data/logs/app.jsonl 按天切)
 # 取代 basicConfig;Settings 两级驱动(OGW_LOG_LEVEL/LOG_FILE/RETAIN_DAYS)。
 from tracectx import TraceMiddleware, setup_logging
+
+# 审批桥固定走本进程回环 8300(与 approve_bridge.ensure_files 的默认端口同源)
+DEFAULT_APPROVALS_BASE_URL = "http://127.0.0.1:8300"
 
 setup_logging(
     level=Settings().log_level,
@@ -194,10 +200,25 @@ async def lifespan(app: FastAPI):
         runner=SystemdSiteRunner(),
         alerter=_WxAlerter(bridge, contacts),
     )
+    open_workd_store = SqliteOpenWorkdStore(engine)
     app.state.open_workd = OpenWorkdService(
-        SqliteOpenWorkdStore(engine),
+        open_workd_store,
         stale_after_sec=settings.open_workd_stale_after_sec,
         allow_doctor_fake=settings.open_workd_allow_doctor_fake,
+        tunnel=TunnelService(
+            open_workd_store,
+            HttpxTunnelUpstream(),
+            TunnelTargets(
+                gateway_base_url=lambda: (
+                    settings.open_workd_tunnel_gateway_url.strip() or gateway.base_url()),
+                gateway_key=gateway.api_key,
+                approvals_base_url=lambda: (
+                    settings.open_workd_tunnel_approvals_url.strip()
+                    or DEFAULT_APPROVALS_BASE_URL),
+                # bridge_token 在后面的审批装配里写入 app.state,这里延迟读取
+                bridge_token=lambda: app.state.bridge_token,
+            ),
+        ),
     )
     # 12-05 类型化第一步:独立构造(原先内联,组装根只能回挖私有属性)
     sharer = OssShareSharer()  # workflow 战报分享链(ADR-003)
