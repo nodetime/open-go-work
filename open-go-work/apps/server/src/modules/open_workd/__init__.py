@@ -9,7 +9,12 @@ from modules.open_workd.application.tunnel_service import TunnelService, TunnelT
 from modules.open_workd.domain.node import (  # noqa: F401
     CwdNotAllowed,
     NodeNotFound,
+    NodeOffline,
     NodeRevoked,
+    OpenWorkdError,
+    RemoteLaunchError,
+    RpcRemoteError,
+    RpcTimeout,
     WorkDirsUnavailable,
 )
 from modules.open_workd.domain.protocol import HEARTBEAT_INTERVAL_SECONDS  # noqa: F401

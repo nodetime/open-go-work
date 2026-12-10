@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from domain.files import FileContent, FileEntry, FileSearchResult, GrepResult
 from domain.ledger import MessageDelivery, MessageRecord
@@ -66,12 +66,13 @@ class ScheduleStore(Protocol):
     def list_jobs(self) -> list[CronJob]: ...
     def get_job(self, job_id: int) -> CronJob | None: ...
     def create_job(
-        self, name: str, cron: str, prompt: str, packs: tuple[str, ...], kind: str = "prompt"
+        self, name: str, cron: str, prompt: str, packs: tuple[str, ...], kind: str = "prompt",
+        project_id: int | None = None,
     ) -> CronJob: ...
     def set_enabled(self, job_id: int, enabled: bool) -> CronJob | None: ...
     def update_job(
         self, job_id: int, name: str, cron: str, prompt: str,
-        packs: tuple[str, ...], kind: str = "prompt",
+        packs: tuple[str, ...], kind: str = "prompt", project_id: int | None = None,
     ) -> CronJob | None: ...  # 编辑任务(含 prompt 二次修改)
     def delete_job(self, job_id: int) -> bool: ...
     def mark_last_run(self, job_id: int, when: datetime) -> None: ...
@@ -190,9 +191,12 @@ class ClaudeRunner(Protocol):
     supports_approval: bool = False
 
     async def compact(
-        self, session_id: str, *, cwd: str | None = None, model: str | None = None
+        self, session_id: str, *, cwd: str | None = None, model: str | None = None,
+        node_id: int | None = None,
     ) -> ClaudeResult:
         """压缩既有会话上下文(/compact):转录浓缩为摘要,session_id 不变。
+
+        node_id:归属机器(open-workd 节点);None = 服务器本机。
 
         model:调用方按该会话普通轮同款解析出的别名(漏传退全局默认,
         安全网保证仍绑网关)。实现方约定:忙线(在途轮)抛
@@ -214,8 +218,12 @@ class ClaudeRunner(Protocol):
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
         interrupt: bool = False,
+        node_id: int | None = None,
     ) -> ClaudeResult:
         """执行并等待完成;失败语义由实现兜底,调用方不重试。
+
+        - node_id:项目归属机器;None = 服务器本机子进程,非空 = 经节点 session.*
+          起 claude(控制面本机路径参数与网关 env 由节点生成,见 RemoteSessionLauncher);
 
         - prompt:完整提示词(附件路径等引导已在上游拼好);
         - session_id:None=新会话;带 id 失败(过期/被清理)实现方自动降级
@@ -239,6 +247,20 @@ class ClaudeRunner(Protocol):
     def is_busy(self, cc_session_id: str) -> bool: ...
     def pool_link(self, sid: str) -> dict | None: ...
     async def resume_queue(self, cc_session_id: str) -> bool: ...
+
+
+class RemoteSessionLauncher(Protocol):
+    """远端 claude 进程的启动口(ClaudeCliRunner 的 ProcessLauncher 接缝之远端侧)。
+
+    start_session 返回 asyncio.subprocess.Process 同形对象;失败抛 OSError 族,
+    与本机 spawn 失败同一处理路径。claude_args 不含程序名与控制面本机路径参数。
+    """
+
+    def model_source(self, node_id: int) -> str: ...
+
+    async def start_session(
+        self, node_id: int, claude_args: list[str], cwd: str, env: dict[str, str]
+    ) -> Any: ...
 
 
 class ModelGateway(Protocol):
@@ -323,6 +345,22 @@ class ProjectStore(Protocol):
     def purge(self, project_id: int) -> bool:
         """硬删项目行+目录:仅 git 导入失败回滚用(刚建的空项目无数据可保)。"""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class GitCommandResult:
+    code: int
+    stdout: str
+    stderr: str
+
+
+class GitCommandRunner(Protocol):
+    """git 命令执行端口:本地子进程或节点 git.run;超时抛 TimeoutError。
+
+    args 不含 `git` 与 `-C`:cwd 单独传(None = 不指定工作目录,仅本地 init 用)。
+    """
+
+    async def run(self, cwd: str | None, args: list[str], timeout: int) -> GitCommandResult: ...
 
 
 class GitOpsPort(Protocol):
@@ -478,8 +516,8 @@ class MessageLedger(Protocol):
     ) -> list[MessageRecord]: ...
 
 
-class FileBrowser(Protocol):
-    """项目工作区文件管理:红线是一切路径必须落在项目 cwd 内(越界 PermissionError)。"""
+class SyncFileBrowser(Protocol):
+    """本机文件系统实现(SafeFileBrowser)的同步形态;路由经 ThreadedFileBrowser 异步化。"""
 
     def list_dir(self, rel: str) -> list[FileEntry]: ...
     def read_file(self, rel: str) -> FileContent: ...
@@ -490,6 +528,24 @@ class FileBrowser(Protocol):
     def exists(self, rel: str) -> bool: ...
     def mkdir(self, rel: str) -> None: ...
     def delete(self, rel: str) -> None: ...
+
+
+class FileBrowser(Protocol):
+    """项目工作区文件管理:红线是一切路径必须落在项目 cwd 内(越界 PermissionError)。
+
+    异步:远端项目的实现每个调用都是一次节点往返;本机实现包一层 to_thread,
+    顺带把大目录遍历挪出事件循环。
+    """
+
+    async def list_dir(self, rel: str) -> list[FileEntry]: ...
+    async def read_file(self, rel: str) -> FileContent: ...
+    async def search_names(self, q: str) -> FileSearchResult: ...
+    async def search_text(self, q: str) -> GrepResult: ...
+    async def write_text(self, rel: str, content: str) -> None: ...
+    async def save_bytes(self, rel: str, data: bytes) -> None: ...
+    async def exists(self, rel: str) -> bool: ...
+    async def mkdir(self, rel: str) -> None: ...
+    async def delete(self, rel: str) -> None: ...
 
 
 # ---------------------------------------------------------------- Workflow 外化(ADR-003)

@@ -5,20 +5,24 @@ import hashlib
 import logging
 import secrets
 import socket
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
 from pydantic import ValidationError
 
+from domain.execution import MachineUnavailable
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry
+from modules.open_workd.application.exec_hub import ExecHub
 from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
 from modules.open_workd.application.pack_sync import PackSyncService
+from modules.open_workd.application.remote_exec import RemoteExec
 from modules.open_workd.application.stream_ack import StreamCursorBook
 from modules.open_workd.application.tunnel_service import TunnelService
 from modules.open_workd.domain.machine import (
+    REASON_OFFLINE,
     REASON_REVOKED,
     SERVER_MACHINE_ID,
     AvailabilityStatus,
@@ -27,6 +31,7 @@ from modules.open_workd.domain.machine import (
     cwd_within_work_dirs,
     kind_of_label,
     machine_availability,
+    normalize_node_path,
     server_availability,
 )
 from modules.open_workd.domain.node import (
@@ -107,6 +112,8 @@ class OpenWorkdService:
         self._allow_doctor_fake = allow_doctor_fake
         # 服务级而非连接级:重连后的新连接要从这里续上连续前缀与重放起点
         self.stream_cursors = StreamCursorBook()
+        # 远端执行的入站分发:会话层收帧,RemoteExec 的进程/终端对象在这里登记等待
+        self.exec_hub = ExecHub()
         self._sessions = NodeSessionHandler(
             store,
             self.registry,
@@ -120,7 +127,9 @@ class OpenWorkdService:
                 if pack_dirs is not None
                 else None
             ),
+            hub=self.exec_hub,
         )
+        self.remote = RemoteExec(self.registry, self.exec_hub, store)
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:
         """明文只在返回值里出现一次,库内只存 sha256。"""
@@ -189,21 +198,72 @@ class OpenWorkdService:
     def latest_assessment(self, node_id: int) -> AssessmentRecord | None:
         return self._store.latest_assessment(node_id)
 
+    def machine_refs(self, node_ids: Iterable[int | None]) -> dict[int | None, MachineRef]:
+        """批量版 machine_ref:项目列表一次读全部节点,避免每个项目各查一次库。"""
+        wanted = set(node_ids)
+        now = self._clock()
+        views = {
+            summary.node.id: self._view(summary, now)
+            for summary in self._store.list_nodes()
+            if summary.node.id in wanted
+        }
+        return {
+            node_id: (
+                self._server_ref()
+                if node_id is None
+                else self._ref_of(node_id, views.get(node_id))
+            )
+            for node_id in wanted
+        }
+
     def machine_ref(self, node_id: int | None) -> MachineRef:
         """项目归属机器的展示快照;node_id 为空 = 服务器。"""
         if node_id is None:
-            availability = server_availability()
-            return MachineRef(
-                id=SERVER_MACHINE_ID,
-                kind=MachineKind.server.value,
-                name=self.server_name,
-                online=True,
-                availability=availability.status.value,
-                reason=availability.reason,
-            )
+            return self._server_ref()
         try:
-            summary, state, online = self.get_node_view(node_id)
+            view = self.get_node_view(node_id)
         except NodeNotFound:
+            view = None
+        return self._ref_of(node_id, view)
+
+    def machine_state(self, node_id: int) -> tuple[MachineRef, str]:
+        """(展示快照, 展示态):执行入口的可用性闸门用,409 详情要带机器名与状态。"""
+        try:
+            view = self.get_node_view(node_id)
+        except NodeNotFound:
+            return self._ref_of(node_id, None), NodeState.disabled.value
+        return self._ref_of(node_id, view), view[1]
+
+    def ensure_usable(self, node_id: int, *, write: bool) -> None:
+        """远端执行入口的可用性闸门(17.3):可用放行;只读机器仅放行在线时的读操作。
+
+        不可用抛 MachineUnavailable(机器名 + 展示态 + 原因),接口层转 409。
+        """
+        ref, state = self.machine_state(node_id)
+        if ref.availability == AvailabilityStatus.available.value and ref.online:
+            return
+        readable = ref.availability == AvailabilityStatus.readonly.value and ref.online
+        if readable and not write:
+            return
+        message = ref.reason or REASON_OFFLINE
+        if ref.availability == AvailabilityStatus.available.value:
+            message = REASON_OFFLINE  # 状态可用但连接不在:按离线说明
+        raise MachineUnavailable(ref.name, state, message)
+
+    def _server_ref(self) -> MachineRef:
+        availability = server_availability()
+        return MachineRef(
+            id=SERVER_MACHINE_ID,
+            kind=MachineKind.server.value,
+            name=self.server_name,
+            online=True,
+            availability=availability.status.value,
+            reason=availability.reason,
+        )
+
+    @staticmethod
+    def _ref_of(node_id: int, view: tuple[NodeSummary, str, bool] | None) -> MachineRef:
+        if view is None:
             # 悬空引用:按"无归属"处理,让前端引导重新指定机器
             return MachineRef(
                 id=str(node_id),
@@ -213,6 +273,7 @@ class OpenWorkdService:
                 availability=AvailabilityStatus.unassigned.value,
                 reason=REASON_REVOKED,
             )
+        summary, state, online = view
         node = summary.node
         availability = machine_availability(
             state, summary.latest_verdict, node.revoked_at is not None
@@ -226,10 +287,11 @@ class OpenWorkdService:
             reason=availability.reason,
         )
 
-    def validate_project_placement(self, node_id: int, cwd: str) -> None:
+    def validate_project_placement(self, node_id: int, cwd: str) -> str:
         """远端项目建立前的闸门:节点存在且未吊销,cwd 在节点上报的工作目录白名单内。
 
         白名单取 hello 时落库的值,节点离线也能校验;从未上报则拒绝并提示先在节点配置。
+        返回规范化后的 cwd:调用方落库这个值,而不是用户输入的原文。
         """
         node = self._store.get_node(node_id)
         if node is None:
@@ -242,6 +304,7 @@ class OpenWorkdService:
             )
         if not cwd_within_work_dirs(cwd, node.work_dirs):
             raise CwdNotAllowed(f"cwd is outside the work_dirs of node {node.name}")
+        return normalize_node_path(cwd)
 
     async def update_node(
         self,
@@ -292,6 +355,7 @@ class OpenWorkdService:
                     type(exc).__name__,
                 )
         self._store.mark_revoked(node_id, self._clock())
+        self.exec_hub.fail_node(node_id)  # 吊销:在等的远端会话/终端立即收尾
         link = self.registry.get(node_id)
         if link is not None:
             # 已吊销的节点不应继续占着连接;重连会在握手被拒

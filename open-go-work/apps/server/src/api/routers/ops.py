@@ -58,7 +58,7 @@ async def schedule_create(request: Request, body: CronCreateIn) -> CronJobItem:
     try:
         j = svc.create(
             body.name.strip(), body.cron.strip(), body.prompt.strip(),
-            body.packs, kind=body.kind,
+            body.packs, kind=body.kind, project_id=body.project_id,
         )
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -77,7 +77,7 @@ async def schedule_update(request: Request, job_id: int, body: CronUpdateIn) -> 
     try:
         j = svc.update(
             job_id, body.name.strip(), body.cron.strip(), body.prompt.strip(),
-            body.packs, kind=body.kind,
+            body.packs, kind=body.kind, project_id=body.project_id,
         )
     except ValueError as e:
         raise HTTPException(422, str(e)) from e

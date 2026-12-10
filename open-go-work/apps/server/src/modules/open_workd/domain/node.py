@@ -103,6 +103,10 @@ class RpcTimeout(OpenWorkdError):
     """向节点发出的请求在期限内没有收到响应。"""
 
 
+class RemoteLaunchError(OSError):
+    """远端起进程失败(节点离线/超时/拒绝):OSError 族,与本地 spawn 失败同一处理路径。"""
+
+
 class RpcRemoteError(OpenWorkdError):
     """节点以 JSON-RPC error 响应了请求。"""
 

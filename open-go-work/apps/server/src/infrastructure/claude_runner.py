@@ -32,6 +32,7 @@ from application.ports import (
     ClaudeTimeoutError,
     GatewayUnavailableError,
     ModelGateway,
+    RemoteSessionLauncher,
     TurnRecorder,
 )
 from config import Settings
@@ -782,6 +783,26 @@ def write_observability_env(cwd: str, values: dict[str, str] | None) -> None:
     tmp.replace(p)
 
 
+MODEL_SOURCE_GATEWAY = "gateway"
+# 审批三件套里唯一带控制面本机路径的参数:远端由节点换成本地审批桥配置
+_LOCAL_PATH_FLAGS = frozenset({"--mcp-config", "--settings", "--plugin-dir"})
+
+
+def _drop_local_path_args(argv: list[str]) -> list[str]:
+    """剥掉「旗标 + 本机路径」成对参数,其余原序保留。"""
+    out: list[str] = []
+    skip = False
+    for arg in argv:
+        if skip:
+            skip = False
+            continue
+        if arg in _LOCAL_PATH_FLAGS:
+            skip = True
+            continue
+        out.append(arg)
+    return out
+
+
 class ClaudeCliRunner:
     """ports.ClaudeRunner 的 subprocess 实现:每次调用起一个 claude -p 进程。
 
@@ -792,9 +813,14 @@ class ClaudeCliRunner:
     supports_approval = True  # 热审批桥已接(见 _approval_args)
     supports_session_id = True  # 平台派 id(--session-id 出生证,ADR-007)
 
-    def __init__(self, settings: Settings, *, gateway: ModelGateway | None = None) -> None:
+    def __init__(
+        self, settings: Settings, *, gateway: ModelGateway | None = None,
+        remote: RemoteSessionLauncher | None = None,
+    ) -> None:
         self._s = settings
         self._gateway = gateway
+        # 远端项目的进程启动口(open-workd 节点);None = 只有服务器本机执行
+        self._remote = remote
         # 一次性 run() 进程:proc 身份证 → (进程, 归属 sid|None);会话级急停按归属杀
         self._active: dict[int, tuple[asyncio.subprocess.Process, str | None]] = {}
         # 长驻池(ADR-004):sid → _PooledSession;单写者,防 session 文件竞争
@@ -875,8 +901,8 @@ class ClaudeCliRunner:
     def session_pid(self, cc_session_id: str) -> int | None:
         """会话 → 活动池进程 pid(资源监测用);不在池/已闭 = None(空闲)。"""
         s = self._pool.get(cc_session_id)
-        if s is None or s.closed:
-            return None
+        if s is None or s.closed or getattr(s._proc, "is_remote", False):
+            return None  # 远端进程的 pid 属于节点:本机 /proc 采样会采到无关进程
         return s._proc.pid
 
     def queue_paused(self, cc_session_id: str) -> bool:
@@ -971,6 +997,7 @@ class ClaudeCliRunner:
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
         interrupt: bool = False,
+        node_id: int | None = None,
     ) -> ClaudeResult:
         """执行入口,唯一带重试语义的一层(参数契约见 ports.ClaudeRunner)。
 
@@ -989,7 +1016,7 @@ class ClaudeCliRunner:
                   permission_mode=permission_mode,
                   recorder=recorder,
                   approval=approval, new_session_id=new_session_id,
-                  msg_uuid=msg_uuid, interrupt=interrupt)
+                  msg_uuid=msg_uuid, interrupt=interrupt, node_id=node_id)
         try:
             return await self._dispatch(prompt, session_id, **kw)
         except ClaudeTimeoutError:
@@ -1035,14 +1062,17 @@ class ClaudeCliRunner:
 
     def _assemble(
         self, *, packs: Sequence[str], model: str | None,
-        approval: bool = False,
+        approval: bool = False, node_id: int | None = None,
     ) -> tuple[list[str], dict[str, str], list[str]]:
         """公共参数组装:模型路由 argv/env + 技能包目录(one-shot 与池共用)。
 
         网关不可用时 _model_args 抛 GatewayUnavailableError——发生在 spawn
-        之前,快速失败不起进程。
+        之前,快速失败不起进程。远端项目走 _assemble_remote(见其注释)。
         """
         from modules.mcp.domain.wiring import passthrough_env
+
+        if node_id is not None:
+            return self._assemble_remote(node_id, model=model, approval=approval)
 
         model_argv, env = self._model_args(model)
         # 连接器凭证随行(机制在 MCP 域 wiring):厂商 key 名单是装配数据
@@ -1058,6 +1088,55 @@ class ClaudeCliRunner:
             model_argv = model_argv + a_argv
             env = {**(env or {}), **a_env}
         return model_argv, env, self._pack_dirs(packs)
+
+    def _remote_launcher(self) -> RemoteSessionLauncher:
+        if self._remote is None:
+            raise ClaudeFatalError("远端执行未装配:该项目归属 open-workd 节点,控制面无法启动")
+        return self._remote
+
+    def _assemble_remote(
+        self, node_id: int, *, model: str | None, approval: bool,
+    ) -> tuple[list[str], dict[str, str], list[str]]:
+        """远端项目的参数组装:只给与机器无关的部分,控制面本机路径一律不出现。
+
+        --settings(网关钉死文件)、--mcp-config(审批桥配置)、--plugin-dir(技能包目录)
+        都是控制面绝对路径,节点上不存在:由节点按本机路径追加(Task 3);网关 env
+        (ANTHROPIC_*)同理由节点按模型来源生成,真实密钥不出控制面(D15/D16)。
+        模型来源 gateway:网关须在跑(节点经隧道回打它),--model 用网关别名;
+        subscription:用该机已登录的 CC 账号,网关别名对它无意义,不带 --model。
+        连接器凭证(ZHIPU_API_KEY 等)不随行:密钥不下发到节点。
+        """
+        launcher = self._remote_launcher()
+        argv: list[str] = []
+        env: dict[str, str] = {}
+        if launcher.model_source(node_id) == MODEL_SOURCE_GATEWAY:
+            if self._gateway is None or not self._gateway.is_running():
+                state = self._gateway.state() if self._gateway is not None else "absent"
+                raise GatewayUnavailableError(
+                    f"模型网关不可用(state={state}):远端机器经隧道使用平台网关,"
+                    "请启动网关或把该机器的模型来源切到订阅")
+            final_model = model or self._s.claude_model or None
+            if final_model:
+                argv += ["--model", final_model]
+        if approval:
+            a_argv, a_env = self._approval_args()
+            argv += _drop_local_path_args(a_argv)
+            env.update(a_env)
+        return argv, env, []
+
+    async def _launch(
+        self, args: list[str], cwd: str, env: dict[str, str] | None, node_id: int | None,
+    ):
+        """ProcessLauncher 接缝:服务器项目走本机 _spawn(原测试注入点不变),
+        远端项目经节点 session.start,拿回 Process 同形对象,池/读循环/急停逻辑原样复用。"""
+        if node_id is None:
+            return await self._spawn(args, cwd, env)
+        try:
+            # args[0] 是程序名:节点按自己的 claude_command 启动
+            return await self._remote_launcher().start_session(
+                node_id, list(args[1:]), cwd, dict(env or {}))
+        except OSError as e:
+            raise ClaudeFatalError(str(e) or "归属机器无法启动 claude") from e
 
     def _remember_dispatch(self, args, cwd, env, prompt: str) -> None:
         """记最近一次 CC 调度快照(argv/env 脱敏/prompt/cwd)。
@@ -1129,6 +1208,7 @@ class ClaudeCliRunner:
         approval: bool = False,
         msg_uuid: str | None = None,
         interrupt: bool = False,
+        node_id: int | None = None,
     ) -> ClaudeResult:
         """池路径(ADR-004):复用长驻进程,写 stdin + FIFO 等 result。
 
@@ -1146,10 +1226,14 @@ class ClaudeCliRunner:
         if not (prompt or "").strip():
             raise ClaudeFatalError("prompt 为空:拒绝起 claude(空指令 CLI 必报错)")
         model_argv, env, pack_dirs = self._assemble(
-            packs=packs, model=model, approval=approval)
+            packs=packs, model=model, approval=approval, node_id=node_id)
         workdir = cwd or str(self._s.claude_cwd)
-        fingerprint = (workdir, tuple(model_argv), permission_mode or "",
-                       tuple(pack_dirs), approval, resuming)
+        fingerprint: tuple = (workdir, tuple(model_argv), permission_mode or "",
+                              tuple(pack_dirs), approval, resuming)
+        if node_id is not None:
+            # 池化指纹纳入机器:同 sid 换了归属机器必须换进程;远端包目录由节点决定,
+            # 包名也进指纹,授权变化同样触发重起
+            fingerprint = (*fingerprint, ("node", node_id), tuple(packs))
         # ---- interrupt 第一段(锁内):偷轮封门发 SIGTERM,出锁等退 ----
         old: _PooledSession | None = None
         stolen: list[_PendingTurn] = []
@@ -1191,7 +1275,7 @@ class ClaudeCliRunner:
                 self._remember_dispatch(args, workdir, env, prompt)
                 # ADR-016 D2:审批桥靠 env 认会话(桥 post 带回,审批表归属)
                 env = {**(env or {}), "OGW_CC_SID": session_id}
-                proc = await self._spawn(args, workdir, env)
+                proc = await self._launch(args, workdir, env, node_id)
                 session = _PooledSession(
                     session_id, fingerprint, proc, on_feed=self._note_fed)
                 await session.start()
@@ -1266,7 +1350,8 @@ class ClaudeCliRunner:
                 await session.close()
 
     async def compact(
-        self, session_id: str, *, cwd: str | None = None, model: str | None = None
+        self, session_id: str, *, cwd: str | None = None, model: str | None = None,
+        node_id: int | None = None,
     ) -> ClaudeResult:
         """对既有会话触发 CC /compact:转录浓缩为摘要,上下文窗口回血。
 
@@ -1283,12 +1368,16 @@ class ClaudeCliRunner:
         if self.is_busy(session_id):
             raise ClaudeExecutionError("该会话有任务在跑,等它完成再压缩")
         if not self._s.cc_persistent:
-            return await self._exec("/compact", session_id, cwd=cwd, model=model)
+            return await self._exec(
+                "/compact", session_id, cwd=cwd, model=model, node_id=node_id)
         workdir = cwd or str(self._s.claude_cwd)
         # 两个分支同款模型语义:调用方解析的别名优先,漏传退全局默认;
         # 安全网恒绑网关(env + --settings 覆盖 user settings 直连 env,
         # ADR-014 D1 无第二条路);网关不可用在 spawn 之前抛错,不起裸进程
-        model_argv, gw_env = self._model_args(model)
+        if node_id is None:
+            model_argv, gw_env = self._model_args(model)
+        else:
+            model_argv, gw_env, _ = self._assemble_remote(node_id, model=model, approval=False)
         async with self._pool_lock:
             session = self._pool.get(session_id)
             if session is not None and session.closed:
@@ -1303,7 +1392,7 @@ class ClaudeCliRunner:
                     *model_argv,
                 ]
                 self._remember_dispatch(args, workdir, gw_env, "/compact")
-                proc = await self._spawn(args, workdir, gw_env)
+                proc = await self._launch(args, workdir, gw_env, node_id)
                 session = _PooledSession(
                     session_id, ("compact",), proc, on_feed=self._note_fed)
                 await session.start()
@@ -1428,6 +1517,7 @@ class ClaudeCliRunner:
         approval: bool = False,
         new_session_id: str | None = None,
         msg_uuid: str | None = None,
+        node_id: int | None = None,
     ) -> ClaudeResult:
         """单次 subprocess 执行(无重试),干三件事:拼 argv、备 env、收结果。
 
@@ -1452,7 +1542,7 @@ class ClaudeCliRunner:
         if permission_mode:
             args += ["--permission-mode", permission_mode]
         model_argv, env, pack_dirs = self._assemble(
-            packs=packs, model=model, approval=approval)
+            packs=packs, model=model, approval=approval, node_id=node_id)
         args += model_argv
         for d in pack_dirs:
             args += ["--plugin-dir", d]
@@ -1460,7 +1550,7 @@ class ClaudeCliRunner:
         # ADR-016 D2:one-shot 同款带会话标识(首建用平台派 id,续跑用 resume id)
         env = {**(env or {}),
                "OGW_CC_SID": session_id or new_session_id or ""}
-        proc = await self._spawn(args, cwd or str(self._s.claude_cwd), env)
+        proc = await self._launch(args, cwd or str(self._s.claude_cwd), env, node_id)
         # prompt 已走命令行:stdin 管道不关,CC 会干等 3 秒再开跑并告警(实测 2.1.322
         # "no stdin data received in 3s");立即关闭 = 声明没有管道输入
         if proc.stdin is not None:

@@ -262,10 +262,13 @@ class SqliteProjectStore:
             row = session.get(ProjectRow, project_id)
             if row is None:
                 return False
-            cwd = row.cwd
+            cwd, remote = row.cwd, row.node_id is not None
             session.delete(row)
             session.commit()
-        shutil.rmtree(cwd, ignore_errors=True)
+        # 远端项目的 cwd 是节点上用户自选的目录(常是已有仓库),不是平台建的 data/work/pN:
+        # 控制面既不能在本机按同名路径 rmtree,也不替用户删节点上的目录
+        if not remote:
+            shutil.rmtree(cwd, ignore_errors=True)
         return True
 
     def _current_id(self, sender: str) -> int | None:

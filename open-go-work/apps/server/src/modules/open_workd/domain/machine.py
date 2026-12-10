@@ -95,6 +95,18 @@ def cwd_within_work_dirs(cwd: str, work_dirs: Sequence[str]) -> bool:
     return any(_is_within(cwd, root) for root in work_dirs)
 
 
+def normalize_node_path(path: str) -> str:
+    """节点路径规范化(消去 `..` 与重复分隔符,不解析符号链接:那只有节点能做)。
+
+    落库前统一形态,后续前缀比较与下发节点的都是同一个值;非绝对路径原样返回。
+    """
+    if _WINDOWS_DRIVE_PATH.match(path):
+        return ntpath.normpath(path)
+    if path.startswith("/"):
+        return posixpath.normpath(path)
+    return path
+
+
 def _is_within(cwd: str, root: str) -> bool:
     path_mod: Any
     if _WINDOWS_DRIVE_PATH.match(cwd) and _WINDOWS_DRIVE_PATH.match(root):

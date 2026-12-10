@@ -30,6 +30,7 @@ import termios
 import time
 from collections import deque
 from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -307,7 +308,10 @@ class TerminalManager:
         self._factory = term_factory
         self._sweeper: asyncio.Task | None = None
 
-    async def acquire(self, project_id: int, cwd: str, rows: int, cols: int) -> PtyTerminal:
+    async def acquire(
+        self, project_id: int, cwd: str, rows: int, cols: int,
+        factory: Callable[[str], Any] | None = None,
+    ) -> PtyTerminal:
         """取或起该项目的终端(懒起);已死则重起(旧会话等 exit 帧已发完)。
 
         per-project 锁互斥:旧终端死的窗口里并发连接不会各起各的
@@ -321,7 +325,8 @@ class TerminalManager:
                 return t
             if t is not None:
                 await t.terminate()
-            nt = self._factory(cwd)
+            # factory 按项目归属选择(远端项目 = 节点 pty.* 的同形终端);缺省本机 PTY
+            nt = (factory or self._factory)(cwd)
             await nt.start(rows, cols)
             self._terms[project_id] = nt
             return nt

@@ -52,10 +52,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("project") as batch:
-        batch.drop_constraint(PROJECT_NODE_FK, type_="foreignkey")
-        batch.drop_column("node_id")
-    with op.batch_alter_table("open_workd_node") as batch:
-        batch.drop_column("work_dirs_json")
-        batch.drop_column("model_source")
-        batch.drop_column("label")
+    # 全新库由 create_all 建出(无具名外键,stamp 到 head):按实际存在的约束/列回退,
+    # 否则 drop_constraint 在 SQLite batch 模式下对不存在的外键直接报错
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if "node_id" in _columns("project"):
+        foreign_keys = {fk.get("name") for fk in inspector.get_foreign_keys("project")}
+        with op.batch_alter_table("project") as batch:
+            if PROJECT_NODE_FK in foreign_keys:
+                batch.drop_constraint(PROJECT_NODE_FK, type_="foreignkey")
+            batch.drop_column("node_id")
+    node_columns = _columns("open_workd_node")
+    dropped = [c for c in ("work_dirs_json", "model_source", "label") if c in node_columns]
+    if dropped:
+        with op.batch_alter_table("open_workd_node") as batch:
+            for column in dropped:
+                batch.drop_column(column)

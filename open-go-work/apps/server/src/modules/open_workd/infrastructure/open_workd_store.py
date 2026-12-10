@@ -209,16 +209,19 @@ class SqliteOpenWorkdStore:
         now: datetime,
         work_dirs: list[str] | None = None,
     ) -> None:
-        self._update_node(
-            node_id,
-            open_workd_version=open_workd_version,
-            os=os,
-            arch=arch,
-            node_runtime=node_runtime,
-            state=state,
-            last_heartbeat_at=now,
-            work_dirs_json=None if work_dirs is None else json.dumps(work_dirs),
-        )
+        values: dict[str, object] = {
+            "open_workd_version": open_workd_version,
+            "os": os,
+            "arch": arch,
+            "node_runtime": node_runtime,
+            "state": state,
+            "last_heartbeat_at": now,
+        }
+        # hello 未带 work_dirs = 节点没说(旧版或未配置),保留上次上报的白名单,
+        # 否则一次重连就让该节点上的远端项目全部失去 cwd 校验依据
+        if work_dirs is not None:
+            values["work_dirs_json"] = json.dumps(work_dirs)
+        self._update_node(node_id, **values)
 
     def mark_heartbeat(self, node_id: int, *, state: str, now: datetime) -> None:
         self._update_node(node_id, state=state, last_heartbeat_at=now)

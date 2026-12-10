@@ -32,6 +32,7 @@ class CronJobRow(_Base):
     prompt: Mapped[str] = mapped_column(Text)  # 指令任务=指令文本;脚本任务=脚本名
     packs: Mapped[str] = mapped_column(String(256), default="")  # 逗号分隔
     kind: Mapped[str] = mapped_column(String(16), default="prompt")  # prompt / script
+    project_id: Mapped[int | None] = mapped_column(Integer, default=None)  # 归属项目
     enabled: Mapped[bool] = mapped_column(default=True)
     last_run_at: Mapped[str | None] = mapped_column(String(32), default=None)
     next_run_at: Mapped[str | None] = mapped_column(String(32), default=None)
@@ -71,6 +72,8 @@ class SqliteScheduleStore:
                 conn.exec_driver_sql(
                     "ALTER TABLE schedule_job ADD COLUMN kind VARCHAR(16) DEFAULT 'prompt' NOT NULL"
                 )
+            if "project_id" not in cols:
+                conn.exec_driver_sql("ALTER TABLE schedule_job ADD COLUMN project_id INTEGER")
         self._engine = engine
 
     # ---- 任务 CRUD ----
@@ -85,26 +88,27 @@ class SqliteScheduleStore:
             return self._to_domain(r) if r else None
 
     def create_job(
-        self, name: str, cron: str, prompt: str, packs: tuple[str, ...], kind: str = "prompt"
+        self, name: str, cron: str, prompt: str, packs: tuple[str, ...], kind: str = "prompt",
+        project_id: int | None = None,
     ) -> CronJob:
         with Session(self._engine) as s:
             r = CronJobRow(name=name, cron=cron, prompt=prompt, packs=",".join(packs),
-                           kind=kind, created_at=datetime.now(UTC))
+                           kind=kind, project_id=project_id, created_at=datetime.now(UTC))
             s.add(r)
             s.commit()
             return self._to_domain(r)
 
     def update_job(
         self, job_id: int, name: str, cron: str, prompt: str,
-        packs: tuple[str, ...], kind: str = "prompt",
+        packs: tuple[str, ...], kind: str = "prompt", project_id: int | None = None,
     ) -> CronJob | None:
-        """编辑任务(含 prompt 二次修改):整行覆写五业务字段,历史/启停不动。"""
+        """编辑任务(含 prompt 二次修改):整行覆写业务字段,历史/启停不动。"""
         with Session(self._engine) as s:
             r = s.get(CronJobRow, job_id)
             if not r:
                 return None
             r.name, r.cron, r.prompt = name, cron, prompt
-            r.packs, r.kind = ",".join(packs), kind
+            r.packs, r.kind, r.project_id = ",".join(packs), kind, project_id
             s.commit()
             return self._to_domain(r)
 
@@ -187,6 +191,7 @@ class SqliteScheduleStore:
             packs=tuple(p for p in (r.packs or "").split(",") if p),
             kind=r.kind or "prompt", enabled=r.enabled,
             last_run_at=r.last_run_at, next_run_at=r.next_run_at,
+            project_id=r.project_id,
         )
 
 
