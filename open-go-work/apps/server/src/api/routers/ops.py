@@ -462,13 +462,20 @@ async def cc_changelog_interpret(request: Request, version: str) -> dict:
     if not section:
         raise HTTPException(404, f"changelog 无版本 {version} 段")
     gw = state(request).gateway
+    # 模型名兜底(2026-12-11 实报 401):settings.claude_model 读
+    # OGW_CLAUDE_MODEL,旧 .env 只有裸 CLAUDE_MODEL(读不到的旧键)→
+    # 空模型名发网关被 litellm 回 401。空则用模型表默认 alias。
+    _models = getattr(state(request), "models", None)
+    model = state(request).settings.claude_model or next(
+        (e.alias for e in _models.list_all() if e.enabled and e.is_default),
+        "") if _models is not None else state(request).settings.claude_model
     report, error = "", ""
     if gw.state() == "running":  # 12-05 审计修复:原为绑定方法与串比较恒 False
         try:
             report = await asyncio.to_thread(
                 ch.interpret, section,
                 base_url=gw.base_url(), api_key=gw.api_key,
-                model=state(request).settings.claude_model)
+                model=model)
         except Exception as e:
             error = str(e)[:200]
     else:
