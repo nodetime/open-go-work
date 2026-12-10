@@ -5,7 +5,7 @@
  * 代答);permission=写操作逐个放行。无人应答窗口尽自动拒(两段式兜底)。
  * 3s 轮询与 ccLink 同节奏;空队列由 UI 决定整卡不出场。
  */
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   decideApproval,
   listApprovals,
@@ -47,6 +47,12 @@ export function useApprovalQueue(sessionId?: string | null) {
       .catch(() => {}) // 轮询失败静默:下次再试
   }, [sessionId])
 
+  // items 的 ref 镜像:降档判定读它——items 绝不能进下面的 effect deps
+  // (load→setItems→新数组→effect 重跑→又 load 的死循环,2026-12-11 线上
+  // 实测打到 193 req/s,教训:改轮询代码必须网络复测后再发版)
+  const itemsRef = useRef(items)
+  itemsRef.current = items
+
   useEffect(() => {
     load()
     // 2026-12-11 网络瘦身:页面隐藏整跳(审批卡只在看着时刷新);
@@ -54,11 +60,11 @@ export function useApprovalQueue(sessionId?: string | null) {
     let n = 0
     const t = window.setInterval(() => {
       if (document.hidden) return
-      if (items.length === 0 && ++n % 4 !== 0) return
+      if (itemsRef.current.length === 0 && ++n % 4 !== 0) return
       load()
     }, 3000)
     return () => window.clearInterval(t)
-  }, [load, items])
+  }, [load])
 
   /** 裁决:allow / deny / answer(代答,message 为用户选择);失败亮 msg。 */
   const decide = useCallback(
