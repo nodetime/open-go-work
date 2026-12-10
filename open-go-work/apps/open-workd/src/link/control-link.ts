@@ -282,6 +282,7 @@ export class ControlLink {
           arch: process.arch,
           node_runtime: process.versions.node,
           capabilities: nodeCapabilities(),
+          session_inventory: this.options.exec?.sessions.inventory() ?? { running: [], pending_exit: [] },
           channels: this.options.streams.channels().map((channel) => ({ channel, max_seq: this.options.streams.maxSeq(channel) })),
           assessment,
           ...(workDirs.length > 0 ? { work_dirs: workDirs } : {}),

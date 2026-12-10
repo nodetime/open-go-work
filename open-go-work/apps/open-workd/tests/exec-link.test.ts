@@ -45,7 +45,7 @@ async function withExecLink(body: (rig: { plane: FakeControlPlane; work: string 
     exec,
     assess: async () => ASSESSMENT,
     latestAssessment: () => ASSESSMENT,
-    timing: { ...FAST, backoff: { baseMs: 60_000, capMs: 60_000, jitterRatio: 0 } },
+    timing: { ...FAST, backoff: { baseMs: 50, capMs: 50, jitterRatio: 0 } },
   });
   const done = link.run();
   try {
@@ -66,6 +66,21 @@ test("should report work_dirs in node.hello when config has only the enroll work
   await withExecLink(async ({ plane, work }) => {
     const hello = await plane.waitFor((frame) => frame.method === "node.hello");
     assert.deepEqual((hello.params as Frame).work_dirs, [work]);
+  });
+});
+
+test("should distinguish running sessions from historical logs when reconnecting", async () => {
+  await withExecLink(async ({ plane, work }) => {
+    for (const channel of ["finished", "running"]) {
+      plane.sendRequest(channel, "session.start", { channel, cwd: work, claude_args: ["-p"], env: {}, model_source: "subscription" });
+      await plane.waitFor((frame) => frame.method === "session.output" && (frame.params as Frame).channel === channel);
+    }
+    plane.latest().send(JSON.stringify({ jsonrpc: "2.0", method: "session.close_stdin", params: { channel: "finished" } }));
+    await plane.waitFor((frame) => frame.method === "session.exit");
+    const first = await plane.waitFor((frame) => frame.method === "node.hello");
+    plane.latest().terminate();
+    const hello = await plane.waitFor((frame) => frame !== first && frame.method === "node.hello");
+    assert.deepEqual((hello.params as Frame).session_inventory, { running: ["running"], pending_exit: [] });
   });
 });
 

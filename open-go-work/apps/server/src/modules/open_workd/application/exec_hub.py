@@ -23,6 +23,12 @@ LOST_STDERR_TAIL: Final = "remote session lost"
 PTY_LINK_LOST_CODE: Final = -1
 
 
+def lost_session_exit(channel: str) -> SessionExitParams:
+    return SessionExitParams.model_validate({
+        "channel": channel, "code": None, "signal": None, "stderr_tail": LOST_STDERR_TAIL,
+    })
+
+
 class SessionSink(Protocol):
     def on_output(self, data: str) -> None: ...
 
@@ -84,9 +90,7 @@ class ExecHub:
     def _lose(self, key: tuple[int, str]) -> None:
         subscription = self._sessions.pop(key)
         logger.warning("open-workd node %s channel %s lost without session.exit", *key)
-        subscription.sink.on_exit(SessionExitParams.model_validate({
-            "channel": key[1], "code": None, "signal": None, "stderr_tail": LOST_STDERR_TAIL,
-        }))
+        subscription.sink.on_exit(lost_session_exit(key[1]))
 
     def _cancel_timer(self, node_id: int) -> None:
         timer = self._lost_timers.pop(node_id, None)
@@ -99,6 +103,10 @@ class ExecHub:
 
     def unsubscribe_session(self, node_id: int, channel: str) -> None:
         self._sessions.pop((node_id, channel), None)
+
+    def has_session(self, node_id: int, channel: str) -> bool:
+        """本控制面是否还有对象在等这条通道:没有的就是节点上的无主会话。"""
+        return (node_id, channel) in self._sessions
 
     def session_output(self, node_id: int, channel: str, seq: int, data: str) -> None:
         subscription = self._sessions.get((node_id, channel))

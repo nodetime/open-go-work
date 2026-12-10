@@ -20,8 +20,12 @@ from pydantic import BaseModel, ValidationError
 
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry, NodeLink
-from modules.open_workd.application.exec_hub import ExecHub
+from modules.open_workd.application.exec_hub import ExecHub, lost_session_exit
 from modules.open_workd.application.pack_sync import PackSyncService
+from modules.open_workd.application.remote_process import (
+    METHOD_SESSION_SIGNAL,
+    SIGNAL_TIMEOUT_SECONDS,
+)
 from modules.open_workd.application.rpc import (
     ERROR_INTERNAL,
     ERROR_INVALID_PARAMS,
@@ -105,6 +109,10 @@ TUNNEL_UPSTREAM_ERROR = "upstream_error"
 STATE_RUNNING = "running"
 STATE_WAITING = "waiting"
 REJECT_MESSAGE = "authentication failed"
+# 无主会话回收:SIGTERM 宽限后仍不退就 SIGKILL,宽限与池会话关闭进程的节奏一致
+ORPHAN_GRACE_SECONDS = 15.0
+ORPHAN_TERM_SIGNAL = "SIGTERM"
+ORPHAN_KILL_SIGNAL = "SIGKILL"
 
 
 @dataclass(frozen=True)
@@ -118,6 +126,8 @@ class SessionConfig:
     resume_timeout: float = RESUME_TIMEOUT_SECONDS
     # 断线后等节点重连的宽限(= 失联判定):超过仍未回来,在等的远端会话按丢失收尾
     session_lost_grace: float = STALE_AFTER_SECONDS
+    # 回收无主会话时,SIGTERM 之后等多久升级 SIGKILL
+    orphan_grace: float = ORPHAN_GRACE_SECONDS
 
 
 @dataclass
@@ -128,6 +138,10 @@ class _Context:
     hello_done: bool = False
     # hello 应答发出后才下发的重放:(channel, after_seq);节点在拿到 hello 结果前不处理请求
     pending_resumes: list[tuple[str, int]] = field(default_factory=list)
+    # hello 应答发出后才回收的无主会话通道,同理
+    pending_reaps: list[str] = field(default_factory=list)
+    # 重放中的通道先缓存退出帧,不能让 stdout 在最后几行交付前读到 EOF。
+    replay_exits: dict[str, SessionExitParams | None] = field(default_factory=dict)
     background: set[asyncio.Task[None]] = field(default_factory=set)
     # 本连接上活跃的隧道流 -> 承载任务:tunnel.cancel 只能取消本连接自己的流
     tunnel_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
@@ -298,6 +312,7 @@ class NodeSessionHandler:
         if request_id is not None:
             await ctx.link.send_text(encode_success(request_id, result))
         self._start_pending_resumes(ctx)
+        self._start_pending_reaps(ctx)
         if message.method == METHOD_NODE_HELLO and self._packs is not None:
             # hello 应答已发出且连接已登记:下发要等节点应答,必须脱离 RPC 循环
             self._spawn(ctx, self._sync_packs(ctx))
@@ -349,7 +364,20 @@ class NodeSessionHandler:
             assessment_items_json(hello.assessment.items),
         )
         self._plan_resumes(ctx, hello)
-        self._hub.link_restored(ctx.link.node_id, (c.channel for c in hello.channels))
+        inventory = hello.session_inventory
+        # 老节点没有进程清单:不能拿留存日志证明任务还活着。
+        owned = set(inventory.running + inventory.pending_exit) if inventory else set()
+        ctx.replay_exits = {
+            channel: None if channel in owned else lost_session_exit(channel)
+            for channel, _ in ctx.pending_resumes
+        }
+        self._hub.link_restored(ctx.link.node_id, owned.union(ctx.replay_exits))
+        if inventory is not None:
+            # 在跑、但本控制面没有任何对象在等它的通道 = 无主会话,留给应答发出后回收
+            ctx.pending_reaps = [
+                channel for channel in inventory.running
+                if not self._hub.has_session(ctx.link.node_id, channel)
+            ]
         if not ctx.hello_done:
             ctx.hello_done = True
             await self._registry.register(ctx.link)
@@ -380,7 +408,11 @@ class NodeSessionHandler:
         return {}
 
     async def _on_session_exit(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
-        self._hub.session_exit(ctx.link.node_id, _parse_params(SessionExitParams, params))
+        exit_frame = _parse_params(SessionExitParams, params)
+        if exit_frame.channel in ctx.replay_exits:
+            ctx.replay_exits[exit_frame.channel] = exit_frame
+        else:
+            self._hub.session_exit(ctx.link.node_id, exit_frame)
         return {}
 
     async def _on_pty_output(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
@@ -539,11 +571,49 @@ class NodeSessionHandler:
                 "open-workd node %s stream.resume channel=%s after_seq=%s failed: %s",
                 node_id, channel, after_seq, type(exc).__name__,
             )
+            # 不把缺少输出的回合报为成功。
+            ctx.replay_exits[channel] = lost_session_exit(channel)
+        else:
+            logger.info(
+                "open-workd node %s stream.resume channel=%s after_seq=%s replayed=%s",
+                node_id, channel, after_seq, replayed,
+            )
+        exit_frame = ctx.replay_exits.pop(channel, None)
+        if exit_frame is not None and self._registry.get(node_id) is ctx.link:
+            self._hub.session_exit(node_id, exit_frame)
+
+    def _start_pending_reaps(self, ctx: _Context) -> None:
+        while ctx.pending_reaps:
+            self._spawn(ctx, self.reap_unowned(ctx.link.node_id, ctx.pending_reaps.pop(0)))
+
+    async def reap_unowned(self, node_id: int, channel: str) -> None:
+        """回收节点上的无主会话:控制面重启、启动请求超时、断线期间被关闭,都会在节点上
+        留下没人等的进程——没人再读它的输出,它还会和重发的任务改同一份工作目录。
+
+        先礼后兵,与节点自身关停同一套:SIGTERM 宽限后 SIGKILL(节点把信号打到进程组)。
+        中途链路又断就停:下一次 hello 会按同一份清单再回收。
+        """
+        logger.warning("open-workd node %s reaping unowned session channel=%s", node_id, channel)
+        if not await self._signal_session(node_id, channel, ORPHAN_TERM_SIGNAL):
             return
-        logger.info(
-            "open-workd node %s stream.resume channel=%s after_seq=%s replayed=%s",
-            node_id, channel, after_seq, replayed,
-        )
+        await asyncio.sleep(self._config.orphan_grace)
+        await self._signal_session(node_id, channel, ORPHAN_KILL_SIGNAL)
+
+    async def _signal_session(self, node_id: int, channel: str, name: str) -> bool:
+        try:
+            await self._registry.request(
+                node_id,
+                METHOD_SESSION_SIGNAL,
+                {"channel": channel, "signal": name},
+                SIGNAL_TIMEOUT_SECONDS,
+            )
+        except (OpenWorkdError, TimeoutError) as exc:
+            logger.warning(
+                "open-workd node %s session.signal %s channel=%s not delivered: %s",
+                node_id, name, channel, type(exc).__name__,
+            )
+            return False
+        return True
 
     async def _ack_flusher(self, ctx: _Context) -> None:
         """周期兜底:不足批量的通道尾部也必须被确认,否则节点永远等不到 ack。"""

@@ -376,15 +376,8 @@ class _PooledSession:
         if self.closed:
             return
         self.closed = True  # 先封门:submit 不再进入
-        with contextlib.suppress(ProcessLookupError, OSError):
-            self._proc.send_signal(signal.SIGTERM)
-        try:
-            await asyncio.wait_for(self._proc.wait(), timeout=grace)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError, OSError):
-                self._proc.kill()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._proc.wait(), timeout=5)
+        if not self._detach_if_unlinked():
+            await self._terminate(grace)
         # 文案分叉(急停温和化补漏):急停是用户动作,报「已停止」不许吓人
         # (此前复用回收文案,用户实报误以为系统乱杀);非急停回收是可降级
         # 中断,上游 run() 会自愈重跑,用户侧至多看到温和的 ⏹ 提示
@@ -399,6 +392,26 @@ class _PooledSession:
             if t is not None:
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(t, timeout=5)
+
+    async def _terminate(self, grace: float) -> None:
+        with contextlib.suppress(ProcessLookupError, OSError):
+            self._proc.send_signal(signal.SIGTERM)
+        try:
+            await asyncio.wait_for(self._proc.wait(), timeout=grace)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError, OSError):
+                self._proc.kill()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._proc.wait(), timeout=5)
+
+    def _detach_if_unlinked(self) -> bool:
+        """远端且节点链路已断:信号送不到,退出帧也不会来,照本地的节奏逐段空等就是 30 秒
+        (服务关停时服务器框架先于应用断开节点连接;网络抖动;打断重发时节点离线)。
+        进程按设计留在节点上,节点重连时按无主会话回收;这里只收尾本地状态。"""
+        remote_and_unlinked = getattr(self._proc, "is_remote", False) and not self._proc.linked
+        if remote_and_unlinked:
+            self._proc.detach()
+        return remote_and_unlinked
 
     # ---- Interrupt & send(2026-12-06,学 Orca #53791/#55298/#56669) ----
     # CC 无头模式没有 turn-only 温和打断(实验四/七双验:interrupt 一发
@@ -435,13 +448,14 @@ class _PooledSession:
 
     async def graceful_exit(self, *, grace: float = 15.0) -> None:
         """(锁外)等转向封存的进程退出:SIGTERM 宽限 → kill 兜底 → 收 reader。"""
-        try:
-            await asyncio.wait_for(self._proc.wait(), timeout=grace)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError, OSError):
-                self._proc.kill()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._proc.wait(), timeout=5)
+        if not self._detach_if_unlinked():
+            try:
+                await asyncio.wait_for(self._proc.wait(), timeout=grace)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError, OSError):
+                    self._proc.kill()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(self._proc.wait(), timeout=5)
         for t in (self._reader_task, self._err_task):
             if t is not None:
                 with contextlib.suppress(Exception):

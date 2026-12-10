@@ -363,6 +363,14 @@ class Channel(BaseModel):
     max_seq: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
+class SessionInventory(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    pending_exit: list[str]
+    running: list[str]
+
+
 class WorkDir(RootModel[str]):
     root: Annotated[str, Field(min_length=1)]
 
@@ -379,6 +387,7 @@ class NodeHelloParams(BaseModel):
     open_workd_version: str
     os: str
     protocol_version: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    session_inventory: SessionInventory | None = None
     work_dirs: list[WorkDir] | None = None
 
 

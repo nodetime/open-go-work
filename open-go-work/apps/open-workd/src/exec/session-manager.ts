@@ -64,6 +64,10 @@ export class SessionManager {
     this.options = options;
   }
 
+  inventory(): { running: string[]; pending_exit: string[] } {
+    return { running: [...this.active.keys()], pending_exit: this.pendingExits.map((exit) => exit.channel) };
+  }
+
   activeCount(): number {
     return this.active.size;
   }

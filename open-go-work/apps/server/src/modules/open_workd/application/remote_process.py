@@ -16,6 +16,7 @@ import signal as signal_mod
 from collections import deque
 from typing import Any, Final
 
+from modules.open_workd.application.exec_hub import ExecHub, lost_session_exit
 from modules.open_workd.domain.node import OpenWorkdError
 from modules.open_workd.domain.protocol import SessionExitParams
 
@@ -47,6 +48,9 @@ class NodeTransport:
 
     async def request(self, method: str, params: dict[str, Any], timeout: float) -> Any:
         return await self._registry.request(self.node_id, method, params, timeout)
+
+    def is_online(self) -> bool:
+        return bool(self._registry.is_online(self.node_id))
 
 
 class _RemoteStdin:
@@ -150,9 +154,10 @@ class RemoteProcess:
     # pid 是节点上的进程号:控制面不得拿它去 /proc 采样(会采到无关进程)
     is_remote: Final = True
 
-    def __init__(self, transport: NodeTransport, channel: str) -> None:
+    def __init__(self, transport: NodeTransport, channel: str, hub: ExecHub | None = None) -> None:
         self.transport = transport
         self.channel = channel
+        self._hub = hub  # 登记它的那个中枢:放弃跟踪时要从同一处摘掉订阅
         self.pid: int = 0
         self.returncode: int | None = None
         self.stderr_tail = ""
@@ -174,6 +179,23 @@ class RemoteProcess:
         self.exited.set()
 
     # ------------------------------------------------ Process 同形 API
+    @property
+    def linked(self) -> bool:
+        """节点链路是否在线:不在线时信号送不到,退出帧也不会来。"""
+        return self.transport.is_online()
+
+    def detach(self) -> None:
+        """链路已断,控制面放弃跟踪:进程可能还在节点上跑,留给重连对账回收。
+
+        本地这头按丢失收尾(wait() 有终点、stdout 读到 EOF),并摘掉订阅——
+        订阅还在,重连时它就不算无主会话。幂等:已有退出结果的不再覆盖。
+        """
+        if self.returncode is not None:
+            return
+        if self._hub is not None:
+            self._hub.unsubscribe_session(self.transport.node_id, self.channel)
+        self.on_exit(lost_session_exit(self.channel))
+
     async def wait(self) -> int:
         await self.exited.wait()
         assert self.returncode is not None

@@ -1,3 +1,4 @@
+import logging
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config
@@ -11,7 +12,10 @@ config = context.config
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
-if config.config_file_name is not None:
+# 宿主进程已配置日志时不重配:服务启动末尾在进程内跑迁移,而 fileConfig 会禁用所有
+# 已存在的日志器、把根处理器换成 ini 里那一个——启动之后应用的 INFO 日志全进不了日志。
+# 命令行单独跑迁移时根上没有处理器,照旧读 ini。
+if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name)
 
 # add your model's MetaData object here

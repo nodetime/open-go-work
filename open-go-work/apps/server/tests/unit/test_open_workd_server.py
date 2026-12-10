@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,13 +26,15 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from open_workd_fakes import FakeRegistry
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 from config import Settings
 from infrastructure.db import make_engine
 from modules.open_workd import OpenWorkdService, SqliteOpenWorkdStore, open_workd_router
-from modules.open_workd.application.node_session import SessionConfig
+from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
+from modules.open_workd.application.remote_process import NodeTransport, RemoteProcess
 from modules.open_workd.application.stream_ack import ChannelAckState
 from modules.open_workd.domain.node import (
     InvalidPublicKey,
@@ -634,6 +637,103 @@ def test_should_resume_from_zero_when_server_has_no_cursor_for_reported_channel(
         request = next_request(ws)
     assert (request["method"], request["params"]) == (
         "stream.resume", {"channel": "c1", "after_seq": 0})
+
+
+def subscribe_before_disconnect(env: Env, node: Node) -> RemoteProcess:
+    channel = "cc-reconnect"
+    process = RemoteProcess(NodeTransport(env.service.registry, node.node_id), channel)
+    with env.live(node):
+        env.service.exec_hub.subscribe_session(node.node_id, channel, process)
+    return process
+
+
+def test_should_keep_silent_process_when_node_reports_it_running(env: Env) -> None:
+    node = env.enroll()
+    process = subscribe_before_disconnect(env, node)
+    with env.live(node, session_inventory={"running": [process.channel], "pending_exit": []}):
+        assert process.returncode is None
+
+
+def heartbeat_barrier(ws: WebSocketTestSession) -> list[dict[str, Any]]:
+    """把心跳当栅栏:它的应答排在 hello 之后下发的控制面请求后面。
+    返回栅栏前收到的全部控制面请求:缺陷存在时用例直接失败,而不是干等。"""
+    ws.send_json({"jsonrpc": "2.0", "id": "hb-1", "method": "node.heartbeat", "params": {
+        "state": "running", "active_channels": 0, "load": [0.0, 0.0, 0.0], "max_concurrency": 1}})
+    requests: list[dict[str, Any]] = []
+    while True:
+        frame: dict[str, Any] = ws.receive_json()
+        if frame.get("id") == "hb-1":
+            return requests
+        if "id" in frame:  # 控制面请求(周期 ack 没有 id)
+            requests.append(frame)
+
+
+def test_should_terminate_unowned_running_sessions_when_node_reconnects(env: Env) -> None:
+    """控制面重启、启动请求超时,都会在节点上留下没人等的进程:没人再读它的输出,
+    它还会和重发的任务改同一份工作目录。重连对账时回收;本控制面仍有人等的通道保留。"""
+    node = env.enroll()
+    owned = subscribe_before_disconnect(env, node)
+    inventory = {"running": [owned.channel, "cc-orphan"], "pending_exit": []}
+    with env.live(node, session_inventory=inventory) as ws:
+        requests = heartbeat_barrier(ws)
+    assert [(request["method"], request["params"]) for request in requests] == [
+        ("session.signal", {"channel": "cc-orphan", "signal": "SIGTERM"})]
+    assert owned.returncode is None
+
+
+def test_should_not_reap_when_old_node_reports_no_session_inventory(env: Env) -> None:
+    """老节点不带进程清单:留存日志不能证明进程还活着,也就无从判断谁是无主的,不动。"""
+    with env.live(env.enroll()) as ws:
+        assert heartbeat_barrier(ws) == []
+
+
+def test_should_escalate_to_sigkill_when_unowned_session_outlives_grace() -> None:
+    """先礼后兵:与节点自身关停同一套(SIGTERM 宽限后 SIGKILL,信号打到进程组)。"""
+    async def scenario() -> list[tuple[int, str, dict[str, Any]]]:
+        registry = FakeRegistry()
+        registry.on("session.signal", lambda params: {"ok": True})
+        handler = NodeSessionHandler(SimpleNamespace(), registry, SessionConfig(orphan_grace=0.01))  # type: ignore[arg-type]
+        await handler.reap_unowned(7, "cc-orphan")
+        return registry.requests
+
+    assert asyncio.run(scenario()) == [
+        (7, "session.signal", {"channel": "cc-orphan", "signal": "SIGTERM"}),
+        (7, "session.signal", {"channel": "cc-orphan", "signal": "SIGKILL"}),
+    ]
+
+
+def test_should_stop_reaping_when_node_goes_offline_before_sigterm_is_delivered() -> None:
+    """链路又断了就停:下一次 hello 会按同一份清单再回收,不必在这里等到请求超时。"""
+    async def scenario() -> list[tuple[int, str, dict[str, Any]]]:
+        registry = FakeRegistry()
+        registry.online = False
+        handler = NodeSessionHandler(SimpleNamespace(), registry, SessionConfig(orphan_grace=0.01))  # type: ignore[arg-type]
+        await asyncio.wait_for(handler.reap_unowned(7, "cc-orphan"), timeout=1.0)
+        return registry.requests
+
+    assert asyncio.run(scenario()) == []
+
+
+@pytest.mark.parametrize("pending_exit", [False, True])
+def test_should_replay_before_exit_when_only_log_remains(env: Env, pending_exit: bool) -> None:
+    node = env.enroll()
+    process = subscribe_before_disconnect(env, node)
+    channel = process.channel
+    inventory = {"running": [], "pending_exit": [channel] if pending_exit else []}
+    with env.live(node, channels=[{"channel": channel, "max_seq": 1}],
+                  session_inventory=inventory) as ws:
+        resume = next_request(ws)
+        if pending_exit:
+            notify(ws, "session.exit", {"channel": channel, "code": 0,
+                                        "signal": None, "stderr_tail": ""})
+        notify(ws, "session.output", output(channel, 1))
+        ws.send_json({"jsonrpc": "2.0", "id": resume["id"], "result": {"replayed": 1}})
+        assert env.client.portal is not None
+        code = env.client.portal.call(asyncio.wait_for, process.wait(), 1)
+        assert code == (0 if pending_exit else 1)
+        assert env.client.portal.call(process.stdout.readline).strip() == output(channel, 1)[
+            "data"
+        ].encode()
 
 
 def test_should_resume_after_cursor_when_reconnecting_within_same_process(env: Env) -> None:

@@ -30,6 +30,7 @@ export const NodeHelloParamsSchema = z.strictObject({
   node_runtime: z.string(),
   capabilities: z.array(z.string()),
   channels: z.array(z.strictObject({ channel: z.string(), max_seq: z.int() })),
+  session_inventory: z.strictObject({ running: z.array(z.string()), pending_exit: z.array(z.string()) }).optional(),
   assessment: AssessmentSchema,
   work_dirs: z.array(z.string().min(1)).optional(),
 });

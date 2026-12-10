@@ -298,6 +298,60 @@ def test_should_hide_pid_from_local_sampling_when_session_runs_remotely() -> Non
     assert run(scenario()) is None
 
 
+def test_should_close_pooled_remote_session_without_waiting_when_node_link_is_down() -> None:
+    """服务关停时服务器框架先断开节点连接,应用随后才关连接池:这时信号送不到节点,
+    退出帧也不会来。照本地进程的节奏(SIGTERM 宽限 15 秒 -> kill -> 逐段收尾)空等就是 30 秒,
+    每个远端池会话各一份。"""
+    async def scenario() -> tuple[bool, bool]:
+        registry = PooledNode()
+        remote = RemoteExec(registry, registry.hub, FakeStore())  # type: ignore[arg-type]
+        runner = make_runner(remote)
+        await runner.run("一", new_session_id="sid-1", cwd=ROOT, node_id=NODE)
+        process = runner._pool["sid-1"]._proc
+        registry.online = False  # 节点连接已断
+        await asyncio.wait_for(runner.close_pool(fatal=True), timeout=2.0)
+        return process.exited.is_set(), registry.hub.has_session(NODE, process.channel)
+
+    # 进程按设计留在节点上;控制面这头按丢失收尾,并摘掉订阅——重连时它才算无主会话
+    assert run(scenario()) == (True, False)
+
+
+def test_should_not_wait_for_interrupted_remote_process_when_node_link_is_down() -> None:
+    """打断并重发(Interrupt & send):旧进程已被封门并从池里摘掉,但 SIGTERM 没送到节点,
+    等它退出只会空耗 30 秒,之后新进程照样起不来(节点离线)。应当立即放弃跟踪并如实报错。"""
+    class BusyOnceNode(PooledNode):
+        """第一轮照常应答;之后的 prompt 不回 result,会话一直忙。"""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.answer = True
+
+        async def notify(self, node_id: int, method: str, params: dict[str, Any]) -> None:
+            if method == "session.input" and not self.answer:
+                await FakeRegistry.notify(self, node_id, method, params)
+                return
+            await super().notify(node_id, method, params)
+
+    async def scenario() -> None:
+        registry = BusyOnceNode()
+        remote = RemoteExec(registry, registry.hub, FakeStore())  # type: ignore[arg-type]
+        runner = make_runner(remote)
+        await runner.run("一", new_session_id="sid-1", cwd=ROOT, node_id=NODE)
+        registry.answer = False
+        busy = asyncio.create_task(runner.run("二", new_session_id="sid-1", cwd=ROOT, node_id=NODE))
+        await asyncio.sleep(0.05)  # 第二轮已喂入,池会话在忙
+        registry.online = False
+        try:
+            await asyncio.wait_for(
+                runner.run("三", new_session_id="sid-1", cwd=ROOT, node_id=NODE, interrupt=True),
+                timeout=2.0)
+        finally:
+            busy.cancel()
+
+    with pytest.raises(ClaudeFatalError):  # 旧进程不再等;新进程因节点离线起不来
+        run(scenario())
+
+
 # ---------------------------------------------------------------- RemoteFileBrowser
 def entry(name: str, kind: str = "file", size: int = 3, base: str = ROOT) -> dict[str, Any]:
     return {"name": name, "path": f"{base}/{name}", "kind": kind, "size": size, "mtime_ms": 1000}

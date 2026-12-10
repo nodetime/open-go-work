@@ -90,7 +90,7 @@ class RemoteExec:
     ) -> RemoteProcess:
         """失败一律抛 RemoteLaunchError(OSError 族):runner 对本地 spawn 失败的处理原样适用。"""
         channel = CHANNEL_PREFIX + uuid.uuid4().hex
-        process = RemoteProcess(self.transport(node_id), channel)
+        process = RemoteProcess(self.transport(node_id), channel, self._hub)
         self._hub.subscribe_session(node_id, channel, process)
         params: dict[str, Any] = {
             "channel": channel,
