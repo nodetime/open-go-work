@@ -22,8 +22,16 @@ export function useRegistry() {
 
   useEffect(() => {
     reload()
-    const timer = setInterval(reload, 10_000) // 探活 60s 一轮,页面 10s 轻轮询
-    return () => clearInterval(timer)
+    // 探活 60s 一轮,页面 10s 轻轮询;隐藏整跳 + 回前台补拍(2026-12-11 网络瘦身)
+    const timer = setInterval(() => {
+      if (!document.hidden) reload()
+    }, 10_000)
+    const onVis = () => { if (!document.hidden) reload() }
+    document.addEventListener("visibilitychange", onVis)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVis)
+    }
   }, [reload])
 
   /** 删除全局站点(级联):停进程+删项目声明+撤登记行;确认后调 DELETE /api/port-registry/{port}。 */

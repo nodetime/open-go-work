@@ -3,6 +3,7 @@ import * as React from 'react'
 import * as ReactDOM from 'react-dom/client'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import { MotionConfig } from 'motion/react'
 import './index.css'
 import App from './App.tsx'
 
@@ -18,8 +19,11 @@ if (import.meta.env.DEV) {
 // URL 路由化:视图/会话直达靠路径,深链由服务端 SPA fallback 兜底
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    {/* reducedMotion=user:motion 全局尊重系统「减弱动态效果」设置 */}
+    <MotionConfig reducedMotion="user">
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </MotionConfig>
   </StrictMode>,
 )

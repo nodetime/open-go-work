@@ -24,6 +24,7 @@ import { CheckCircle2, FileText, Maximize2, XCircle } from "lucide-react"
 import { cmdPrefix } from "@/hooks/useChat"
 import { TurnChanges } from "@/pages/chat/TurnChanges"
 import { TurnProcess, WorkflowSteps } from "@/pages/chat/TurnProcess"
+import { assetCacheDeps, getAssetDetail } from "@/lib/assetCache"
 
 /** 项目工作区路径表述(输入条项目区共用):取尾两段(work/p1 形态),无路径空串。 */
 export function cwdTail(cwd?: string | null): string {
@@ -37,7 +38,7 @@ export function cwdTail(cwd?: string | null): string {
  *  (Codex TUI 同款 daybreak;微信的日期分隔同语感)。 */
 export function Daybreak({ date }: { date: string }) {
   return (
-    <div className="flex items-center gap-3 py-1.5 text-[11px] text-muted-foreground/70">
+    <div className="anim-fade flex items-center gap-3 py-1.5 text-[11px] text-muted-foreground/70">
       <span className="h-px flex-1 bg-border" />
       {date}
       <span className="h-px flex-1 bg-border" />
@@ -188,7 +189,7 @@ function TurnBubble({
         {menuOpen && (
           <div
             ref={menuRef}
-            className="absolute top-full right-0 z-20 mt-1 w-40 rounded-lg border border-border bg-card py-1 shadow-lg"
+            className="anim-fade-up absolute top-full right-0 z-20 mt-1 w-40 rounded-lg border border-border bg-card py-1 shadow-lg"
           >
             {turn.turnNo != null && (
               <button
@@ -541,25 +542,20 @@ function useAssetBlob(path: string): { url: string | null; source: string; miss:
   const [miss, setMiss] = useState(false)
   useEffect(() => {
     let alive = true
-    let created: string | null = null
-    fetch(`/api/asset?path=${encodeURIComponent(path)}`, {
-      headers: { "X-Admin-Key": getKey() },
-    })
-      .then((r) =>
-        r.ok ? r.blob().then((b) => ({ b, src: r.headers.get("X-Attach-Source") || "" }))
-             : Promise.reject(new Error(`HTTP ${r.status}`)))
-      .then(({ b, src }) => {
+    // 鉴权注入:assetCache 为零 alias 依赖(node --test 直跑),key 由本接入点提供,
+    // 请求写法(X-Admin-Key 头 + path 参数)与原先完全一致
+    assetCacheDeps.getAdminKey = getKey
+    getAssetDetail(path)
+      .then(({ url: u, source: s }) => {
         if (!alive) return
-        created = URL.createObjectURL(b)
-        setUrl(created)
-        setSource(src)
+        setUrl(u)
+        setSource(s)
       })
       .catch(() => alive && setMiss(true))
     return () => {
       alive = false
-      // 12-05 审计修复:blob URL 永不 revoke,附件图片内存只进不出——
-      // path 变更/卸载时释放;竞态窗口内(未 setState)新建的也兜底释放
-      if (created) URL.revokeObjectURL(created)
+      // 12-11 缓存改造:blob URL 生命周期由模块级 LRU 接管(assetCache.ts),
+      // 卸载不再 revoke——虚拟化滚动回来直接命中,50MB 上限统一淘汰释放
     }
   }, [path])
   return { url, source, miss }
@@ -774,7 +770,16 @@ export function statusSlotFor(
 }
 
 /** 执行中指示行(两版共用):typing 点 + 计时 + 微信任务提示。 */
-export function ExecIndicator({ busySec, imTask }: { busySec: number; imTask: string }) {
+/** 执行指示行:计时自持(2026-12-11 性能)——此前 busySec 挂在 useChat,
+ *  每秒 setState 打穿 ProjectsPage 整树;现在只有这一小块自己重渲。 */
+export function ExecIndicator({ busy, imTask }: { busy: boolean; imTask: string }) {
+  const [busySec, setBusySec] = useState(0)
+  useEffect(() => {
+    if (!busy) return
+    setBusySec(0)
+    const t = setInterval(() => setBusySec((x) => x + 1), 1000)
+    return () => clearInterval(t)
+  }, [busy])
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
       <span className="inline-flex shrink-0 gap-1">
@@ -826,7 +831,7 @@ export function NewMsgsPill({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="sticky bottom-2 mx-auto mt-2 flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-lg active:scale-95"
+      className="anim-fade-up sticky bottom-2 mx-auto mt-2 flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-lg active:scale-95"
     >
       ↓ 有新对话
     </button>
@@ -974,7 +979,7 @@ export function ModelMenuList({ models, current, onPick }: {
   onPick: (alias: string) => void
 }) {
   return (
-    <div className="absolute bottom-full left-0 z-10 mb-2 w-48 rounded-lg border border-border bg-card py-1 shadow-lg">
+    <div className="anim-fade-up absolute bottom-full left-0 z-10 mb-2 w-48 rounded-lg border border-border bg-card py-1 shadow-lg">
       <button
         className={cn(
           "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted active:bg-muted",
@@ -1054,7 +1059,7 @@ export function CtxPopup({ usage, align = "left" }: { usage: UsageContext; align
   const histPct = Math.round((hist / Math.max(hist + fixed, 1)) * 100)
   return (
     <div className={
-      "absolute bottom-full z-10 mb-2 w-64 rounded-lg border border-border bg-card py-2 shadow-lg " +
+      "anim-fade-up absolute bottom-full z-10 mb-2 w-64 rounded-lg border border-border bg-card py-2 shadow-lg " +
       (align === "right" ? "right-0" : "left-0")
     }>
       <div className="px-3">
@@ -1149,7 +1154,7 @@ export function ResPanel({ data }: { data: SessionResources }) {
   const cpu = Math.min(100, cur.cpu_pct ?? 0)
   const memPct = Math.min(100, ((cur.rss_mb ?? 0) / 4096) * 100)
   return (
-    <div className="w-64 rounded-lg border border-border bg-card py-2 shadow-lg">
+    <div className="anim-fade-up w-64 rounded-lg border border-border bg-card py-2 shadow-lg">
       <div className="flex items-baseline justify-between px-3">
         <span className="text-xs font-semibold text-foreground">会话资源</span>
         {!data.active && (

@@ -108,12 +108,22 @@ export function useChat({
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { busy?: boolean; running?: { text?: string }[] } | null) => {
           if (!alive || !d) return
+          imBusyRef.current = !!d.busy
           setImBusy(!!d.busy)
           setImTask(d.running?.find((x) => x.text)?.text ?? "")
         })
         .catch(() => {})
     tick()
-    const t = setInterval(tick, 3000)
+    // 2026-12-11 网络瘦身:页面隐藏整跳;平台闲(im 无任务且无活轮)时
+    // 每 5 拍才真发(=15s 兜底,微信通道手感靠忙时 3s + 事件驱动)
+    let n = 0
+    const idle = () =>
+      !imBusyRef.current && !turnsRef.current.some((t) => t.executing || t.queued)
+    const t = setInterval(() => {
+      if (document.hidden) return
+      if (idle() && ++n % 5 !== 0) return
+      tick()
+    }, 3000)
     return () => {
       alive = false
       clearInterval(t)
@@ -136,7 +146,6 @@ export function useChat({
     !!ccLink?.busy ||
     turns.some((t) => t.executing || t.queued) ||
     turns.some((t) => t.plan?.status === "running")
-  const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
   // 首屏贴底标记:每会话一次(值=已跳的 sessionId),详见首屏 effect 注释
@@ -198,6 +207,7 @@ export function useChat({
   const [ctxUsage, setCtxUsage] = useState<UsageContext | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<number | null>(null)
+  const projectIdRef = useRef<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // 项目落位:无选中或选中已被删(持久值过期)→ 回默认当前项目
@@ -304,8 +314,14 @@ export function useChat({
 
   // 两级树需要各项目的会话;当前项目另在切项目时刷新
   useEffect(() => {
+    projectIdRef.current = projectId
+  }, [projectId])
+  useEffect(() => {
     if (projects.length === 0) return
-    projects.forEach((p) => void loadSessions(p.id))
+    // 当前项目由下方的切项目 effect 专管,这里跳过免启动双拉(2026-12-11 网络瘦身)
+    projects.forEach((p) => {
+      if (p.id !== projectIdRef.current) void loadSessions(p.id)
+    })
   }, [projects])
 
   // 切项目:刷新会话列表;选中会话不属于新项目时自动选其 current 线(无则 null)
@@ -465,6 +481,7 @@ export function useChat({
   }, [])
 
   const wsSlowPollRef = useRef(false) // WS 健康 → 轮询降档
+  const imBusyRef = useRef(false) // im 链路忙镜像:im-busy 轮询降档判定用
   const lastPollAtRef = useRef(0) // 上次真正发轮询的时刻(降档的节流基准)
   useEffect(() => {
     if (sessionId == null) return
@@ -517,14 +534,6 @@ export function useChat({
     })
     return () => sock.close()
   }, [sessionId, adoptServerWindow])
-
-  // 执行计时:busy 期间每秒 +1,结束归零
-  useEffect(() => {
-    if (!busy) return
-    setBusySec(0)
-    const t = setInterval(() => setBusySec((s) => s + 1), 1000)
-    return () => clearInterval(t)
-  }, [busy])
 
   // 自动滚动:仅贴底时跟随(读历史不被拽走);历史恢复/切换后先贴底一次
   useEffect(() => {
@@ -579,7 +588,8 @@ export function useChat({
     [projectId]
   )
 
-  // 上下文占用:锚点变化(切会话)或新一轮回复落定(turns 长度变)时刷新
+  // 上下文占用:锚点变化(切会话)时刷新;每条新回复落定不再自动重拉
+  // (2026-12-11 网络瘦身:deps 去掉 turns.length,翻页前插也省一拍)
   const cc = session?.cc_session_id ?? null
   useEffect(() => {
     if (!cc) return setCtxUsage(null)
@@ -590,7 +600,7 @@ export function useChat({
     return () => {
       alive = false
     }
-  }, [cc, turns.length])
+  }, [cc])
 
   // CC 长链接状态:state 声明在上方 busy 处;这里只管心跳,并把「立刻刷一拍」
   // 挂到 ref 上——发送请求收场(拿到回复/到点放手)时马上对齐池状态,不等下一拍
@@ -603,7 +613,14 @@ export function useChat({
     const tick = () => fetchCcLink(cc).then((l) => alive && setCcLink(l)).catch(() => {})
     ccTickRef.current = tick
     tick()
-    const t = setInterval(tick, 5000)
+    // 2026-12-11 网络瘦身:隐藏整跳;WS 推送健康时每 6 拍才真发(=30s 兜底;
+    // 发送收场的手动 ccTickRef 立刷不受影响)
+    let n = 0
+    const t = setInterval(() => {
+      if (document.hidden) return
+      if (wsSlowPollRef.current && ++n % 6 !== 0) return
+      tick()
+    }, 5000)
     return () => {
       alive = false
       clearInterval(t)
@@ -1436,7 +1453,6 @@ export function useChat({
     typeCommand,
     // 执行状态
     busy,
-    busySec,
     imBusy,
     imTask,
     error,

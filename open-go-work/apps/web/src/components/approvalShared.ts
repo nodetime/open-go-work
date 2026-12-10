@@ -49,9 +49,16 @@ export function useApprovalQueue(sessionId?: string | null) {
 
   useEffect(() => {
     load()
-    const t = window.setInterval(load, 3000)
+    // 2026-12-11 网络瘦身:页面隐藏整跳(审批卡只在看着时刷新);
+    // 无待审批项时降 12s 兜底(有项保持 3s——裁决手感优先)
+    let n = 0
+    const t = window.setInterval(() => {
+      if (document.hidden) return
+      if (items.length === 0 && ++n % 4 !== 0) return
+      load()
+    }, 3000)
     return () => window.clearInterval(t)
-  }, [load])
+  }, [load, items])
 
   /** 裁决:allow / deny / answer(代答,message 为用户选择);失败亮 msg。 */
   const decide = useCallback(

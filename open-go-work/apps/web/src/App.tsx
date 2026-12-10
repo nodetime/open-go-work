@@ -1,15 +1,23 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { motion } from "motion/react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
+import { Sheet } from "@/components/Sheet"
 import { ProjectTree } from "@/components/ProjectTree"
 import { NewProjectDialog } from "@/components/NewProjectCard"
 import { panelHandleCls, usePanelWidth } from "@/hooks/usePanelWidth"
-import { MessagesPage } from "@/pages/MessagesPage"
-import { PacksPage } from "@/pages/PacksPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
-import { SchedulesPage } from "@/pages/SchedulesPage"
-import { SettingsPage } from "@/pages/SettingsPage"
-import { SitesPage } from "@/pages/SitesPage"
+// 低频视图按需加载(2026-12-11 首屏瘦身):首访才拉 chunk,保活/memo 机制
+// 不变;recharts(用量图表)随设置页出主 chunk,聊天首屏不再背它
+import { Suspense, lazy } from "react"
+import type { ComponentType } from "react"
+const lazyPage = <P,>(load: () => Promise<{ [K in string]: ComponentType<P> }>, name: string) =>
+  lazy(() => load().then((m) => ({ default: m[name] as ComponentType<P> })))
+const MessagesPage = lazyPage(() => import("@/pages/MessagesPage"), "MessagesPage")
+const PacksPage = lazyPage(() => import("@/pages/PacksPage"), "PacksPage")
+const SchedulesPage = lazyPage(() => import("@/pages/SchedulesPage"), "SchedulesPage")
+const SettingsPage = lazyPage(() => import("@/pages/SettingsPage"), "SettingsPage")
+const SitesPage = lazyPage(() => import("@/pages/SitesPage"), "SitesPage")
 import {
   fetchMessages,
   fetchStatus,
@@ -117,6 +125,8 @@ export default function App() {
   const [needKey, setNeedKey] = useState(false)
   // 访问过即保活:切 tab 只切 hidden,不卸载——不重拉数据、图表动画不重放
   const [visited, setVisited] = useState<Set<View>>(() => new Set([view]))
+  // 保活集合的 ref 镜像:轮询读它读「messages 是否访问过」,不进 effect deps
+  const visitedRef = useRef(visited)
   // 左栏(导航+会话树)可拖宽:与右文件栏同款,288 上限防挤扁中栏
   const leftPanel = usePanelWidth({
     storageKey: "ogw_navpanel_w", def: 232, min: 200, max: 328, anchor: "left",
@@ -141,8 +151,32 @@ export default function App() {
 
   useEffect(() => {
     load()
-    const timer = setInterval(load, 5000)
-    return () => clearInterval(timer)
+    // 2026-12-11 网络瘦身:5s→10s(status/projects 变化慢);页面隐藏整跳
+    // (后台标签不再持续打接口),回前台立即补拍;messages 只在消息视图
+    // 访问过后才随轮(其他视图白拉全量记录+投递回执)
+    const tick = () => {
+      if (document.hidden) return
+      if (visitedRef.current.has("messages")) {
+        load()
+      } else {
+        Promise.all([fetchStatus(), fetchProjects()])
+          .then(([st, pr]) => {
+            setNeedKey(false)
+            setStatus((prev) => (sameStatus(prev, st) ? prev : st))
+            setProjects((prev) => (sameJson(prev, pr) ? prev : pr))
+          })
+          .catch((e: unknown) => {
+            if (e instanceof NeedKeyError) setNeedKey(true)
+          })
+      }
+    }
+    const timer = setInterval(tick, 10000)
+    const onVis = () => { if (!document.hidden) tick() }
+    document.addEventListener("visibilitychange", onVis)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVis)
+    }
   }, [load])
 
   // 路由落位:累加保活集合;/ 与未知路径 replace 到上次视图(写透的 open-go-work.view)
@@ -153,7 +187,11 @@ export default function App() {
       navigate(legacy, { replace: true })
       return
     }
-    setVisited((prev) => (prev.has(view) ? prev : new Set(prev).add(view)))
+    setVisited((prev) => {
+      const next = prev.has(view) ? prev : new Set(prev).add(view)
+      visitedRef.current = next
+      return next
+    })
     const seg = location.pathname.split("/")[1] ?? ""
     if (!(seg in PATH_VIEWS)) {
       navigate(savedViewPath(localStorage.getItem(VIEW_KEY)), { replace: true })
@@ -166,8 +204,12 @@ export default function App() {
   }, [view, location.pathname, navigate])
 
   // tab 切换 = push 导航(浏览器前进/后退可用);visited 照旧在落位 effect 累加
+  // 切视图淡入(2026-12-11 体验):保活架构 DOM 不重挂,CSS 动画不重播——
+  // 用一次性 flashView 标记给「刚切到的视图」挂 anim-fade,播完即清
+  const [flashView, setFlashView] = useState<View | null>(null)
   const switchView = useCallback((v: View) => {
     setMoreOpen(false)
+    setFlashView(v)
     localStorage.setItem(VIEW_KEY, v) // 写透:/ 兜底与 device_matrix 依赖它
     navigate(VIEW_PATHS[v])
   }, [navigate])
@@ -331,9 +373,15 @@ export default function App() {
       </aside>
 
       <main className="min-w-0 w-full px-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-0">
-        {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden */}
+        {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden;
+            Suspense 兜 lazy 页首访的异步 chunk(闪一帧空,保活后不再发生) */}
+        <Suspense fallback={null}>
         {NAV.filter((n) => visited.has(n.key)).map((n) => (
-          <div key={n.key} className={view === n.key ? "block" : "hidden"}>
+          <div
+            key={n.key}
+            className={cn(view === n.key ? "block" : "hidden", flashView === n.key && "anim-fade")}
+            onAnimationEnd={() => flashView === n.key && setFlashView(null)}
+          >
             {n.key === "projects" && (
               <MProjectsPage
                 projects={projects}
@@ -360,6 +408,7 @@ export default function App() {
             {n.key === "sites" && <MSitesPage />}
           </div>
         ))}
+        </Suspense>
       </main>
 
       {/* 新建项目弹卡(一级动作 tab 与树底入口共用;senders 从项目列表派生) */}
@@ -370,13 +419,9 @@ export default function App() {
       />
 
       {/* 移动端「更多」弹层:消息/站点/设置从底栏唤起(2026-12-07 起消息收在这里);模型已并入设置 */}
-      {moreOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
-            onClick={() => setMoreOpen(false)}
-          />
-          <div className="fixed inset-x-0 bottom-0 z-40 rounded-t-xl border-t border-border bg-card p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-2xl lg:hidden">
+      <div className="lg:hidden">
+        <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} label="更多视图"
+          className="p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             <div className="mb-2 flex items-center px-1">
               <span className="text-xs font-medium text-muted-foreground">更多</span>
               <button
@@ -407,12 +452,11 @@ export default function App() {
                 </button>
               )
             })}
-            <p className="px-3 pt-1 text-[10px] text-muted-foreground/60">
-              build {__BUILD_TIME__}
-            </p>
-          </div>
-        </>
-      )}
+          <p className="px-3 pt-1 text-[10px] text-muted-foreground/60">
+            build {__BUILD_TIME__}
+          </p>
+        </Sheet>
+      </div>
 
       {/* 移动端底部 tab:项目/自动/插件 3 格 + 更多,共 4 格;拇指区,safe-area 撑底 */}
       <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-card/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden">
@@ -477,7 +521,11 @@ function NavBtn({
       )}
     >
       {active && (
-        <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-grow/90" />
+        <motion.span
+          layoutId={chevron === undefined ? "ogw-nav-active" : undefined}
+          className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-grow/90"
+          transition={{ type: "spring", stiffness: 500, damping: 40 }}
+        />
       )}
       <Icon className="size-4" strokeWidth={1.75} />
       {n.label}
