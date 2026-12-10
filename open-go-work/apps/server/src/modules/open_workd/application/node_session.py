@@ -20,6 +20,7 @@ from pydantic import BaseModel, ValidationError
 
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry, NodeLink
+from modules.open_workd.application.exec_hub import ExecHub
 from modules.open_workd.application.rpc import (
     ERROR_INTERNAL,
     ERROR_INVALID_PARAMS,
@@ -56,13 +57,17 @@ from modules.open_workd.domain.protocol import (
     HANDSHAKE_TIMEOUT_SECONDS,
     PROTOCOL_VERSION,
     SIGNATURE_WINDOW_SECONDS,
+    STALE_AFTER_SECONDS,
     Auth,
     Challenge,
     NodeHeartbeatParams,
     NodeHelloParams,
     NodeHelloResult,
+    PtyExitParams,
+    PtyOutputParams,
     Ready,
     Rejected,
+    SessionExitParams,
     SessionOutputParams,
     StreamAckParams,
     StreamResumeParams,
@@ -110,6 +115,8 @@ class SessionConfig:
     ack_batch_size: int = ACK_BATCH_SIZE
     ack_interval: float = ACK_INTERVAL_SECONDS
     resume_timeout: float = RESUME_TIMEOUT_SECONDS
+    # 断线后等节点重连的宽限(= 失联判定):超过仍未回来,在等的远端会话按丢失收尾
+    session_lost_grace: float = STALE_AFTER_SECONDS
 
 
 @dataclass
@@ -149,8 +156,10 @@ class NodeSessionHandler:
         allow_doctor_fake: bool = False,
         cursors: StreamCursorBook | None = None,
         tunnel: TunnelService | None = None,
+        hub: ExecHub | None = None,
     ) -> None:
         self._store = store
+        self._hub = hub or ExecHub()
         self._registry = registry
         self._cursors = cursors or StreamCursorBook()
         self._config = config or SessionConfig()
@@ -163,6 +172,9 @@ class NodeSessionHandler:
             "node.heartbeat": NodeSessionHandler._on_heartbeat,
             "session.output": NodeSessionHandler._on_session_output,
             METHOD_TUNNEL_CANCEL: NodeSessionHandler._on_tunnel_cancel,
+            "session.exit": NodeSessionHandler._on_session_exit,
+            "pty.output": NodeSessionHandler._on_pty_output,
+            "pty.exit": NodeSessionHandler._on_pty_exit,
         }
 
     async def serve(self, conn: NodeConnection) -> None:
@@ -183,6 +195,9 @@ class NodeSessionHandler:
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
                 self._registry.unregister(link)
+                if ctx.hello_done and not self._registry.is_online(link.node_id):
+                    # 被新连接顶替时不算断线;真断线才起失联宽限
+                    self._hub.link_lost(link.node_id, self._config.session_lost_grace)
         except ConnectionClosed:
             logger.debug("open-workd connection closed by peer")
 
@@ -320,6 +335,7 @@ class NodeSessionHandler:
             assessment_items_json(hello.assessment.items),
         )
         self._plan_resumes(ctx, hello)
+        self._hub.link_restored(ctx.link.node_id, (c.channel for c in hello.channels))
         if not ctx.hello_done:
             ctx.hello_done = True
             await self._registry.register(ctx.link)
@@ -340,12 +356,30 @@ class NodeSessionHandler:
         channel = self._channel_state(ctx, output.channel)
         if channel.accept(output.seq):
             self._cursors.record(ctx.link.node_id, output.channel, channel.contiguous)
+            self._hub.session_output(ctx.link.node_id, output.channel, output.seq, output.data)
             now = self._monotonic()
             if channel.should_ack(now, self._config.ack_batch_size, self._config.ack_interval):
                 ack = StreamAckParams(channel=output.channel, seq=channel.mark_acked(now))
                 await ctx.link.send_text(
                     encode_notification("stream.ack", ack.model_dump(mode="json"))
                 )
+        return {}
+
+    async def _on_session_exit(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
+        self._hub.session_exit(ctx.link.node_id, _parse_params(SessionExitParams, params))
+        return {}
+
+    async def _on_pty_output(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
+        output = _parse_params(PtyOutputParams, params)
+        try:
+            data = base64.b64decode(output.data_base64, validate=True)
+        except ValueError as exc:
+            raise RpcFailure(ERROR_INVALID_PARAMS, "pty.output data_base64 is not base64") from exc
+        self._hub.pty_output(ctx.link.node_id, output.pty_id, data)
+        return {}
+
+    async def _on_pty_exit(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
+        self._hub.pty_exit(ctx.link.node_id, _parse_params(PtyExitParams, params))
         return {}
 
     def _channel_state(self, ctx: _Context, channel: str) -> ChannelAckState:

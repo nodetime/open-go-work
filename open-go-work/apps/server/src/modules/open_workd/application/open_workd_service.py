@@ -11,12 +11,16 @@ from typing import Any, Final
 
 from pydantic import ValidationError
 
+from domain.execution import MachineUnavailable
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry
+from modules.open_workd.application.exec_hub import ExecHub
 from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
+from modules.open_workd.application.remote_exec import RemoteExec
 from modules.open_workd.application.stream_ack import StreamCursorBook
 from modules.open_workd.application.tunnel_service import TunnelService
 from modules.open_workd.domain.machine import (
+    REASON_OFFLINE,
     REASON_REVOKED,
     SERVER_MACHINE_ID,
     AvailabilityStatus,
@@ -105,6 +109,8 @@ class OpenWorkdService:
         self._allow_doctor_fake = allow_doctor_fake
         # 服务级而非连接级:重连后的新连接要从这里续上连续前缀与重放起点
         self.stream_cursors = StreamCursorBook()
+        # 远端执行的入站分发:会话层收帧,RemoteExec 的进程/终端对象在这里登记等待
+        self.exec_hub = ExecHub()
         self._sessions = NodeSessionHandler(
             store,
             self.registry,
@@ -113,7 +119,9 @@ class OpenWorkdService:
             allow_doctor_fake=allow_doctor_fake,
             cursors=self.stream_cursors,
             tunnel=tunnel,
+            hub=self.exec_hub,
         )
+        self.remote = RemoteExec(self.registry, self.exec_hub, store)
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:
         """明文只在返回值里出现一次,库内只存 sha256。"""
@@ -217,6 +225,22 @@ class OpenWorkdService:
         except NodeNotFound:
             return self._ref_of(node_id, None), NodeState.disabled.value
         return self._ref_of(node_id, view), view[1]
+
+    def ensure_usable(self, node_id: int, *, write: bool) -> None:
+        """远端执行入口的可用性闸门(17.3):可用放行;只读机器仅放行在线时的读操作。
+
+        不可用抛 MachineUnavailable(机器名 + 展示态 + 原因),接口层转 409。
+        """
+        ref, state = self.machine_state(node_id)
+        if ref.availability == AvailabilityStatus.available.value and ref.online:
+            return
+        readable = ref.availability == AvailabilityStatus.readonly.value and ref.online
+        if readable and not write:
+            return
+        message = ref.reason or REASON_OFFLINE
+        if ref.availability == AvailabilityStatus.available.value:
+            message = REASON_OFFLINE  # 状态可用但连接不在:按离线说明
+        raise MachineUnavailable(ref.name, state, message)
 
     def _server_ref(self) -> MachineRef:
         availability = server_availability()
@@ -323,6 +347,7 @@ class OpenWorkdService:
                     type(exc).__name__,
                 )
         self._store.mark_revoked(node_id, self._clock())
+        self.exec_hub.fail_node(node_id)  # 吊销:在等的远端会话/终端立即收尾
         link = self.registry.get(node_id)
         if link is not None:
             # 已吊销的节点不应继续占着连接;重连会在握手被拒

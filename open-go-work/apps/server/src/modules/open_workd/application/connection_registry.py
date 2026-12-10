@@ -6,7 +6,7 @@ import logging
 import uuid
 from typing import Any, Final
 
-from modules.open_workd.application.rpc import encode_request
+from modules.open_workd.application.rpc import encode_notification, encode_request
 from modules.open_workd.domain.node import NodeOffline, RpcRemoteError, RpcTimeout
 from modules.open_workd.domain.ports import ConnectionClosed, NodeConnection
 
@@ -121,3 +121,13 @@ class ConnectionRegistry:
                 raise RpcTimeout(f"node {node_id} did not answer {method} in {timeout}s") from exc
         finally:
             link.drop_pending(request_id)
+
+    async def notify(self, node_id: int, method: str, params: dict[str, Any]) -> None:
+        """控制面 -> 节点通知(无应答):stdin、终端输入/改尺寸、关 stdin。"""
+        link = self._links.get(node_id)
+        if link is None:
+            raise NodeOffline(f"node {node_id} is offline")
+        try:
+            await link.send_text(encode_notification(method, params))
+        except ConnectionClosed as exc:
+            raise NodeOffline(f"node {node_id} disconnected") from exc
