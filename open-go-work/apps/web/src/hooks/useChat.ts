@@ -653,9 +653,13 @@ export function useChat({
       if (!settled) setTurnsMore({ oldest: cursor, more: true }) // 到达单次上限:下次触顶再续
       if (landed) {
         // 视口锚定:前插后把 scrollTop 补上插入的高度——用户看到的内容
-        // 不动,继续上滑才露出更早(否则视口跳到新页顶部)
+        // 不动,继续上滑才露出更早(否则视口跳到新页顶部)。双 rAF:
+        // 虚拟化下前插行的 ResizeObserver 实测要在 commit 后一帧才落
+        // scrollHeight,单帧补偿会欠一点
         requestAnimationFrame(() => {
-          if (el) el.scrollTop = el.scrollHeight - prevHeight + prevTop
+          requestAnimationFrame(() => {
+            if (el) el.scrollTop = el.scrollHeight - prevHeight + prevTop
+          })
         })
       }
     } catch {

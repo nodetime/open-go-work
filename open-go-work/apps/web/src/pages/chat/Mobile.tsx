@@ -12,6 +12,9 @@ import { cn } from "@/lib/utils"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import { relToProject } from "@/lib/turnChanges"
+import type { Turn } from "@/lib/turns"
+import { VirtualTurns } from "./VirtualTurns"
+import { VIRTUALIZE_MIN } from "./turnVirtual"
 import {
   CmdPanel,
   InputResizeBar,
@@ -155,6 +158,32 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     queuedIdx: turns.flatMap((t, i) => (t.queued ? [i] : [])),
     executing,
   }
+
+  /** 单轮行渲染:短会话全渲染与长会话虚拟化共用(与 Desktop 同款,
+   *  Mobile 无目录轨,不带 data-turn-idx 锚点) */
+  const renderTurn = (t: Turn, i: number) => {
+    const day = turnDayKey(t.at)
+    const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
+    return (
+      <div key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}>
+        {day && day !== prevDay && (
+          <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
+            ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
+            : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
+        )}
+        <MTurnBubble
+          turn={t}
+          projectId={project?.id}
+          sessionId={sessionId ?? undefined}
+          onPlanAction={planAction}
+          onRewind={rewindTo}
+          onFollowUp={followUp}
+          onEdit={refill}
+          live={statusSlotFor(t, i, statusCtx)}
+        />
+      </div>
+    )
+  }
   return (
     <div className="flex h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] flex-col">
       {/* 顶栏:会话入口 + 面包屑 + 文件面板;CC 长链接状态点随行 */}
@@ -237,29 +266,17 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
         {turns.length === 0 && (
           <EmptyHero projectName={project?.name} onSample={typeCommand} />
         )}
-        {turns.map((t, i) => {
-          const day = turnDayKey(t.at)
-          const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
-          return (
-          <div key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}>
-            {day && day !== prevDay && (
-              <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
-                ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
-                : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
-            )}
-            <MTurnBubble
-              turn={t}
-              projectId={project?.id}
-              sessionId={sessionId ?? undefined}
-              onPlanAction={planAction}
-              onRewind={rewindTo}
-              onFollowUp={followUp}
-              onEdit={refill}
-              live={statusSlotFor(t, i, statusCtx)}
-            />
-          </div>
-          )
-        })}
+        {/* 长会话虚拟化:短会话(<VIRTUALIZE_MIN)原样全渲染,行为不变 */}
+        {turns.length >= VIRTUALIZE_MIN ? (
+          <VirtualTurns
+            turns={turns}
+            scrollRef={scrollRef}
+            keyPrefix={`m${sessionId ?? 0}`}
+            renderRow={renderTurn}
+          />
+        ) : (
+          turns.map((t, i) => renderTurn(t, i))
+        )}
         {busy && !executing && statusCtx.queuedIdx.length === 0 && (
           <ExecIndicator busySec={busySec} imTask={imTask} />
         )}

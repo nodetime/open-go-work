@@ -11,7 +11,10 @@ import { cn } from "@/lib/utils"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import { relToProject } from "@/lib/turnChanges"
+import type { Turn } from "@/lib/turns"
 import { MessageRail } from "./MessageRail"
+import { VirtualTurns } from "./VirtualTurns"
+import { VIRTUALIZE_MIN } from "./turnVirtual"
 import {
   CmdPanel,
   InputResizeBar,
@@ -114,6 +117,39 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     live: liveSlot,
     queuedIdx: turns.flatMap((t, i) => (t.queued ? [i] : [])),
     executing,
+  }
+
+  /** 单轮行渲染:短会话全渲染与长会话虚拟化共用同一份 JSX(跨天分隔/
+   *  气泡/live 插槽),两条路径行为不分叉 */
+  const renderTurn = (t: Turn, i: number) => {
+    // 跨天出日期分隔(方案 A):与上一条消息的本地日期比,变化即插线
+    const day = turnDayKey(t.at)
+    const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
+    return (
+      // 外层挂序号锚点:目录轨按 data-turn-idx 找到气泡并滚到顶沿
+      // (虚拟化下未挂载行由 VirtualTurns 的 ogw:jump-turn 兜底)
+      <div
+        key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
+        data-turn-idx={i}
+        className="scroll-mt-5"
+      >
+        {day && day !== prevDay && (
+          <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
+            ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
+            : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
+        )}
+        <MTurnBubble
+          turn={t}
+          projectId={project?.id}
+          sessionId={sessionId ?? undefined}
+          onPlanAction={planAction}
+          onRewind={rewindTo}
+          onFollowUp={followUp}
+          onEdit={refill}
+          live={statusSlotFor(t, i, statusCtx)}
+        />
+      </div>
+    )
   }
   return (
     <div className="flex h-dvh">
@@ -223,35 +259,17 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         {turns.length === 0 && (
           <EmptyHero projectName={project?.name} onSample={typeCommand} />
         )}
-        {turns.map((t, i) => {
-          // 跨天出日期分隔(方案 A):与上一条消息的本地日期比,变化即插线
-          const day = turnDayKey(t.at)
-          const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
-          return (
-          // 外层挂序号锚点:目录轨按 data-turn-idx 找到气泡并滚到顶沿
-          <div
-            key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
-            data-turn-idx={i}
-            className="scroll-mt-5"
-          >
-            {day && day !== prevDay && (
-              <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
-                ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
-                : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
-            )}
-            <MTurnBubble
-              turn={t}
-              projectId={project?.id}
-              sessionId={sessionId ?? undefined}
-              onPlanAction={planAction}
-              onRewind={rewindTo}
-              onFollowUp={followUp}
-              onEdit={refill}
-              live={statusSlotFor(t, i, statusCtx)}
-            />
-          </div>
-          )
-        })}
+        {/* 长会话虚拟化:短会话(<VIRTUALIZE_MIN)原样全渲染,行为不变 */}
+        {turns.length >= VIRTUALIZE_MIN ? (
+          <VirtualTurns
+            turns={turns}
+            scrollRef={scrollRef}
+            keyPrefix={`d${sessionId ?? 0}`}
+            renderRow={renderTurn}
+          />
+        ) : (
+          turns.map((t, i) => renderTurn(t, i))
+        )}
         {busy && !executing && statusCtx.queuedIdx.length === 0 && (
           <ExecIndicator busySec={busySec} imTask={imTask} />
         )}
