@@ -50,28 +50,24 @@ export const SESSION_SIGNALS = ["SIGINT", "SIGTERM", "SIGKILL"] as const;
 export const FS_WRITE_MODES = ["create", "overwrite"] as const;
 export const FS_ENTRY_KINDS = ["file", "dir", "symlink"] as const;
 
-// 占位清单:Task 7 按 GitOps 实际用到的子命令收敛;节点侧据此拒绝清单外的子命令。
+// 与控制面 GitOps(infrastructure/gitops.py)实际执行的子命令一一对应;节点据此拒绝清单外的子命令。
+// 新增能力必须先在控制面落地再加入此处,不预留。
 export const GIT_ALLOWED_SUBCOMMANDS = [
-  "status",
-  "log",
-  "diff",
-  "show",
-  "branch",
+  "rev-parse",
+  "init",
+  "remote",
+  "ls-remote",
+  "fetch",
   "checkout",
+  "branch",
+  "status",
+  "diff",
   "add",
   "commit",
-  "reset",
-  "restore",
-  "stash",
-  "fetch",
-  "pull",
+  "log",
+  "clean",
   "push",
-  "remote",
-  "rev-parse",
-  "ls-files",
-  "clone",
-  "init",
-  "config",
+  "pull",
 ] as const;
 
 export const ERROR_CODES = {

@@ -117,8 +117,8 @@ SESSION_SIGNALS: Final = ("SIGINT", "SIGTERM", "SIGKILL")
 FS_WRITE_MODES: Final = ("create", "overwrite")
 FS_ENTRY_KINDS: Final = ("file", "dir", "symlink")
 GIT_ALLOWED_SUBCOMMANDS: Final = (
-    "status", "log", "diff", "show", "branch", "checkout", "add", "commit", "reset", "restore",
-    "stash", "fetch", "pull", "push", "remote", "rev-parse", "ls-files", "clone", "init", "config",
+    "rev-parse", "init", "remote", "ls-remote", "fetch", "checkout", "branch", "status",
+    "diff", "add", "commit", "log", "clean", "push", "pull",
 )
 
 ERROR_UNAUTHENTICATED: Final = -32001
