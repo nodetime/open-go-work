@@ -1,7 +1,13 @@
 """配置:环境变量前缀 OGW_,支持 .env 文件。"""
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from modules.open_workd import HEARTBEAT_INTERVAL_SECONDS
+
+# 低于两个心跳间隔,在线节点会在两次心跳之间被误判 stale
+MIN_OPEN_WORKD_STALE_AFTER_SEC = 2 * HEARTBEAT_INTERVAL_SECONDS
 
 
 class Settings(BaseSettings):
@@ -137,7 +143,7 @@ class Settings(BaseSettings):
     langfuse_admin_password: str = ""
     langfuse_org_id: str = ""
 
-    # open-workd 节点失联阈值(秒):超过该时长无心跳即展示 stale;端到端测试可调小
+    # open-workd 节点失联阈值(秒):超过该时长无心跳即展示 stale;不得低于两个心跳间隔
     open_workd_stale_after_sec: int = 90
     # 仅测试:允许带 doctor_fake 标记的节点注册/握手(端到端测试在无 Docker 的机器上用);
     # 生产必须保持 False,否则节点可绕过接管评估
@@ -145,3 +151,13 @@ class Settings(BaseSettings):
 
     # 前端构建产物目录(存在则由本服务托管;留空探测 ../web/dist)
     web_dist: Path | None = None
+
+    @model_validator(mode="after")
+    def _check_open_workd_stale_after(self) -> "Settings":
+        if self.open_workd_stale_after_sec < MIN_OPEN_WORKD_STALE_AFTER_SEC:
+            raise ValueError(
+                f"OGW_OPEN_WORKD_STALE_AFTER_SEC={self.open_workd_stale_after_sec} is too small: "
+                f"must be >= {MIN_OPEN_WORKD_STALE_AFTER_SEC} (2 x heartbeat interval "
+                f"{HEARTBEAT_INTERVAL_SECONDS}s), otherwise connected nodes flap to stale"
+            )
+        return self

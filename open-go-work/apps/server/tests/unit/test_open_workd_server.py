@@ -228,6 +228,11 @@ def test_should_store_only_token_hash_when_token_issued(env: Env) -> None:
     assert token not in stored
 
 
+def test_should_issue_token_with_owt_prefix_when_token_issued(env: Env) -> None:
+    # 前缀保证不以 "-" 开头:否则节点 CLI 会把它当成未知选项
+    assert all(env.issue_token().startswith("owt_") for _ in range(200))
+
+
 def test_should_reject_token_issue_when_admin_key_missing(env: Env) -> None:
     response = env.client.post("/api/open-workd/enroll-tokens", json={"name": "n1"})
     assert response.status_code == 401

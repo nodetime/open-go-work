@@ -29,7 +29,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
 
-from config import Settings
+from config import MIN_OPEN_WORKD_STALE_AFTER_SEC, Settings
 from infrastructure.db import make_engine
 from modules.open_workd import OpenWorkdService, SqliteOpenWorkdStore, open_workd_router
 
@@ -42,7 +42,8 @@ NODE_NAME = "e2e-node"
 CHANNEL = "e2e-channel"
 SEED_LINES = 3
 MORE_LINES = 4
-STALE_AFTER_SEC = 2
+# 配置下限(2 x 心跳间隔);断线后 stale 由注册表注销即时触发,不依赖心跳超时,故无需调小
+STALE_AFTER_SEC = MIN_OPEN_WORKD_STALE_AFTER_SEC
 ONLINE_TIMEOUT_SEC = 15.0
 ACK_TIMEOUT_SEC = 10.0
 STALE_TIMEOUT_SEC = 15.0
@@ -297,6 +298,7 @@ def test_should_enroll_stream_assess_and_go_stale_when_real_node_runs_against_re
         headers=admin,
         timeout=5,
     ).json()["token"]
+    assert token.startswith("owt_")
     enrolled = _cli(
         env, "enroll", "--server", control_plane.base_url, "--token", token,
         "--name", NODE_NAME, "--work-dir", str(tmp_path),

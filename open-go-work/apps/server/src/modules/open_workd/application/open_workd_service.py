@@ -43,6 +43,8 @@ from modules.open_workd.domain.protocol_gen import NodeState, Verdict
 logger = logging.getLogger(__name__)
 
 TOKEN_BYTES: Final = 32
+# 固定前缀:token_urlsafe 可能以 "-" 开头,节点 CLI 会把它当成未知选项
+TOKEN_PREFIX: Final = "owt_"
 ASSESS_TIMEOUT_SECONDS: Final = 30.0
 METHOD_NODE_ASSESS: Final = "node.assess"
 
@@ -86,7 +88,7 @@ class OpenWorkdService:
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:
         """明文只在返回值里出现一次,库内只存 sha256。"""
-        token = secrets.token_urlsafe(TOKEN_BYTES)
+        token = TOKEN_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
         now = self._clock()
         expires_at = now + timedelta(seconds=ENROLL_TOKEN_TTL_SECONDS)
         self._store.add_enroll_token(hash_token(token), name, expires_at, now)

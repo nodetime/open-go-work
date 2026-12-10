@@ -86,6 +86,28 @@ test("should verify a signature with the published public key when signing the a
   assert.equal(verify(null, Buffer.from(authPayload("nonce", 5, 1234)), publicKeyFromBase64(publicKeyBase64), Buffer.from(signature, "base64")), true);
 });
 
+test("should send an owt_ prefixed token intact when enrolling", async () => {
+  await withEnrollment(async (ctx) => {
+    const token = "owt_-leading-dash-body_x";
+    assert.equal(await enroll(ctx, {}, { token }), 0);
+    assert.equal((ctx.plane.enrollRequests[0].body as { token?: string }).token, token);
+  });
+});
+
+test("should send a dash-leading token intact when passed in the --token=value form", async () => {
+  await withEnrollment(async (ctx) => {
+    const token = "-abc";
+    const code = await runEnrollCommand(["--server", ctx.server, `--token=${token}`, "--name", "box-1", "--work-dir", ctx.home], {
+      probe: fakeProbe({ now: Date.now() }),
+      env: { OPEN_WORKD_HOME: ctx.home },
+      write: (text) => ctx.out.push(text),
+      writeError: (text) => ctx.err.push(text),
+    });
+    assert.equal(code, 0);
+    assert.equal((ctx.plane.enrollRequests[0].body as { token?: string }).token, token);
+  });
+});
+
 test("should store identity in kv and a 0600 key file when enrollment succeeds", async () => {
   await withEnrollment(async (ctx) => {
     assert.equal(await enroll(ctx), 0);
