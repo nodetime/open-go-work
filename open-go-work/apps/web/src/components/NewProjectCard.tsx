@@ -83,17 +83,37 @@ export function NewProjectDialog({
   )
 }
 
-/** 手动创建:竖排表单(联系人/项目名),创建钮右下独占行。 */
+/** 手动创建(e021 双名):英文名必填 + 中文名可选 + sender 可选。 */
 function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void }) {
   const f = useNewProjectForm(senders, onDone)
   return (
     <div className="space-y-3.5">
       <label className="block space-y-1.5 text-xs text-muted-foreground">
-        联系人 sender
+        英文项目名称 <span className="text-destructive">*</span>
+        <input
+          className="h-9 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[13px] outline-none focus:border-primary/50"
+          placeholder="如 my-shop(小写字母/数字/连字符)"
+          value={f.slug}
+          onChange={(e) => f.setSlug(e.target.value)}
+        />
+      </label>
+      <label className="block space-y-1.5 text-xs text-muted-foreground">
+        项目名称
+        <input
+          className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus:border-primary/50"
+          placeholder={f.slug.trim() ? `可中文,缺省 pro-${f.slug.trim().toLowerCase()}` : "可中文,最多 30 字符"}
+          value={f.name}
+          onChange={(e) => f.setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && f.submit()}
+        />
+      </label>
+      <label className="block space-y-1.5 text-xs text-muted-foreground">
+        微信回信地址 sender
+        <span className="block text-[10px] text-muted-foreground/60">可选:填了则该项目经该微信发消息</span>
         {senders.length > 1 || !senders[0] ? (
           <input
-            className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus:border-primary/50"
-            placeholder="微信发送者的 id"
+            className="h-9 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12px] outline-none focus:border-primary/50"
+            placeholder="留空 = 归属当前登录账号"
             value={f.sender}
             onChange={(e) => f.setSender(e.target.value)}
           />
@@ -102,16 +122,6 @@ function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void
             {f.sender}
           </span>
         )}
-      </label>
-      <label className="block space-y-1.5 text-xs text-muted-foreground">
-        项目名称
-        <input
-          className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus:border-primary/50"
-          placeholder="如 店铺运营"
-          value={f.name}
-          onChange={(e) => f.setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && f.submit()}
-        />
       </label>
       <p className="flex items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
         <FolderPlus className="size-3.5 shrink-0" strokeWidth={1.75} />

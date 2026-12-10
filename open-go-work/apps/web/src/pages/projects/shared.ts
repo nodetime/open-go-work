@@ -46,26 +46,35 @@ export function useProjectsPage(projects: Project[], selected: number | null) {
   }
 }
 
-/** 新建项目表单逻辑:必填校验 + 创建。 */
+/** 新建项目表单逻辑(e021 双名):英文名必填(小写字母/数字/连字符),
+ *  中文显示名可选(≤30,缺省 pro-+英文),sender 可选(微信回信地址)。 */
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
+
 export function useNewProjectForm(senders: string[], onDone: () => void) {
   const [sender, setSender] = useState(senders[0] ?? "")
+  const [slug, setSlug] = useState("")
   const [name, setName] = useState("")
   const [msg, setMsg] = useState("")
 
   async function submit() {
-    if (!sender.trim() || !name.trim()) {
-      setMsg("联系人发送者与项目名都要填")
+    const s = slug.trim().toLowerCase()
+    if (!SLUG_RE.test(s)) {
+      setMsg("英文名必填:小写字母/数字/连字符,字母或数字开头")
+      return
+    }
+    if (name.length > 30) {
+      setMsg("项目名称最多 30 个字符")
       return
     }
     try {
-      await createProject(sender.trim(), name.trim())
+      await createProject(s, name, sender)
       onDone()
     } catch (e) {
       setMsg(e instanceof Error ? `创建失败:${e.message}` : "创建失败")
     }
   }
 
-  return { sender, setSender, name, setName, msg, submit }
+  return { sender, setSender, slug, setSlug, name, setName, msg, submit }
 }
 
 /** git 导入表单逻辑:clone 到工作区,项目即仓库根——

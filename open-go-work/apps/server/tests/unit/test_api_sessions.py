@@ -447,7 +447,8 @@ def test_轮次视图_组装气泡步骤回复与回执(env):
 def test_web建项目即播种三流(env):
     """G2:播种只在 IM 链,Web-only 项目 AGENTS.md/三流目录永不建。"""
     client, st, _fake, _project, _engine = env
-    r = client.post("/api/projects", params={"sender": "wxid_t", "name": "新项目"})
+    r = client.post("/api/projects", params={
+        "sender": "wxid_t", "name": "新项目", "slug": "new-proj"})
     assert r.status_code == 200
     pid = r.json()["project"]["id"]
     proj = next(p for p in st.projects.list_all() if p.id == pid)

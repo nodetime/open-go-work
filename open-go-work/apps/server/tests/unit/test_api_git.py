@@ -115,7 +115,7 @@ def test_空message与非法op(client):
 
 def test_非仓库项目status不炸(client, tmp_path):
     c, _ = client
-    r = c.post("/api/projects?sender=wxid_t&name=普通项目")
+    r = c.post("/api/projects?sender=wxid_t&name=普通项目&slug=tb49d0236")
     assert r.status_code == 200
     pid = r.json()["project"]["id"]
     st = c.get(f"/api/projects/{pid}/git/status").json()
@@ -144,7 +144,7 @@ def _mk_repo(path: Path) -> None:
 def test_仓库发现_普通项目只列repos直属工作树(client):
     """repos/ 直属的工作树在列;裸仓库与更深层嵌套不进列表。"""
     c, _ = client
-    pid = c.post("/api/projects?sender=wxid_t&name=多仓项目").json()["project"]["id"]
+    pid = c.post("/api/projects?sender=wxid_t&name=多仓项目&slug=ta103f1ad").json()["project"]["id"]
     repos = Path(_cwd_of(c, pid)) / "repos"
     _mk_repo(repos / "demo-app")
     _sh("git", "init", "--bare", str(repos / "origin.git"))  # e2e 远端,不给人操作
@@ -168,7 +168,7 @@ def test_子仓库全链路_repo参数(client):
     """普通项目的 repos/ 子仓库:status→commit 全走 repo 参数;
     不传 repo 时项目根的原判定不受影响。"""
     c, _ = client
-    pid = c.post("/api/projects?sender=wxid_t&name=子仓项目").json()["project"]["id"]
+    pid = c.post("/api/projects?sender=wxid_t&name=子仓项目&slug=t1e82a740").json()["project"]["id"]
     sub = Path(_cwd_of(c, pid)) / "repos" / "demo-app"
     _mk_repo(sub)
     (sub / "a.txt").write_text("v1\n", encoding="utf-8")
@@ -189,7 +189,7 @@ def test_子仓库全链路_repo参数(client):
 
 def test_repo路径穿越与不存在均被拒(client):
     c, _ = client
-    pid = c.post("/api/projects?sender=wxid_t&name=穿越仔").json()["project"]["id"]
+    pid = c.post("/api/projects?sender=wxid_t&name=穿越仔&slug=t61b17916").json()["project"]["id"]
     assert c.get(f"/api/projects/{pid}/git/status",
                  params={"repo": "../evil"}).status_code == 400
     assert c.get(f"/api/projects/{pid}/git/status",
@@ -200,10 +200,10 @@ def test_仓库发现_忽略区目录不冒充仓库(client):
     """rev-parse 会爬到外层大仓:忽略区里的普通目录(项目根或 repos/ 子目录)
     返回 true 但不是仓库根——清单不得出现点开只给嵌套提示的假选项。"""
     c, _ = client
-    pid = c.post("/api/projects?sender=wxid_t&name=探子").json()["project"]["id"]
+    pid = c.post("/api/projects?sender=wxid_t&name=探子&slug=t7cb96901").json()["project"]["id"]
     outer = Path(_cwd_of(c, pid)).parent
     _sh("git", "init", "-b", "main", str(outer))  # work_root 本身成外层大仓
-    pid = c.post("/api/projects?sender=wxid_t&name=忽略区仔").json()["project"]["id"]
+    pid = c.post("/api/projects?sender=wxid_t&name=忽略区仔&slug=tf8b56c86").json()["project"]["id"]
     plain = Path(_cwd_of(c, pid)) / "repos" / "plain"
     plain.mkdir(parents=True)
     (plain / "x.txt").write_text("x", encoding="utf-8")

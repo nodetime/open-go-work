@@ -30,11 +30,20 @@ export function fetchProjects(sender?: string): Promise<Project[]> {
   return getJson<Project[]>(`/api/projects${q}`)
 }
 
-export async function createProject(sender: string, name: string): Promise<void> {
-  const res = await post(
-    `/api/projects?sender=${encodeURIComponent(sender)}&name=${encodeURIComponent(name)}`
-  )
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+/** 新建项目(e021 双名):slug=英文标识必填;name=中文显示名可选
+ *  (缺省 pro-+slug);sender=微信回信地址可选(多租户:归属在租户)。 */
+export async function createProject(
+  slug: string, name: string, sender?: string
+): Promise<void> {
+  const q = new URLSearchParams({ slug })
+  if (name.trim()) q.set("name", name.trim())
+  if (sender?.trim()) q.set("sender", sender.trim())
+  const res = await post(`/api/projects?${q.toString()}`)
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try { msg = (await res.json()).detail ?? msg } catch { /* 无 body */ }
+    throw new Error(msg)
+  }
 }
 
 export async function selectProject(projectId: number, sender: string): Promise<void> {

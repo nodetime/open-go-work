@@ -117,7 +117,7 @@ def test_e009_加result列_存量行补空串(tmp_path, monkeypatch):
     c.close()
     assert rows == [("wxid_old", "")]  # 存量行补空串,不炸 NOT NULL
     # head: …e015(uuid 对账) → e016(提交落库) → e017(决策底稿) → e018(模型窗口列)
-    assert version == "e020"
+    assert version == "e021"
 
 
 def test_e015_uuid对账两列_升级补列_降级删列_存量不回填(tmp_path, monkeypatch):

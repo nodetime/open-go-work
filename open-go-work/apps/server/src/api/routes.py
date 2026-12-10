@@ -2778,13 +2778,59 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
 
 
 @router.post("/api/projects", response_model=None)
-async def projects_create(request: Request, sender: str, name: str) -> object:
+async def projects_create(
+    request: Request, slug: str, name: str = "", sender: str = ""
+) -> object:
+    """新建项目(e021 双名):slug=英文标识(必填,^[a-z0-9][a-z0-9-]*$,
+    全局唯一);name=显示名(可中文 ≤30,缺省 "pro-"+slug);sender 可选
+    (微信回信地址——多租户下项目归属在租户,不在微信身份)。
+
+    归属:sender 有值走微信通道旧路径;为空挂当前登录用户(或超管)的
+    个人租户——Web 创建的项目从此不再强绑某个 wxid。"""
     _admin(request)
+    import re as _re
+
     store: ProjectStore = state(request).projects
-    if store.find_by_name(sender, name.strip()[:32]):
+    slug = slug.strip().lower()
+    if not _re.match(r"^[a-z0-9][a-z0-9-]{0,47}$", slug):
+        raise HTTPException(400, "英文名只允许小写字母/数字/连字符,且以字母或数字开头")
+    display = (name or "").strip()[:30] or f"pro-{slug}"
+    if sender.strip() and store.find_by_name(sender.strip(), display):
         raise HTTPException(409, "同名项目已存在")
-    p = store.create(sender, name.strip()[:32])  # create 内播种三流(ADR-002)
-    return {"ok": True, "project": {"id": p.id, "name": p.name, "cwd": p.cwd}}
+    # slug 查重(全局唯一)
+    from sqlalchemy import text as _text
+
+    eng = getattr(request.app.state, "db_engine", None)
+    if eng is not None:
+        with eng.connect() as conn:
+            hit = conn.execute(_text("SELECT 1 FROM project WHERE slug=:s"),
+                               {"s": slug}).first()
+        if hit is not None:
+            raise HTTPException(409, f"英文名「{slug}」已被占用")
+    # 归属:sender 空 → 当前登录用户(退超管)的个人租户
+    tenant_id = owner_user_id = None
+    if not sender.strip():
+        from api.auth import current_session_user
+
+        u = current_session_user(request)
+        if u is None:
+            ts = getattr(request.app.state, "tenant_store", None)
+            if ts is not None:
+                uid = ts.first_superadmin_id()
+                u = ts.user_by_id(uid) if uid else None
+        if u is not None:
+            owner_user_id = u.id
+            ms = getattr(request.app.state, "tenant_store", None)
+            if ms is not None:
+                for m in ms.memberships_of_user(u.id):
+                    if m.role == "owner":
+                        t = ms.tenant_by_id(m.tenant_id)
+                        if t is not None and t.is_personal:
+                            tenant_id = t.id
+                            break
+    p = store.create(sender.strip(), display, slug=slug,
+                     tenant_id=tenant_id, owner_user_id=owner_user_id)
+    return {"ok": True, "project": {"id": p.id, "name": p.name, "slug": p.slug, "cwd": p.cwd}}
 
 
 @router.delete("/api/projects", response_model=None)

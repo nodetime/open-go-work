@@ -47,10 +47,10 @@ def test_e020_数据迁移_归属换血与超管播种(tmp_path, monkeypatch):
     eng = base_at_e019(db, monkeypatch)
     with eng.begin() as c:
         c.execute(sa.text(
-            "INSERT INTO project (sender,name,cwd,executor,created_at) VALUES"
-            " ('wxid_admin@im.wechat','默认','/tmp/a','local',CURRENT_TIMESTAMP),"
-            " ('wxid_admin@im.wechat','side','/tmp/b','local',CURRENT_TIMESTAMP),"
-            " ('wxid_e2e','e2e-check','/tmp/c','local',CURRENT_TIMESTAMP)"))
+            "INSERT INTO project (sender,name,cwd,executor,created_at,slug) VALUES"
+            " ('wxid_admin@im.wechat','默认','/tmp/a','local',CURRENT_TIMESTAMP,'s1'),"
+            " ('wxid_admin@im.wechat','side','/tmp/b','local',CURRENT_TIMESTAMP,'s2'),"
+            " ('wxid_e2e','e2e-check','/tmp/c','local',CURRENT_TIMESTAMP,'s3')"))
         c.execute(sa.text(
             "INSERT INTO contact (sender,display_name,context_token,updated_at)"
             " VALUES ('wxid_admin@im.wechat','老板','',CURRENT_TIMESTAMP)"))
@@ -94,8 +94,8 @@ def test_e020_数据迁移_归属换血与超管播种(tmp_path, monkeypatch):
         assert back[0][1] == back[1][1]  # 默认/side 同租户
         # sender 列已可空(schema 语义先行)
         c.execute(sa.text(
-            "INSERT INTO project (sender,name,cwd,executor,created_at)"
-            " VALUES (NULL,'web-only','/tmp/d','local',CURRENT_TIMESTAMP)"))
+            "INSERT INTO project (sender,name,cwd,executor,created_at,slug)"
+            " VALUES (NULL,'web-only','/tmp/d','local',CURRENT_TIMESTAMP,'web-only')"))
     eng.dispose()
 
 
@@ -108,9 +108,9 @@ def test_e020_多sender歧义_不提权任何人(tmp_path, monkeypatch):
     eng = base_at_e019(db, monkeypatch)
     with eng.begin() as c:
         c.execute(sa.text(
-            "INSERT INTO project (sender,name,cwd,executor,created_at) VALUES"
-            " ('wxid_a','默认','/tmp/a','local',CURRENT_TIMESTAMP),"
-            " ('wxid_b','默认','/tmp/b','local',CURRENT_TIMESTAMP)"))
+            "INSERT INTO project (sender,name,cwd,executor,created_at,slug) VALUES"
+            " ('wxid_a','默认','/tmp/a','local',CURRENT_TIMESTAMP,'aa'),"
+            " ('wxid_b','默认','/tmp/b','local',CURRENT_TIMESTAMP,'bb')"))
     run(db, "e020", monkeypatch)
     with eng.begin() as c:
         rows = c.execute(sa.text(
@@ -125,8 +125,8 @@ def test_e020_幂等_重复跑不重复造人(tmp_path, monkeypatch):
     eng = base_at_e019(db, monkeypatch)
     with eng.begin() as c:
         c.execute(sa.text(
-            "INSERT INTO project (sender,name,cwd,executor,created_at) VALUES"
-            " ('wxid_x','默认','/tmp/x','local',CURRENT_TIMESTAMP)"))
+            "INSERT INTO project (sender,name,cwd,executor,created_at,slug) VALUES"
+            " ('wxid_x','默认','/tmp/x','local',CURRENT_TIMESTAMP,'xx')"))
     run(db, "e020", monkeypatch)
     from infrastructure.tenant_store import seed_multitenant_legacy
     seed_multitenant_legacy(eng)  # 迁移后补插的旧数据:补迁
@@ -315,3 +315,67 @@ def test_隔离_成员视角只含本租户(app):
     assert store.set_role(t1.id, u1.id, "member") is False
     assert store.add_member(t1.id, u2.id, "owner") is None  # 第二 owner 拒
     assert store.remove_member(t2.id, u1.id) is True
+
+
+def test_e021_项目双名_slug必填唯一_中文名缺省pro前缀(tmp_path, monkeypatch):
+    """英文名必填全局唯一;中文显示名缺省 pro-{slug};sender 可空,
+    空则挂当前登录用户(退超管)的个人租户。"""
+    monkeypatch.setenv("OGW_ADMIN_USER", "boss")
+    monkeypatch.delenv("OGW_ADMIN_SENDER", raising=False)
+    db = tmp_path / "db.sqlite"
+    eng = base_at_e019(db, monkeypatch)
+    with eng.begin() as c:
+        c.execute(sa.text(
+            "INSERT INTO project (sender,name,cwd,executor,created_at,slug)"
+            " VALUES ('wxid_boss@x','默认','/tmp/a','local',CURRENT_TIMESTAMP,'legacy')"))
+    run(db, "e021", monkeypatch)
+    with eng.begin() as c:
+        # 存量回填:非法英文「默认」→ p-{id};合法英文沿用
+        slugs = {r[0]: r[1] for r in c.execute(
+            sa.text("SELECT name, slug FROM project")).all()}
+        assert slugs["默认"] == "p-1"
+    eng.dispose()
+
+    # 端点:API 契约(经 TestClient 挂真路由)
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routers import tenant as tenant_router
+    from api.routes import router as main_router
+    from infrastructure.repositories import SqliteProjectStore
+    from infrastructure.tenant_store import SqliteTenantStore
+
+    a = FastAPI()
+    a.include_router(main_router)
+    a.include_router(tenant_router.router)
+
+    class S:
+        admin_key = "k"
+
+    a.state.settings = S()
+    store = SqliteTenantStore(eng)
+    a.state.tenant_store = store
+    a.state.db_engine = eng
+    a.state.projects = SqliteProjectStore(eng, work_root=tmp_path / "work")
+    # 播种超管+个人租户(身份用 local 登录)
+    # 迁移(e020)已播种超管 boss(单 sender 判定,硬上限 1 不手建)
+    u = store.user_by_name("boss")
+    assert u is not None and u.is_superadmin
+    c2 = TestClient(a, headers={"x-admin-key": "k"})
+    # 1) 中文名缺省 → pro-{slug}
+    r = c2.post("/api/projects", params={"slug": "my-shop"})
+    assert r.status_code == 200
+    assert r.json()["project"]["name"] == "pro-my-shop"
+    # 2) 中文名指定(中文 ≤30)
+    r = c2.post("/api/projects", params={"slug": "shop2", "name": "店铺运营"})
+    assert r.json()["project"]["name"] == "店铺运营"
+    # 3) slug 撞名 409
+    assert c2.post("/api/projects", params={"slug": "my-shop"}).status_code == 409
+    # 4) 非法 slug 400
+    assert c2.post("/api/projects", params={"slug": "Bad_Name"}).status_code == 400
+    # 5) sender 空的项目挂超管个人租户
+    with eng.begin() as cc:
+        row = cc.execute(sa.text(
+            "SELECT tenant_id, owner_user_id FROM project WHERE slug='my-shop'")).one()
+        assert row[0] is not None and row[1] == u.id
+    eng.dispose()
