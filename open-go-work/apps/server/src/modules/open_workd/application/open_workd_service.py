@@ -5,8 +5,9 @@ import hashlib
 import logging
 import secrets
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Final
 
 from pydantic import ValidationError
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry
 from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
+from modules.open_workd.application.pack_sync import PackSyncService
 from modules.open_workd.application.stream_ack import StreamCursorBook
 from modules.open_workd.application.tunnel_service import TunnelService
 from modules.open_workd.domain.machine import (
@@ -93,6 +95,7 @@ class OpenWorkdService:
         allow_doctor_fake: bool = False,
         server_name: str | None = None,
         tunnel: TunnelService | None = None,
+        pack_dirs: Callable[[], Mapping[str, Path]] | None = None,
     ) -> None:
         self._store = store
         # 内置「服务器」机器的展示名:取主机名;测试可注入
@@ -112,6 +115,11 @@ class OpenWorkdService:
             allow_doctor_fake=allow_doctor_fake,
             cursors=self.stream_cursors,
             tunnel=tunnel,
+            packs=(
+                PackSyncService(pack_dirs, self.registry.request)
+                if pack_dirs is not None
+                else None
+            ),
         )
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:

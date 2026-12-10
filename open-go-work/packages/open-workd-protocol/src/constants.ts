@@ -34,6 +34,8 @@ export const ENROLL_NAME_MAX_LENGTH = 64;
 export const ENROLL_LABELS = ["local", "remote"] as const;
 
 export const FS_READ_MAX_BYTES = 8 * MIB;
+// 单个技能包(整目录)体积上限:控制面下发前与节点落盘前各校验一次。
+export const PACK_MAX_BYTES = 32 * MIB;
 export const FS_LIST_DEPTH_MIN = 1;
 export const FS_LIST_DEPTH_MAX = 3;
 

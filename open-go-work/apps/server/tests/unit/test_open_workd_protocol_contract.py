@@ -169,3 +169,4 @@ def test_should_match_ts_when_comparing_v2_patterns_and_fs_limits() -> None:
     assert int(_ts_scalar("FS_LIST_DEPTH_MIN")) == protocol.FS_LIST_DEPTH_MIN
     assert int(_ts_scalar("FS_LIST_DEPTH_MAX")) == protocol.FS_LIST_DEPTH_MAX
     assert _ts_scalar("FS_READ_MAX_BYTES") == f"{protocol.FS_READ_MAX_BYTES // protocol.MIB} * MIB"
+    assert _ts_scalar("PACK_MAX_BYTES") == f"{protocol.PACK_MAX_BYTES // protocol.MIB} * MIB"

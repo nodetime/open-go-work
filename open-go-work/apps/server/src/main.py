@@ -28,7 +28,11 @@ from domain.reply_policy import ReplyPolicy
 from infrastructure import transcript
 from infrastructure.build_info import read_git_info
 from infrastructure.cc_version import NpmCCVersionManager
-from infrastructure.claude_runner import ClaudeCliRunner
+from infrastructure.claude_runner import (
+    BUILTIN_PACK_ROOT,
+    PLATFORM_PACKS,
+    ClaudeCliRunner,
+)
 from infrastructure.db import make_engine
 from infrastructure.files import SafeFileBrowser
 from infrastructure.gitops import GitError, GitOps, repo_name_of
@@ -205,6 +209,7 @@ async def lifespan(app: FastAPI):
         open_workd_store,
         stale_after_sec=settings.open_workd_stale_after_sec,
         allow_doctor_fake=settings.open_workd_allow_doctor_fake,
+        pack_dirs=lambda: {name: BUILTIN_PACK_ROOT / name for name in PLATFORM_PACKS},
         tunnel=TunnelService(
             open_workd_store,
             HttpxTunnelUpstream(),

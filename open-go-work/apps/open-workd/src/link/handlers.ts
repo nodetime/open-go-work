@@ -7,6 +7,8 @@ import {
   GovRevokeParamsSchema,
   NodeAssessParamsSchema,
   NodeAssessResultSchema,
+  PacksManifestParamsSchema,
+  PacksPutParamsSchema,
   StreamResumeParamsSchema,
   type Assessment,
   type SessionOutputParamsSchema,
@@ -15,6 +17,7 @@ import { removeIdentity } from "../identity/keys.ts";
 import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";
 import { appendAudit, saveAssessment } from "../store/repos.ts";
+import { installPack, PackRejectedError, packsManifest } from "../packs/store.ts";
 import { mergeConfig, type NodeConfig } from "./node-config.ts";
 
 export const JSONRPC_INVALID_REQUEST = -32600;
@@ -96,6 +99,26 @@ const HANDLERS = new Map<string, Handler>([
       if (changes.work_dirs?.[0]) changes.work_dir = changes.work_dirs[0];
       mergeConfig(context.layout, changes);
       appendAudit(context.db, "gov.configure", changes);
+      return { result: OK };
+    },
+  ],
+  [
+    "packs.manifest",
+    async (context, params) => {
+      parseParams(PacksManifestParamsSchema, "packs.manifest", params);
+      return { result: { packs: packsManifest(context.layout) } };
+    },
+  ],
+  [
+    "packs.put",
+    async (context, params) => {
+      const put = parseParams(PacksPutParamsSchema, "packs.put", params);
+      try {
+        installPack(context.layout, put);
+      } catch (error) {
+        if (error instanceof PackRejectedError) throw new RpcError(JSONRPC_INVALID_PARAMS, error.message);
+        throw error;
+      }
       return { result: OK };
     },
   ],

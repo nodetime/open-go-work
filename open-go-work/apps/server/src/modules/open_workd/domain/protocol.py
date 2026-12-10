@@ -103,6 +103,7 @@ ENROLL_NAME_MAX_LENGTH: Final = 64
 ENROLL_LABELS: Final = ("local", "remote")
 
 FS_READ_MAX_BYTES: Final = 8 * MIB
+PACK_MAX_BYTES: Final = 32 * MIB
 FS_LIST_DEPTH_MIN: Final = 1
 FS_LIST_DEPTH_MAX: Final = 3
 

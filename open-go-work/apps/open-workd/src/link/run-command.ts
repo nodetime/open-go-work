@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { AssessmentSchema } from "@ogw/open-workd-protocol";
 import { createSystemProbe } from "../doctor/probe.ts";
 import { runDoctor } from "../doctor/run.ts";
+import { writeApproveMcpConfig } from "../approval-bridge/config.ts";
 import { loadIdentity } from "../identity/keys.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { StreamLog } from "../streams/stream-log.ts";
@@ -53,6 +54,7 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
     const tunnel = new TunnelProxy({ log });
     const tunnelPort = await tunnel.start(readConfig(layout).tunnel_port ?? 0);
     writeTunnelPort(layout, tunnelPort);
+    writeApproveMcpConfig(layout);
     tunnelStop = async () => {
       clearTunnelPort(layout);
       await tunnel.stop();

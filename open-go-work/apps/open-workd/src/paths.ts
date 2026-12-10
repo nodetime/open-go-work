@@ -14,6 +14,7 @@ export interface NodeLayout {
   dbFile: string;
   streamsDir: string;
   runDir: string;
+  packsDir: string;
   logsDir: string;
 }
 
@@ -26,12 +27,13 @@ export function resolveHome(env: NodeJS.ProcessEnv = process.env): NodeLayout {
     dbFile: join(home, "open-workd.db"),
     streamsDir: join(home, "streams"),
     runDir: join(home, "run"),
+    packsDir: join(home, "packs"),
     logsDir: join(home, "logs"),
   };
 }
 
 export function ensureLayout(layout: NodeLayout): void {
-  for (const dir of [layout.home, layout.identityDir, layout.streamsDir, layout.runDir, layout.logsDir]) {
+  for (const dir of [layout.home, layout.identityDir, layout.streamsDir, layout.runDir, layout.packsDir, layout.logsDir]) {
     // mkdir mode is masked by umask and ignored for existing dirs; chmod makes it exact.
     mkdirSync(dir, { recursive: true, mode: DIR_MODE });
     chmodSync(dir, DIR_MODE);

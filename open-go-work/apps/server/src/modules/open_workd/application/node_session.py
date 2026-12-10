@@ -20,6 +20,7 @@ from pydantic import BaseModel, ValidationError
 
 from domain.timeutil import now_utc
 from modules.open_workd.application.connection_registry import ConnectionRegistry, NodeLink
+from modules.open_workd.application.pack_sync import PackSyncService
 from modules.open_workd.application.rpc import (
     ERROR_INTERNAL,
     ERROR_INVALID_PARAMS,
@@ -149,6 +150,7 @@ class NodeSessionHandler:
         allow_doctor_fake: bool = False,
         cursors: StreamCursorBook | None = None,
         tunnel: TunnelService | None = None,
+        packs: PackSyncService | None = None,
     ) -> None:
         self._store = store
         self._registry = registry
@@ -158,6 +160,7 @@ class NodeSessionHandler:
         self._monotonic = monotonic
         self._allow_doctor_fake = allow_doctor_fake
         self._tunnel = tunnel
+        self._packs = packs
         self._handlers: dict[str, Handler] = {
             METHOD_NODE_HELLO: NodeSessionHandler._on_hello,
             "node.heartbeat": NodeSessionHandler._on_heartbeat,
@@ -280,7 +283,18 @@ class NodeSessionHandler:
         if request_id is not None:
             await ctx.link.send_text(encode_success(request_id, result))
         self._start_pending_resumes(ctx)
+        if message.method == METHOD_NODE_HELLO and self._packs is not None:
+            # hello 应答已发出且连接已登记:下发要等节点应答,必须脱离 RPC 循环
+            self._spawn(ctx, self._sync_packs(ctx))
         return True
+
+    async def _sync_packs(self, ctx: _Context) -> None:
+        assert self._packs is not None
+        try:
+            await self._packs.sync(ctx.link.node_id)
+        except Exception:
+            # 同步失败不能影响连接本身;下次 hello 会重试
+            logger.exception("open-workd node %s pack sync failed", ctx.link.node_id)
 
     # ------------------------------------------------------------ 方法处理
     async def _on_hello(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:
