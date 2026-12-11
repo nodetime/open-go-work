@@ -21,6 +21,46 @@ SERVER_MACHINE_ID: Final = "server"
 _WINDOWS_DRIVE_PATH: Final = re.compile(r"^[A-Za-z]:[\\/]")
 
 
+# 内存压力阈值(已用占比):与其让用户盯数字,不如直接分级。
+# 85% 起 CC 并发会明显变慢,95% 起有被 OOM killer 带走的风险。
+MEMORY_WARN_RATIO: Final = 0.85
+MEMORY_CRITICAL_RATIO: Final = 0.95
+
+
+class MemoryLevel(StrEnum):
+    ok = "ok"
+    warn = "warn"
+    critical = "critical"
+
+
+@dataclass(frozen=True)
+class NodeMemory:
+    """节点最近一次心跳上报的内存快照(字节);只存活于连接期,不落库。"""
+
+    total_bytes: int
+    available_bytes: int
+    process_rss_bytes: int
+
+
+def _used_ratio(memory: NodeMemory) -> float:
+    if memory.total_bytes <= 0:
+        return 0.0
+    return 1 - min(memory.available_bytes, memory.total_bytes) / memory.total_bytes
+
+
+def used_percent(memory: NodeMemory) -> int:
+    return round(_used_ratio(memory) * 100)
+
+
+def memory_level(memory: NodeMemory) -> MemoryLevel:
+    ratio = _used_ratio(memory)
+    if ratio >= MEMORY_CRITICAL_RATIO:
+        return MemoryLevel.critical
+    if ratio >= MEMORY_WARN_RATIO:
+        return MemoryLevel.warn
+    return MemoryLevel.ok
+
+
 class MachineKind(StrEnum):
     server = "server"
     local = "local"

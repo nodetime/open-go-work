@@ -756,6 +756,32 @@
           "minimum": -9007199254740991,
           "type": "integer"
         },
+        "memory": {
+          "additionalProperties": false,
+          "properties": {
+            "available_bytes": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "process_rss_bytes": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "total_bytes": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total_bytes",
+            "available_bytes",
+            "process_rss_bytes"
+          ],
+          "type": "object"
+        },
         "state": {
           "$ref": "#/$defs/NodeState"
         }

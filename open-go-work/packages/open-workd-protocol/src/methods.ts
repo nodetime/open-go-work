@@ -39,11 +39,19 @@ export const NodeHelloResultSchema = z.strictObject({
   server_time: z.int(),
 });
 
+// 内存快照(字节)。可选:旧节点不带,控制面显示"未上报";available 取系统可用内存而非空闲页。
+export const NodeMemorySchema = z.strictObject({
+  total_bytes: z.int().min(0),
+  available_bytes: z.int().min(0),
+  process_rss_bytes: z.int().min(0),
+});
+
 export const NodeHeartbeatParamsSchema = z.strictObject({
   state: NodeStateSchema,
   active_channels: z.int(),
   max_concurrency: z.int(),
   load: z.tuple([z.number(), z.number(), z.number()]),
+  memory: NodeMemorySchema.optional(),
 });
 
 export const NodeAssessParamsSchema = emptyParams();

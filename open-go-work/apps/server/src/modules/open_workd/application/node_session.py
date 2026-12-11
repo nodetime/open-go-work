@@ -40,6 +40,7 @@ from modules.open_workd.application.rpc import (
 from modules.open_workd.application.stream_ack import ChannelAckState, StreamCursorBook
 from modules.open_workd.application.tunnel_service import TunnelService
 from modules.open_workd.domain.handshake import MS_PER_SECOND, HandshakeRejected, verify_auth
+from modules.open_workd.domain.machine import NodeMemory
 from modules.open_workd.domain.node import (
     NODE_REPORTABLE_STATES,
     OpenWorkdError,
@@ -391,6 +392,12 @@ class NodeSessionHandler:
             raise RpcFailure(ERROR_INVALID_PARAMS, f"state not reportable by node: {reported}")
         state = cap_reported_state(reported, self._store.latest_verdict(ctx.link.node_id))
         self._store.mark_heartbeat(ctx.link.node_id, state=state, now=self._clock())
+        if heartbeat.memory is not None:
+            ctx.link.memory = NodeMemory(
+                total_bytes=heartbeat.memory.total_bytes,
+                available_bytes=heartbeat.memory.available_bytes,
+                process_rss_bytes=heartbeat.memory.process_rss_bytes,
+            )
         return {"ok": True}
 
     async def _on_session_output(self, ctx: _Context, params: dict[str, Any]) -> dict[str, Any]:

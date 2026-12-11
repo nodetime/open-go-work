@@ -17,6 +17,17 @@ export interface SshTarget {
   key_path: string | null
 }
 
+export type MemoryLevel = "ok" | "warn" | "critical"
+
+/** 节点最近一次心跳的内存快照;占比与分级由服务端算好,前端只展示。 */
+export interface MachineMemory {
+  total_bytes: number
+  available_bytes: number
+  process_rss_bytes: number
+  used_percent: number
+  level: MemoryLevel
+}
+
 export interface Machine {
   id: string
   kind: MachineKind
@@ -36,6 +47,8 @@ export interface Machine {
   work_dirs?: string[]
   /** 经一键接入创建的节点才有;手动接入为 null(旧接口缺省为 undefined) */
   ssh_target?: SshTarget | null
+  /** 内存快照:离线或旧节点未上报为 null;旧接口缺省为 undefined */
+  memory?: MachineMemory | null
   /** 用户标签(可改)与系统标签(只读,服务端现算);旧接口缺省为 undefined */
   tags?: string[]
   system_tags?: string[]
@@ -176,6 +189,43 @@ export function machineSubline(m: Machine): string {
     target ? `${target.user}@${target.host}:${target.port}` : null,
   ]
   return parts.filter(Boolean).join(" · ")
+}
+
+const GIB = 1024 ** 3
+const MIB = 1024 ** 2
+
+export interface MemorySummary {
+  text: string
+  level: MemoryLevel | "unknown"
+  /** 节点进程自身占用(open-workd,不含它拉起的 CC);未上报为空串 */
+  rss: string
+}
+
+function formatMib(bytes: number): string {
+  return `${Math.round(bytes / MIB)} MiB`
+}
+
+/** 机器内存展示:服务器与离线机器不展示(null);在线但没上报(旧节点)明示「未上报」。 */
+export function memorySummary(m: Machine): MemorySummary | null {
+  if (m.kind === "server" || !m.online) return null
+  const mem = m.memory
+  if (!mem) return { text: "未上报", level: "unknown", rss: "" }
+  const used = Math.max(mem.total_bytes - mem.available_bytes, 0)
+  return {
+    text: `${(used / GIB).toFixed(1)} / ${(mem.total_bytes / GIB).toFixed(1)} GiB (${mem.used_percent}%)`,
+    level: mem.level,
+    rss: `进程 ${formatMib(mem.process_rss_bytes)}`,
+  }
+}
+
+/** 列表行告警徽标:只在内存吃紧时出现,平时不占位。 */
+export function memoryAlertBadge(m: Machine): Badge | null {
+  if (m.kind === "server" || !m.online || !m.memory) return null
+  if (m.memory.level === "ok") return null
+  return {
+    label: `内存 ${m.memory.used_percent}%`,
+    tone: m.memory.level === "critical" ? "bad" : "warn",
+  }
 }
 
 export interface EnrollCommandInput {

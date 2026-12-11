@@ -355,6 +355,15 @@ class NodeAssessResult(BaseModel):
     verdict: Verdict
 
 
+class Memory(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    available_bytes: Annotated[int, Field(ge=0, le=9007199254740991)]
+    process_rss_bytes: Annotated[int, Field(ge=0, le=9007199254740991)]
+    total_bytes: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
 class Channel(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -723,4 +732,5 @@ class NodeHeartbeatParams(BaseModel):
     active_channels: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
     load: tuple[float, float, float]
     max_concurrency: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    memory: Memory | None = None
     state: NodeState

@@ -126,6 +126,10 @@ test("should send heartbeat notifications when the link is established", async (
     const done = link.run();
     const beat = await rig.plane.waitFor((frame) => frame.method === "node.heartbeat");
     assert.equal((beat.params as Frame).state, "running");
+    const memory = (beat.params as Frame).memory as Frame;
+    assert.ok(Number(memory.total_bytes) > 0, "heartbeat should carry total memory");
+    assert.ok(Number(memory.available_bytes) <= Number(memory.total_bytes));
+    assert.ok(Number(memory.process_rss_bytes) > 0);
     await until(() => rig.plane.received.filter((frame) => frame.method === "node.heartbeat").length >= 2);
     link.stop();
     await done;

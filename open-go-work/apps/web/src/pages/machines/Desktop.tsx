@@ -12,6 +12,7 @@ import {
   ToneBadge,
   heartbeatText,
   machineBadges,
+  MemoryAlert,
   machineSubline,
   useMachines,
   useNow,
@@ -36,7 +37,10 @@ function Row({ m, now, selected, onSelect }: { m: Machine; now: Date; selected: 
         <span className="block truncate text-[11px] text-muted-foreground">{machineSubline(m) || " "}</span>
         <RowTags tags={m.tags} />
       </span>
-      <ToneBadge badge={b.state} />
+      <span className="flex items-center gap-1.5">
+        <MemoryAlert m={m} />
+        <ToneBadge badge={b.state} />
+      </span>
       <span className="w-16">{b.verdict ? <ToneBadge badge={b.verdict} /> : null}</span>
       <span className="w-12 text-right text-[12px] tabular-nums text-muted-foreground">{m.project_count} 项目</span>
       <span className="w-24 text-right text-[11px] tabular-nums text-muted-foreground">{heartbeatText(m, now)}</span>

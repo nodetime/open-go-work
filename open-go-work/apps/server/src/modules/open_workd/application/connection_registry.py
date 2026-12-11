@@ -7,6 +7,7 @@ import uuid
 from typing import Any, Final
 
 from modules.open_workd.application.rpc import encode_notification, encode_request
+from modules.open_workd.domain.machine import NodeMemory
 from modules.open_workd.domain.node import NodeOffline, RpcRemoteError, RpcTimeout
 from modules.open_workd.domain.ports import ConnectionClosed, NodeConnection
 
@@ -24,6 +25,8 @@ class NodeLink:
         self._send_lock = asyncio.Lock()
         self._pending: dict[str, asyncio.Future[Any]] = {}
         self._pending_methods: dict[str, str] = {}
+        # 最近一次心跳的内存快照:随连接生灭,离线即无(不展示过期数据)
+        self.memory: NodeMemory | None = None
 
     async def send_text(self, text: str) -> None:
         async with self._send_lock:
@@ -82,6 +85,10 @@ class ConnectionRegistry:
 
     def is_online(self, node_id: int) -> bool:
         return node_id in self._links
+
+    def memory_of(self, node_id: int) -> NodeMemory | None:
+        link = self._links.get(node_id)
+        return None if link is None else link.memory
 
     def online_ids(self) -> tuple[int, ...]:
         """当前有活动连接的节点 id(升序)。全内存读,供全局推送指纹用。"""

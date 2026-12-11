@@ -8,6 +8,8 @@ import {
   groupMachines,
   isValidMachineName,
   machineSubline,
+  memoryAlertBadge,
+  memorySummary,
   parseApiError,
   projectBadge,
   projectLock,
@@ -180,4 +182,34 @@ test("should_append_ssh_address_to_subline_when_machine_has_ssh_target", () => {
 test("should_keep_subline_unchanged_when_machine_has_no_ssh_target", () => {
   assert.equal(machineSubline(machine({ os: "linux", arch: "x64", open_workd_version: "0.1.0" })), "linux/x64 · v0.1.0")
   assert.equal(machineSubline(machine({ os: null, arch: null, open_workd_version: null, ssh_target: null })), "")
+})
+
+// ------------------------------------------------------------------ 内存展示
+const GIB = 1024 ** 3
+
+test("should format used/total with percent and carry server level when memory reported", () => {
+  const m = machine({
+    memory: { total_bytes: 10 * GIB, available_bytes: 2.8 * GIB, process_rss_bytes: 100 * 1024 ** 2, used_percent: 72, level: "ok" },
+  })
+  assert.deepEqual(memorySummary(m), { text: "7.2 / 10.0 GiB (72%)", level: "ok", rss: "进程 100 MiB" })
+})
+
+test("should keep warn and critical levels from the server without recomputing", () => {
+  const warn = machine({ memory: { total_bytes: GIB, available_bytes: 0, process_rss_bytes: 0, used_percent: 90, level: "warn" } })
+  assert.equal(memorySummary(warn)?.level, "warn")
+})
+
+test("should say not reported for an online node without memory and null for offline or server", () => {
+  assert.deepEqual(memorySummary(machine({ online: true, memory: null })), { text: "未上报", level: "unknown", rss: "" })
+  assert.equal(memorySummary(machine({ online: false, memory: null })), null)
+  assert.equal(memorySummary(machine({ kind: "server", memory: null })), null)
+})
+
+test("should only raise a list badge when memory is warn or critical", () => {
+  const mem = (level: "ok" | "warn" | "critical", pct: number) =>
+    machine({ memory: { total_bytes: GIB, available_bytes: 0, process_rss_bytes: 0, used_percent: pct, level } })
+  assert.equal(memoryAlertBadge(mem("ok", 40)), null)
+  assert.deepEqual(memoryAlertBadge(mem("warn", 88)), { label: "内存 88%", tone: "warn" })
+  assert.deepEqual(memoryAlertBadge(mem("critical", 97)), { label: "内存 97%", tone: "bad" })
+  assert.equal(memoryAlertBadge(machine({ online: false, memory: null })), null)
 })

@@ -11,6 +11,7 @@ import {
   ToneBadge,
   heartbeatText,
   machineBadges,
+  MemoryAlert,
   machineSubline,
   useMachines,
   useNow,
@@ -28,6 +29,7 @@ function Row({ m, now, onSelect }: { m: Machine; now: Date; onSelect: () => void
         </span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
           <ToneBadge badge={b.state} />
+          <MemoryAlert m={m} />
           {b.verdict && <ToneBadge badge={b.verdict} />}
           <span>{m.project_count} 项目</span>
           <span className="tabular-nums">{heartbeatText(m, now)}</span>

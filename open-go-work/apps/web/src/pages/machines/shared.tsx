@@ -12,6 +12,8 @@ import {
   gradeItem,
   isValidMachineName,
   machineSubline,
+  memoryAlertBadge,
+  memorySummary,
   sortAssessmentItems,
   stateBadge,
   verdictBadge,
@@ -177,6 +179,45 @@ export function ToneBadge({ badge, className }: { badge: Badge; className?: stri
   )
 }
 
+const MEMORY_BAR_CLASS: Record<string, string> = {
+  ok: "bg-grow",
+  warn: "bg-accent",
+  critical: "bg-destructive",
+  unknown: "bg-muted-foreground/40",
+}
+
+/** 详情页内存条:占比条 + 已用/总量 + 节点进程自身占用。 */
+export function MemoryMeter({ m }: { m: Machine }) {
+  const summary = memorySummary(m)
+  if (!summary) return null
+  const percent = m.memory?.used_percent ?? 0
+  return (
+    <div className="mt-2.5" aria-label="内存占用">
+      <div className="flex items-baseline justify-between text-[12px]">
+        <span className="text-muted-foreground">内存</span>
+        <span className="tabular-nums">
+          {summary.text}
+          {summary.rss && <span className="ml-2 text-muted-foreground">{summary.rss}</span>}
+        </span>
+      </div>
+      {m.memory && (
+        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+          <div
+            className={cn("h-full rounded-full transition-[width]", MEMORY_BAR_CLASS[summary.level])}
+            style={{ width: `${Math.min(percent, 100)}%` }}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 列表行内存告警徽标(吃紧才出现)。 */
+export function MemoryAlert({ m }: { m: Machine }) {
+  const badge = memoryAlertBadge(m)
+  return badge ? <ToneBadge badge={badge} /> : null
+}
+
 export function KindTag({ kind }: { kind: Machine["kind"] }) {
   return (
     <span className="shrink-0 rounded-sm border border-border px-1.5 py-px text-[10px] text-muted-foreground">
@@ -288,6 +329,7 @@ export function MachineDetailPanel({
             ? SERVER_READONLY_NOTE
             : [machineSubline(m), `最后心跳 ${heartbeatText(m, now)}`].filter(Boolean).join(" · ")}
         </p>
+        <MemoryMeter m={m} />
         {m.reason && !isServer && <p className="mt-1.5 text-[12px] text-accent-foreground">{m.reason}</p>}
         {d.msg && <p className="mt-1.5 break-all text-[12px] text-muted-foreground">{d.msg}</p>}
       </section>

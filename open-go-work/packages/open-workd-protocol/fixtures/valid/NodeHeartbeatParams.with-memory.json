@@ -1,0 +1,11 @@
+{
+  "state": "running",
+  "active_channels": 1,
+  "max_concurrency": 4,
+  "load": [0.1, 0.2, 0.3],
+  "memory": {
+    "total_bytes": 8589934592,
+    "available_bytes": 3221225472,
+    "process_rss_bytes": 104857600
+  }
+}

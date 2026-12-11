@@ -23,9 +23,12 @@ from modules.open_workd.domain.enroll_job import (
 from modules.open_workd.domain.machine import (
     SERVER_MACHINE_ID,
     MachineKind,
+    NodeMemory,
     kind_of_label,
     machine_availability,
+    memory_level,
     server_availability,
+    used_percent,
 )
 from modules.open_workd.domain.machine_tags import InvalidTags, matches_all
 from modules.open_workd.domain.node import (
@@ -79,6 +82,28 @@ class SshTargetView(BaseModel):
     key_path: str | None
 
 
+class MemoryView(BaseModel):
+    """节点最近一次心跳的内存快照 + 服务端算好的占比与分级,前端不重复实现阈值。"""
+
+    total_bytes: int
+    available_bytes: int
+    process_rss_bytes: int
+    used_percent: int
+    level: str
+
+
+def _memory_view(memory: NodeMemory | None) -> MemoryView | None:
+    if memory is None:
+        return None
+    return MemoryView(
+        total_bytes=memory.total_bytes,
+        available_bytes=memory.available_bytes,
+        process_rss_bytes=memory.process_rss_bytes,
+        used_percent=used_percent(memory),
+        level=memory_level(memory).value,
+    )
+
+
 class MachineItem(BaseModel):
     """机器列表行:服务器(id="server")置顶,其后是纳管节点。"""
 
@@ -99,6 +124,8 @@ class MachineItem(BaseModel):
     # 节点上报的工作目录白名单(服务器行为空):表单预填路径/提示围栏用
     work_dirs: list[str] = Field(default_factory=list)
     ssh_target: SshTargetView | None = None
+    # 内存快照:离线或旧节点未上报时为 null(前端显示"未上报")
+    memory: MemoryView | None = None
     # 用户标签(可改)与系统标签(只读,读取时现算)
     tags: list[str] = Field(default_factory=list)
     system_tags: list[str] = Field(default_factory=list)
@@ -234,12 +261,16 @@ def _node_item(
     service: OpenWorkdService, node_id: int, count: int
 ) -> MachineItem:
     summary, state, online = service.get_node_view(node_id)
-    return _node_item_of(summary, state, online, count, service.claude_ready(node_id))
+    return _node_item_of(
+        summary, state, online, count, service.claude_ready(node_id),
+        memory=service.registry.memory_of(node_id),
+    )
 
 
 def _node_item_of(
     summary: Any, state: str, online: bool, count: int,
     claude_ok: bool | None = None,
+    memory: NodeMemory | None = None,
 ) -> MachineItem:
     node = summary.node
     availability = machine_availability(
@@ -261,6 +292,7 @@ def _node_item_of(
         availability=availability.status.value,
         reason=availability.reason,
         work_dirs=list(node.work_dirs or ()),
+        memory=_memory_view(memory),
         ssh_target=(
             None
             if node.ssh_target is None
@@ -324,6 +356,7 @@ async def machines_list(
         _node_item_of(
             summary, state, online, len(grouped.get(summary.node.id, [])),
             service.claude_ready(summary.node.id),
+            memory=service.registry.memory_of(summary.node.id),
         )
         for summary, state, online in service.list_nodes()
     )

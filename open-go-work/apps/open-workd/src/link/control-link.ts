@@ -26,6 +26,7 @@ import type { TunnelProxy } from "../tunnel/proxy.ts";
 import type { ExecHost } from "../exec/host.ts";
 import { nodeCapabilities } from "../doctor/fake.ts";
 import { getReceipt, putReceipt } from "../store/repos.ts";
+import { sampleMemory } from "../telemetry/memory.ts";
 import { backoffDelayMs, type BackoffOptions } from "./backoff.ts";
 import {
   handleRequest,
@@ -528,6 +529,7 @@ export class ControlLink {
           active_channels: this.options.exec?.activeChannels() ?? 0,
           max_concurrency: config.max_concurrency ?? DEFAULT_MAX_CONCURRENCY,
           load: loadavg() as [number, number, number],
+          memory: sampleMemory(),
         },
       });
     };
