@@ -31,7 +31,11 @@ jobs:
       run:
         working-directory: open-go-work/apps/server
     steps:
+      # 全历史:test_transcript_parity 收集期要从基准提交(8f8b0f4)取旧实现,
+      # 浅克隆拿不到会收集失败(2026-12-11 CI 恒红的根因);全史仅 ~51MB
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
@@ -76,7 +80,10 @@ jobs:
       run:
         working-directory: open-go-work/apps/server
     steps:
+      # 全历史:同 backend(test_transcript_parity 收集期取基准实现)
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
