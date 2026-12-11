@@ -40,6 +40,11 @@ import {
   CtxNum,
 } from "./shared"
 
+/** 远端项目不支持回退。模块级常量引用:保持气泡 memo 稳定 */
+const rejectRemoteRewind = async (): Promise<void> => {
+  toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`)
+}
+
 export function Mobile({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   // 会话列表开关:纯 UI 状态(全屏覆盖层),不进 shared 逻辑
   const [sesOpen, setSesOpen] = useState(false)
@@ -208,7 +213,7 @@ const enterFor = (t: Turn, i: number): boolean => {
           projectId={project?.id}
           sessionId={sessionId ?? undefined}
           onPlanAction={planAction}
-          onRewind={lock.remote ? async () => { toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`) } : rewindTo}
+          onRewind={lock.remote ? rejectRemoteRewind : rewindTo}
           onFollowUp={followUp}
           onEdit={refill}
           live={statusSlotFor(t, i, statusCtx)}

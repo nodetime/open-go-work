@@ -468,9 +468,10 @@ def seed_multitenant_legacy(bind) -> None:
     import os
 
     from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy import text as sa_text
 
     from domain.tenant import hash_password, slugify
-    from infrastructure.repositories import ContactRow, ProjectRow
+    from infrastructure.repositories import ContactRow
 
     if not sa_inspect(bind).get_table_names():
         return  # 空库(纯迁移链):无表可迁
@@ -496,9 +497,11 @@ def seed_multitenant_legacy(bind) -> None:
             admin_pass = os.environ.get("OGW_ADMIN_PASSWORD", "admin1234")
 
         # ② sender → user + identity + 个人租户;③ project 回填
-        senders = [r[0] for r in s.execute(
-            select(ProjectRow.sender).where(ProjectRow.sender.is_not(None))
-            .distinct().order_by(ProjectRow.sender)).all()]
+        # project 一律走 Core SQL 且只碰 e019 就存在的列:迁移跑到这里时 project 表
+        # 还没有 slug/node_id 等后续迁移才加的列,ORM 整行 SELECT 会 no such column
+        senders = [r[0] for r in s.execute(sa_text(
+            "SELECT DISTINCT sender FROM project WHERE sender IS NOT NULL"
+            " ORDER BY sender")).all()]
 
         # 管理员判定(评审修复:「默认」项目是任何人首条消息的自动开户痕迹,
         # 不是管理员标记——多 sender 库按旧启发式会全员提权)。判定序:
@@ -507,10 +510,9 @@ def seed_multitenant_legacy(bind) -> None:
         # ③ 库里只有一个 sender
         # 多义不猜:不提权任何人,留警告人工处理。superadmin 硬上限 1。
         admin_sender = os.environ.get("OGW_ADMIN_SENDER", "").strip()
-        default_holders = {r[0] for r in s.execute(
-            select(ProjectRow.sender).where(
-                ProjectRow.name == "默认",
-                ProjectRow.sender.is_not(None))).all()}
+        default_holders = {r[0] for r in s.execute(sa_text(
+            "SELECT sender FROM project WHERE name = '默认'"
+            " AND sender IS NOT NULL")).all()}
         if not admin_sender:
             if len(default_holders) == 1:
                 admin_sender = next(iter(default_holders))
@@ -565,8 +567,7 @@ def seed_multitenant_legacy(bind) -> None:
             s.add(t)
             s.flush()
             s.add(MembershipRow(tenant_id=t.id, user_id=u.id, role="owner"))
-            for pr in s.execute(select(ProjectRow).where(
-                    ProjectRow.sender == sender)).scalars():
-                pr.tenant_id = t.id
-                pr.owner_user_id = u.id
+            s.execute(sa_text(
+                "UPDATE project SET tenant_id = :t, owner_user_id = :u"
+                " WHERE sender = :s"), {"t": t.id, "u": u.id, "s": sender})
         s.commit()

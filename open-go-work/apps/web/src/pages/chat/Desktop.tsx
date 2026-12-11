@@ -41,6 +41,11 @@ import {
   CtxNum,
 } from "./shared"
 
+/** 远端项目不支持回退。模块级常量引用:保持气泡 memo 稳定 */
+const rejectRemoteRewind = async (): Promise<void> => {
+  toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`)
+}
+
 export function Desktop({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   const {
     copyAnchor, sessionId,
@@ -178,7 +183,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           projectId={project?.id}
           sessionId={sessionId ?? undefined}
           onPlanAction={planAction}
-          onRewind={lock.remote ? async () => { toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`) } : rewindTo}
+          onRewind={lock.remote ? rejectRemoteRewind : rewindTo}
           onFollowUp={followUp}
           onEdit={refill}
           live={statusSlotFor(t, i, statusCtx)}

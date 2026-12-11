@@ -2249,6 +2249,9 @@ def _hub_fingerprint(a: State) -> tuple:
         approval_ids = tuple(item.get("id") for item in a.approvals.list(None))
     except Exception:
         approval_ids = ()
+    # 纳管节点上下线:项目列表里的 machine.availability 随之变化,聊天页据此锁定/解锁输入
+    open_workd = getattr(a, "open_workd", None)
+    online_nodes = open_workd.registry.online_ids() if open_workd else ()
     return (
         st.get("state"),
         st.get("logged_in"),
@@ -2259,6 +2262,7 @@ def _hub_fingerprint(a: State) -> tuple:
         st.get("queue_size"),
         tuple((r.get("sender"), r.get("running")) for r in running),
         approval_ids,
+        online_nodes,
     )
 
 

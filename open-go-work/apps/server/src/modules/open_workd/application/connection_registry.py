@@ -83,6 +83,10 @@ class ConnectionRegistry:
     def is_online(self, node_id: int) -> bool:
         return node_id in self._links
 
+    def online_ids(self) -> tuple[int, ...]:
+        """当前有活动连接的节点 id(升序)。全内存读,供全局推送指纹用。"""
+        return tuple(sorted(self._links))
+
     async def register(self, link: NodeLink) -> None:
         """同一节点新连接顶替旧连接:旧连接 close(4000),其未决请求立即失败。"""
         previous = self._links.get(link.node_id)

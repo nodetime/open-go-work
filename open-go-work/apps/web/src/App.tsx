@@ -88,12 +88,13 @@ function sameStatus(a: StatusResponse | null, b: StatusResponse): boolean {
  * 视图表/兜底映射在 lib/navViews.ts(纯源,tests 直测;IA 六定稿:概览退役)。 */
 const VIEW_KEY = "open-go-work.view"
 
-/** 五个 lazy 视图的 chunk 预取(与 lazyPage 的 import 同源,vite 复用同一 chunk) */
+/** 六个 lazy 视图的 chunk 预取(与 lazyPage 的 import 同源,vite 复用同一 chunk) */
 function prefetchViews(): void {
   void import("@/pages/MessagesPage")
   void import("@/pages/PacksPage")
   void import("@/pages/SchedulesPage")
   void import("@/pages/SitesPage")
+  void import("@/pages/machines")
   void import("@/pages/SettingsPage")
 }
 

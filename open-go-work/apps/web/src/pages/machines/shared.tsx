@@ -1,5 +1,6 @@
 /** 机器页共享层(desktop/mobile 同源,只分皮):数据 hooks、接入对话框入口、
  *  详情面板(评估/模型来源/改名/项目/吊销)。两版 UI 只做布局,禁止复制逻辑。 */
+import { onHubChange } from "@/hooks/useHubSocket"
 import { useCallback, useEffect, useState } from "react"
 import { Loader2, RefreshCw, Server } from "lucide-react"
 import { NeedKeyError } from "@/lib/api"
@@ -33,7 +34,8 @@ import { GradeChip } from "./GradeChip"
 import { TagEditor } from "./TagChips"
 
 /** 列表轮询间隔:心跳 30s 一次,5s 足够让「失联」及时翻出来。 */
-const LIST_POLL_MS = 5000
+// 兜底对账:上下线靠 /ws/hub 推送即时刷新,轮询只防推送丢失
+const LIST_POLL_MS = 30000
 /** 相对时间的重绘节拍:秒级精度要求每秒刷新。 */
 const NOW_TICK_MS = 1000
 
@@ -75,7 +77,11 @@ export function useMachines(active: boolean) {
     if (!active) return
     void reload()
     const id = window.setInterval(() => void reload(), LIST_POLL_MS)
-    return () => window.clearInterval(id)
+    const offHub = onHubChange(() => void reload())
+    return () => {
+      window.clearInterval(id)
+      offHub()
+    }
   }, [active, reload])
 
   return { machines, err, reload }

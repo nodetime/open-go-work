@@ -580,3 +580,25 @@ def test_should_add_node_id_and_keep_main_branch_project_columns_when_upgrading(
     conn.close()
     assert row == ("shop", 7, 3, None)
     assert {"uq_project_slug", "ix_project_tenant_id"} <= indexes
+
+
+def test_should_not_invent_default_project_when_listing_projects_without_sender(env: Env) -> None:
+    """Web 新建的项目不带微信 sender:列表不能因此凭空多出一个本地「默认」项目。"""
+    response = env.client.post(
+        "/api/projects", params={"slug": "shop", "name": "shop"}, headers=ADMIN
+    )
+    assert response.status_code == 200, response.text
+    listed = get(env, "/api/projects")
+    assert [p["name"] for p in listed] == ["shop"]
+
+
+def test_should_group_senderless_projects_together_without_seeding_default(tmp_path: Path) -> None:
+    """sender 为空(Web 新建)存成 NULL:按空 sender 取项目要能取到,不能为它另建「默认」。"""
+    from infrastructure.repositories import SqliteProjectStore
+
+    engine = make_engine(f"sqlite:///{tmp_path}/s.db")
+    store = SqliteProjectStore(engine, work_root=tmp_path / "work")
+    created = store.create("", "shop", slug="shop")
+    assert [p.id for p in store.projects_of("")] == [created.id]
+    assert store.ensure_default("").id == created.id
+    assert [p.name for p in store.list_all()] == ["shop"]

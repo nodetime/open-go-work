@@ -177,9 +177,10 @@ class SqliteProjectStore:
 
     def projects_of(self, sender: str) -> list[Project]:
         with Session(self._engine) as session:
-            rows = session.scalars(
-                select(ProjectRow).where(ProjectRow.sender == sender).order_by(ProjectRow.id)
-            ).all()
+            # 空 sender(Web 新建、不带微信回信地址)落库为 NULL:== '' 匹配不到它们
+            cond = (ProjectRow.sender.is_(None) | (ProjectRow.sender == "")
+                    if not sender else ProjectRow.sender == sender)
+            rows = session.scalars(select(ProjectRow).where(cond).order_by(ProjectRow.id)).all()
         return [self._to_domain(r) for r in rows]
 
     def list_all(self) -> list[Project]:

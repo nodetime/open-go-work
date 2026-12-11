@@ -379,3 +379,44 @@ def test_e021_项目双名_slug必填唯一_中文名缺省pro前缀(tmp_path, m
             "SELECT tenant_id, owner_user_id FROM project WHERE slug='my-shop'")).one()
         assert row[0] is not None and row[1] == u.id
     eng.dispose()
+
+
+def test_e020_真实e019项目表结构带数据_升到head不炸(tmp_path, monkeypatch):
+    """base_at_e019 用最新 ORM create_all 建表,project 表里早有 slug/node_id,会掩盖一个真问题:
+    e020 的数据迁移若用 ORM 查 project,老库(project 还没有 slug)直接 no such column,
+    且 SQLite 里 batch 重建留下的 _alembic_tmp_project 让重跑也卡死。
+    这里把 project 还原成 e019 的真实形态(无 slug、无 tenant、无 node_id)再升级。"""
+    import infrastructure.repositories  # noqa: F401 -- 注册全部 Row
+    from infrastructure.db_base import Base
+
+    db = tmp_path / "legacy.sqlite"
+    eng = sa.create_engine(f"sqlite:///{db}")
+    Base.metadata.create_all(eng)
+    with eng.begin() as c:
+        c.execute(sa.text("DROP TABLE project"))
+        c.execute(sa.text(
+            "CREATE TABLE project (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " sender VARCHAR(64) NOT NULL,"
+            " name VARCHAR(32) NOT NULL, cwd VARCHAR(256) NOT NULL, executor VARCHAR(16) NOT NULL,"
+            " current_session_id INTEGER, langfuse_project_id VARCHAR(64),"
+            " observability_enabled INTEGER NOT NULL DEFAULT 0, created_at DATETIME NOT NULL,"
+            " UNIQUE (sender, name))"))
+        c.execute(sa.text(
+            "INSERT INTO project (sender,name,cwd,executor,created_at) VALUES"
+            " ('wxid_admin','默认','/tmp/a','local',CURRENT_TIMESTAMP),"
+            " ('wxid_admin','side','/tmp/b','local',CURRENT_TIMESTAMP)"))
+    cfg = Config(str(SERVER_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
+    monkeypatch.setenv("OGW_DB_PATH", str(db))
+    command.stamp(cfg, "e019")
+
+    command.upgrade(cfg, "head")
+
+    with eng.begin() as c:
+        rows = c.execute(sa.text(
+            "SELECT name, slug, tenant_id, owner_user_id, node_id FROM project ORDER BY id")).all()
+        assert [r[0] for r in rows] == ["默认", "side"]
+        assert rows[1][1] == "side" and rows[0][1].startswith("p-")  # e021 回填的英文名
+        assert all(r[2] is not None and r[3] is not None for r in rows)  # e020 回填的归属
+        assert all(r[4] is None for r in rows)  # e023 新增列,存量为服务器项目
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "e025"
