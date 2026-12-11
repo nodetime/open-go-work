@@ -129,6 +129,26 @@ def test_配额第4个抛SiteQuotaExceeded(env):
     assert len(_store(env).list_of(env.project.id)) == 3  # 超额声明不落库
 
 
+# ------------------------------------------------- 远端项目(2026-12-11 实报)
+def test_远端项目_publish拒人话(env):
+    """站点进程跑控制面本机 systemd、站点库落本机 cwd:远端项目两样都没有,
+    入口直接拒(此前探活轮在本机 mkdir 节点路径炸 PermissionError)。"""
+    remote = env.projects.create("wxid_t", "far", node_id=7, cwd="/remote/x")
+    with pytest.raises(SiteError, match="远端项目暂不支持站点功能"):
+        env.svc.publish(remote.id, "web", ".", "node index.js")
+    with pytest.raises(SiteError, match="远端项目暂不支持站点功能"):
+        env.svc.list(remote.id)
+
+
+def test_远端项目_probe_all跳过不炸(env):
+    """探活轮遍历全量项目:远端项目的 cwd 是节点路径,本机不存在——
+    不得因此 mkdir/炸轮(其余本地项目照常探)。"""
+    env.projects.create("wxid_t", "far", node_id=7, cwd="/remote/x")
+    env.svc.publish(env.project.id, "web", ".", "node index.js")
+    assert env.svc.probe_all() == [(env.project.id, "web", True)]
+    assert not Path("/remote/x").exists()  # 本机绝不去建节点路径
+
+
 def test_端口冲突_occupied_by指向占用者(env):
     env.registry.register(4700, project_id=999, site_name="api")  # 别的项目先占
     with pytest.raises(SitePortConflict) as ei:

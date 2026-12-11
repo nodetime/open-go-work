@@ -59,6 +59,9 @@ REASON_REVOKED: Final = "机器已吊销,请为项目重新指定机器"
 REASON_OFFLINE: Final = "机器离线,项目只读"
 REASON_PENDING: Final = "机器尚未完成接入,项目只读"
 REASON_ASSESSMENT_BLOCKED: Final = "机器接管评估未通过,项目只读;请按评估项修复后复检"
+REASON_CLAUDE_MISSING: Final = (
+    "机器未安装 Claude Code,项目只读;npm install -g @anthropic-ai/claude-code 后复检"
+)
 REASON_DEGRADED: Final = "机器状态降级,项目可用但请留意"
 
 _OFFLINE_STATES = frozenset({NodeState.stale.value, NodeState.disabled.value})
@@ -68,8 +71,17 @@ def kind_of_label(label: str) -> MachineKind:
     return MachineKind.local if label == Label.local.value else MachineKind.remote
 
 
-def machine_availability(state: str, verdict: str | None, revoked: bool) -> Availability:
-    """state 取展示态(离线节点已是 stale)。判定顺序即严重度:吊销 > 离线 > 评估未过 > 降级。"""
+def machine_availability(
+    state: str, verdict: str | None, revoked: bool, *, claude_ok: bool | None = None
+) -> Availability:
+    """state 取展示态(离线节点已是 stale)。判定顺序即严重度:
+    吊销 > 离线 > 评估未过 > 缺 claude > 降级。
+
+    claude_ok 取最近一次体检的 claude 项(2026-12-11:节点没装 Claude Code
+    时对话必炸 spawn ENOENT,把人话报错前置到选机器/发消息那一刻)。
+    None = 无体检或老节点体检里没这项,不拦——体检项本身是 soft,
+    接入不断,只挡用。
+    """
     if revoked:
         return Availability(AvailabilityStatus.unassigned, REASON_REVOKED)
     if state in _OFFLINE_STATES:
@@ -78,6 +90,8 @@ def machine_availability(state: str, verdict: str | None, revoked: bool) -> Avai
         return Availability(AvailabilityStatus.readonly, REASON_PENDING)
     if state == NodeState.waiting.value or verdict == Verdict.blocked.value:
         return Availability(AvailabilityStatus.readonly, REASON_ASSESSMENT_BLOCKED)
+    if claude_ok is False:
+        return Availability(AvailabilityStatus.readonly, REASON_CLAUDE_MISSING)
     if state == NodeState.degraded.value:
         return Availability(AvailabilityStatus.available, REASON_DEGRADED)
     return AVAILABLE

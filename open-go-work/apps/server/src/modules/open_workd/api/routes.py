@@ -234,13 +234,16 @@ def _node_item(
     service: OpenWorkdService, node_id: int, count: int
 ) -> MachineItem:
     summary, state, online = service.get_node_view(node_id)
-    return _node_item_of(summary, state, online, count)
+    return _node_item_of(summary, state, online, count, service.claude_ready(node_id))
 
 
-def _node_item_of(summary: Any, state: str, online: bool, count: int) -> MachineItem:
+def _node_item_of(
+    summary: Any, state: str, online: bool, count: int,
+    claude_ok: bool | None = None,
+) -> MachineItem:
     node = summary.node
     availability = machine_availability(
-        state, summary.latest_verdict, node.revoked_at is not None
+        state, summary.latest_verdict, node.revoked_at is not None, claude_ok=claude_ok
     )
     return MachineItem(
         id=str(node.id),
@@ -318,7 +321,10 @@ async def machines_list(
     grouped = _projects_by_node(request)
     items = [_server_item(service, len(grouped.get(None, [])))]
     items.extend(
-        _node_item_of(summary, state, online, len(grouped.get(summary.node.id, [])))
+        _node_item_of(
+            summary, state, online, len(grouped.get(summary.node.id, [])),
+            service.claude_ready(summary.node.id),
+        )
         for summary, state, online in service.list_nodes()
     )
     user_tags = service.all_user_tags()

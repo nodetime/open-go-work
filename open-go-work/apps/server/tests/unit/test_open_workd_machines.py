@@ -21,6 +21,9 @@ from test_open_workd_server import (
     FakeClock,
     FakeMonotonic,
     Node,
+    assessment,
+    hello_params,
+    rpc,
 )
 
 from api.routes import router as api_router
@@ -34,6 +37,7 @@ from infrastructure.repositories import (
 from modules.open_workd import OpenWorkdService, SqliteOpenWorkdStore, open_workd_router
 from modules.open_workd.domain.machine import (
     REASON_ASSESSMENT_BLOCKED,
+    REASON_CLAUDE_MISSING,
     REASON_DEGRADED,
     REASON_OFFLINE,
     REASON_PENDING,
@@ -119,6 +123,22 @@ def test_should_follow_spec_17_3_when_computing_machine_availability(
 
 
 @pytest.mark.parametrize(
+    ("claude_ok", "expected"),
+    [
+        # 体检 claude 项失败 → 只读 + 装机命令(2026-12-11:spawn ENOENT 前置)
+        (False, Availability(AvailabilityStatus.readonly, REASON_CLAUDE_MISSING)),
+        (True, Availability(AvailabilityStatus.available)),
+        # None = 无体检/老节点没这项:不参与判定
+        (None, Availability(AvailabilityStatus.available)),
+    ],
+)
+def test_should_flag_readonly_when_claude_missing_in_assessment(
+    claude_ok: bool | None, expected: Availability
+) -> None:
+    assert machine_availability("running", "ready", False, claude_ok=claude_ok) == expected
+
+
+@pytest.mark.parametrize(
     ("cwd", "allowed"),
     [
         (WORK_DIR, True),
@@ -183,6 +203,23 @@ def test_should_expose_node_fields_when_listing_machines(env: Env) -> None:
     # 2026-12-11:白名单暴露给表单(预填路径/提示围栏用);服务器行为空列表
     assert item["work_dirs"] == [WORK_DIR]
     assert get(env, "/api/open-workd/machines")[0]["work_dirs"] == []
+
+
+def test_should_flag_readonly_when_claude_missing_in_hello(env: Env) -> None:
+    """体检 claude 项失败 → 机器只读 + 装机命令上屏(spawn ENOENT 前置)。"""
+    node = env.enroll("n1")
+    no_claude = dict(assessment())
+    no_claude["items"] = assessment()["items"] + [
+        {"id": "claude", "level": "soft", "ok": False,
+         "detail": "未找到 claude", "fix": "npm install -g @anthropic-ai/claude-code"}]
+    with env.online(node) as ws:
+        reply = rpc(ws, "hello-1", "node.hello", hello_params(
+            work_dirs=[WORK_DIR], assessment=no_claude))
+        assert reply["result"]["accepted"] is True, reply
+        item = get(env, "/api/open-workd/machines")[1]  # 在线窗口内查:离线态优先级更高
+    assert item["availability"] == "readonly"
+    assert "未安装 Claude Code" in item["reason"]
+    assert "npm install -g" in item["reason"]
 
 
 def test_should_default_cwd_to_first_work_dir_when_omitted(env: Env) -> None:

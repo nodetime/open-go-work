@@ -362,7 +362,17 @@ class OpenWorkdService:
             view = self.get_node_view(node_id)
         except NodeNotFound:
             return self._ref_of(node_id, None), NodeState.disabled.value
-        return self._ref_of(node_id, view), view[1]
+        return self._ref_of(node_id, view, self.claude_ready(node_id)), view[1]
+
+    def claude_ready(self, node_id: int) -> bool | None:
+        """最近一次体检的 claude 项:False = 节点没装 Claude Code(对话必炸
+        spawn ENOENT)。无体检或老节点体检里没该项返回 None,不参与判定。"""
+        record = self._store.latest_assessment(node_id)
+        if record is None:
+            return None
+        items = json.loads(record.items_json)
+        item = next((i for i in items if i.get("id") == "claude"), None)
+        return None if item is None else bool(item.get("ok"))
 
     def ensure_usable(self, node_id: int, *, write: bool) -> None:
         """远端执行入口的可用性闸门(17.3):可用放行;只读机器仅放行在线时的读操作。
@@ -392,7 +402,11 @@ class OpenWorkdService:
         )
 
     @staticmethod
-    def _ref_of(node_id: int, view: tuple[NodeSummary, str, bool] | None) -> MachineRef:
+    def _ref_of(
+        node_id: int,
+        view: tuple[NodeSummary, str, bool] | None,
+        claude_ok: bool | None = None,
+    ) -> MachineRef:
         if view is None:
             # 悬空引用:按"无归属"处理,让前端引导重新指定机器
             return MachineRef(
@@ -406,7 +420,7 @@ class OpenWorkdService:
         summary, state, online = view
         node = summary.node
         availability = machine_availability(
-            state, summary.latest_verdict, node.revoked_at is not None
+            state, summary.latest_verdict, node.revoked_at is not None, claude_ok=claude_ok
         )
         return MachineRef(
             id=str(node.id),

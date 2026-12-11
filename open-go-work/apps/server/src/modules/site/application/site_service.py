@@ -178,9 +178,16 @@ class SiteService:
 
     def probe_all(self) -> builtins.list[tuple[int, str, bool]]:
         """60s 全量探活(定时器驱动):只探 running;结果双写两级表;
-        连续 PROBE_FAIL_LIMIT 败 → 置 dead(两级表)+ 机主告警(一次)。"""
+        连续 PROBE_FAIL_LIMIT 败 → 置 dead(两级表)+ 机主告警(一次)。
+
+        远端项目(node_id 非空)跳过:cwd 是节点路径,本机既无站点库也
+        无法探活(2026-12-11 实报:探活轮在本机 mkdir /root/workspace/... 炸
+        PermissionError)。
+        """
         out: list[tuple[int, str, bool]] = []
         for project in self._projects.list_all():
+            if project.node_id is not None:
+                continue  # 远端项目无本地站点
             store = self._site_stores(project.cwd)
             for site in store.list_of(project.id):
                 if site.status != "running" or site.port is None:
@@ -240,6 +247,8 @@ class SiteService:
         for project in self._projects.list_all():
             if project.id != entry.project_id:
                 continue
+            if project.node_id is not None:
+                break  # 远端项目无本地站点可清:落到下方直接撤登记行
             store = self._site_stores(project.cwd)
             if store.get(project.id, entry.site_name) is not None:
                 self.delete(project.id, entry.site_name)
@@ -263,6 +272,9 @@ class SiteService:
             (p for p in self._projects.list_all() if p.id == project_id), None)
         if project is None:
             raise SiteNotFound(f"项目 {project_id} 不存在")
+        if project.node_id is not None:
+            # 站点进程跑在控制面本机 systemd、站点库落本机 cwd:远端项目两样都没有
+            raise SiteError("远端项目暂不支持站点功能(站点跑在服务器本地)")
         return project
 
     def _store_of(self, project: Project) -> SiteStore:
