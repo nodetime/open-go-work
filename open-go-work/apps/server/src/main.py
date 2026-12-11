@@ -311,10 +311,6 @@ async def lifespan(app: FastAPI):
     from infrastructure.tenant_store import SqliteTenantStore
     app.state.tenant_store = SqliteTenantStore(engine)
     app.state.db_engine = engine
-    # 评审 #8b:启动清过期登录会话行(登录低频,量级无害)
-    purged = app.state.tenant_store.purge_expired_sessions()
-    if purged:
-        logging.getLogger(__name__).info("清扫 %d 条过期登录会话", purged)
     app.state.skill_packs = skill_packs
     app.state.gateway = gateway
     app.state.prober = HttpProber()
@@ -503,6 +499,12 @@ async def lifespan(app: FastAPI):
         command.upgrade(_cfg, "head")
     else:
         command.stamp(_cfg, "head")
+
+    # 评审 #8b:启动清过期登录会话行(登录低频,量级无害)。必须在迁移之后:
+    # user_session 由 e020 迁移创建,低于 e020 的老库在迁移前查它会直接启动失败
+    purged = app.state.tenant_store.purge_expired_sessions()
+    if purged:
+        logging.getLogger(__name__).info("清扫 %d 条过期登录会话", purged)
 
     try:
         yield
