@@ -63,7 +63,7 @@ def test_should_repair_and_upgrade_when_db_was_stamped_with_old_numbering(
             "SELECT name, slug, tenant_id FROM project")).one()
         head = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
     assert row[0] == "默认" and row[1].startswith("p-") and row[2] is not None
-    assert head == "e025"
+    assert head == "e026"
 
 
 def test_should_leave_db_alone_when_project_table_already_has_slug(
@@ -118,3 +118,46 @@ def test_should_have_tenant_index_when_upgrading_from_e019(
     command.upgrade(cfg, "head")
     names = {i["name"] for i in sa.inspect(engine).get_indexes("project")}
     assert "ix_project_tenant_id" in names
+
+
+def test_should_backfill_tenant_and_add_index_when_project_has_wechat_identity_but_no_tenant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """线上 e021 库的真实形态:主干上线后用旧路径建的项目没挂租户,且缺 ix_project_tenant_id。
+    e026 按「sender -> 微信身份 -> 个人租户」回填;对不上身份的项目保持原样,不乱挂。"""
+    import infrastructure.repositories
+    import infrastructure.tenant_store  # noqa: F401 -- 注册租户表
+    from infrastructure.db_base import Base
+
+    db = tmp_path / "prod-like.sqlite"
+    engine = sa.create_engine(f"sqlite:///{db}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(sa.text("DROP INDEX ix_project_tenant_id"))
+        conn.execute(sa.text(
+            "INSERT INTO users (id, username, password_hash, display_name, is_superadmin,"
+            " created_at) VALUES (1, 'admin', '', '', 1, CURRENT_TIMESTAMP)"))
+        conn.execute(sa.text(
+            "INSERT INTO plan (id, name, price_monthly, max_members, max_projects,"
+            " max_concurrent_turns, monthly_token_quota) VALUES (1, 'free', 0, 2, 1, 1, 1)"))
+        conn.execute(sa.text(
+            "INSERT INTO tenant (id, name, slug, plan_id, owner_user_id, is_personal, enabled,"
+            " created_at) VALUES (1, 't', 'admin', 1, 1, 1, 1, CURRENT_TIMESTAMP)"))
+        conn.execute(sa.text(
+            "INSERT INTO user_identity (user_id, provider, provider_uid)"
+            " VALUES (1, 'wechat', 'wxid_admin')"))
+        conn.execute(sa.text(
+            "INSERT INTO project (sender, name, cwd, executor, created_at, slug, tenant_id)"
+            " VALUES ('wxid_admin', 'orphan', '/w/1', 'local', CURRENT_TIMESTAMP, 'p-1', NULL),"
+            " ('wxid_stranger', 'stray', '/w/2', 'local', CURRENT_TIMESTAMP, 'p-2', NULL)"))
+    cfg = _cfg(db, monkeypatch)
+    command.stamp(cfg, "e025")
+
+    command.upgrade(cfg, "head")
+
+    with engine.begin() as conn:
+        rows = dict((r[0], (r[1], r[2])) for r in conn.execute(sa.text(
+            "SELECT name, tenant_id, owner_user_id FROM project")))
+    assert rows["orphan"] == (1, 1)
+    assert rows["stray"] == (None, None)
+    assert "ix_project_tenant_id" in {i["name"] for i in sa.inspect(engine).get_indexes("project")}
