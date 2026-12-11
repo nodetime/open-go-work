@@ -49,17 +49,17 @@ export function setKey(key: string): void {
   localStorage.setItem(KEY_STORAGE, key)
 }
 
-/** 账号密码登录,成功后保存发放的 key。 */
+/** 账号密码登录(多租户 P0):HttpOnly cookie 会话,前端不再持有 key
+ *  (BFF;e020 起校验 users 表,旧 settings 单管理员已播种成 superadmin)。 */
 export async function login(username: string, password: string): Promise<void> {
   const res = await fetch("/api/auth/login", {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ username, password }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
   })
-  if (res.status === 401) throw new Error("账号或密码错误")
+  if (res.status === 401) throw new Error("用户名或密码不正确")
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { ok: boolean; key: string }
-  setKey(data.key)
+  setKey("") // 清旧 key 残留(cookie 生效后不再依赖)
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -94,6 +94,16 @@ export async function renameContact(sender: string, name: string): Promise<void>
   )
   if (res.status === 401) throw new NeedKeyError()
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
+}
+
+/** 控制台会话登出(P0 多租户):服务端删 session 行 + 清 cookie。
+ *  必须等服务端成功再重载——只清 localStorage 的话 HttpOnly cookie
+ *  还在,重载后仍是登录态(退出登录=没退)。 */
+export async function sessionLogout(): Promise<void> {
+  try {
+    await fetch("/api/auth/logout", { method: "POST" })
+  } catch { /* 网络失败也继续本地清理:cookie 到期自灭 */ }
+  setKey("")
 }
 
 /** 换绑:解绑当前微信号并清空会话;成功后引导到 /login 重新扫码。 */

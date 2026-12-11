@@ -15,6 +15,7 @@ import { PwCard } from "@/components/PwCard"
 import { SkillBackupCard } from "@/components/SkillBackupCard"
 import { SystemOpsCard } from "@/components/SystemOpsCard"
 import { ModelsMobile } from "@/pages/models/Mobile"
+import { TenantsPage } from "@/pages/TenantsPage"
 import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/navViews"
 import { cn } from "@/lib/utils"
 import { HubDotBadge } from "./HubDotBadge"
@@ -53,7 +54,7 @@ function HubMobile({ visible, status }: SettingsSkinProps) {
   return (
     <>
       <header className="border-b border-border pb-3.5">
-        <h1 className="text-lg font-semibold tracking-tight">设置</h1>
+        <h1 className="text-lg font-semibold tracking-tight">管理与设置</h1>
         <p className="mt-0.5 text-xs text-muted-foreground">{HUB_BLURB}</p>
       </header>
       <nav aria-label="设置分区" className="mt-6">
@@ -126,7 +127,7 @@ function SectionMobile({ leaf, status, onChanged }: SettingsSkinProps & { leaf: 
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 退出后需重新输入账号密码
               </p>
-              <Button variant="outline" className="mt-3 min-h-[40px] w-full" onClick={signOut}>
+              <Button variant="outline" className="mt-3 min-h-[40px] w-full" onClick={() => void signOut()}>
                 退出登录
               </Button>
             </section>
@@ -144,6 +145,8 @@ function SectionMobile({ leaf, status, onChanged }: SettingsSkinProps & { leaf: 
             <BuildCard />
           </>
         )}
+
+        {leaf === "tenants" && <TenantsPage embedded />}
 
         {leaf === "mcp" && <McpCard />}
 

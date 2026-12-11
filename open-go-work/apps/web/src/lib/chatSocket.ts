@@ -12,9 +12,10 @@ import type { WsClientMessage, WsServerMessage, WsTurnsMessage } from "./session
 
 /** WS 未连上/断开时的轮询间隔(维持现状)。 */
 export const POLL_FAST_MS = 5000
-/** WS 健康(收到过至少一条 turns)后的兜底轮询间隔:服务端无事件的
+/** WS 健康(收到过至少一条 turns)后的兜底轮询间隔(60s,2026-12-11
+ *  网络 20 倍提档):服务端无事件的
  *  改判(死轮甄别、冷启动宽限到期)仍靠它补,不需要 5s 那么密。 */
-export const POLL_SLOW_MS = 30000
+export const POLL_SLOW_MS = 60000
 /** 客户端判线阈值:这么久没收到任何消息(含 ping)视为断线,走重连。 */
 export const WATCHDOG_MS = 40000
 const RETRY_CAP_MS = 30000

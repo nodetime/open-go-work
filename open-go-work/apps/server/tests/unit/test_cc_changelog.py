@@ -119,6 +119,7 @@ def test_端点_解读成功与网关降级(monkeypatch):
         enabled = True
         is_default = True
         is_vision = False
+        alias = "glm-x"  # 2026-12-11:解读端点模型名兜底会读默认 alias
         api_key = "sk-direct"
         base_url = "https://provider"
         litellm_model = "anthropic/glm-x"

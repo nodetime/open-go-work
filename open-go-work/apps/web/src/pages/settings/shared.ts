@@ -33,7 +33,7 @@ export interface SettingsSkinProps {
 }
 
 /** 首页副标题。分区页头用的是各自分区的一句说明(SETTINGS_SECTIONS.blurb)。 */
-export const HUB_BLURB = "账号、模型和运行环境,都在这里改。"
+export const HUB_BLURB = "租户、账号和运行环境,都在这里管。"
 
 /** 页脚构建时间戳(vite define 注入,单份出口)。 */
 export const buildTime: string = __BUILD_TIME__
@@ -50,11 +50,13 @@ export async function rebind(onChanged: () => void) {
   }
 }
 
-/** 退出控制台会话:清凭据并整页重载。
- *  2026-11-23 修复:此前误清 "admin_key",真实键名是 lib/api.ts 的
- *  KEY_STORAGE("open-go-work_key")——退出从未真正清凭据,靠 401 兜底才没穿帮。 */
-export function signOut() {
-  localStorage.removeItem("open-go-work_key")
+/** 退出控制台会话:先服务端登出(删 session 行+清 HttpOnly cookie),
+ *  再清本地 key 并整页重载。session 模式(P0 多租户)下只清 localStorage
+ *  不够——cookie 还在,重载后仍是登录态;2026-11-23 还修过一版只清错键名
+ *  的旧账,这次连 cookie 一起收口。 */
+export async function signOut() {
+  const { sessionLogout } = await import("@/lib/api")
+  await sessionLogout()
   location.reload()
 }
 

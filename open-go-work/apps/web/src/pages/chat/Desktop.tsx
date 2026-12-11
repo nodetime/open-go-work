@@ -6,7 +6,8 @@ import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
 import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/machines"
 import { toast } from "sonner"
 import { Activity, ArrowUp, ChevronDown, FolderOpen, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { AnimatePresence, motion } from "motion/react"
 import type { WorkbenchSlot } from "./workbench"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
@@ -14,7 +15,10 @@ import { cn } from "@/lib/utils"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import { relToProject } from "@/lib/turnChanges"
+import type { Turn } from "@/lib/turns"
 import { MessageRail } from "./MessageRail"
+import { VirtualTurns } from "./VirtualTurns"
+import { VIRTUALIZE_MIN } from "./turnVirtual"
 import {
   CmdPanel,
   InputResizeBar,
@@ -43,7 +47,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     project, projectId, setProjectId, sessions, sessionsMap, setSessionId,
     session, ccLink, copiedAnchor, filesOpen, setFilesOpen,
     scrollRef, handleScroll, loadingEarlier, turns, planAction, rewindTo,
-    busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
+    busy, imTask, error, hasNew, jumpToBottom, endRef,
     queuePaused, resumePausedQueue,
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
     quotes, setQuotes,
@@ -112,12 +116,75 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
   // 「执行中」同一时刻只画一处:列表里有进行中的轮,就把执行行(计时+任务提示)
   // 画进那个气泡;没有(老式转录会话)才退回列表末尾的独立执行行。
   // 排队中的轮不挂执行行:合并成一条排队提示,画在最后一条排队消息后面
-  const liveSlot = busy ? <ExecIndicator busySec={busySec} imTask={imTask} /> : undefined
+  const liveSlot = busy ? <ExecIndicator busy={busy} imTask={imTask} /> : undefined
   const executing = turns.some((t) => t.executing)
   const statusCtx = {
     live: liveSlot,
     queuedIdx: turns.flatMap((t, i) => (t.queued ? [i] : [])),
     executing,
+  }
+
+  /** 空态延迟出镜(2026-12-11 体验):切会话瞬间 turns 被清空再填充,
+   *  空屏 <300ms 是加载而非真空——工牌(EmptyHero)等一拍再出,消灭高频
+   *  路径上「工牌闪一下又跳走」的刺眼感 */
+  const [emptyReady, setEmptyReady] = useState(true)
+  useEffect(() => {
+    if (turns.length > 0) return setEmptyReady(true)
+    setEmptyReady(false)
+    const t = window.setTimeout(() => setEmptyReady(true), 300)
+    return () => window.clearTimeout(t)
+  }, [sessionId, turns.length])
+
+  /** 尾部追加进场动画(2026-12-11 体验升级):只标「新长出来的尾部行」——
+   *  i 达到上次渲染长度 且 turnNo 大于上次尾号(前插的历史行 turnNo 更小,
+   *  不误播);乐观临时块 turnNo 空,只看长度。虚拟化路径恒不标(行回收
+   *  再挂载会重播 CSS animation)。切会话首填不播(ref 归零)。 */
+  const enterFromRef = useRef<{ len: number; lastNo: number | null }>({ len: 0, lastNo: null })
+  useEffect(() => {
+    enterFromRef.current = {
+      len: turns.length,
+      lastNo: turns.length > 0 ? (turns[turns.length - 1].turnNo ?? null) : null,
+    }
+  }, [turns])
+  useEffect(() => { enterFromRef.current = { len: 0, lastNo: null } }, [sessionId])
+  const enterFor = (t: Turn, i: number): boolean => {
+    const { len, lastNo } = enterFromRef.current
+    if (len <= 0 || i < len) return false
+    if (t.turnNo == null || lastNo == null) return true
+    return t.turnNo > lastNo
+  }
+
+  /** 单轮行渲染:短会话全渲染与长会话虚拟化共用同一份 JSX(跨天分隔/
+   *  气泡/live 插槽),两条路径行为不分叉 */
+  const renderTurn = (t: Turn, i: number, enter = false) => {
+    // 跨天出日期分隔(方案 A):与上一条消息的本地日期比,变化即插线
+    const day = turnDayKey(t.at)
+    const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
+    return (
+      // 外层挂序号锚点:目录轨按 data-turn-idx 找到气泡并滚到顶沿
+      // (虚拟化下未挂载行由 VirtualTurns 的 ogw:jump-turn 兜底)
+      <div
+        key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
+        data-turn-idx={i}
+        className={cn("scroll-mt-5", enter && "anim-fade-up")}
+      >
+        {day && day !== prevDay && (
+          <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
+            ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
+            : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
+        )}
+        <MTurnBubble
+          turn={t}
+          projectId={project?.id}
+          sessionId={sessionId ?? undefined}
+          onPlanAction={planAction}
+          onRewind={lock.remote ? async () => { toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`) } : rewindTo}
+          onFollowUp={followUp}
+          onEdit={refill}
+          live={statusSlotFor(t, i, statusCtx)}
+        />
+      </div>
+    )
   }
   return (
     <div className="flex h-dvh">
@@ -176,7 +243,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           {sessionId != null && (
             <div className="relative shrink-0">
               {resOpen && (
-                <div className="absolute right-0 top-full z-10 mt-2">
+                <div className="anim-fade-up absolute right-0 top-full z-10 mt-2">
                   <ResPanel data={resData ?? { active: false, last: null }} />
                 </div>
               )}
@@ -224,40 +291,22 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
             <span className="size-1.5 animate-pulse rounded-full bg-primary" /> 加载更早…
           </div>
         )}
-        {turns.length === 0 && (
+        {turns.length === 0 && emptyReady && (
           <EmptyHero projectName={project?.name} onSample={typeCommand} />
         )}
-        {turns.map((t, i) => {
-          // 跨天出日期分隔(方案 A):与上一条消息的本地日期比,变化即插线
-          const day = turnDayKey(t.at)
-          const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
-          return (
-          // 外层挂序号锚点:目录轨按 data-turn-idx 找到气泡并滚到顶沿
-          <div
-            key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}
-            data-turn-idx={i}
-            className="scroll-mt-5"
-          >
-            {day && day !== prevDay && (
-              <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
-                ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
-                : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
-            )}
-            <MTurnBubble
-              turn={t}
-              projectId={project?.id}
-              sessionId={sessionId ?? undefined}
-              onPlanAction={planAction}
-              onRewind={lock.remote ? async () => { toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`) } : rewindTo}
-              onFollowUp={followUp}
-              onEdit={refill}
-              live={statusSlotFor(t, i, statusCtx)}
-            />
-          </div>
-          )
-        })}
+        {/* 长会话虚拟化:短会话(<VIRTUALIZE_MIN)原样全渲染,行为不变 */}
+        {turns.length >= VIRTUALIZE_MIN ? (
+          <VirtualTurns
+            turns={turns}
+            scrollRef={scrollRef}
+            keyPrefix={`d${sessionId ?? 0}`}
+            renderRow={renderTurn}
+          />
+        ) : (
+          turns.map((t, i) => renderTurn(t, i, enterFor(t, i)))
+        )}
         {busy && !executing && statusCtx.queuedIdx.length === 0 && (
-          <ExecIndicator busySec={busySec} imTask={imTask} />
+          <ExecIndicator busy={busy} imTask={imTask} />
         )}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里:
             它本就是对话的一环——AI 问→你答;空队列不出场 */}
@@ -507,7 +556,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           {projMenu && (
             <>
               <div className="fixed inset-0 z-20" onClick={() => setProjMenu(false)} />
-              <div className="absolute bottom-full left-0 z-30 mb-2 w-64 rounded-xl border border-border bg-card p-1.5 shadow-xl">
+              <div className="anim-fade-up absolute bottom-full left-0 z-30 mb-2 w-64 rounded-xl border border-border bg-card p-1.5 shadow-xl">
                 <p className="px-2.5 pb-1 pt-1.5 text-[10px] tracking-widest text-muted-foreground/70">切换项目</p>
                 {chat.projects.map((p) => (
                   <button
@@ -577,15 +626,27 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
         </div>
       </div>
       </div>
-      {filesOpen && (
-        <FilePanel
-          key={project?.id ?? "none"}
-          source={projectFileSource}
-          onClose={closeFiles}
-          pendingOpen={pendingOpen}
-          pendingDiff={pendingDiff}
-        />
-      )}
+      {/* 面板开合动画(2026-12-11 体验):内容从右滑入/滑出,关闭有退场;
+          宽度 inline style 在内层 aside,拖宽逻辑不受影响 */}
+      <AnimatePresence initial={false}>
+        {filesOpen && (
+          <motion.div
+            initial={{ x: 32, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: 32, opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="flex shrink-0"
+          >
+            <FilePanel
+              key={project?.id ?? "none"}
+              source={projectFileSource}
+              onClose={closeFiles}
+              pendingOpen={pendingOpen}
+              pendingDiff={pendingDiff}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
         </>
       )}
     </div>

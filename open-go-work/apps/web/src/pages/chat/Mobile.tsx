@@ -5,7 +5,7 @@
 import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
 import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/machines"
 import { toast } from "sonner"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Activity, ArrowUp, CheckCircle2, ChevronDown, FastForward, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { NewProjectCard } from "@/components/NewProjectCard"
@@ -15,6 +15,10 @@ import { cn } from "@/lib/utils"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import { relToProject } from "@/lib/turnChanges"
+import type { Turn } from "@/lib/turns"
+import { Sheet } from "@/components/Sheet"
+import { VirtualTurns } from "./VirtualTurns"
+import { VIRTUALIZE_MIN } from "./turnVirtual"
 import {
   CmdPanel,
   InputResizeBar,
@@ -51,7 +55,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     pickSession, renaming, setRenaming, commitRename, removeSession, newSession,
     project, session, ccLink, filesOpen, setFilesOpen,
     scrollRef, handleScroll, loadingEarlier, turns, planAction, rewindTo,
-    busy, busySec, imTask, error, hasNew, jumpToBottom, endRef,
+    busy, imTask, error, hasNew, jumpToBottom, endRef,
     queuePaused, resumePausedQueue,
     pending, setPending, input, setInput, cmdOpen, cmdMatches, cmdIdx,
     quotes, setQuotes,
@@ -107,6 +111,33 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     setFilesOpen(false)
   }
 
+/** 空态延迟出镜(2026-12-11 体验,与 Desktop 同款):切会话瞬间空屏
+ *  <300ms 是加载而非真空,工牌等一拍再出。注意必须在详情态早退之前——
+ *  hooks 不得条件调用(oxlint rules-of-hooks 点名过,2026-12-11) */
+const [emptyReady, setEmptyReady] = useState(true)
+useEffect(() => {
+  if (turns.length > 0) return setEmptyReady(true)
+  setEmptyReady(false)
+  const t = window.setTimeout(() => setEmptyReady(true), 300)
+  return () => window.clearTimeout(t)
+}, [sessionId, turns.length])
+
+/** 尾部追加进场动画(与 Desktop 同款,判定规则见 Desktop 注释) */
+const enterFromRef = useRef<{ len: number; lastNo: number | null }>({ len: 0, lastNo: null })
+useEffect(() => {
+  enterFromRef.current = {
+    len: turns.length,
+    lastNo: turns.length > 0 ? (turns[turns.length - 1].turnNo ?? null) : null,
+  }
+}, [turns])
+useEffect(() => { enterFromRef.current = { len: 0, lastNo: null } }, [sessionId])
+const enterFor = (t: Turn, i: number): boolean => {
+  const { len, lastNo } = enterFromRef.current
+  if (len <= 0 || i < len) return false
+  if (t.turnNo == null || lastNo == null) return true
+  return t.turnNo > lastNo
+}
+
   /** 快切项目(输入条项目区):切项目 + 落到该项目当前/首条会话线;
    *  无线则置空——发消息即新建线。(与 Desktop 同款,浮层形态不同) */
   const pickProject = (pid: number) => {
@@ -151,13 +182,39 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
   }
 
   // 「执行中」同一时刻只画一处(与 Desktop 同款):进行中的轮把执行行画进气泡
-  const liveSlot = busy ? <ExecIndicator busySec={busySec} imTask={imTask} /> : undefined
+  const liveSlot = busy ? <ExecIndicator busy={busy} imTask={imTask} /> : undefined
   const executing = turns.some((t) => t.executing)
   // 排队中的轮不挂执行行:合并成一条排队提示,画在最后一条排队消息后面(与 Desktop 同款)
   const statusCtx = {
     live: liveSlot,
     queuedIdx: turns.flatMap((t, i) => (t.queued ? [i] : [])),
     executing,
+  }
+
+  /** 单轮行渲染:短会话全渲染与长会话虚拟化共用(与 Desktop 同款,
+   *  Mobile 无目录轨,不带 data-turn-idx 锚点) */
+  const renderTurn = (t: Turn, i: number, enter = false) => {
+    const day = turnDayKey(t.at)
+    const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
+    return (
+      <div key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i} className={enter ? "anim-fade-up" : undefined}>
+        {day && day !== prevDay && (
+          <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
+            ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
+            : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
+        )}
+        <MTurnBubble
+          turn={t}
+          projectId={project?.id}
+          sessionId={sessionId ?? undefined}
+          onPlanAction={planAction}
+          onRewind={lock.remote ? async () => { toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`) } : rewindTo}
+          onFollowUp={followUp}
+          onEdit={refill}
+          live={statusSlotFor(t, i, statusCtx)}
+        />
+      </div>
+    )
   }
   return (
     <div className="flex h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] flex-col">
@@ -192,10 +249,10 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             )}
           </div>
           {resOpen && (
-            <div className="fixed inset-0 z-40 bg-black/40" onClick={() => resSetOpen(false)} />
+            <div className="anim-fade-up fixed inset-0 z-40 bg-black/40" onClick={() => resSetOpen(false)} />
           )}
           {resOpen && sessionId != null && (
-            <div className="fixed inset-x-2 bottom-2 z-50">
+            <div className="anim-fade-up fixed inset-x-2 bottom-2 z-50">
               <ResPanel data={resData ?? { active: false, last: null }} />
             </div>
           )}
@@ -238,34 +295,22 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
             <span className="size-1.5 animate-pulse rounded-full bg-primary" /> 加载更早…
           </div>
         )}
-        {turns.length === 0 && (
+        {turns.length === 0 && emptyReady && (
           <EmptyHero projectName={project?.name} onSample={typeCommand} />
         )}
-        {turns.map((t, i) => {
-          const day = turnDayKey(t.at)
-          const prevDay = i > 0 ? turnDayKey(turns[i - 1].at) : null
-          return (
-          <div key={t.turnNo != null ? `${t.role[0]}${t.turnNo}` : i}>
-            {day && day !== prevDay && (
-              <Daybreak date={new Date(t.at!).getFullYear() !== new Date().getFullYear()
-                ? new Date(t.at!).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" })
-                : new Date(t.at!).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} />
-            )}
-            <MTurnBubble
-              turn={t}
-              projectId={project?.id}
-              sessionId={sessionId ?? undefined}
-              onPlanAction={planAction}
-              onRewind={lock.remote ? async () => { toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`) } : rewindTo}
-              onFollowUp={followUp}
-              onEdit={refill}
-              live={statusSlotFor(t, i, statusCtx)}
-            />
-          </div>
-          )
-        })}
+        {/* 长会话虚拟化:短会话(<VIRTUALIZE_MIN)原样全渲染,行为不变 */}
+        {turns.length >= VIRTUALIZE_MIN ? (
+          <VirtualTurns
+            turns={turns}
+            scrollRef={scrollRef}
+            keyPrefix={`m${sessionId ?? 0}`}
+            renderRow={renderTurn}
+          />
+        ) : (
+          turns.map((t, i) => renderTurn(t, i, enterFor(t, i)))
+        )}
         {busy && !executing && statusCtx.queuedIdx.length === 0 && (
-          <ExecIndicator busySec={busySec} imTask={imTask} />
+          <ExecIndicator busy={busy} imTask={imTask} />
         )}
         {/* AI 向你决策的卡(计划审批/提问/放行)嵌在消息流里,全宽出场 */}
         <ApprovalCard sessionId={session?.cc_session_id ?? null} />
@@ -487,93 +532,85 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
       </div>
 
       {/* 项目快切 sheet:底部上拉(贴移动习惯),当前项高亮,新建直达壳层弹卡 */}
-      {projSheet && (
-        <>
-          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setProjSheet(false)} />
-          <div className="fixed inset-x-0 bottom-0 z-40 rounded-t-2xl border-t border-border bg-card pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-2xl">
-            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-muted" />
-            <p className="px-4 pb-1 text-[10px] tracking-widest text-muted-foreground/70">切换项目</p>
-            <div className="max-h-[50dvh] overflow-y-auto px-2 pb-1">
-              {projects.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    pickProject(p.id)
-                    setProjSheet(false)
-                  }}
-                  className={cn(
-                    "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
-                    p.id === projectId ? "bg-primary/10 text-primary" : "active:bg-muted"
-                  )}
-                >
-                  <FolderOpen className="size-4 shrink-0" strokeWidth={1.75} />
-                  <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
-                  {p.machine && p.machine.kind !== "server" && <MachineBadge machine={p.machine} />}
-                  {p.id === projectId && (
-                    <span className="shrink-0 rounded-full border border-primary/30 px-1.5 py-px text-[10px]">当前</span>
-                  )}
-                </button>
-              ))}
-              <button
-                onClick={() => {
-                  setProjSheet(false)
-                  workbench.openNewProject()
-                }}
-                className="mt-1 flex min-h-11 w-full items-center gap-2 border-t border-border px-3 text-[13px] text-muted-foreground active:text-foreground"
-              >
-                <Plus className="size-4 shrink-0 text-primary" strokeWidth={2.25} />
-                新建项目
-              </button>
-            </div>
-          </div>
-        </>
-      )}
+      <Sheet open={projSheet} onClose={() => setProjSheet(false)} label="切换项目"
+        className="rounded-t-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
+        <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-muted" />
+        <p className="px-4 pb-1 text-[10px] tracking-widest text-muted-foreground/70">切换项目</p>
+        <div className="max-h-[50dvh] overflow-y-auto px-2 pb-1">
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => {
+                pickProject(p.id)
+                setProjSheet(false)
+              }}
+              className={cn(
+                "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
+                p.id === projectId ? "bg-primary/10 text-primary" : "active:bg-muted"
+              )}
+            >
+              <FolderOpen className="size-4 shrink-0" strokeWidth={1.75} />
+              <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
+              {p.machine && p.machine.kind !== "server" && <MachineBadge machine={p.machine} />}
+              {p.id === projectId && (
+                <span className="shrink-0 rounded-full border border-primary/30 px-1.5 py-px text-[10px]">当前</span>
+              )}
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              setProjSheet(false)
+              workbench.openNewProject()
+            }}
+            className="mt-1 flex min-h-11 w-full items-center gap-2 border-t border-border px-3 text-[13px] text-muted-foreground active:text-foreground"
+          >
+            <Plus className="size-4 shrink-0 text-primary" strokeWidth={2.25} />
+            新建项目
+          </button>
+        </div>
+      </Sheet>
 
       {/* 模型切换 sheet:底部上拉(与项目快切同形态);工具栏 overflow-hidden
           裁 absolute 弹层的替代方案,列表与 Desktop ModelMenuList 同源语义 */}
-      {modelSheet && (
-        <>
-          <div className="fixed inset-0 z-40 bg-black/40" onClick={() => setModelSheet(false)} />
-          <div className="fixed inset-x-0 bottom-0 z-40 rounded-t-2xl border-t border-border bg-card pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-2xl">
-            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-muted" />
-            <p className="px-4 pb-1 text-[10px] tracking-widest text-muted-foreground/70">切换模型</p>
-            <div className="max-h-[50dvh] overflow-y-auto px-2 pb-1">
-              <button
-                onClick={() => {
-                  void changeModel("")
-                  setModelSheet(false)
-                }}
-                className={cn(
-                  "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
-                  !session?.model_alias ? "bg-primary/10 text-primary" : "active:bg-muted"
-                )}
-              >
-                <Zap className="size-4 shrink-0" strokeWidth={1.75} />
-                <span className="min-w-0 flex-1 truncate text-left">默认模型</span>
-                <span className="shrink-0 text-[10px] text-muted-foreground">跟随项目</span>
-                {!session?.model_alias && <CheckCircle2 className="size-4 shrink-0" />}
-              </button>
-              {enabledModels.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => {
-                    void changeModel(m.alias)
-                    setModelSheet(false)
-                  }}
-                  className={cn(
-                    "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
-                    session?.model_alias === m.alias ? "bg-primary/10 text-primary" : "active:bg-muted"
-                  )}
-                >
-                  <Zap className="size-4 shrink-0" strokeWidth={1.75} />
-                  <span className="min-w-0 flex-1 truncate text-left">{m.alias}</span>
-                  {session?.model_alias === m.alias && <CheckCircle2 className="size-4 shrink-0" />}
-                </button>
-              ))}
-            </div>
-          </div>
-        </>
-      )}
+      <Sheet open={modelSheet} onClose={() => setModelSheet(false)} label="切换模型"
+        className="rounded-t-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
+        <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-muted" />
+        <p className="px-4 pb-1 text-[10px] tracking-widest text-muted-foreground/70">切换模型</p>
+        <div className="max-h-[50dvh] overflow-y-auto px-2 pb-1">
+          <button
+            onClick={() => {
+              void changeModel("")
+              setModelSheet(false)
+            }}
+            className={cn(
+              "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
+              !session?.model_alias ? "bg-primary/10 text-primary" : "active:bg-muted"
+            )}
+          >
+            <Zap className="size-4 shrink-0" strokeWidth={1.75} />
+            <span className="min-w-0 flex-1 truncate text-left">默认模型</span>
+            <span className="shrink-0 text-[10px] text-muted-foreground">跟随项目</span>
+            {!session?.model_alias && <CheckCircle2 className="size-4 shrink-0" />}
+          </button>
+          {enabledModels.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => {
+                void changeModel(m.alias)
+                setModelSheet(false)
+              }}
+              className={cn(
+                "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
+                session?.model_alias === m.alias ? "bg-primary/10 text-primary" : "active:bg-muted"
+              )}
+            >
+              <Zap className="size-4 shrink-0" strokeWidth={1.75} />
+              <span className="min-w-0 flex-1 truncate text-left">{m.alias}</span>
+              {session?.model_alias === m.alias && <CheckCircle2 className="size-4 shrink-0" />}
+            </button>
+          ))}
+        </div>
+      </Sheet>
 
       {/* 全屏会话列表(替代桌面左树):项目分组 > 会话线,点按即切 */}
       {sesOpen && (

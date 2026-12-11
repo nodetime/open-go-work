@@ -90,8 +90,10 @@ def remote_project(env: Env) -> Iterator[tuple[int, FakeNodeRpc]]:
     node = env.enroll("n1")
     with env.live(node, work_dirs=[WORK_DIR]):
         response = env.client.post(
-            "/api/projects", params={"sender": "u1", "name": "r1", "node_id": node.node_id,
-                                     "cwd": REMOTE_CWD}, headers=ADMIN)
+            "/api/projects",
+            params={"sender": "u1", "slug": "r1", "name": "r1", "node_id": node.node_id,
+                    "cwd": REMOTE_CWD},
+            headers=ADMIN)
         assert response.status_code == 200, response.text
         fake = FakeNodeRpc()
         env.service.registry.request = fake  # type: ignore[method-assign]
@@ -103,8 +105,10 @@ def offline_project(env: Env) -> tuple[int, Node]:
     with env.live(node, work_dirs=[WORK_DIR]):
         pass
     response = env.client.post(
-        "/api/projects", params={"sender": "u1", "name": "r1", "node_id": node.node_id,
-                                 "cwd": REMOTE_CWD}, headers=ADMIN)
+        "/api/projects",
+        params={"sender": "u1", "slug": "r1", "name": "r1", "node_id": node.node_id,
+                "cwd": REMOTE_CWD},
+        headers=ADMIN)
     return response.json()["project"]["id"], node
 
 
@@ -159,7 +163,8 @@ def test_should_return_504_when_node_does_not_answer_in_time(env: Env) -> None:
 
 def test_should_keep_local_file_listing_when_project_is_on_server(env: Env) -> None:
     created = env.client.post(
-        "/api/projects", params={"sender": "u1", "name": "srv"}, headers=ADMIN).json()
+        "/api/projects", params={"sender": "u1", "slug": "srv", "name": "srv"},
+        headers=ADMIN).json()
     response = env.client.get(f"/api/projects/{created['project']['id']}/files", headers=ADMIN)
     assert response.status_code == 200
     assert "uploads" in {e["name"] for e in response.json()}

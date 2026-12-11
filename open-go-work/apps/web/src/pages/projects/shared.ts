@@ -48,10 +48,15 @@ export function useProjectsPage(projects: Project[], selected: number | null) {
   }
 }
 
-/** 新建项目表单逻辑:必填校验 + 创建;归属机器默认服务器,选节点时 cwd 必填
- *  (后端机器详情未暴露 work_dirs,故为自由输入的绝对路径,由后端按白名单校验)。 */
+/** 新建项目表单逻辑(e021 双名):英文名必填(小写字母/数字/连字符),
+ *  中文显示名可选(≤30,缺省 pro-+英文),sender 可选(微信回信地址)。
+ *  归属机器默认服务器,选节点时 cwd 必填(后端机器详情未暴露 work_dirs,
+ *  故为自由输入的绝对路径,由后端按白名单校验)。 */
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
+
 export function useNewProjectForm(senders: string[], onDone: () => void) {
   const [sender, setSender] = useState(senders[0] ?? "")
+  const [slug, setSlug] = useState("")
   const [name, setName] = useState("")
   const [machineId, setMachineId] = useState(SERVER_MACHINE_ID)
   const [cwd, setCwd] = useState("")
@@ -59,8 +64,13 @@ export function useNewProjectForm(senders: string[], onDone: () => void) {
   const onNode = machineId !== SERVER_MACHINE_ID
 
   async function submit() {
-    if (!sender.trim() || !name.trim()) {
-      setMsg("联系人发送者与项目名都要填")
+    const s = slug.trim().toLowerCase()
+    if (!SLUG_RE.test(s)) {
+      setMsg("英文名必填:小写字母/数字/连字符,字母或数字开头")
+      return
+    }
+    if (name.length > 30) {
+      setMsg("项目名称最多 30 个字符")
       return
     }
     if (onNode && !cwd.trim()) {
@@ -68,11 +78,10 @@ export function useNewProjectForm(senders: string[], onDone: () => void) {
       return
     }
     try {
-      await createProject(
-        sender.trim(),
-        name.trim(),
-        onNode ? { nodeId: Number(machineId), cwd: cwd.trim() } : {},
-      )
+      await createProject(s, name, {
+        sender,
+        ...(onNode ? { nodeId: Number(machineId), cwd: cwd.trim() } : {}),
+      })
       onDone()
     } catch (e) {
       const reason = e instanceof ApiRequestError && e.code === "machine_unavailable" ? "所选机器当前不可用:" : ""
@@ -80,7 +89,10 @@ export function useNewProjectForm(senders: string[], onDone: () => void) {
     }
   }
 
-  return { sender, setSender, name, setName, machineId, setMachineId, cwd, setCwd, onNode, msg, submit }
+  return {
+    sender, setSender, slug, setSlug, name, setName,
+    machineId, setMachineId, cwd, setCwd, onNode, msg, submit,
+  }
 }
 
 /** 可选归属机器:服务器恒在首位;已吊销的节点不可选。拉取失败静默退回只有服务器(原行为)。 */

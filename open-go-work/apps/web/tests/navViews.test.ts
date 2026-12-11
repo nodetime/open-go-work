@@ -19,9 +19,10 @@ import {
   legacyViewRedirect,
 } from "../src/lib/navViews.ts"
 
-test("模型并入设置:NAV 不再有 models 项,总数 6→7(机器页加入)", () => {
+test("IA 八:租户并入设置、机器页加入后 NAV 总数 7,设置更名「管理与设置」", () => {
   assert.equal(NAV.some((n) => n.key === "models"), false)
   assert.equal(NAV.some((n) => n.key === "overview"), false)
+  assert.equal(NAV.some((n) => n.key === "tenants"), false)
   assert.equal(NAV.length, 7)
   assert.equal(NAV[0].key, "projects")
   assert.equal(NAV[1].key, "messages")
@@ -30,6 +31,7 @@ test("模型并入设置:NAV 不再有 models 项,总数 6→7(机器页加入)"
     NAV.slice(2).map((n) => n.key),
     ["packs", "schedules", "sites", "machines", "settings"],
   )
+  assert.equal(NAV.find((n) => n.key === "settings")!.label, "管理与设置")
 })
 
 test("移动端底栏 3 格 + 更多(2026-12-07 用户点名):项目/自动/插件,消息收进「更多」居首", () => {
@@ -49,6 +51,8 @@ test("路由表:/overview 与 /models 都不再是视图(URL 兜底为 null,由 
   assert.equal("models" in VIEW_PATHS, false)
   assert.equal(viewFromPath("/overview"), null)
   assert.equal(viewFromPath("/models"), null)
+  assert.equal(viewFromPath("/tenants"), null)
+  assert.equal(viewFromPath("/settings/tenants"), "settings")
   assert.equal(viewFromPath("/messages"), "messages")
   assert.equal(viewFromPath("/projects"), "projects")
   assert.equal(viewFromPath("/settings"), "settings")
@@ -59,17 +63,19 @@ test("路由表:/overview 与 /models 都不再是视图(URL 兜底为 null,由 
   assert.equal(viewFromPath("/nope"), null)
 })
 
-test("savedView:存量 overview/chat 落 projects;存量 models 落 settings(老用户无感)", () => {
+test("savedView:存量 overview/chat 落 projects;存量 models/tenants 落 settings(老用户无感)", () => {
   assert.equal(savedView("overview"), "projects")
   assert.equal(savedView("chat"), "projects") // 历史映射保持
   assert.equal(savedView("models"), "settings")
+  assert.equal(savedView("tenants"), "settings")
   assert.equal(savedView(null), "projects")
   assert.equal(savedView("messages"), "messages")
   assert.equal(savedView("garbage"), "projects")
 })
 
-test("savedViewPath:存量 models 直接落 /settings/models;其余同 savedView 的网址", () => {
+test("savedViewPath:存量 models/tenants 直接落各自二级页;其余同 savedView 的网址", () => {
   assert.equal(savedViewPath("models"), "/settings/models")
+  assert.equal(savedViewPath("tenants"), "/settings/tenants")
   assert.equal(savedViewPath("settings"), "/settings")
   assert.equal(savedViewPath("messages"), "/messages")
   assert.equal(savedViewPath("projects"), "/projects")
@@ -79,14 +85,15 @@ test("savedViewPath:存量 models 直接落 /settings/models;其余同 savedView
   assert.equal(savedViewPath("garbage"), "/projects")
 })
 
-test("SETTINGS_SECTIONS:五行顺序固定、网址与分区一一对应、每行有图标", () => {
+test("SETTINGS_SECTIONS:六行顺序固定(租户打头)、网址与分区一一对应、每行有图标", () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.key),
-    ["models", "account", "runtime", "mcp", "storage"],
+    ["tenants", "models", "account", "runtime", "mcp", "storage"],
   )
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.path),
     [
+      "/settings/tenants",
       "/settings/models",
       "/settings/account",
       "/settings/runtime",
@@ -96,7 +103,7 @@ test("SETTINGS_SECTIONS:五行顺序固定、网址与分区一一对应、每�
   )
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.title),
-    ["模型", "账号与通道", "运行环境", "MCP", "存储与备份"],
+    ["租户", "模型", "账号与通道", "运行环境", "MCP", "存储与备份"],
   )
   for (const s of SETTINGS_SECTIONS) {
     // lucide 图标是 forwardRef 对象(不是函数):认 React 的 forward_ref 标记才算「有图标」
@@ -178,6 +185,8 @@ test("modelsTabPath:目录/用量两个标签各自的网址(与 settingsRouteFr
 
 test("legacyViewRedirect:旧 /models 及其子路径一律到 /settings/models,其余 null", () => {
   assert.equal(legacyViewRedirect("/models"), "/settings/models")
+  assert.equal(legacyViewRedirect("/tenants"), "/settings/tenants")
+  assert.equal(legacyViewRedirect("/tenants/x"), "/settings/tenants")
   assert.equal(legacyViewRedirect("/models/"), "/settings/models")
   assert.equal(legacyViewRedirect("/models/usage"), "/settings/models")
   assert.equal(legacyViewRedirect("/settings"), null)

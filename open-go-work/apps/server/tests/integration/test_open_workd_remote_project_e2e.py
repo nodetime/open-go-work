@@ -145,7 +145,10 @@ def test_should_record_edit_and_reply_when_chat_runs_on_enrolled_node(
             ).raise_for_status()
             project = api.post(
                 "/api/projects",
-                params={"sender": "e2e", "name": "demo", "node_id": node_id, "cwd": str(work)},
+                params={
+                    "sender": "e2e", "slug": "demo", "name": "demo",
+                    "node_id": node_id, "cwd": str(work),
+                },
             )
             project.raise_for_status()
             project_id = project.json()["project"]["id"]

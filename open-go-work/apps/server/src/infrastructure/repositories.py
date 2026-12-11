@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -88,6 +89,9 @@ class SqliteContactStore:
         return [Contact(sender=r.sender, display_name=r.display_name) for r in rows]
 
 
+_SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+
+
 class ProjectRow(Base):
     """项目 = 控制平面锚点:会话/工作区/技能包/流水全挂它上面。"""
 
@@ -95,10 +99,17 @@ class ProjectRow(Base):
     __table_args__ = (UniqueConstraint("sender", "name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    sender: Mapped[str] = mapped_column(String(64), index=True)
+    # 微信回信地址(e020 起语义降级:归属在 tenant_id,列转可空——IM 通道
+    # 子域的投递配置,不配拥有特殊位;现有代码路径照填,行为零变化)
+    sender: Mapped[str | None] = mapped_column(String(64), index=True)
     name: Mapped[str] = mapped_column(String(32))
     cwd: Mapped[str] = mapped_column(String(256))
     executor: Mapped[str] = mapped_column(String(16), default="local")
+    # 归属换血(e020 多租户):租户 + 所有者才是归属主键
+    tenant_id: Mapped[int | None] = mapped_column(default=None, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(default=None)
+    # 双名(e021):slug=英文标识(必填全局唯一);name=显示名(可中文)
+    slug: Mapped[str] = mapped_column(String(48), unique=True)
     # 指针语义由 store 层维护(失效允许、有回退),不加库级 FK 与迁移对齐
     # (e008 迁移即裸列;SQLite 补 FK 需重建表,代价大于收益)
     current_session_id: Mapped[int | None] = mapped_column(default=None)
@@ -200,11 +211,15 @@ class SqliteProjectStore:
         mine = self.projects_of(sender)
         if not mine:
             with Session(self._engine) as session:
-                row = ProjectRow(sender=sender, name="默认", cwd="pending")
+                # slug 必须构造时给起步值:ORM 的 INSERT 对未赋值的
+                # NOT NULL 列填 None,flush 即炸(不是缺省省略)
+                row = ProjectRow(sender=sender, name="默认", cwd="pending",
+                                 slug="pending")
                 session.add(row)
                 session.flush()
                 pid = row.id
                 row.cwd = str(self._work_root / f"p{pid}")
+                row.slug = f"p-{pid}"  # 「默认」非法文:按 id 占位 slug
                 session.commit()
                 self._set_current(session, sender, pid)
             (self._work_root / f"p{pid}").mkdir(parents=True, exist_ok=True)
@@ -218,33 +233,68 @@ class SqliteProjectStore:
         return mine[0]
 
     def create(
-        self, sender: str, name: str, *, node_id: int | None = None, cwd: str | None = None
+        self,
+        sender: str,
+        name: str,
+        *,
+        node_id: int | None = None,
+        cwd: str | None = None,
+        slug: str | None = None,
+        tenant_id: int | None = None,
+        owner_user_id: int | None = None,
     ) -> Project:
+        """sender 可空(e021 起:微信回信地址是可选项);slug 缺省按
+        name 合法英文沿用、否则 p-{新id} 占位——旧调用方(ensure_default
+        等)零改动。tenant/owner 归属由调用方落(路由层解析)。
+        node_id 非空 = 远端项目:cwd 是节点上的路径,控制面不建目录。"""
         if node_id is not None:
-            return self._create_on_node(sender, name, node_id, cwd)
+            return self._create_on_node(
+                sender, name, node_id, cwd,
+                slug=slug, tenant_id=tenant_id, owner_user_id=owner_user_id,
+            )
         with Session(self._engine) as session:
-            row = ProjectRow(sender=sender, name=name, cwd="pending")
+            row = ProjectRow(sender=sender or None, name=name, cwd="pending",
+                             slug=slug or "pending",
+                             tenant_id=tenant_id, owner_user_id=owner_user_id)
             session.add(row)
             session.flush()  # 先拿 id
             pid = row.id
             cwd = str(self._work_root / f"p{pid}")
             row.cwd = cwd
+            if slug is None:
+                row.slug = name if _SLUG_OK.match(name or "") else f"p-{pid}"
+            final_slug = row.slug  # commit 会 expire 实例,先取局部
             session.commit()
         # 建项目即播种三流(ADR-002):入口收敛在 store 层,Web/微信/
         # API 任何创建路径都拿到带 AGENTS.md 的标准布局
         from infrastructure.project_layout import seed_project_layout
         seed_project_layout(self._work_root / f"p{pid}", name)
-        return Project(id=pid, sender=sender, name=name, cwd=cwd)
+        return Project(id=pid, sender=sender or "", name=name, cwd=cwd, slug=final_slug)
 
     def _create_on_node(
-        self, sender: str, name: str, node_id: int, cwd: str | None
+        self,
+        sender: str,
+        name: str,
+        node_id: int,
+        cwd: str | None,
+        *,
+        slug: str | None = None,
+        tenant_id: int | None = None,
+        owner_user_id: int | None = None,
     ) -> Project:
         """远端项目:cwd 是节点上的路径(由调用方按白名单校验过),控制面不建目录、不播种三流。"""
         if not cwd:
             raise ValueError("cwd is required when node_id is set")
         with Session(self._engine) as session:
-            row = ProjectRow(sender=sender, name=name, cwd=cwd, node_id=node_id)
+            # slug 是 NOT NULL 且全局唯一:先占位,拿到 id 后再定;调用方给了就用调用方的
+            row = ProjectRow(
+                sender=sender or None, name=name, cwd=cwd, node_id=node_id,
+                slug=slug or "pending", tenant_id=tenant_id, owner_user_id=owner_user_id,
+            )
             session.add(row)
+            session.flush()
+            if slug is None:
+                row.slug = name if _SLUG_OK.match(name or "") else f"p-{row.id}"
             session.commit()
             return self._to_domain(row)
 
@@ -301,8 +351,8 @@ class SqliteProjectStore:
 
     @staticmethod
     def _to_domain(r: ProjectRow) -> Project:
-        return Project(id=r.id, sender=r.sender, name=r.name, cwd=r.cwd,
-                       executor=r.executor,
+        return Project(id=r.id, sender=r.sender or "", name=r.name, cwd=r.cwd,
+                       slug=r.slug, executor=r.executor,
                        langfuse_project_id=r.langfuse_project_id,
                        observability_enabled=bool(r.observability_enabled),
                        node_id=r.node_id)

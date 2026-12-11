@@ -4,7 +4,7 @@
 接管评估逐次留档。
 
 Revision ID: e022
-Revises: e019
+Revises: e021
 Create Date: 2026-12-10
 """
 
@@ -12,10 +12,8 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e022"
-# 云端主干已占用 e020_multitenant_base、e021_project_slug:本分支的迁移编号顺延到 e022 起。
-# 合并主干之前主干的这两个迁移还不在本分支里,父版本暂指 e019;合并时把它改成 "e021"
-# (只此一处),否则会出现两个 head。
-down_revision: str | None = "e019"
+# 云端主干的 e020_multitenant_base、e021_project_slug 在前,本分支的迁移从 e022 起接在 e021 之后。
+down_revision: str | None = "e021"
 branch_labels: str | None = None
 depends_on: str | None = None
 

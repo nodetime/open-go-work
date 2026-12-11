@@ -35,22 +35,27 @@ export function fetchProjects(sender?: string): Promise<Project[]> {
 }
 
 export interface CreateProjectOptions {
+  /** 微信回信地址,可选(多租户:归属在租户,不在微信身份) */
+  sender?: string
   /** 归属节点;缺省 = 服务器项目 */
   nodeId?: number
   /** 节点上的工作目录(节点项目必填,须在节点 work_dirs 内) */
   cwd?: string
 }
 
-/** 409 machine_unavailable / remote_unsupported 等以 ApiRequestError 抛出(带 code)。 */
+/** 新建项目(e021 双名):slug=英文标识必填;name=中文显示名可选(缺省 pro-+slug)。
+ *  409 machine_unavailable / remote_unsupported 等以 ApiRequestError 抛出(带 code)。 */
 export async function createProject(
-  sender: string,
+  slug: string,
   name: string,
   options: CreateProjectOptions = {},
 ): Promise<void> {
-  const params = new URLSearchParams({ sender, name })
-  if (options.nodeId != null) params.set("node_id", String(options.nodeId))
-  if (options.cwd) params.set("cwd", options.cwd)
-  const res = await post(`/api/projects?${params.toString()}`)
+  const q = new URLSearchParams({ slug })
+  if (name.trim()) q.set("name", name.trim())
+  if (options.sender?.trim()) q.set("sender", options.sender.trim())
+  if (options.nodeId != null) q.set("node_id", String(options.nodeId))
+  if (options.cwd) q.set("cwd", options.cwd)
+  const res = await post(`/api/projects?${q.toString()}`)
   if (!res.ok) {
     const parsed = parseApiError(await res.json().catch(() => null), res.status)
     throw new ApiRequestError(parsed, res.status)

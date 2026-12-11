@@ -2,6 +2,7 @@
  *  会话/轮次加载与 5s 轮询、busy 派生、im-busy、planMode、发送/方案流、
  *  附件暂存与上传、指令面板、模型切换、锚定 adopt……两版 UI 只做渲染,
  *  禁止复制逻辑。 */
+import { onHubChange } from "@/hooks/useHubSocket"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   ChangeEvent as ReactChangeEvent,
@@ -109,15 +110,22 @@ export function useChat({
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { busy?: boolean; running?: { text?: string }[] } | null) => {
           if (!alive || !d) return
+          imBusyRef.current = !!d.busy
           setImBusy(!!d.busy)
           setImTask(d.running?.find((x) => x.text)?.text ?? "")
         })
         .catch(() => {})
     tick()
-    const t = setInterval(tick, 3000)
+    // 2026-12-11 网络 20 倍:/ws/hub 指纹(im 在途)变化即推,这里收到
+    // 立即拉——轮询退位 60s 对账兜底(隐藏仍整跳)
+    const t = setInterval(() => {
+      if (!document.hidden) tick()
+    }, 60000)
+    const offHub = onHubChange(tick)
     return () => {
       alive = false
       clearInterval(t)
+      offHub()
     }
   }, [])
   // CC 长链接状态(ADR-004 池的观察口):5s 心跳,切会话即换锚重拉。声明在 busy
@@ -137,7 +145,6 @@ export function useChat({
     !!ccLink?.busy ||
     turns.some((t) => t.executing || t.queued) ||
     turns.some((t) => t.plan?.status === "running")
-  const [busySec, setBusySec] = useState(0) // 执行计时:让「它在干活」可感知
   // 翻历史不被拽走:仅当贴底(或自己刚发送)才自动跟随滚动
   const nearBottomRef = useRef(true)
   // 首屏贴底标记:每会话一次(值=已跳的 sessionId),详见首屏 effect 注释
@@ -199,6 +206,7 @@ export function useChat({
   const [ctxUsage, setCtxUsage] = useState<UsageContext | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<number | null>(null)
+  const projectIdRef = useRef<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // 项目落位:无选中或选中已被删(持久值过期)→ 回默认当前项目
@@ -305,8 +313,14 @@ export function useChat({
 
   // 两级树需要各项目的会话;当前项目另在切项目时刷新
   useEffect(() => {
+    projectIdRef.current = projectId
+  }, [projectId])
+  useEffect(() => {
     if (projects.length === 0) return
-    projects.forEach((p) => void loadSessions(p.id))
+    // 当前项目由下方的切项目 effect 专管,这里跳过免启动双拉(2026-12-11 网络瘦身)
+    projects.forEach((p) => {
+      if (p.id !== projectIdRef.current) void loadSessions(p.id)
+    })
   }, [projects])
 
   // 切项目:刷新会话列表;选中会话不属于新项目时自动选其 current 线(无则 null)
@@ -466,6 +480,7 @@ export function useChat({
   }, [])
 
   const wsSlowPollRef = useRef(false) // WS 健康 → 轮询降档
+  const imBusyRef = useRef(false) // im 链路忙镜像:im-busy 轮询降档判定用
   const lastPollAtRef = useRef(0) // 上次真正发轮询的时刻(降档的节流基准)
   useEffect(() => {
     if (sessionId == null) return
@@ -518,14 +533,6 @@ export function useChat({
     })
     return () => sock.close()
   }, [sessionId, adoptServerWindow])
-
-  // 执行计时:busy 期间每秒 +1,结束归零
-  useEffect(() => {
-    if (!busy) return
-    setBusySec(0)
-    const t = setInterval(() => setBusySec((s) => s + 1), 1000)
-    return () => clearInterval(t)
-  }, [busy])
 
   // 自动滚动:仅贴底时跟随(读历史不被拽走);历史恢复/切换后先贴底一次
   useEffect(() => {
@@ -586,7 +593,8 @@ export function useChat({
     [projectId, lockReason]
   )
 
-  // 上下文占用:锚点变化(切会话)或新一轮回复落定(turns 长度变)时刷新
+  // 上下文占用:锚点变化(切会话)时刷新;每条新回复落定不再自动重拉
+  // (2026-12-11 网络瘦身:deps 去掉 turns.length,翻页前插也省一拍)
   const cc = session?.cc_session_id ?? null
   useEffect(() => {
     if (!cc) return setCtxUsage(null)
@@ -597,7 +605,7 @@ export function useChat({
     return () => {
       alive = false
     }
-  }, [cc, turns.length])
+  }, [cc])
 
   // CC 长链接状态:state 声明在上方 busy 处;这里只管心跳,并把「立刻刷一拍」
   // 挂到 ref 上——发送请求收场(拿到回复/到点放手)时马上对齐池状态,不等下一拍
@@ -610,7 +618,14 @@ export function useChat({
     const tick = () => fetchCcLink(cc).then((l) => alive && setCcLink(l)).catch(() => {})
     ccTickRef.current = tick
     tick()
-    const t = setInterval(tick, 5000)
+    // 2026-12-11 网络 20 倍:隐藏整跳;WS 推送健康时 60s 对账(收场的手动
+    // ccTickRef 立刷不受影响,忙时变化由收场路径自行对齐)
+    let n = 0
+    const t = setInterval(() => {
+      if (document.hidden) return
+      if (wsSlowPollRef.current && ++n % 12 !== 0) return
+      tick()
+    }, 5000)
     return () => {
       alive = false
       clearInterval(t)
@@ -660,9 +675,13 @@ export function useChat({
       if (!settled) setTurnsMore({ oldest: cursor, more: true }) // 到达单次上限:下次触顶再续
       if (landed) {
         // 视口锚定:前插后把 scrollTop 补上插入的高度——用户看到的内容
-        // 不动,继续上滑才露出更早(否则视口跳到新页顶部)
+        // 不动,继续上滑才露出更早(否则视口跳到新页顶部)。双 rAF:
+        // 虚拟化下前插行的 ResizeObserver 实测要在 commit 后一帧才落
+        // scrollHeight,单帧补偿会欠一点
         requestAnimationFrame(() => {
-          if (el) el.scrollTop = el.scrollHeight - prevHeight + prevTop
+          requestAnimationFrame(() => {
+            if (el) el.scrollTop = el.scrollHeight - prevHeight + prevTop
+          })
         })
       }
     } catch {
@@ -960,6 +979,20 @@ export function useChat({
     },
     [],
   )
+
+  // 命令面板预填通道(Ctrl+K 选指令→这里接收):写入输入框并聚焦。
+  // 事件来自全局 CommandPalette,useChat 不感知面板存在。
+  useEffect(() => {
+    const onPrefill = (ev: Event) => {
+      const text = (ev as CustomEvent<{ text: string }>).detail?.text
+      if (text == null) return
+      setInput(text)
+      setCmdClosed(false)
+      inputRef.current?.focus()
+    }
+    window.addEventListener("ogw:prefill", onPrefill)
+    return () => window.removeEventListener("ogw:prefill", onPrefill)
+  }, [])
 
   // 指令清单:项目挂载包的指令(全名 包:指令)+ 内置 /plan;面板按前缀过滤
   useEffect(() => {
@@ -1441,7 +1474,6 @@ export function useChat({
     typeCommand,
     // 执行状态
     busy,
-    busySec,
     imBusy,
     imTask,
     error,

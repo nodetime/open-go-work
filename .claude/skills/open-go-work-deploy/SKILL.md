@@ -88,6 +88,7 @@ npm install -g @anthropic-ai/claude-code                  # Claude Code;Node 换
 sudo loginctl enable-linger "$USER"                       # 服务器:退出登录不停、开机自启(需 sudo,先问用户)
 ```
 
+- 升级 Node 大版本不止改 `nvm alias default`:自建 systemd unit 里写死的 node 路径(`Environment=PATH`、绝对路径 `ExecStart`)要一并改 + `daemon-reload` + 重启,步骤与验证见 `references/runbook.md`「升级 Node 大版本」。
 - Git:系统包管理器安装 git(macOS 用 `xcode-select --install`)。
 - Docker:Linux 用官方脚本 `curl -fsSL https://get.docker.com | sudo sh`,再 `sudo usermod -aG docker "$USER"` 并重新登录;macOS 用 Docker Desktop 或 OrbStack。需要 sudo,先问用户。
 

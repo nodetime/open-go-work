@@ -14,6 +14,7 @@ import { PwCard } from "@/components/PwCard"
 import { SkillBackupCard } from "@/components/SkillBackupCard"
 import { SystemOpsCard } from "@/components/SystemOpsCard"
 import { ModelsDesktop } from "@/pages/models/Desktop"
+import { TenantsPage } from "@/pages/TenantsPage"
 import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/navViews"
 import { HubDotBadge } from "./HubDotBadge"
 import {
@@ -51,7 +52,7 @@ function HubDesktop({ visible, status }: SettingsSkinProps) {
   return (
     <>
       <header className="max-w-3xl border-b border-border pb-4">
-        <h1 className="text-xl font-semibold tracking-tight">设置</h1>
+        <h1 className="text-xl font-semibold tracking-tight">管理与设置</h1>
         <p className="mt-0.5 text-[13px] text-muted-foreground">{HUB_BLURB}</p>
       </header>
       <nav aria-label="设置分区" className="mt-6 max-w-3xl">
@@ -125,7 +126,7 @@ function SectionDesktop({ leaf, status, onChanged }: SettingsSkinProps & { leaf:
                   <div className="text-sm font-medium">控制台会话</div>
                   <p className="mt-0.5 text-xs text-muted-foreground">退出后需重新输入账号密码</p>
                 </div>
-                <Button variant="outline" size="sm" onClick={signOut}>
+                <Button variant="outline" size="sm" onClick={() => void signOut()}>
                   退出登录
                 </Button>
               </div>
@@ -144,6 +145,8 @@ function SectionDesktop({ leaf, status, onChanged }: SettingsSkinProps & { leaf:
             <BuildCard />
           </>
         )}
+
+        {leaf === "tenants" && <TenantsPage embedded />}
 
         {leaf === "mcp" && <McpCard />}
 

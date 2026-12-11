@@ -75,7 +75,10 @@ def get(env: Env, path: str) -> Any:
 
 def create_project(env: Env, name: str, **params: Any) -> Any:
     return env.client.post(
-        "/api/projects", params={"sender": "u1", "name": name, **params}, headers=ADMIN
+        "/api/projects",
+        # 主干起新建项目必须带英文名 slug;测试里的项目名本身就是合法 slug
+        params={"sender": "u1", "slug": name, "name": name, **params},
+        headers=ADMIN,
     )
 
 
@@ -528,3 +531,52 @@ def test_should_downgrade_without_error_when_db_was_built_by_create_all(
     command.downgrade(cfg, "e022")
     inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
     assert "node_id" not in {c["name"] for c in inspector.get_columns("project")}
+
+
+def test_should_add_node_id_and_keep_main_branch_project_columns_when_upgrading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """合并云端主干后的真实升级路径:库停在 e022(本分支 open_workd 三表已有),
+    project 表是主干 e020/e021 之后的形态(slug 必填唯一、tenant_id、owner_user_id、sender 可空)。
+    e023 给 project 加 node_id 要重建表,不能丢 slug、租户列和唯一索引。"""
+    db = tmp_path / "merged.sqlite"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE open_workd_node (id INTEGER PRIMARY KEY, name VARCHAR(128) NOT NULL UNIQUE,
+          public_key VARCHAR(64) NOT NULL, state VARCHAR(16) NOT NULL,
+          open_workd_version VARCHAR(64), os VARCHAR(64), arch VARCHAR(64),
+          node_runtime VARCHAR(64), last_heartbeat_at DATETIME,
+          created_at DATETIME NOT NULL, revoked_at DATETIME);
+        CREATE TABLE project (id INTEGER PRIMARY KEY AUTOINCREMENT, sender VARCHAR(64),
+          name VARCHAR(32) NOT NULL, cwd VARCHAR(256) NOT NULL, executor VARCHAR(16) NOT NULL,
+          current_session_id INTEGER, langfuse_project_id VARCHAR(64),
+          observability_enabled INTEGER NOT NULL DEFAULT 0, created_at DATETIME NOT NULL,
+          tenant_id INTEGER, owner_user_id INTEGER, slug VARCHAR(48) NOT NULL,
+          UNIQUE (sender, name));
+        CREATE UNIQUE INDEX uq_project_slug ON project (slug);
+        CREATE INDEX ix_project_tenant_id ON project (tenant_id);
+        INSERT INTO project
+          (sender, name, cwd, executor, created_at, tenant_id, owner_user_id, slug)
+          VALUES ('u', '店铺', '/w/p1', 'local', '2026-01-01', 7, 3, 'shop');
+        """
+    )
+    conn.commit()
+    conn.close()
+    cfg = alembic_cfg(db, monkeypatch)
+    command.stamp(cfg, "e022")
+    command.upgrade(cfg, "head")
+
+    conn = sqlite3.connect(db)
+    row = conn.execute(
+        "SELECT slug, tenant_id, owner_user_id, node_id FROM project WHERE name='店铺'"
+    ).fetchone()
+    indexes = {r[1] for r in conn.execute("PRAGMA index_list(project)")}
+    with pytest.raises(sqlite3.IntegrityError):  # slug 唯一性在重建表后仍然成立
+        conn.execute(
+            "INSERT INTO project (sender, name, cwd, executor, created_at, slug) "
+            "VALUES ('x', 'y', '/w/p2', 'local', '2026-01-02', 'shop')"
+        )
+    conn.close()
+    assert row == ("shop", 7, 3, None)
+    assert {"uq_project_slug", "ix_project_tenant_id"} <= indexes

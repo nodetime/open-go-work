@@ -35,14 +35,58 @@ def admin_key_accepted(admin_key: str, supplied: str, client_host: str) -> bool:
 
 
 def require_admin(request: Request) -> None:
-    """管理台鉴权:路由直调或 Depends(require_admin) 皆可。"""
+    """管理台鉴权:路由直调或 Depends(require_admin) 皆可。
+
+    双轨(P0 多租户基座):X-Admin-Key(原有,前端 localStorage)∥
+    ogw_session cookie(session 登录,superadmin 等价)。任一过即放行;
+    都不过按原语义报 401。"""
     key = request.app.state.settings.admin_key
     host = request.client.host if request.client else ""
     if admin_key_accepted(key, request.headers.get("x-admin-key") or "", host):
         return
+    user = current_session_user(request)
+    if user is not None:
+        if user.is_superadmin:
+            return
+        # 已登录但非超管:身份已认证,是权限问题不是凭证问题(评审 #7)
+        raise HTTPException(403, "已登录但无管理员权限")
     if not key:
         raise HTTPException(401, "管理台未设置 admin_key,仅允许本机访问")
     raise HTTPException(401, "无效的 X-Admin-Key")
+
+
+SESSION_COOKIE = "ogw_session"
+
+
+def current_session_user(request: Request):
+    """ogw_session cookie → 有效会话的 user;无/过期/未装配返回 None。
+
+    SQLite 同步查,登录低频且单行主键查,事件循环里的这一跳可忽略;
+    装配缺失(旧测试 app)静默降级为「无 session」。"""
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    store = getattr(request.app.state, "tenant_store", None)
+    if store is None:
+        return None
+    return request.app.state.tenant_store.user_of_session(token)
+
+
+def ws_auth_accepted(app, settings, supplied: str, host: str, cookies) -> bool:
+    """WS 鉴权双轨(P0 多租户,2026-12-11 用户实报终端连不上):
+    首条消息的 key(HTTP 同款)∥ 握手携带的 ogw_session cookie
+    (superadmin 等价)。浏览器 WebSocket 同源自动带 cookie——session
+    登录后 key 为空,单轨必拒;与 require_admin 双轨对称,单一人出处。"""
+    if admin_key_accepted(settings.admin_key, supplied, host):
+        return True
+    token = cookies.get(SESSION_COOKIE) if cookies else None
+    if not token:
+        return False
+    store = getattr(app.state, "tenant_store", None)
+    if store is None:
+        return False
+    u = store.user_of_session(token)
+    return u is not None and u.is_superadmin
 
 
 def admin_gate(inner, settings):

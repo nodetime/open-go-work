@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from api.auth import admin_gate  # 鉴权原语(挂载门用)
+from api.routers import tenant as tenant_router  # 租户域(P0 多租户基座)
 from api.routes import router
 from application.aggregator import MessageAggregator
 from application.cc_version_service import CCVersionService
@@ -305,6 +306,15 @@ async def lifespan(app: FastAPI):
     app.state.sessions = sessions
     app.state.models = models
     app.state.contacts = contacts
+    # 多租户 P0 基座(e020):账号/租户/成员/plan/session 仓储 + engine
+    # (orgs 列表的项目计数要跨域读 project 表)
+    from infrastructure.tenant_store import SqliteTenantStore
+    app.state.tenant_store = SqliteTenantStore(engine)
+    app.state.db_engine = engine
+    # 评审 #8b:启动清过期登录会话行(登录低频,量级无害)
+    purged = app.state.tenant_store.purge_expired_sessions()
+    if purged:
+        logging.getLogger(__name__).info("清扫 %d 条过期登录会话", purged)
     app.state.skill_packs = skill_packs
     app.state.gateway = gateway
     app.state.prober = HttpProber()
@@ -550,6 +560,7 @@ app.include_router(router)
 app.include_router(mcp_router)  # MCP 域路由(/api/mcp)
 app.include_router(site_router)  # site 域路由(/api/projects/*/sites、/api/port-registry)
 app.include_router(open_workd_router)  # open-workd 域路由(/api/open-workd/*)
+app.include_router(tenant_router.router)  # 租户域(/api/auth/*、/api/orgs/*、/api/plans)
 
 
 @app.middleware("http")

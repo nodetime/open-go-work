@@ -39,8 +39,8 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.datastructures import State
 
-from api.auth import admin_key_accepted  # 鉴权核心(WS 首条消息同源校验)
 from api.auth import require_admin as _require_admin  # 单一鉴权原语(2026-11-23 收敛)
+from api.auth import ws_auth_accepted  # WS 鉴权双轨(key ∥ session cookie)
 from api.exec_routing import (  # 项目执行归属路由(服务器 / 远端节点)
     browser_of,
     check_usable,
@@ -274,15 +274,10 @@ async def contacts_set(request: Request, sender: str, name: str) -> dict:
     return {"ok": True, "sender": sender, "name": name.strip()[:64]}
 
 
-@router.post("/api/auth/login")
-async def auth_login(
-    request: Request, username: str = Form(...), password: str = Form(...)
-) -> dict:
-    """管理台登录:校验账号密码,发放 X-Admin-Key(表单提交,与前端一致)。"""
-    settings = state(request).settings
-    if username != settings.admin_user or password != settings.admin_password:
-        raise HTTPException(401, "账号或密码错误")
-    return {"ok": True, "key": settings.admin_key, "user": username}
+# /api/auth/login 已退役(多租户 P0):同名端点迁至 api/routers/tenant.py
+# ——session 登录(JSON body,HttpOnly cookie,校验 users 表;e020 把
+# settings.admin_user/admin_password 播种成 superadmin,登录体验不变)。
+# 旧 Form→key 形态不再支持;X-Admin-Key 直填仍可用(require_admin 双轨)。
 
 
 @router.post("/api/login/start")
@@ -2160,7 +2155,8 @@ async def ws_events(websocket: WebSocket) -> None:
     if (
         auth.get("type") != "auth"
         or not isinstance(session_id, int) or isinstance(session_id, bool)
-        or not admin_key_accepted(settings.admin_key, str(auth.get("key") or ""), host)
+        or not ws_auth_accepted(
+            websocket.app, settings, str(auth.get("key") or ""), host, websocket.cookies)
     ):
         await websocket.send_json({"type": "error", "detail": "unauthorized"})
         await websocket.close(code=1008)
@@ -2232,6 +2228,104 @@ async def _ws_tick_pump(websocket: WebSocket, state: State, session_id: int) -> 
         _ws_log.warning("ws tick pump exited", exc_info=True)
     finally:
         _ws_live_ticks -= 1
+
+
+# ---- 全局枢纽 WS(/ws/hub,2026-12-11 网络 20 倍)--------------------------
+HUB_TICK_SEC = 2.0  # 全局状态(status/im/approvals)变化不频繁:2s 探针够
+
+_hub_live_ticks = 0  # 在途 tick 计数:测试断言断开即归零(无泄漏任务)
+_hub_log = logging.getLogger(__name__)
+
+
+def _hub_fingerprint(a: State) -> tuple:
+    """便宜指纹(全内存读,无锁竞争压力小的路径):status 稳定字段 + IM
+    在途 + 审批队列 id。排除 uptime 类单调字段,防每拍都推;内容不带——
+    前端收到通知自己拉(HTTP 拉,同构复用),推送只是「变了」这一件事。
+    """
+    st = a.bridge.status()
+    lanes = getattr(a, "im_lanes", None)
+    running = lanes.snapshot() if lanes else []
+    try:
+        approval_ids = tuple(item.get("id") for item in a.approvals.list(None))
+    except Exception:
+        approval_ids = ()
+    return (
+        st.get("state"),
+        st.get("logged_in"),
+        st.get("qrcode_url"),
+        st.get("last_error"),
+        st.get("last_message_at"),
+        tuple(sorted((st.get("stats") or {}).items())),
+        st.get("queue_size"),
+        tuple((r.get("sender"), r.get("running")) for r in running),
+        approval_ids,
+    )
+
+
+@router.websocket("/ws/hub")
+async def ws_hub(websocket: WebSocket) -> None:
+    """全局枢纽通知:status / im-busy / approvals 任一指纹变化即推
+    {"type":"hub"}(不带数据)。前端各轮询点收到后立即拉一拍,对账轮询
+    从秒级拉长到 60s——轮询降为兜底,WS 成为主通道。
+
+    鉴权与 /ws/events 同款首条消息(type=auth,key),但不绑 session;
+    生命周期(双泵/断开收口)同款。
+    """
+    await websocket.accept()
+    try:
+        raw = await asyncio.wait_for(
+            websocket.receive_text(), timeout=WS_AUTH_TIMEOUT)
+        parsed = json.loads(raw)
+    except (TimeoutError, WebSocketDisconnect, ValueError):
+        parsed = None
+    auth = parsed if isinstance(parsed, dict) else {}
+    settings = websocket.app.state.settings
+    host = websocket.client.host if websocket.client else ""
+    if (
+        auth.get("type") != "auth"
+        or not ws_auth_accepted(
+            websocket.app, settings, str(auth.get("key") or ""), host, websocket.cookies)
+    ):
+        await websocket.send_json({"type": "error", "detail": "unauthorized"})
+        await websocket.close(code=1008)
+        return
+    async with anyio.create_task_group() as tg:
+
+        async def _read() -> None:
+            await _ws_read_pump(websocket)
+            tg.cancel_scope.cancel()
+
+        async def _hub_tick() -> None:
+            await _hub_tick_pump(websocket, websocket.app.state)
+            tg.cancel_scope.cancel()
+
+        tg.start_soon(_read)
+        tg.start_soon(_hub_tick)
+
+
+async def _hub_tick_pump(websocket: WebSocket, a: State) -> None:
+    """枢纽出站泵:指纹变了才推 hub 通知;25s 应用 ping 同 /ws/events。"""
+    global _hub_live_ticks
+    _hub_live_ticks += 1
+    try:
+        last: tuple | None = None
+        ping_at = time.monotonic()
+        while True:
+            fp = await asyncio.to_thread(_hub_fingerprint, a)
+            if fp != last:
+                await websocket.send_json({"type": "hub"})
+                last = fp
+            now = time.monotonic()
+            if now - ping_at >= WS_PING_SEC:
+                await websocket.send_json({"type": "ping"})
+                ping_at = now
+            await asyncio.sleep(HUB_TICK_SEC)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        _hub_log.warning("hub tick pump exited", exc_info=True)
+    finally:
+        _hub_live_ticks -= 1
 
 
 # ---- ADR-015 项目终端 WS(/ws/terminal/{project_id})----------------------
@@ -2315,7 +2409,8 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
     host = websocket.client.host if websocket.client else ""
     if (
         auth.get("type") != "auth"
-        or not admin_key_accepted(settings.admin_key, str(auth.get("key") or ""), host)
+        or not ws_auth_accepted(
+            websocket.app, settings, str(auth.get("key") or ""), host, websocket.cookies)
     ):
         await websocket.send_json({"type": "error", "detail": "unauthorized"})
         await websocket.close(code=1008)
@@ -2877,19 +2972,68 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
 
 @router.post("/api/projects", response_model=None)
 async def projects_create(
-    request: Request, sender: str, name: str, node_id: int | None = None, cwd: str | None = None
+    request: Request, slug: str, name: str = "", sender: str = "",
+    node_id: int | None = None, cwd: str | None = None,
 ) -> object:
-    """node_id 为空 = 服务器项目(原行为);非空 = 远端项目,cwd 必填且须在节点白名单内。"""
+    """新建项目(e021 双名):slug=英文标识(必填,^[a-z0-9][a-z0-9-]*$,
+    全局唯一);name=显示名(可中文 ≤30,缺省 "pro-"+slug);sender 可选
+    (微信回信地址——多租户下项目归属在租户,不在微信身份)。
+
+    归属:sender 有值走微信通道旧路径;为空挂当前登录用户(或超管)的
+    个人租户——Web 创建的项目从此不再强绑某个 wxid。
+
+    执行位置:node_id 为空 = 服务器项目(原行为);非空 = 远端项目,
+    cwd 必填且须在节点白名单内(控制面不建目录)。"""
     _admin(request)
+    import re as _re
+
     store: ProjectStore = state(request).projects
-    if store.find_by_name(sender, name.strip()[:32]):
+    slug = slug.strip().lower()
+    if not _re.match(r"^[a-z0-9][a-z0-9-]{0,47}$", slug):
+        raise HTTPException(400, "英文名只允许小写字母/数字/连字符,且以字母或数字开头")
+    display = (name or "").strip()[:30] or f"pro-{slug}"
+    if sender.strip() and store.find_by_name(sender.strip(), display):
         raise HTTPException(409, "同名项目已存在")
+    # slug 查重(全局唯一)
+    from sqlalchemy import text as _text
+
+    eng = getattr(request.app.state, "db_engine", None)
+    if eng is not None:
+        with eng.connect() as conn:
+            hit = conn.execute(_text("SELECT 1 FROM project WHERE slug=:s"),
+                               {"s": slug}).first()
+        if hit is not None:
+            raise HTTPException(409, f"英文名「{slug}」已被占用")
+    # 归属:sender 空 → 当前登录用户(退超管)的个人租户
+    tenant_id = owner_user_id = None
+    if not sender.strip():
+        from api.auth import current_session_user
+
+        u = current_session_user(request)
+        if u is None:
+            ts = getattr(request.app.state, "tenant_store", None)
+            if ts is not None:
+                uid = ts.first_superadmin_id()
+                u = ts.user_by_id(uid) if uid else None
+        if u is not None:
+            owner_user_id = u.id
+            ms = getattr(request.app.state, "tenant_store", None)
+            if ms is not None:
+                for m in ms.memberships_of_user(u.id):
+                    if m.role == "owner":
+                        t = ms.tenant_by_id(m.tenant_id)
+                        if t is not None and t.is_personal:
+                            tenant_id = t.id
+                            break
     if node_id is None:
-        p = store.create(sender, name.strip()[:32])  # create 内播种三流(ADR-002)
+        p = store.create(sender.strip(), display, slug=slug,
+                         tenant_id=tenant_id, owner_user_id=owner_user_id)
     else:
         normalized = _validate_remote_placement(request, node_id, cwd)
-        p = store.create(sender, name.strip()[:32], node_id=node_id, cwd=normalized)
-    return {"ok": True, "project": {"id": p.id, "name": p.name, "cwd": p.cwd, "node_id": p.node_id}}
+        p = store.create(sender.strip(), display, node_id=node_id, cwd=normalized, slug=slug,
+                         tenant_id=tenant_id, owner_user_id=owner_user_id)
+    return {"ok": True, "project": {
+        "id": p.id, "name": p.name, "slug": p.slug, "cwd": p.cwd, "node_id": p.node_id}}
 
 
 def _validate_remote_placement(request: Request, node_id: int, cwd: str | None) -> str:

@@ -17,7 +17,7 @@ def store():
     engine = make_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine) as s:  # 当前指针挂在 project.current_session_id 上,先种一条项目
-        s.add(ProjectRow(sender="wxid_t", name="默认", cwd="/w/1"))
+        s.add(ProjectRow(sender="wxid_t", name="默认", cwd="/w/1", slug="t"))
         s.commit()
     return SqliteSessionStore(engine)
 

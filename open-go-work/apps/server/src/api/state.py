@@ -60,6 +60,7 @@ class AppState:
     settings: Settings
     projects: ProjectStore
     sessions: SessionStore
+    tenant_store: Any  # SqliteTenantStore(多租户 P0;收紧路线:入 ports)
     models: ModelStore
     claude: ClaudeRunner
     process_message: ProcessMessage

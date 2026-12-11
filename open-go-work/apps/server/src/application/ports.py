@@ -336,9 +336,18 @@ class ProjectStore(Protocol):
         """无项目则建默认并设当前;有则返回当前(失效则回退第一个)。"""
         ...
     def create(
-        self, sender: str, name: str, *, node_id: int | None = None, cwd: str | None = None
+        self,
+        sender: str,
+        name: str,
+        *,
+        node_id: int | None = None,
+        cwd: str | None = None,
+        slug: str | None = None,
+        tenant_id: int | None = None,
+        owner_user_id: int | None = None,
     ) -> Project:
-        """node_id 非空时 cwd 必填(节点上的路径),不在控制面建目录。"""
+        """node_id 非空时 cwd 必填(节点上的路径),不在控制面建目录。
+        slug / tenant_id / owner_user_id 见多租户:归属在租户,sender 只是可选的微信回信地址。"""
         ...
     def find_by_name(self, sender: str, name: str) -> Project | None: ...
     def set_current(self, sender: str, project_id: int) -> bool: ...

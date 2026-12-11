@@ -172,7 +172,15 @@ export function MessageRail({
       if (!scrolledSinceJump.current) latched.current = false
     }, NO_SCROLL_MS)
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    node.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })
+    // 长会话虚拟化下未挂载的行没有 DOM:node 落空时广播跳转事件,
+    // VirtualTurns 用 scrollToIndex 接住(短会话全渲染永远有 node,不走这)
+    if (node) {
+      node.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })
+    } else {
+      scrollRef.current?.dispatchEvent(
+        new CustomEvent("ogw:jump-turn", { detail: { index: target.idx } }),
+      )
+    }
   }
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {

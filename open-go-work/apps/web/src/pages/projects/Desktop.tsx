@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { SitesCard } from "@/features/site/SitesCard"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { MachineBadge } from "@/components/MachineBadge"
@@ -383,8 +382,6 @@ export function ProjectDetail({
           <dd className="font-mono text-[11px]">{project.executor}</dd>
         </dl>
       </details>
-
-      <SitesCard projectId={project.id} />
 
       <section>
         <h3 className="mb-2.5 text-sm font-medium text-muted-foreground">项目流水</h3>
