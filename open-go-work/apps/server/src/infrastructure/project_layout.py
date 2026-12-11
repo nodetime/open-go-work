@@ -53,6 +53,13 @@ _AGENTS_TEMPLATE = """# {name}
 """
 
 
+def render_agents_md(name: str, fallback: str = "") -> str:
+    """项目契约正文。项目名压成单行:多行名可向 AGENTS.md(CC 的指令上下文)
+    注入伪造段落,注入面必须封死。本地播种与远端播种共用,模板单源。"""
+    safe_name = " ".join((name or fallback).split())
+    return _AGENTS_TEMPLATE.format(name=safe_name)
+
+
 def seed_project_layout(root: Path, name: str = "") -> None:
     """建项目时播种标准布局;幂等,已存在不动。"""
     root.mkdir(parents=True, exist_ok=True)
@@ -60,11 +67,7 @@ def seed_project_layout(root: Path, name: str = "") -> None:
         (root / d).mkdir(exist_ok=True)
     am = root / "AGENTS.md"
     if not am.exists():
-        # 项目名压成单行:多行名可向项目契约注入伪造段落(AGENTS.md 是
-        # CC 的指令上下文,注入面必须封死)
-        safe_name = " ".join((name or root.name).split())
-        am.write_text(_AGENTS_TEMPLATE.format(name=safe_name),
-                      encoding="utf-8")
+        am.write_text(render_agents_md(name, root.name), encoding="utf-8")
     _seed_project_hooks(root)
 
 

@@ -3035,7 +3035,7 @@ async def projects_create(
         p = store.create(sender.strip(), display, slug=slug,
                          tenant_id=tenant_id, owner_user_id=owner_user_id)
     else:
-        normalized = await _ensure_remote_placement(request, node_id, cwd, slug)
+        normalized = await _ensure_remote_placement(request, node_id, cwd, slug, display)
         p = store.create(sender.strip(), display, node_id=node_id, cwd=normalized, slug=slug,
                          tenant_id=tenant_id, owner_user_id=owner_user_id)
     return {"ok": True, "project": {
@@ -3043,7 +3043,7 @@ async def projects_create(
 
 
 async def _ensure_remote_placement(
-    request: Request, node_id: int, cwd: str | None, slug: str
+    request: Request, node_id: int, cwd: str | None, slug: str, name: str = ""
 ) -> str:
     """路径自动拼 + 校验白名单;机器在线时顺带在节点上自动创建工作目录
     (2026-12-11:目录不存在会让首次启动 CC 炸 -32602,创建即建目录治本)。
@@ -3054,7 +3054,7 @@ async def _ensure_remote_placement(
         raise HTTPException(503, "open-workd 能力未装配")
     try:
         resolved = open_workd.resolve_project_cwd(node_id, cwd, slug)
-        return str(await open_workd.ensure_project_dir(node_id, resolved))
+        return str(await open_workd.ensure_project_dir(node_id, resolved, name))
     except NodeNotFound as exc:
         raise HTTPException(404, f"机器不存在:{exc}") from exc
     except NodeRevoked as exc:

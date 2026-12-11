@@ -46,7 +46,7 @@ async def test_在线且白名单内_发mkdir并返回规范化路径(tmp_path: 
     service, registry = make_service(tmp_path)
     normalized = await service.ensure_project_dir(1, "/root/workspace/ceshi01")
     assert normalized == "/root/workspace/ceshi01"
-    assert registry.requests == [(1, "fs.mkdir", {"path": "/root/workspace/ceshi01"})]
+    assert registry.requests[0] == (1, "fs.mkdir", {"path": "/root/workspace/ceshi01"})
 
 
 async def test_离线_照旧创建但跳过建目录_不发RPC(tmp_path: Path) -> None:
@@ -88,3 +88,52 @@ async def test_cwd绝对路径_原样返回(tmp_path: Path) -> None:
     service, _registry = make_service(tmp_path)
     assert service.resolve_project_cwd(1, "/root/workspace/deep/nest", "s") == (
         "/root/workspace/deep/nest")
+
+
+# ------------------------------------------------- 远端项目播种模板(三流 + AGENTS.md)
+async def test_在线创建_播种三流目录与AGENTS(tmp_path: Path) -> None:
+    import base64
+
+    service, registry = make_service(tmp_path)
+    await service.ensure_project_dir(1, "/root/workspace/shop", name="商店")
+    mkdirs = [p["path"] for _, m, p in registry.requests if m == "fs.mkdir"]
+    assert mkdirs[0] == "/root/workspace/shop"
+    for sub in ("uploads", "deliver", "tmp", "repos"):
+        assert f"/root/workspace/shop/{sub}" in mkdirs
+    writes = [p for _, m, p in registry.requests if m == "fs.write"]
+    assert len(writes) == 1
+    assert writes[0]["path"] == "/root/workspace/shop/AGENTS.md"
+    assert writes[0]["mode"] == "create"  # create=O_EXCL:已有 AGENTS.md 不覆盖
+    text_body = base64.b64decode(writes[0]["data_base64"]).decode()
+    assert text_body.startswith("# 商店")
+    assert "三流约定" in text_body
+
+
+async def test_AGENTS已存在_写入失败只告警不拦创建(tmp_path: Path) -> None:
+    service, registry = make_service(tmp_path)
+
+    def exists(_params: dict) -> None:
+        raise RuntimeError("already exists")
+
+    registry.on("fs.write", exists)
+    normalized = await service.ensure_project_dir(1, "/root/workspace/shop", name="x")
+    assert normalized == "/root/workspace/shop"
+
+
+async def test_多行项目名_压成单行防注入AGENTS(tmp_path: Path) -> None:
+    import base64
+
+    service, registry = make_service(tmp_path)
+    await service.ensure_project_dir(1, "/root/workspace/s", name="a\n## 伪造段落")
+    body = base64.b64decode(
+        next(p for _, m, p in registry.requests if m == "fs.write")["data_base64"]).decode()
+    assert body.splitlines()[0] == "# a ## 伪造段落"
+
+
+async def test_windows节点_子目录用反斜杠拼(tmp_path: Path) -> None:
+    store = _insert_node(tmp_path, 3, "win", r'["C:\\work"]')
+    registry = FakeRegistry()
+    service = OpenWorkdService(store, registry)
+    await service.ensure_project_dir(3, r"C:\work\shop", name="s")
+    mkdirs = [p["path"] for _, m, p in registry.requests if m == "fs.mkdir"]
+    assert r"C:\work\shop\uploads" in mkdirs

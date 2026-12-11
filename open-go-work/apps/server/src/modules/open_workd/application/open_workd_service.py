@@ -1,10 +1,14 @@
 """open-workd 用例:启动令牌、注册、节点列表、按需评估;长连接会话委托 NodeSessionHandler。"""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
+import ntpath
 import platform
+import posixpath
+import re
 import secrets
 import socket
 from collections.abc import Callable, Iterable, Mapping
@@ -16,6 +20,7 @@ from pydantic import ValidationError
 
 from domain.execution import MachineUnavailable
 from domain.timeutil import now_utc
+from infrastructure.project_layout import LAYOUT_DIRS, render_agents_md
 from modules.open_workd.application.connection_registry import ConnectionRegistry
 from modules.open_workd.application.exec_hub import ExecHub
 from modules.open_workd.application.node_session import NodeSessionHandler, SessionConfig
@@ -84,6 +89,10 @@ ASSESS_TIMEOUT_SECONDS: Final = 30.0
 METHOD_NODE_ASSESS: Final = "node.assess"
 METHOD_FS_MKDIR: Final = "fs.mkdir"
 METHOD_FS_REMOVE: Final = "fs.remove"
+METHOD_FS_WRITE: Final = "fs.write"
+FS_WRITE_CREATE: Final = "create"  # O_EXCL:已存在即拒,播种不覆盖用户文件
+AGENTS_FILE: Final = "AGENTS.md"
+_WINDOWS_DRIVE_PATH: Final = re.compile(r"^[A-Za-z]:[\\/]")
 METHOD_GOV_CONFIGURE: Final = "gov.configure"
 METHOD_GOV_REVOKE: Final = "gov.revoke"
 CONFIGURE_TIMEOUT_SECONDS: Final = 10.0
@@ -476,27 +485,55 @@ class OpenWorkdService:
             raise CwdNotAllowed(f"cwd is outside the work_dirs of node {node.name}")
         return normalize_node_path(cwd)
 
-    async def ensure_project_dir(self, node_id: int, cwd: str) -> str:
-        """远端项目落位:白名单校验(硬闸)+ 在线时自动建目录(尽力而为)。
+    async def ensure_project_dir(self, node_id: int, cwd: str, name: str = "") -> str:
+        """远端项目落位:白名单校验(硬闸)+ 在线时自动建目录并播种模板(尽力而为)。
 
         2026-12-11 用户实报:创建时不建目录,首次启动 CC 才炸
         「-32602 cwd is not a directory」。创建即通过 fs.mkdir 递归建
-        目录(节点侧幂等)。目录是增强不是前提:机器离线跳过(RetCode
-        既有「离线也能创建」语义保留),RPC 超时/失败也只告警不拦——
-        白名单校验才是硬闸。返回规范化 cwd 供落库。
+        目录(节点侧幂等)。随后播种与本地项目同款的三流目录和 AGENTS.md
+        (模板单源 project_layout;hooks 符号链接是控制面本机路径,不播)。
+        目录与模板是增强不是前提:机器离线跳过(既有「离线也能创建」语义保留),
+        RPC 超时/失败只告警不拦——白名单校验才是硬闸。返回规范化 cwd 供落库。
         """
         normalized = self.validate_project_placement(node_id, cwd)
-        if self.registry.is_online(node_id):
+        if not self.registry.is_online(node_id):
+            return normalized
+        try:
+            await self.registry.request(
+                node_id, METHOD_FS_MKDIR, {"path": normalized}, MKDIR_TIMEOUT_SECONDS
+            )
+        except Exception:
+            _service_log.warning(
+                "ensure_project_dir: fs.mkdir failed on node %s for %s; "
+                "project creation continues, dir must exist before first use",
+                node_id, normalized, exc_info=True)
+            return normalized
+        await self._seed_remote_layout(node_id, normalized, name)
+        return normalized
+
+    async def _seed_remote_layout(self, node_id: int, root: str, name: str) -> None:
+        """三流目录 + AGENTS.md;逐项尽力而为,AGENTS.md 已存在(EEXIST)属正常幂等。"""
+        path_mod: Any = ntpath if _WINDOWS_DRIVE_PATH.match(root) else posixpath
+        for sub in LAYOUT_DIRS:
+            target = path_mod.join(root, sub)
             try:
                 await self.registry.request(
-                    node_id, METHOD_FS_MKDIR, {"path": normalized}, MKDIR_TIMEOUT_SECONDS
-                )
+                    node_id, METHOD_FS_MKDIR, {"path": target}, MKDIR_TIMEOUT_SECONDS)
             except Exception:
                 _service_log.warning(
-                    "ensure_project_dir: fs.mkdir failed on node %s for %s; "
-                    "project creation continues, dir must exist before first use",
-                    node_id, normalized, exc_info=True)
-        return normalized
+                    "seed layout: mkdir %s failed on node %s", target, node_id, exc_info=True)
+        body = render_agents_md(name, path_mod.basename(root)).encode("utf-8")
+        try:
+            await self.registry.request(
+                node_id, METHOD_FS_WRITE,
+                {"path": path_mod.join(root, AGENTS_FILE),
+                 "data_base64": base64.b64encode(body).decode("ascii"),
+                 "mode": FS_WRITE_CREATE},
+                MKDIR_TIMEOUT_SECONDS)
+        except Exception:
+            _service_log.info(
+                "seed layout: AGENTS.md not written on node %s (exists or failed)",
+                node_id, exc_info=True)
 
     async def update_node(
         self,
