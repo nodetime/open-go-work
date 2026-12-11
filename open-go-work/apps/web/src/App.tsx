@@ -86,6 +86,15 @@ function sameStatus(a: StatusResponse | null, b: StatusResponse): boolean {
  * 视图表/兜底映射在 lib/navViews.ts(纯源,tests 直测;IA 六定稿:概览退役)。 */
 const VIEW_KEY = "open-go-work.view"
 
+/** 五个 lazy 视图的 chunk 预取(与 lazyPage 的 import 同源,vite 复用同一 chunk) */
+function prefetchViews(): void {
+  void import("@/pages/MessagesPage")
+  void import("@/pages/PacksPage")
+  void import("@/pages/SchedulesPage")
+  void import("@/pages/SitesPage")
+  void import("@/pages/SettingsPage")
+}
+
 /** /projects/:projectId/s/:ccSessionId 解析;会话段用 cc_session_id(UUID,ADR-007
  * 公开标识),不用库内自增行号——行号重建库即漂移且泄露内部计数。 */
 /** /d = 项目详情态(IA 二次校正:详情入口在全局左栏,URL 化跨栏同步)。 */
@@ -134,6 +143,19 @@ export default function App() {
     storageKey: "ogw_navpanel_w", def: 232, min: 200, max: 328, anchor: "left",
   })
   const [moreOpen, setMoreOpen] = useState(false)
+
+  // 低频视图空闲预取(2026-12-11 手机白屏修复):首屏稳定后闲时把五个
+  // lazy chunk 拉进 HTTP 缓存——切 tab 时 chunk 已在,零等待。3G 实测
+  // 修复前设置页首访 3.8s 白屏(recharts chunk);预取后命中缓存即时挂载。
+  useEffect(() => {
+    const t = typeof window.requestIdleCallback === "function"
+      ? window.requestIdleCallback(() => prefetchViews())
+      : window.setTimeout(prefetchViews, 2000)
+    return () => {
+      window.clearTimeout(t)
+      window.cancelIdleCallback?.(t as number)
+    }
+  }, [])
 
   // 全局命令面板(Ctrl/Cmd+K,2026-12-11):一处直达视图/会话/指令
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -391,8 +413,16 @@ export default function App() {
 
       <main className="min-w-0 w-full px-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:px-5 lg:pb-0">
         {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden;
-            Suspense 兜 lazy 页首访的异步 chunk(闪一帧空,保活后不再发生) */}
-        <Suspense fallback={null}>
+            Suspense 兜 lazy 首访(空闲预取后通常命中缓存;极端弱网的兜底
+            是居中加载态,不再是白屏) */}
+        <Suspense
+          fallback={
+            <div className="flex min-h-40 items-center justify-center gap-1.5 text-xs text-muted-foreground/60">
+              <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+              加载中…
+            </div>
+          }
+        >
         {NAV.filter((n) => visited.has(n.key)).map((n) => (
           <div
             key={n.key}
