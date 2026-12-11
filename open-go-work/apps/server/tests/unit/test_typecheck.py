@@ -12,9 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]  # apps/server
 
 
 def _mypy(*targets: str) -> subprocess.CompletedProcess:
+    # 300s:CI 2 核上 xdist 并行抢核时 mypy 全仓实跑 2 分钟以上,
+    # 120s 会假超时(2026-12-11 复刻环境实测:独跑 38s,并行下超 120s)
     return subprocess.run(
         [sys.executable, "-m", "mypy", "--config-file", str(ROOT / "mypy.ini"), *targets],
-        capture_output=True, text=True, cwd=ROOT, timeout=120,
+        capture_output=True, text=True, cwd=ROOT, timeout=300,
     )
 
 

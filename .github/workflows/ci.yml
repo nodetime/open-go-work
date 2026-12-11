@@ -51,7 +51,14 @@ jobs:
       # -n auto:按 runner 的 CPU 数并行(pytest-xdist)。端到端已在 pyproject 里默认排除
       # (addopts = -m 'not e2e'),由 backend-e2e 单独跑。
       - name: pytest(单元 + 集成,并行)
-        run: uv run pytest -q -n auto
+        run: uv run pytest -q -n auto 2>&1 | tee /tmp/pytest.log; test ${PIPESTATUS[0]} -eq 0
+      # 失败摘要上注解:annotations 匿名 API 可读,无日志权限也能定位红因
+      - name: 失败摘要上注解
+        if: failure()
+        run: |
+          grep -E "^FAILED|^ERROR|GitError|TimeoutError" /tmp/pytest.log | head -20 | while IFS= read -r line; do
+            echo "::error title=pytest::${line}"
+          done || true
       - name: 部署脚本(ruff + 单测:含根 README「环境要求」与检查清单一致性)
         run: |
           uv run ruff check --line-length 120 ../../deploy/local
@@ -98,7 +105,13 @@ jobs:
           git config --global user.email "ci@nodetime.dev"
           git config --global user.name "ci"
       - name: pytest(只跑端到端,串行)
-        run: uv run pytest -q -m e2e
+        run: uv run pytest -q -m e2e 2>&1 | tee /tmp/pytest-e2e.log; test ${PIPESTATUS[0]} -eq 0
+      - name: 失败摘要上注解
+        if: failure()
+        run: |
+          grep -E "^FAILED|^ERROR|GitError|TimeoutError|Error" /tmp/pytest-e2e.log | head -20 | while IFS= read -r line; do
+            echo "::error title=e2e::${line}"
+          done || true
 
   # ---------------------------------------------------------------------------
   # 前端:类型检查 + 构建 + 单测。Node 24 是全仓统一基线。
