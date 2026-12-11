@@ -153,7 +153,7 @@ function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void
             onChange={(e) => f.setCwd(e.target.value)}
           />
           <span className="block text-[11px] text-muted-foreground/80">
-            必须位于该机器 open-workd 配置的 work_dirs 之内,创建时由服务端校验
+            须在该机器的工作目录白名单内;目录不存在会自动创建(需机器在线,离线请先恢复连接再建)
           </span>
         </label>
       ) : (

@@ -2988,7 +2988,8 @@ async def projects_create(
     个人租户——Web 创建的项目从此不再强绑某个 wxid。
 
     执行位置:node_id 为空 = 服务器项目(原行为);非空 = 远端项目,
-    cwd 必填且须在节点白名单内(控制面不建目录)。"""
+    cwd 必填且须在节点白名单内;目录由控制面通过节点 fs.mkdir 自动创建
+    (递归幂等,机器须在线)。"""
     _admin(request)
     import re as _re
 
@@ -3016,27 +3017,30 @@ async def projects_create(
         p = store.create(sender.strip(), display, slug=slug,
                          tenant_id=tenant_id, owner_user_id=owner_user_id)
     else:
-        normalized = _validate_remote_placement(request, node_id, cwd)
+        normalized = await _ensure_remote_placement(request, node_id, cwd)
         p = store.create(sender.strip(), display, node_id=node_id, cwd=normalized, slug=slug,
                          tenant_id=tenant_id, owner_user_id=owner_user_id)
     return {"ok": True, "project": {
         "id": p.id, "name": p.name, "slug": p.slug, "cwd": p.cwd, "node_id": p.node_id}}
 
 
-def _validate_remote_placement(request: Request, node_id: int, cwd: str | None) -> str:
+async def _ensure_remote_placement(request: Request, node_id: int, cwd: str | None) -> str:
+    """校验白名单;机器在线时顺带在节点上自动创建工作目录(2026-12-11:
+    目录不存在会让首次启动 CC 炸 -32602,创建即建目录治本)。离线保留
+    既有「离线也能创建」语义,只跳过建目录。"""
     open_workd = getattr(request.app.state, "open_workd", None)
     if open_workd is None:
         raise HTTPException(503, "open-workd 能力未装配")
     if not cwd:
-        raise HTTPException(422, "远端项目必须指定节点上的 cwd")
+        raise HTTPException(422, "远端项目必须指定机器上的工作目录(绝对路径)")
     try:
-        return str(open_workd.validate_project_placement(node_id, cwd))
+        return str(await open_workd.ensure_project_dir(node_id, cwd))
     except NodeNotFound as exc:
-        raise HTTPException(404, str(exc)) from exc
+        raise HTTPException(404, f"机器不存在:{exc}") from exc
     except NodeRevoked as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise HTTPException(409, f"机器已吊销:{exc}") from exc
     except (WorkDirsUnavailable, CwdNotAllowed) as exc:
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(422, f"工作目录不在机器白名单内:{exc}") from exc
 
 
 @router.delete("/api/projects", response_model=None)

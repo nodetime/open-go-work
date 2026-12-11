@@ -82,9 +82,12 @@ TOKEN_BYTES: Final = 32
 TOKEN_PREFIX: Final = "owt_"
 ASSESS_TIMEOUT_SECONDS: Final = 30.0
 METHOD_NODE_ASSESS: Final = "node.assess"
+METHOD_FS_MKDIR: Final = "fs.mkdir"
 METHOD_GOV_CONFIGURE: Final = "gov.configure"
 METHOD_GOV_REVOKE: Final = "gov.revoke"
 CONFIGURE_TIMEOUT_SECONDS: Final = 10.0
+MKDIR_TIMEOUT_SECONDS: Final = 3.0  # 本地 FS 操作秒级;目录是增强,超时即放弃
+_service_log = logging.getLogger(__name__)
 REVOKE_TIMEOUT_SECONDS: Final = 10.0
 CLOSE_REVOKED: Final = 1008
 
@@ -431,6 +434,28 @@ class OpenWorkdService:
         if not cwd_within_work_dirs(cwd, node.work_dirs):
             raise CwdNotAllowed(f"cwd is outside the work_dirs of node {node.name}")
         return normalize_node_path(cwd)
+
+    async def ensure_project_dir(self, node_id: int, cwd: str) -> str:
+        """远端项目落位:白名单校验(硬闸)+ 在线时自动建目录(尽力而为)。
+
+        2026-12-11 用户实报:创建时不建目录,首次启动 CC 才炸
+        「-32602 cwd is not a directory」。创建即通过 fs.mkdir 递归建
+        目录(节点侧幂等)。目录是增强不是前提:机器离线跳过(RetCode
+        既有「离线也能创建」语义保留),RPC 超时/失败也只告警不拦——
+        白名单校验才是硬闸。返回规范化 cwd 供落库。
+        """
+        normalized = self.validate_project_placement(node_id, cwd)
+        if self.registry.is_online(node_id):
+            try:
+                await self.registry.request(
+                    node_id, METHOD_FS_MKDIR, {"path": normalized}, MKDIR_TIMEOUT_SECONDS
+                )
+            except Exception:
+                _service_log.warning(
+                    "ensure_project_dir: fs.mkdir failed on node %s for %s; "
+                    "project creation continues, dir must exist before first use",
+                    node_id, normalized, exc_info=True)
+        return normalized
 
     async def update_node(
         self,
