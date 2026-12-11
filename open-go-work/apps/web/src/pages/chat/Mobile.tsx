@@ -6,6 +6,7 @@ import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
 import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/machines"
 import { toast } from "sonner"
 import { useEffect, useRef, useState } from "react"
+import { useNavigate } from "react-router-dom"
 import { Activity, ArrowUp, CheckCircle2, ChevronDown, FastForward, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { NewProjectCard } from "@/components/NewProjectCard"
@@ -17,6 +18,7 @@ import { cmdPrefix, type ChatView } from "@/hooks/useChat"
 import { relToProject } from "@/lib/turnChanges"
 import type { Turn } from "@/lib/turns"
 import { Sheet } from "@/components/Sheet"
+import { deleteProject } from "@/lib/projectsApi"
 import { VirtualTurns } from "./VirtualTurns"
 import { VIRTUALIZE_MIN } from "./turnVirtual"
 import {
@@ -48,6 +50,7 @@ const rejectRemoteRewind = async (): Promise<void> => {
 export function Mobile({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   // 会话列表开关:纯 UI 状态(全屏覆盖层),不进 shared 逻辑
   const [sesOpen, setSesOpen] = useState(false)
+  const navigate = useNavigate()
   // 项目快切 sheet(输入条项目区胶囊点开)
   const [projSheet, setProjSheet] = useState(false)
   // 模型切换 sheet(工具栏模型图标点开):菜单不走 chat 的 modelMenu——
@@ -150,6 +153,23 @@ const enterFor = (t: Turn, i: number): boolean => {
     setProjectId(pid)
     const lines = sessionsMap[pid] ?? []
     setSessionId(lines.find((s) => s.is_current)?.id ?? lines[0]?.id ?? null)
+  }
+
+  /** 删除项目(2026-12-11 开放,与项目树同款二次确认文案) */
+  const delProject = async (p: { id: number; name: string; node_id?: number | null }) => {
+    const remote = p.node_id != null
+    const detail = remote
+      ? "将删除:该项目的全部会话与消息记录、技能包授权。\n远端机器上的文件不会被触碰。"
+      : "将删除:该项目的全部会话与消息记录、技能包授权;\n本地工作区目录移入回收站(data/trash,可找回)。"
+    if (!window.confirm(`删除项目「${p.name}」?\n\n${detail}\n\n此操作不可撤销。`)) return
+    try {
+      await deleteProject(p.id)
+    } catch (e) {
+      window.alert(`删除失败:${e instanceof Error ? e.message : "未知错误"}`)
+      return
+    }
+    setProjSheet(false)
+    navigate("/projects")
   }
 
   /** 项目详情态(IA 2026-11-23):整页切换,返回回到会话。 */
@@ -560,6 +580,16 @@ const enterFor = (t: Turn, i: number): boolean => {
               {p.id === projectId && (
                 <span className="shrink-0 rounded-full border border-primary/30 px-1.5 py-px text-[10px]">当前</span>
               )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void delProject(p)
+                }}
+                aria-label={`删除项目 ${p.name}`}
+                className="shrink-0 rounded p-1.5 text-muted-foreground/60 active:bg-muted active:text-destructive"
+              >
+                <Trash2 className="size-4" strokeWidth={1.75} />
+              </button>
             </button>
           ))}
           <button

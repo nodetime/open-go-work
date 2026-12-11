@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom"
 import { ChevronDown, FolderCog, Plus, Trash2 } from "lucide-react"
 import { deleteSession, fetchSessions, type ChatSession } from "@/lib/sessionsApi"
 import type { Project } from "@/lib/projectsApi"
+import { deleteProject } from "@/lib/projectsApi"
 import { MachineBadge } from "@/components/MachineBadge"
 import { cn } from "@/lib/utils"
 
@@ -32,10 +33,13 @@ function readRecent(): RecentChat[] {
 
 export function ProjectTree({
   projects,
+  onChanged,
   activePid,
   activeCc,
 }: {
   projects: Project[]
+  /** 删除项目后刷新 App 的项目列表 */
+  onChanged?: () => void
   /** URL 派生的当前项目/会话(唯一真源) */
   activePid: number | null
   activeCc: string | null
@@ -122,6 +126,24 @@ export function ProjectTree({
 
   const newPid = activePid ?? projects[0]?.id ?? null
 
+  /** 删除项目(2026-12-11 开放):二次确认列明后果——库内会话/消息级联,
+   *  本地工作区挪回收站,远端机器文件不动 */
+  const delProject = async (p: Project) => {
+    const remote = (p as { node_id?: number | null }).node_id != null
+    const detail = remote
+      ? "将删除:该项目的全部会话与消息记录、技能包授权。\n远端机器上的文件不会被触碰。"
+      : "将删除:该项目的全部会话与消息记录、技能包授权;\n本地工作区目录移入回收站(data/trash,可找回)。"
+    if (!window.confirm(`删除项目「${p.name}」?\n\n${detail}\n\n此操作不可撤销。`)) return
+    try {
+      await deleteProject(p.id)
+    } catch (e) {
+      window.alert(`删除失败:${e instanceof Error ? e.message : "未知错误"}`)
+      return
+    }
+    navigate("/projects")
+    onChanged?.()
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* ＋新聊天:主动作(Codex 顶部同款);落当前项目的新对话态 */}
@@ -173,6 +195,14 @@ export function ProjectTree({
                 >
                   <span className="truncate">{p.name}</span>
                   {p.machine && p.machine.kind !== "server" && <MachineBadge machine={p.machine} className="border-sidebar-active text-sidebar-muted" />}
+                  <button
+                    onClick={() => void delProject(p)}
+                    title="删除项目"
+                    aria-label={`删除项目 ${p.name}`}
+                    className="ml-auto mr-0.5 hidden shrink-0 rounded p-1 text-sidebar-muted/60 transition-colors hover:bg-sidebar-active hover:text-destructive group-hover/proj:block"
+                  >
+                    <Trash2 className="size-3.5" strokeWidth={1.75} />
+                  </button>
                   <span className="shrink-0 text-[10px] font-normal tabular-nums text-sidebar-muted/50">
                     {list.length}
                   </span>

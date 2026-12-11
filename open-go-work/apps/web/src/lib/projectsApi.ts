@@ -69,9 +69,18 @@ export async function selectProject(projectId: number, sender: string): Promise<
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 }
 
-/** 硬删项目:会话/流水/转录/池进程收口 + 工作区目录整体删除(不可恢复)。
- * 409 = 使用中(某通道当前项目)或有任务在跑。 */
-export async function deleteProject(projectId: number): Promise<void> {
+/** 删除项目(2026-12-11 开放):库内级联会话/消息;本地工作区挪回收站
+ * (可找回),远端项目不碰机器文件。409 = 在途轮/站点未撤;400 = 默认项目。 */
+export interface ProjectDeleted {
+  deleted: {
+    project: string
+    sessions: number
+    turns: number
+    messages: number
+    workspace_recycled_to: string | null
+  }
+}
+export async function deleteProject(projectId: number): Promise<ProjectDeleted> {
   const res = await fetch(`/api/projects/${projectId}`, {
     method: "DELETE",
     headers: { "X-Admin-Key": getKey() },
@@ -86,6 +95,7 @@ export async function deleteProject(projectId: number): Promise<void> {
     }
     throw new Error(msg)
   }
+  return (await res.json()) as ProjectDeleted
 }
 
 /** 项目级 CC 计划目录:读(空=用全局 fallback)。 */

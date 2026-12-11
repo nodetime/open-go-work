@@ -376,6 +376,7 @@ export default function App() {
               projects={projects}
               activePid={chatIds.projectId}
               activeCc={chatIds.sessionCc}
+              onChanged={load}
             />
           </div>
         </div>

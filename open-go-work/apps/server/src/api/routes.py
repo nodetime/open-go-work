@@ -1139,6 +1139,8 @@ async def project_delete(request: Request, project_id: int) -> dict:
     project = next((p for p in projects.list_all() if p.id == project_id), None)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
+    if project.name == "默认":
+        raise HTTPException(400, "「默认」项目是微信通道种子,不开放删除")
     if projects.senders_using(project_id):
         raise HTTPException(409, "项目使用中(某通道的当前项目),不能删除")
     sessions: SessionStore = state(request).sessions
@@ -1161,8 +1163,10 @@ async def project_delete(request: Request, project_id: int) -> dict:
             if delete_transcript:
                 with contextlib.suppress(Exception):
                     delete_transcript(sid)
-    projects.purge(project_id)
-    return {"ok": True}
+    recycled_to = projects.purge(project_id, recycle=True)
+    return {"ok": True, "deleted": {
+        "project": project.name, "sessions": len(lines),
+        "workspace_recycled_to": recycled_to}}
 
 
 def _observability_state(request: Request, project, available: bool) -> dict:
@@ -1286,7 +1290,6 @@ async def observability_delete(request: Request, project_id: int) -> dict:
         _logging.getLogger(__name__).exception("观测删除失败")
         raise HTTPException(500, f"观测删除失败:{type(e).__name__}: {e}") from e
     return _observability_state(request, projects.get_of(project_id), True)
-
 
 
 @router.get("/api/cc-link", response_model=CcLinkItem)
@@ -1877,7 +1880,6 @@ async def session_turns(
     return await asyncio.to_thread(
         build_turns_view, request.app.state, session_id,
         limit=limit, before_seq=before_seq)
-
 
 
 @router.get("/api/sessions/{session_id}/turns/{turn_no}/diff", response_model=TurnDiffResponse)
@@ -2696,7 +2698,6 @@ def _changed_files(group: list) -> list[ChangedFileItem]:
     return list(files.values())
 
 
-
 _DIFF_LINE_CAP = 2000  # 与采集端补丁封顶同口径:按入参生成的分块也不无界
 
 
@@ -3043,10 +3044,6 @@ async def _ensure_remote_placement(request: Request, node_id: int, cwd: str | No
         raise HTTPException(422, f"工作目录不在机器白名单内:{exc}") from exc
 
 
-@router.delete("/api/projects", response_model=None)
-async def projects_delete(request: Request, id: int) -> object:
-    _admin(request)
-    raise HTTPException(501, "项目删除暂未开放(保数据)")
 
 
 @router.post("/api/projects/{project_id}/select", response_model=None)

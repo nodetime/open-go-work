@@ -330,21 +330,46 @@ class SqliteProjectStore:
                 select(SenderStateRow).where(
                     SenderStateRow.current_project_id == project_id))]
 
-    def purge(self, project_id: int) -> bool:
-        """硬删行+目录:git 导入失败回滚专用。刚建的项目无会话无流水,
-        不触外键;目录里可能有半截 .git,rmtree 一并清走。"""
+    def purge(self, project_id: int, *, recycle: bool = False) -> str | None:
+        """删行+处理目录:git 导入失败回滚(recycle=False,rmtree 一并清走)
+        与项目删除(recycle=True,本地工作区挪 data/trash 可找回)共用。
+
+        返回工作区去向:recycle 成功=回收站路径;远端/无目录/挪不动=None。
+        project_pack/approval_decision 挂项目级的遗留行一并清。
+        """
         with Session(self._engine) as session:
             row = session.get(ProjectRow, project_id)
             if row is None:
-                return False
-            cwd, remote = row.cwd, row.node_id is not None
+                return None
+            cwd, remote, slug, name = row.cwd, row.node_id is not None, row.slug, row.name
+            session.execute(sa_delete(ProjectPackRow).where(
+                ProjectPackRow.project_id == project_id))
+            session.execute(sa_delete(ApprovalDecisionRow).where(
+                ApprovalDecisionRow.project_id == project_id))
+            # 会话级流水已随 sessions.delete 清;兜底 project 级残留
+            # (session_id 为空但挂在本项目下的历史行)
+            session.execute(sa_delete(MessageRecordRow).where(
+                MessageRecordRow.project_id == project_id))
             session.delete(row)
             session.commit()
         # 远端项目的 cwd 是节点上用户自选的目录(常是已有仓库),不是平台建的 data/work/pN:
-        # 控制面既不能在本机按同名路径 rmtree,也不替用户删节点上的目录
-        if not remote:
-            shutil.rmtree(cwd, ignore_errors=True)
-        return True
+        # 控制面既不能在本机按同名路径动它,也不替用户删节点上的目录
+        if remote or not cwd:
+            return None
+        cwd_path = Path(cwd)
+        if not cwd_path.exists():
+            return None
+        if not recycle:
+            shutil.rmtree(cwd_path, ignore_errors=True)
+            return None
+        trash_root = self._work_root.parent / "trash"
+        target = trash_root / f"{slug or name}-{datetime.now():%Y%m%d-%H%M%S}"
+        try:
+            trash_root.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(cwd_path), str(target))
+            return str(target)
+        except OSError:
+            return None  # 占用等挪不动:目录原地保留,删除本身已成功
 
     def _current_id(self, sender: str) -> int | None:
         with Session(self._engine) as session:
