@@ -122,6 +122,9 @@ def upgrade() -> None:
             b.add_column(sa.Column("owner_user_id", sa.Integer, nullable=True))
         # sender:微信回信地址(可选)——schema 降级,行为不变(现有路径照填)
         b.alter_column("sender", existing_type=sa.String(64), nullable=True)
+    # ORM 声明了 ix_project_tenant_id;从 e019 迁上来的库补上,与全新库一致
+    if "ix_project_tenant_id" not in {i["name"] for i in sa.inspect(bind).get_indexes("project")}:
+        op.create_index("ix_project_tenant_id", "project", ["tenant_id"])
 
     # ---- 数据迁移(ORM 实现,类型适配/幂等/可单测) -----------------------
     from infrastructure.tenant_store import seed_multitenant_legacy
@@ -138,6 +141,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
+    # 旧结构 sender NOT NULL 且与 name 联合唯一:Web 新建的无 sender 项目给每行唯一占位
+    bind.execute(sa.text("UPDATE project SET sender = 'web-' || id WHERE sender IS NULL"))
+    # 先删索引再删列:SQLite 重建表时索引引用的列不存在会直接失败
+    if "ix_project_tenant_id" in {i["name"] for i in sa.inspect(bind).get_indexes("project")}:
+        op.drop_index("ix_project_tenant_id", table_name="project")
     with op.batch_alter_table("project") as b:
         cols = {c["name"] for c in sa.inspect(bind).get_columns("project")}
         if "tenant_id" in cols:

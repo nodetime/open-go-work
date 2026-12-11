@@ -175,6 +175,16 @@ class SqliteProjectStore:
         self._engine = engine
         self._work_root = work_root  # 所有新建项目的工作区根:data/work/
 
+    @staticmethod
+    def _default_slug(session: Session, name: str, pid: int, own_id: int) -> str:
+        """调用方没给英文名时的缺省:名字本身合法且未被别的项目占用就沿用,否则 p-{id}。
+        不查重会在 Git 导入等入口撞唯一索引(仓库名恰是别人的英文名)直接 500。"""
+        if not _SLUG_OK.match(name or ""):
+            return f"p-{pid}"
+        taken = session.scalar(
+            select(ProjectRow.id).where(ProjectRow.slug == name, ProjectRow.id != own_id))
+        return f"p-{pid}" if taken is not None else name
+
     def projects_of(self, sender: str) -> list[Project]:
         with Session(self._engine) as session:
             # 空 sender(Web 新建、不带微信回信地址)落库为 NULL:== '' 匹配不到它们
@@ -263,7 +273,7 @@ class SqliteProjectStore:
             cwd = str(self._work_root / f"p{pid}")
             row.cwd = cwd
             if slug is None:
-                row.slug = name if _SLUG_OK.match(name or "") else f"p-{pid}"
+                row.slug = self._default_slug(session, name, pid, row.id)
             final_slug = row.slug  # commit 会 expire 实例,先取局部
             session.commit()
         # 建项目即播种三流(ADR-002):入口收敛在 store 层,Web/微信/
@@ -295,7 +305,7 @@ class SqliteProjectStore:
             session.add(row)
             session.flush()
             if slug is None:
-                row.slug = name if _SLUG_OK.match(name or "") else f"p-{row.id}"
+                row.slug = self._default_slug(session, name, row.id, row.id)
             session.commit()
             return self._to_domain(row)
 

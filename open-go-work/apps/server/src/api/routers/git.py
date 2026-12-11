@@ -20,6 +20,7 @@ from api.exec_routing import (
     project_or_404,
     remote_errors,
 )
+from api.ownership import resolve_personal_ownership
 from api.schemas import (
     GitCommitIn,
     GitDiffItem,
@@ -48,7 +49,9 @@ async def projects_import(request: Request, body: GitImportIn) -> object:
     name = (body.name.strip() or state(request).repo_name(body.url))[:32]
     if store.find_by_name(sender, name):
         raise HTTPException(409, f"同名项目「{name}」已存在")
-    p = store.create(sender, name)  # create 内播种三流,clone 兼容非空目录
+    tenant_id, owner_user_id = resolve_personal_ownership(request)
+    # create 内播种三流,clone 兼容非空目录;英文名缺省取仓库名,被占用退 p-{id}
+    p = store.create(sender, name, tenant_id=tenant_id, owner_user_id=owner_user_id)
     try:
         branch = await state(request).gitops.clone(
             body.url.strip(), p.cwd, body.branch.strip() or None
@@ -56,7 +59,7 @@ async def projects_import(request: Request, body: GitImportIn) -> object:
     except state(request).git_error as e:
         store.purge(p.id)
         raise HTTPException(502, f"导入失败:{e}") from e
-    return {"ok": True, "project": {"id": p.id, "name": p.name, "branch": branch}}
+    return {"ok": True, "project": {"id": p.id, "name": p.name, "slug": p.slug, "branch": branch}}
 
 
 def _git_project(request: Request, project_id: int, *, write: bool = False):

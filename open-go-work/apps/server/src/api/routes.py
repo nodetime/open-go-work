@@ -49,6 +49,7 @@ from api.exec_routing import (  # 项目执行归属路由(服务器 / 远端节
     project_or_404,
     reject_remote,
 )
+from api.ownership import resolve_personal_ownership  # 新建/导入项目的归属解析
 from api.routers.git import router as _git_router  # git 域(12-05 拆分)
 from api.routers.models import _pack_items  # 技能包清单辅助(项目挂包端点在用)
 from api.routers.models import router as _models_router  # 模型目录+技能包域(12-05 拆分)
@@ -3009,26 +3010,8 @@ async def projects_create(
         if hit is not None:
             raise HTTPException(409, f"英文名「{slug}」已被占用")
     # 归属:sender 空 → 当前登录用户(退超管)的个人租户
-    tenant_id = owner_user_id = None
-    if not sender.strip():
-        from api.auth import current_session_user
-
-        u = current_session_user(request)
-        if u is None:
-            ts = getattr(request.app.state, "tenant_store", None)
-            if ts is not None:
-                uid = ts.first_superadmin_id()
-                u = ts.user_by_id(uid) if uid else None
-        if u is not None:
-            owner_user_id = u.id
-            ms = getattr(request.app.state, "tenant_store", None)
-            if ms is not None:
-                for m in ms.memberships_of_user(u.id):
-                    if m.role == "owner":
-                        t = ms.tenant_by_id(m.tenant_id)
-                        if t is not None and t.is_personal:
-                            tenant_id = t.id
-                            break
+    tenant_id, owner_user_id = (resolve_personal_ownership(request)
+                                if not sender.strip() else (None, None))
     if node_id is None:
         p = store.create(sender.strip(), display, slug=slug,
                          tenant_id=tenant_id, owner_user_id=owner_user_id)

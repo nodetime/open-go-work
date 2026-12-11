@@ -490,10 +490,14 @@ async def lifespan(app: FastAPI):
     import sqlalchemy as sa
     from alembic import command
     from alembic.config import Config
+
+    from infrastructure.migration_guard import repair_renumbered_chain
     _root = Path(__file__).resolve().parents[1]
     _cfg = Config(str(_root / "alembic.ini"))
     _cfg.set_main_option("script_location", str(_root / "migrations"))
     if sa.inspect(engine).has_table("alembic_version"):
+        # 迁移编号顺延(合并云端主干)后,按旧编号跑过的库先戳回分叉点再重放
+        repair_renumbered_chain(engine, _cfg)
         command.upgrade(_cfg, "head")
     else:
         command.stamp(_cfg, "head")

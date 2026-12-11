@@ -210,3 +210,15 @@ def test_仓库发现_忽略区目录不冒充仓库(client):
     r = c.get(f"/api/projects/{pid}/git/repos")
     assert r.status_code == 200, r.text
     assert r.json()["repos"] == []  # 项目根与 repos/plain 都是外层忽略区目录
+
+
+def test_导入仓库名撞上已有英文名时不炸且项目有可用英文名(client):
+    """仓库名恰好是别的项目的 slug:导入不能 500,也不能留半截壳;新项目退回 p-{id} 占位英文名。"""
+    from infrastructure.gitops import repo_name_of
+
+    c, url = client
+    taken = repo_name_of(url).lower()
+    assert c.post(f"/api/projects?sender=wxid_t&name=占位&slug={taken}").status_code == 200
+    r = c.post("/api/projects/import", json={"url": url})
+    assert r.status_code == 200, r.text
+    assert r.json()["project"]["slug"].startswith("p-")
