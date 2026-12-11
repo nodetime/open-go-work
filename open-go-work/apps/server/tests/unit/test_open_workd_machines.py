@@ -180,6 +180,25 @@ def test_should_expose_node_fields_when_listing_machines(env: Env) -> None:
     assert (item["online"], item["state"], item["latest_verdict"], item["model_source"]) == (
         True, "running", "ready", "gateway")
     assert (item["os"], item["arch"], item["open_workd_version"]) == ("linux", "x64", "0.1.0")
+    # 2026-12-11:白名单暴露给表单(预填路径/提示围栏用);服务器行为空列表
+    assert item["work_dirs"] == [WORK_DIR]
+    assert get(env, "/api/open-workd/machines")[0]["work_dirs"] == []
+
+
+def test_should_default_cwd_to_first_work_dir_when_omitted(env: Env) -> None:
+    """路径自动拼:cwd 省略 → <第一个 work_dir>/<slug>;相对路径同理补全。"""
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        assert create_project(env, "auto1", node_id=node.node_id).status_code == 200
+        assert create_project(
+            env, "auto2", node_id=node.node_id, cwd="auto2").status_code == 200
+    from sqlalchemy import text as _text
+
+    with env.engine.begin() as conn:
+        rows = dict(conn.execute(
+            _text("SELECT slug, cwd FROM project WHERE node_id=:n"), {"n": node.node_id}
+        ).all())
+    assert rows == {"auto1": f"{WORK_DIR}/auto1", "auto2": f"{WORK_DIR}/auto2"}
 
 
 def test_should_require_admin_when_reading_machines(env: Env) -> None:

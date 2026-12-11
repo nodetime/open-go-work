@@ -50,18 +50,41 @@ export function useProjectsPage(projects: Project[], selected: number | null) {
 
 /** 新建项目表单逻辑(e021 双名):英文名必填(小写字母/数字/连字符),
  *  中文显示名可选(≤30,缺省 pro-+英文),sender 可选(微信回信地址)。
- *  归属机器默认服务器,选节点时 cwd 必填(后端机器详情未暴露 work_dirs,
- *  故为自由输入的绝对路径,由后端按白名单校验)。 */
+ *  归属机器默认服务器;远端项目的 cwd 自动拼(2026-12-11 用户点单:少填
+ *  一个字段)——选中机器后用 <第一个 work_dir>/<slug> 实时预填,手改后
+ *  不再覆盖(切机器重置);留空/相对路径由后端兜底补全,天然在白名单内。 */
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
 
-export function useNewProjectForm(senders: string[], onDone: () => void) {
+export function useNewProjectForm(
+  senders: string[],
+  onDone: () => void,
+  machines: Machine[] = [],
+) {
   const [sender, setSender] = useState(senders[0] ?? "")
   const [slug, setSlug] = useState("")
   const [name, setName] = useState("")
   const [machineId, setMachineId] = useState(SERVER_MACHINE_ID)
   const [cwd, setCwd] = useState("")
+  const [cwdDirty, setCwdDirty] = useState(false)
   const [msg, setMsg] = useState("")
   const onNode = machineId !== SERVER_MACHINE_ID
+  const workRoot = machines.find((m) => m.id === machineId)?.work_dirs?.[0]
+  const autoCwd = workRoot
+    ? `${workRoot.replace(/\/+$/, "")}/${slug.trim().toLowerCase()}`
+    : ""
+
+  // 未手改时随 slug 联动;切机器重置 dirty(旧手改值对新机器无意义)
+  useEffect(() => {
+    if (!cwdDirty) setCwd(autoCwd)
+  }, [autoCwd, cwdDirty])
+  useEffect(() => {
+    setCwdDirty(false)
+  }, [machineId])
+
+  function editCwd(value: string) {
+    setCwdDirty(true)
+    setCwd(value)
+  }
 
   async function submit() {
     const s = slug.trim().toLowerCase()
@@ -73,14 +96,16 @@ export function useNewProjectForm(senders: string[], onDone: () => void) {
       setMsg("项目名称最多 30 个字符")
       return
     }
-    if (onNode && !cwd.trim()) {
-      setMsg("归属远端机器时必须填该机器上的工作目录(绝对路径)")
-      return
-    }
     try {
       await createProject(s, name, {
         sender,
-        ...(onNode ? { nodeId: Number(machineId), cwd: cwd.trim() } : {}),
+        ...(onNode
+          ? {
+              nodeId: Number(machineId),
+              // 留空/相对路径:后端 resolve_project_cwd 兜底补全
+              ...(cwd.trim() ? { cwd: cwd.trim() } : {}),
+            }
+          : {}),
       })
       onDone()
     } catch (e) {
@@ -91,7 +116,7 @@ export function useNewProjectForm(senders: string[], onDone: () => void) {
 
   return {
     sender, setSender, slug, setSlug, name, setName,
-    machineId, setMachineId, cwd, setCwd, onNode, msg, submit,
+    machineId, setMachineId, cwd, editCwd, onNode, msg, submit,
   }
 }
 

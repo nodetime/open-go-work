@@ -417,6 +417,32 @@ class OpenWorkdService:
             reason=availability.reason,
         )
 
+    def resolve_project_cwd(self, node_id: int, cwd: str | None, slug: str) -> str:
+        """路径自动拼(2026-12-11 用户点单:让用户少填一个字段)。
+
+        - cwd 为空 → <第一个 work_dir>/<slug>,英文 slug 直接做目录名
+        - cwd 是相对路径(不以 / 开头,如 "my-shop")→ <第一个 work_dir>/<所填>
+        - cwd 是绝对路径 → 原样返回(仍走 validate 的白名单校验)
+
+        拼出来的路径天然落在白名单内,围栏对用户「隐身」而非拆除:
+        节点侧 path-guard 是 fs.remove 连根拔的安全边界,保留不动。
+        """
+        node = self._store.get_node(node_id)
+        if node is None:
+            raise NodeNotFound(f"node {node_id} not found")
+        if node.revoked_at is not None:
+            raise NodeRevoked(f"node {node_id} is revoked")
+        if not node.work_dirs:
+            raise WorkDirsUnavailable(
+                f"node {node.name} has not reported any work_dirs; configure them on the node first"
+            )
+        raw = (cwd or "").strip()
+        if not raw:
+            raw = slug
+        if not raw.startswith("/"):
+            raw = f"{node.work_dirs[0].rstrip('/')}/{raw}"
+        return raw
+
     def validate_project_placement(self, node_id: int, cwd: str) -> str:
         """远端项目建立前的闸门:节点存在且未吊销,cwd 在节点上报的工作目录白名单内。
 

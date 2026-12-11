@@ -84,10 +84,12 @@ export function NewProjectDialog({
   )
 }
 
-/** 手动创建(e021 双名):英文名必填 + 中文名可选 + sender 可选。 */
+/** 手动创建(e021 双名):英文名必填 + 中文名可选 + sender 可选。
+ *  远端项目路径自动拼:选中机器后用 <work_dirs[0]>/<slug> 实时预填。 */
 function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void }) {
-  const f = useNewProjectForm(senders, onDone)
   const machines = useMachineChoices()
+  const f = useNewProjectForm(senders, onDone, machines)
+  const workRoot = machines.find((m) => m.id === f.machineId)?.work_dirs?.[0]
   return (
     <div className="space-y-3.5">
       <label className="block space-y-1.5 text-xs text-muted-foreground">
@@ -145,15 +147,17 @@ function ManualForm({ senders, onDone }: { senders: string[]; onDone: () => void
       )}
       {f.onNode ? (
         <label className="block space-y-1.5 text-xs text-muted-foreground">
-          机器上的工作目录(绝对路径,必填)
+          机器上的工作目录{workRoot ? "(已自动拼,可改)" : "(绝对路径)"}
           <input
             className="h-9 w-full rounded-md border border-input bg-background px-2.5 font-mono text-[12px] text-foreground outline-none focus:border-primary/50"
-            placeholder="如 /home/dev/work/shop"
+            placeholder={workRoot ? `${workRoot}/${f.slug.trim().toLowerCase() || "项目英文名"}` : "如 /home/dev/work/shop"}
             value={f.cwd}
-            onChange={(e) => f.setCwd(e.target.value)}
+            onChange={(e) => f.editCwd(e.target.value)}
           />
           <span className="block text-[11px] text-muted-foreground/80">
-            须在该机器的工作目录白名单内;目录不存在会自动创建(需机器在线,离线请先恢复连接再建)
+            {workRoot
+              ? `将创建在 ${workRoot}/ 下;目录不存在会自动创建(需机器在线)`
+              : "该机器尚未上报工作目录,先在节点端配置 work_dirs 再建远端项目"}
           </span>
         </label>
       ) : (

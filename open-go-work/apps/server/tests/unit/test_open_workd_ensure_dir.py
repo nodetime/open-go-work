@@ -69,3 +69,22 @@ async def test_从未上报workdirs_提示先配置(tmp_path: Path) -> None:
     service = OpenWorkdService(store, FakeRegistry())
     with pytest.raises(WorkDirsUnavailable):
         await service.ensure_project_dir(2, "/any/where")
+
+
+# ------------------------------------------------- resolve_project_cwd 自动拼
+async def test_cwd缺省_用第一个workdir拼slug(tmp_path: Path) -> None:
+    service, _registry = make_service(tmp_path)
+    assert service.resolve_project_cwd(1, None, "my-shop") == "/root/workspace/my-shop"
+    assert service.resolve_project_cwd(1, "  ", "my-shop") == "/root/workspace/my-shop"
+
+
+async def test_cwd相对路径_自动补全到workdir下(tmp_path: Path) -> None:
+    service, _registry = make_service(tmp_path)
+    assert service.resolve_project_cwd(1, "my-shop", "别的也行") == (
+        "/root/workspace/my-shop")
+
+
+async def test_cwd绝对路径_原样返回(tmp_path: Path) -> None:
+    service, _registry = make_service(tmp_path)
+    assert service.resolve_project_cwd(1, "/root/workspace/deep/nest", "s") == (
+        "/root/workspace/deep/nest")

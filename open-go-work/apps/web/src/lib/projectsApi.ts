@@ -39,7 +39,7 @@ export interface CreateProjectOptions {
   sender?: string
   /** 归属节点;缺省 = 服务器项目 */
   nodeId?: number
-  /** 节点上的工作目录(节点项目必填,须在节点 work_dirs 内) */
+  /** 节点上的工作目录;可省略——后端自动拼 <第一个 work_dir>/<slug>,相对路径同理补全 */
   cwd?: string
 }
 

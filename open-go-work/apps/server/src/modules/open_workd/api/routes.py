@@ -96,6 +96,8 @@ class MachineItem(BaseModel):
     project_count: int
     availability: str
     reason: str
+    # 节点上报的工作目录白名单(服务器行为空):表单预填路径/提示围栏用
+    work_dirs: list[str] = Field(default_factory=list)
     ssh_target: SshTargetView | None = None
     # 用户标签(可改)与系统标签(只读,读取时现算)
     tags: list[str] = Field(default_factory=list)
@@ -255,6 +257,7 @@ def _node_item_of(summary: Any, state: str, online: bool, count: int) -> Machine
         project_count=count,
         availability=availability.status.value,
         reason=availability.reason,
+        work_dirs=list(node.work_dirs or ()),
         ssh_target=(
             None
             if node.ssh_target is None
