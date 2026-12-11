@@ -1,10 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { motion } from "motion/react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
 import { Sheet } from "@/components/Sheet"
 import { CommandPalette } from "@/components/CommandPalette"
-import { ProjectTree } from "@/components/ProjectTree"
+import { SessionPane } from "@/components/SessionPane"
+import { SideRail } from "@/components/SideRail"
+import { SidebarStatus } from "@/components/SidebarStatus"
+import { useSessionActivity } from "@/hooks/useSessionActivity"
+import { activityCounts } from "@/lib/sidebarModel"
 import { NewProjectDialog } from "@/components/NewProjectCard"
 import { panelHandleCls, usePanelWidth } from "@/hooks/usePanelWidth"
 import { onHubChange, useHubSocket } from "@/hooks/useHubSocket"
@@ -48,12 +51,7 @@ import { useVitals } from "@/hooks/useVitals"
 import { vitalLamps } from "@/features/vitals/meta"
 import { fetchProjects, type Project } from "@/lib/projectsApi"
 import { cn } from "@/lib/utils"
-import {
-  ChevronDown,
-  FolderPlus,
-  MoreHorizontal,
-  X,
-} from "lucide-react"
+import { MoreHorizontal, X } from "lucide-react"
 
 declare const __BUILD_TIME__: string
 
@@ -143,7 +141,7 @@ export default function App() {
   const visitedRef = useRef(visited)
   // 左栏(导航+会话树)可拖宽:与右文件栏同款,288 上限防挤扁中栏
   const leftPanel = usePanelWidth({
-    storageKey: "ogw_navpanel_w", def: 232, min: 200, max: 328, anchor: "left",
+    storageKey: "ogw_navpane_w", def: 252, min: 216, max: 340, anchor: "left", margin: 60,
   })
   const [moreOpen, setMoreOpen] = useState(false)
 
@@ -173,8 +171,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey)
   }, []) // 移动端「更多」弹层
   const [newProjOpen, setNewProjOpen] = useState(false) // 新建项目弹卡(一级动作)
-  // IA 六定稿:树区折叠态——「项目」tab 行是开关(项目视图内点行收/放)
-  const [treeCollapsed, setTreeCollapsed] = useState(false)
 
   const load = useCallback(() => {
     Promise.all([fetchStatus(), fetchMessages(), fetchProjects()])
@@ -275,6 +271,9 @@ export default function App() {
   // 之前调用:挂在 return 后会在 401→needKey 翻转时跳过该 hook,炸
   // "Rendered fewer hooks"(实测偶发白屏的根因,2026-11-26 修复)
   const vitals = useVitals()
+  // 图标轨「项目」角标:全局进行中的会话数(与内容栏同源,不受搜索/筛选影响)
+  const sessionActivity = useSessionActivity()
+  const sideActivity = useMemo(() => activityCounts(sessionActivity), [sessionActivity])
 
   if (needKey && !getKey()) {
     return (
@@ -296,7 +295,7 @@ export default function App() {
   const running = status?.state === "running"
 
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[216px_1fr]">
+    <div className="min-h-dvh lg:flex">
       {/* 移动端顶栏:品牌 + 通道状态,导航全在底部 tab */}
       <header className="sticky top-0 z-20 flex items-center gap-2 bg-sidebar px-4 py-1.5 text-sidebar-foreground lg:hidden">
         <Mark dark />
@@ -310,108 +309,42 @@ export default function App() {
         </span>
       </header>
 
-      {/* 桌面侧栏:唯一的重色块 */}
+      {/* 桌面侧栏(IA 九):左窄图标轨放一级入口,右内容栏只管 机器 > 项目 > 会话;
+          唯一的重色块。状态与运行态都收进去,不再占一整列导航 */}
       <aside
-        className="sticky top-0 relative hidden h-dvh flex-col bg-sidebar px-3 py-5 text-sidebar-foreground lg:flex min-h-0"
-        style={{ width: leftPanel.width }}
+        className="sticky top-0 hidden h-dvh flex-none bg-sidebar text-sidebar-foreground lg:flex"
+        style={{ width: leftPanel.width + 52 }}
       >
-        {/* 右缘拖宽把手:左栏(导航+会话树)可拖,与右文件栏同款交互 */}
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          title="拖动调宽(双击复位)"
-          {...leftPanel.handleProps}
-          className={panelHandleCls("left")}
-        />
-        <div className="mb-8 flex items-center gap-2.5 px-2">
-          <Mark dark />
-          <div>
-            <div className="text-sm font-semibold tracking-wide">open-go-work</div>
-            <div className="text-[11px] text-sidebar-muted">Cloud Agents · 云端工作台</div>
+        <SideRail view={view} onSwitch={switchView} activity={sideActivity} />
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col pt-4">
+          {/* 右缘拖宽把手:内容栏可拖,与右文件栏同款交互 */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title="拖动调宽(双击复位)"
+            {...leftPanel.handleProps}
+            className={panelHandleCls("left")}
+          />
+          <div className="mb-3 flex items-center gap-2.5 px-3">
+            <Mark dark />
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold tracking-wide">open-go-work</div>
+              <div className="truncate text-[11px] text-sidebar-muted">Cloud Agents · 云端工作台</div>
+            </div>
           </div>
-        </div>
-        {/* IA 六定稿(2026-11-25):概览退役——上组 = 项目/消息;
-            「项目」tab 行是树区开关:不在项目视图点行=切过去并展开,
-            在项目视图再点一次=收/放整棵树(垂直空间还给左栏)。 */}
-        <nav className="space-y-0.5">
-          {NAV.filter((n) => ["projects", "messages"].includes(n.key)).map((n) =>
-            n.key === "projects" ? (
-              <NavBtn
-                key={n.key}
-                n={n}
-                active={view === n.key}
-                onClick={() => {
-                  if (view !== "projects") {
-                    setTreeCollapsed(false)
-                    switchView("projects")
-                  } else {
-                    setTreeCollapsed((v) => !v)
-                  }
-                }}
-                chevron={!treeCollapsed}
-              />
-            ) : (
-              <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
-            )
-          )}
-          {/* 一级动作 tab:新建项目(2026-11-23,用户要求显眼入口;非视图,点击开弹卡不高亮;
-              IA 六定稿:唯一入口——树底不再放) */}
-          <button
-            onClick={() => setNewProjOpen(true)}
-            className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm text-sidebar-muted transition-colors hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
-          >
-            <FolderPlus className="size-4" strokeWidth={1.75} />
-            新建项目
-          </button>
-        </nav>
-        {/* 树区折叠:grid-rows 过渡(与树内项目收合同款技巧),0fr 时 flex 让位 */}
-        <div
-          className={cn(
-            "grid min-h-0 transition-[grid-template-rows] duration-200",
-            treeCollapsed ? "grid-rows-[0fr] flex-none" : "grid-rows-[1fr] flex-1"
-          )}
-        >
-          <div className="flex min-h-0 flex-col overflow-hidden">
-            <ProjectTree
-              projects={projects}
-              activePid={chatIds.projectId}
-              activeCc={chatIds.sessionCc}
-              onChanged={load}
-            />
-          </div>
-        </div>
-        <nav className="mt-3 space-y-0.5 border-t border-sidebar-active/60 pt-2">
-          {NAV.filter((n) => !["projects", "messages"].includes(n.key)).map((n) => (
-            <NavBtn key={n.key} n={n} active={view === n.key} onClick={() => switchView(n.key)} />
-          ))}
-        </nav>
-        {/* 底部状态(IA 六定稿:概览退役,命脉灯下沉至此):在线/运行 + 双灯 */}
-        <div className="mt-auto px-3 py-2 text-[11px] leading-relaxed text-sidebar-muted">
-          <div>
-            <span className="mr-1.5 inline-block size-1.5 rounded-full align-middle"
-              style={{ background: running ? "var(--primary)" : "var(--destructive)",
-                boxShadow: "0 0 0 1.5px rgba(255,255,255,.4)" }} />
-            {status ? (running ? "机器人在线" : "机器人离线") : "连接中"}
-            {status?.uptime_sec != null && (
-              <span className="ml-1.5 tabular-nums">已运行 {fmtUptime(status.uptime_sec)}</span>
-            )}
-          </div>
-          <div className="mt-0.5">
-            {vitalLamps(vitals).map((l) => (
-              <span
-                key={l.key}
-                title={l.ok ? l.note : `${l.note}`}
-                className="mr-2.5 inline-flex items-center gap-1"
-              >
-                <span
-                  className="inline-block size-1.5 rounded-full align-middle"
-                  style={{ background: l.ok ? "var(--primary)" : "var(--destructive)" }}
-                />
-                {l.key}
-                {!l.ok && <span className="text-destructive">{l.note}</span>}
-              </span>
-            ))}
-          </div>
+          <SessionPane
+            projects={projects}
+            activePid={chatIds.projectId}
+            activeCc={chatIds.sessionCc}
+            activity={sessionActivity}
+            onChanged={load}
+            onNewProject={() => setNewProjOpen(true)}
+          />
+          <SidebarStatus
+            botRunning={status ? running : null}
+            uptimeText={status?.uptime_sec != null ? fmtUptime(status.uptime_sec) : undefined}
+            lamps={vitalLamps(vitals)}
+          />
         </div>
       </aside>
 
@@ -554,52 +487,6 @@ export default function App() {
 }
 
 /** 左栏 tab 行(六定稿:项目/消息在上;项目行带树区折叠 chevron) */
-function NavBtn({
-  n,
-  active,
-  onClick,
-  chevron,
-}: {
-  n: { key: View; label: string; icon: typeof ChevronDown }
-  active: boolean
-  onClick: () => void
-  /** 项目行专用:树区展开态(箭头朝下);收起时 -rotate-90 朝右 */
-  chevron?: boolean
-}) {
-  const Icon = n.icon
-  return (
-    <button
-      onClick={onClick}
-      title={chevron !== undefined ? (chevron ? "收起项目树" : "展开项目树") : undefined}
-      className={cn(
-        "relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
-        active
-          ? "bg-sidebar-active font-medium text-sidebar-foreground"
-          : "text-sidebar-muted hover:bg-sidebar-active/50 hover:text-sidebar-foreground"
-      )}
-    >
-      {active && (
-        <motion.span
-          layoutId={chevron === undefined ? "ogw-nav-active" : undefined}
-          className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-grow/90"
-          transition={{ type: "spring", stiffness: 500, damping: 40 }}
-        />
-      )}
-      <Icon className="size-4" strokeWidth={1.75} />
-      {n.label}
-      {chevron !== undefined && (
-        <ChevronDown
-          className={cn(
-            "ml-auto size-3.5 shrink-0 text-sidebar-muted/70 transition-transform duration-200",
-            !chevron && "-rotate-90"
-          )}
-          strokeWidth={1.75}
-        />
-      )}
-    </button>
-  )
-}
-
 function Mark({ dark = false }: { dark?: boolean }) {
   return (
     <div

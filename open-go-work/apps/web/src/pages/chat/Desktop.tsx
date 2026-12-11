@@ -1,6 +1,6 @@
 /** 项目工作台桌面版(≥768px),IA 三定稿(2026-11-23):双栏——左会话树
  *  (项目分组,归属「项目」一级 tab 的二级内容,Codex 形态)+ 主区(聊天/
- *  项目详情态)。树组件同时存在于全局左栏的版本已回退(ProjectTree 组件
+ *  项目详情态)。树组件同时存在于全局左栏的版本已回退(原 ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
 import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
 import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/machines"

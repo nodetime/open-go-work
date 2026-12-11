@@ -1427,6 +1427,27 @@ async def cc_link(request: Request, cc: str = Query(...)) -> CcLinkItem:
     return CcLinkItem(**link) if link else CcLinkItem(alive=False)
 
 
+def _session_activity(a: Any) -> dict[str, list[str]]:
+    """运行中(池里在途)与待审批(有 pending 审批)的 CC 会话 id;全内存读。"""
+    claude = getattr(a, "claude", None)
+    busy_ids = getattr(claude, "busy_session_ids", None)
+    running = busy_ids() if callable(busy_ids) else []
+    approvals = getattr(a, "approvals", None)
+    waiting = sorted({
+        str(item["session_id"]) for item in (approvals.list(None) if approvals else [])
+        if item.get("status") == "pending" and item.get("session_id")
+    })
+    return {"running": running, "waiting": waiting}
+
+
+@router.get("/api/session-activity")
+async def session_activity(request: Request) -> dict[str, list[str]]:
+    """侧栏会话状态点数据口:哪些会话正在运行、哪些在等你审批(以 cc_session_id 为键)。
+    变化经 /ws/hub 指纹即时推送,前端收到通知再拉这一口。"""
+    _admin(request)
+    return _session_activity(state(request))
+
+
 @router.get("/api/asset")
 async def asset_preview(request: Request, path: str = Query(...)) -> Response:
     """附件预览三态(ADR-009):本地→字节直回(零 OSS 流量);本地无→OSS
@@ -2390,6 +2411,7 @@ def _hub_fingerprint(a: State) -> tuple:
         tuple((r.get("sender"), r.get("running")) for r in running),
         approval_ids,
         online_nodes,
+        tuple(_session_activity(a)["running"]),
     )
 
 

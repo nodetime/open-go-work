@@ -774,7 +774,7 @@ export function useChat({
     }
   }
 
-  // 桌面左栏「新建聊天」(12-05 实报"没走设定逻辑"):ProjectTree 是导航层
+  // 桌面左栏「新建聊天」(12-05 实报"没走设定逻辑"):SessionPane 是导航层
   // 够不到本 hook,经 ogw:new-session 事件触发同款 newSession——真建会话
   // +网页侧选中,而非只 navigate(项目根再点即同 URL 零反应)。
   useEffect(() => {

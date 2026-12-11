@@ -32,3 +32,15 @@ def test_should_change_fingerprint_when_node_goes_online_or_offline() -> None:
     del registry._links[7]
     assert online != before
     assert _hub_fingerprint(state) == before
+
+
+def test_should_change_fingerprint_when_a_session_starts_or_stops_running() -> None:
+    """侧栏「运行中」点要即时翻:指纹含在途会话集合,否则得等 60s 对账。"""
+    running: list[str] = []
+    state = _state(ConnectionRegistry())
+    state.claude = SimpleNamespace(busy_session_ids=lambda: list(running))
+    before = _hub_fingerprint(state)
+    running.append("cc-1")
+    assert _hub_fingerprint(state) != before
+    running.clear()
+    assert _hub_fingerprint(state) == before

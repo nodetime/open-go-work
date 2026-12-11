@@ -849,6 +849,11 @@ class ClaudeCliRunner:
             logger.info("服务以 root 运行:claude 子进程注入 %s,否则 CC 拒绝 bypassPermissions",
                         _ROOT_SANDBOX_ENV)
 
+    def busy_session_ids(self) -> list[str]:
+        """池里此刻在途/排队的 CC 会话 id(升序,稳定):侧栏「运行中」状态点的数据源。
+        纯内存读;已关闭的进程不算。"""
+        return sorted(sid for sid, s in self._pool.items() if not s.closed and s.busy)
+
     def pool_link(self, sid: str) -> dict | None:
         """当前会话与 CC 的长链接状态(ADR-004 池的观察口):
 
