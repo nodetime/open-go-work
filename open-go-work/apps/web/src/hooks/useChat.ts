@@ -972,6 +972,20 @@ export function useChat({
     [],
   )
 
+  // 命令面板预填通道(Ctrl+K 选指令→这里接收):写入输入框并聚焦。
+  // 事件来自全局 CommandPalette,useChat 不感知面板存在。
+  useEffect(() => {
+    const onPrefill = (ev: Event) => {
+      const text = (ev as CustomEvent<{ text: string }>).detail?.text
+      if (text == null) return
+      setInput(text)
+      setCmdClosed(false)
+      inputRef.current?.focus()
+    }
+    window.addEventListener("ogw:prefill", onPrefill)
+    return () => window.removeEventListener("ogw:prefill", onPrefill)
+  }, [])
+
   // 指令清单:项目挂载包的指令(全名 包:指令)+ 内置 /plan;面板按前缀过滤
   useEffect(() => {
     if (projectId == null) return

@@ -3,6 +3,7 @@ import { motion } from "motion/react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
 import { Sheet } from "@/components/Sheet"
+import { CommandPalette } from "@/components/CommandPalette"
 import { ProjectTree } from "@/components/ProjectTree"
 import { NewProjectDialog } from "@/components/NewProjectCard"
 import { panelHandleCls, usePanelWidth } from "@/hooks/usePanelWidth"
@@ -132,7 +133,20 @@ export default function App() {
   const leftPanel = usePanelWidth({
     storageKey: "ogw_navpanel_w", def: 232, min: 200, max: 328, anchor: "left",
   })
-  const [moreOpen, setMoreOpen] = useState(false) // 移动端「更多」弹层
+  const [moreOpen, setMoreOpen] = useState(false)
+
+  // 全局命令面板(Ctrl/Cmd+K,2026-12-11):一处直达视图/会话/指令
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, []) // 移动端「更多」弹层
   const [newProjOpen, setNewProjOpen] = useState(false) // 新建项目弹卡(一级动作)
   // IA 六定稿:树区折叠态——「项目」tab 行是开关(项目视图内点行收/放)
   const [treeCollapsed, setTreeCollapsed] = useState(false)
@@ -415,6 +429,12 @@ export default function App() {
       </main>
 
       {/* 新建项目弹卡(一级动作 tab 与树底入口共用;senders 从项目列表派生) */}
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        projects={projects.map((p) => ({ id: p.id, name: p.name }))}
+        currentPid={chatIds.projectId}
+      />
       <NewProjectDialog
         open={newProjOpen}
         onClose={() => setNewProjOpen(false)}
