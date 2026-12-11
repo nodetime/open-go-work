@@ -75,6 +75,25 @@ export interface MachineRef {
   online: boolean
   availability: Availability
   reason: string
+  /** 节点的模型来源;服务器/旧后端为 null 或缺省 */
+  model_source?: ModelSource | null
+}
+
+/** 订阅机器用 CC 自带别名(与后端 SUBSCRIPTION_MODELS 同序同值;别名由 CC 解析到账号可用的最新版)。 */
+export const SUBSCRIPTION_MODELS = ["opus", "sonnet", "haiku"] as const
+
+export interface ModelOptions {
+  aliases: readonly string[]
+  /** 「默认」一行的说明文案 */
+  defaultHint: string
+}
+
+/** 会话模型菜单的选项空间:订阅机器是 CC 别名,其余是平台网关目录里启用的别名。 */
+export function modelOptions(machine: MachineRef | null | undefined, gatewayAliases: readonly string[]): ModelOptions {
+  if (machine?.model_source === "subscription") {
+    return { aliases: SUBSCRIPTION_MODELS, defaultHint: "跟随机器订阅账号" }
+  }
+  return { aliases: gatewayAliases, defaultHint: "跟随项目" }
 }
 
 /** 徽标语气:映射到 tailwind token,由 shared.tsx 落成 class。 */

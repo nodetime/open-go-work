@@ -64,7 +64,7 @@ import {
   turnsFromBlocks,
   type Turn,
 } from "@/lib/turns"
-import { projectLock } from "@/lib/machines"
+import { modelOptions, projectLock } from "@/lib/machines"
 import { clipboardFiles } from "@/lib/clipboard"
 import { serializeQuotes, type FileQuote } from "@/lib/quote"
 
@@ -567,6 +567,8 @@ export function useChat({
   // 会话三模式(auto/plan/bypass)的当前值:徽标与占位文案的数据源
   const sessionMode = session?.permission_mode ?? "auto"
   const enabledModels = models.filter((m) => m.enabled)
+  // 菜单选项空间随归属机器的模型来源变:订阅机器是 CC 别名,其余是网关目录
+  const modelChoices = modelOptions(project?.machine, enabledModels.map((m) => m.alias))
 
   // 文件栏数据源:当前项目工作区(useMemo 稳定引用,key 切换时重挂载归零)
   const lockReason = projectLock(project?.machine).locked ? projectLock(project?.machine).reason : ""
@@ -1422,6 +1424,7 @@ export function useChat({
     setSessionId,
     // 模型
     enabledModels,
+    modelChoices,
     refreshModels,
     changeModel,
     modelMenu,

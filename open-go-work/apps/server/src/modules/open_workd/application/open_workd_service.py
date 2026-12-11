@@ -452,6 +452,7 @@ class OpenWorkdService:
             online=online,
             availability=availability.status.value,
             reason=availability.reason,
+            model_source=node.model_source,
         )
 
     def resolve_project_cwd(self, node_id: int, cwd: str | None, slug: str) -> str:

@@ -68,3 +68,33 @@ def test_有条目但无默认且无覆盖_返回None():
     entries = [E("m-fast")]
     assert resolve_model(entries, session_alias=None,
                          has_attachments=False) == ModelChoice(None)
+
+
+# ---------------------------------------------------------------- 订阅模式模型(CC 自带别名)
+def test_should_accept_only_cc_builtin_aliases_when_resolving_subscription_model() -> None:
+    from domain.model_router import SUBSCRIPTION_MODELS, subscription_model
+
+    assert SUBSCRIPTION_MODELS == ("opus", "sonnet", "haiku")
+    assert subscription_model("opus") == "opus"
+    assert subscription_model("glm-5") is None  # 网关别名对订阅账号无意义
+    assert subscription_model("") is None
+    assert subscription_model(None) is None
+
+
+def test_should_apply_session_alias_by_machine_model_source() -> None:
+    from domain.model_router import effective_session_model
+
+    enabled = {"glm-5", "kimi"}
+
+    def pick(alias: str | None, source: str | None, default: str | None) -> str | None:
+        return effective_session_model(
+            alias, enabled_aliases=enabled, node_model_source=source, default=default)
+
+    # 服务器/网关机器:沿用目录内启用别名
+    assert pick("kimi", None, "glm-5") == "kimi"
+    assert pick("opus", "gateway", "glm-5") == "glm-5"
+    # 订阅机器:只认 CC 别名;网关别名回落默认
+    assert pick("opus", "subscription", None) == "opus"
+    assert pick("kimi", "subscription", None) is None
+    # 未选会话模型:一律默认
+    assert pick(None, "subscription", "x") == "x"

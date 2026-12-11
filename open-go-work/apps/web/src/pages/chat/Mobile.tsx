@@ -69,7 +69,7 @@ export function Mobile({ chat, workbench }: { chat: ChatView; workbench: Workben
     quotes, setQuotes,
     inputRef, handleInputChange, handleInputPaste, handleInputKeyDown,
     sessionMode, cycleMode, planActive, inputBaseH, setInputBaseH,
-    refreshModels, changeModel, enabledModels,
+    refreshModels, changeModel, modelChoices,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send, followUp, refill,
     openCmdPanel, typeCommand, projectFileSource,
@@ -624,24 +624,24 @@ const enterFor = (t: Turn, i: number): boolean => {
           >
             <Zap className="size-4 shrink-0" strokeWidth={1.75} />
             <span className="min-w-0 flex-1 truncate text-left">默认模型</span>
-            <span className="shrink-0 text-[10px] text-muted-foreground">跟随项目</span>
+            <span className="shrink-0 text-[10px] text-muted-foreground">{modelChoices.defaultHint}</span>
             {!session?.model_alias && <CheckCircle2 className="size-4 shrink-0" />}
           </button>
-          {enabledModels.map((m) => (
+          {modelChoices.aliases.map((alias) => (
             <button
-              key={m.id}
+              key={alias}
               onClick={() => {
-                void changeModel(m.alias)
+                void changeModel(alias)
                 setModelSheet(false)
               }}
               className={cn(
                 "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
-                session?.model_alias === m.alias ? "bg-primary/10 text-primary" : "active:bg-muted"
+                session?.model_alias === alias ? "bg-primary/10 text-primary" : "active:bg-muted"
               )}
             >
               <Zap className="size-4 shrink-0" strokeWidth={1.75} />
-              <span className="min-w-0 flex-1 truncate text-left">{m.alias}</span>
-              {session?.model_alias === m.alias && <CheckCircle2 className="size-4 shrink-0" />}
+              <span className="min-w-0 flex-1 truncate text-left">{alias}</span>
+              {session?.model_alias === alias && <CheckCircle2 className="size-4 shrink-0" />}
             </button>
           ))}
         </div>

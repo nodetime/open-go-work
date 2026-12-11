@@ -444,6 +444,18 @@ def test_should_create_remote_project_when_cwd_in_whitelist_even_if_node_offline
     assert listed["machine"]["name"] == "n1"
 
 
+def test_should_carry_model_source_on_project_machine_ref(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass
+    assert patch(env, node.node_id, {"model_source": "subscription"}).status_code == 200
+    create_project(env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1")
+    create_project(env, "srv")
+    projects = {p["name"]: p for p in get(env, "/api/projects")}
+    assert projects["r1"]["machine"]["model_source"] == "subscription"
+    assert projects["srv"]["machine"]["model_source"] is None
+
+
 def test_should_store_normalised_cwd_when_remote_cwd_has_dot_segments(env: Env) -> None:
     node = env.enroll("n1")
     with env.live(node, work_dirs=[WORK_DIR]):

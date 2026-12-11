@@ -42,6 +42,7 @@ class MachineRef(BaseModel):
     online: bool
     availability: str
     reason: str
+    model_source: str | None = None
 
 
 class ProjectItem(BaseModel):

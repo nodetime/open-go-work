@@ -58,7 +58,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
     quotes, setQuotes,
     inputRef, handleInputChange, handleInputPaste,
     handleInputKeyDown, sessionMode, cycleMode, planActive, inputBaseH, setInputBaseH,
-    modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, enabledModels,
+    modelMenu, setModelMenu, modelMenuRef, refreshModels, changeModel, modelChoices,
     ctxUsage, ctxMenu, setCtxMenu, ctxMenuRef,
     fileInputRef, stageFiles, stageFromDataTransfer, killRunning, send, followUp, refill,
     openCmdPanel, typeCommand, projectFileSource,
@@ -475,7 +475,8 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           <div ref={modelMenuRef} className="relative shrink-0">
             {modelMenu && (
               <ModelMenuList
-                models={enabledModels}
+                aliases={modelChoices.aliases}
+                defaultHint={modelChoices.defaultHint}
                 current={session?.model_alias}
                 onPick={(alias) => {
                   void changeModel(alias)

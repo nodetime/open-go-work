@@ -243,6 +243,14 @@ def test_should_not_pass_model_when_machine_uses_subscription() -> None:
     assert "--model" not in registry.requests[0][2]["claude_args"]
 
 
+def test_should_pass_cc_alias_when_machine_uses_subscription_and_model_is_cc_alias() -> None:
+    remote, registry = make_remote("subscription")
+    _oneshot(registry)
+    run(make_runner(remote, cc_persistent=False).run("hi", cwd=ROOT, model="opus", node_id=NODE))
+    args = registry.requests[0][2]["claude_args"]
+    assert args[args.index("--model") + 1] == "opus"
+
+
 def test_should_raise_fatal_when_remote_node_offline_at_launch() -> None:
     remote, registry = make_remote()
     registry.online = False

@@ -91,6 +91,8 @@ class MachineRef:
     online: bool
     availability: str
     reason: str
+    # 节点的模型来源(gateway/subscription);服务器为 None。前端据此决定会话模型菜单的选项空间
+    model_source: str | None = None
 
 
 AVAILABLE: Final = Availability(AvailabilityStatus.available)

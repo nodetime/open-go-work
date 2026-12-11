@@ -69,3 +69,31 @@ def session_model_alias(
     return resolve_model(
         entries, session_alias=session_alias, has_attachments=has_attachments,
         env_default=env_default, env_vision=env_vision).alias
+
+
+# 订阅模式(节点用自己登录的 CC 账号)只认 CC 自带的模型别名:网关别名对订阅账号无意义,
+# 透传会让 CC 报未知模型。固定白名单而非探测:CC 的别名由 CC 自己解析到账号可用的最新版本。
+SUBSCRIPTION_MODELS: tuple[str, ...] = ("opus", "sonnet", "haiku")
+
+
+def subscription_model(alias: str | None) -> str | None:
+    """订阅机器上的会话模型:白名单内才生效,否则 None(不带 --model,用账号默认)。"""
+    return alias if alias in SUBSCRIPTION_MODELS else None
+
+
+def effective_session_model(
+    session_alias: str | None,
+    *,
+    enabled_aliases: set[str],
+    node_model_source: str | None,
+    default: str | None,
+) -> str | None:
+    """会话模型落到哪个 --model:按归属机器的模型来源决定别名空间。
+
+    订阅机器认 CC 自带别名,其余(服务器/网关机器)认模型目录内启用的网关别名;
+    不在对应空间内的会话别名静默回落默认(项目换机器或来源后旧别名不会炸)。"""
+    if not session_alias:
+        return default
+    if node_model_source == "subscription":
+        return subscription_model(session_alias) or default
+    return session_alias if session_alias in enabled_aliases else default

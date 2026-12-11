@@ -8,7 +8,6 @@ import type { SessionResources } from "@/lib/resourcesApi"
 import type { PointerEvent as ReactPointerEvent } from "react"
 import { Md } from "@/components/Md"
 import { getKey, NeedKeyError } from "@/lib/api"
-import type { ModelEntryItem } from "@/lib/modelsApi"
 import { GenUICards, genuiFiles } from "@/pages/chat/GenUICard"
 import type { CommandItem } from "@/lib/commandsApi"
 import type { PlanItem } from "@/lib/plansApi"
@@ -973,8 +972,9 @@ export function CmdPanel({ matches, idx, onPick }: {
 }
 
 /** 模型菜单内容(两版共用):默认档 + enabled 别名清单。 */
-export function ModelMenuList({ models, current, onPick }: {
-  models: ModelEntryItem[]
+export function ModelMenuList({ aliases, defaultHint, current, onPick }: {
+  aliases: readonly string[]
+  defaultHint: string
   current?: string | null
   onPick: (alias: string) => void
 }) {
@@ -988,20 +988,20 @@ export function ModelMenuList({ models, current, onPick }: {
         onClick={() => onPick("")}
       >
         <span className="flex-1">默认模型</span>
-        <span className="text-[10px] text-muted-foreground">跟随项目</span>
+        <span className="text-[10px] text-muted-foreground">{defaultHint}</span>
         {!current && <CheckCircle2 className="size-3.5" />}
       </button>
-      {models.map((m) => (
+      {aliases.map((alias) => (
         <button
-          key={m.id}
+          key={alias}
           className={cn(
             "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted active:bg-muted",
-            current === m.alias && "font-medium text-primary"
+            current === alias && "font-medium text-primary"
           )}
-          onClick={() => onPick(m.alias)}
+          onClick={() => onPick(alias)}
         >
-          <span className="flex-1">{m.alias}</span>
-          {current === m.alias && <CheckCircle2 className="size-3.5" />}
+          <span className="flex-1">{alias}</span>
+          {current === alias && <CheckCircle2 className="size-3.5" />}
         </button>
       ))}
     </div>

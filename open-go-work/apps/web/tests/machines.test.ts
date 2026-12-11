@@ -9,6 +9,7 @@ import {
   isValidMachineName,
   machineSubline,
   memoryAlertBadge,
+  modelOptions,
   memorySummary,
   parseApiError,
   projectBadge,
@@ -212,4 +213,17 @@ test("should only raise a list badge when memory is warn or critical", () => {
   assert.deepEqual(memoryAlertBadge(mem("warn", 88)), { label: "内存 88%", tone: "warn" })
   assert.deepEqual(memoryAlertBadge(mem("critical", 97)), { label: "内存 97%", tone: "bad" })
   assert.equal(memoryAlertBadge(machine({ online: false, memory: null })), null)
+})
+
+// ------------------------------------------------------------------ 会话模型选项空间
+test("should offer CC aliases for subscription machines and gateway aliases otherwise", () => {
+  const gateway = ["glm-5", "kimi"]
+  const ref = (source: "gateway" | "subscription" | null): MachineRef => ({
+    id: "3", kind: "remote", name: "bj", online: true, availability: "available", reason: "", model_source: source,
+  })
+  assert.deepEqual(modelOptions(ref("subscription"), gateway), {
+    aliases: ["opus", "sonnet", "haiku"], defaultHint: "跟随机器订阅账号",
+  })
+  assert.deepEqual(modelOptions(ref("gateway"), gateway), { aliases: gateway, defaultHint: "跟随项目" })
+  assert.deepEqual(modelOptions(null, gateway), { aliases: gateway, defaultHint: "跟随项目" })
 })

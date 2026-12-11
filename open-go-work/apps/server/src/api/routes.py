@@ -125,7 +125,7 @@ from application.session_issuer import issue_for_turn
 from domain.execution import MachineUnavailable, placement_kwargs
 from domain.item_class import item_class
 from domain.message_router import MessageRouter, split_workflow
-from domain.model_router import session_model_alias
+from domain.model_router import effective_session_model, session_model_alias
 from domain.permission_mode import cc_arg, normalize
 from domain.project import Project
 from domain.session import ChatSession
@@ -190,6 +190,19 @@ def _chat_context(
         env_vision=settings.vision_model,
     )
     return selection.prompt, packs, model
+
+
+def _node_model_source(request: Request, project: Any) -> str | None:
+    """远端项目归属节点的模型来源(gateway/subscription);服务器项目为 None。"""
+    if project.node_id is None:
+        return None
+    open_workd = getattr(request.app.state, "open_workd", None)
+    if open_workd is None:
+        return None
+    try:
+        return str(open_workd.remote.model_source(project.node_id))
+    except NodeNotFound:
+        return None
 
 
 def _admin(request: Request) -> None:
@@ -459,11 +472,17 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
             return ChatOut(reply="这条线还没开过轮,上下文是空的,无需压缩。")
         claude = state(request).claude
         # 模型与该会话普通轮同款解析(ADR-014 D1 解析单点)
-        compact_model = session_model_alias(
-            state(request).models.list_all(),
-            session_alias=session.model_alias,
-            env_default=state(request).settings.claude_model,
-            env_vision=state(request).settings.vision_model,
+        compact_entries = state(request).models.list_all()
+        compact_model = effective_session_model(
+            session.model_alias,
+            enabled_aliases={e.alias for e in compact_entries if e.enabled},
+            node_model_source=_node_model_source(request, project),
+            default=session_model_alias(
+                compact_entries,
+                session_alias=None,
+                env_default=state(request).settings.claude_model,
+                env_vision=state(request).settings.vision_model,
+            ),
         )
         start = time.monotonic()
         try:
@@ -507,10 +526,12 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
         raise HTTPException(422, "指令解析后为空:请输入要交给数字员工的内容")
     # 会话级模型覆盖:目录内别名才生效(与微信 resolve 语义一致)
     models: ModelStore = state(request).models
-    if session.model_alias:
-        enabled = {e.alias for e in models.list_all() if e.enabled}
-        if session.model_alias in enabled:
-            model = session.model_alias
+    model = effective_session_model(
+        session.model_alias,
+        enabled_aliases={e.alias for e in models.list_all() if e.enabled},
+        node_model_source=_node_model_source(request, project),
+        default=model,
+    )
     claude = state(request).claude
     # 幂等播种(ADR-002 D4):web 链与 IM 链同款,每消息一次(几趟 stat,
     # 幂等)——存量项目靠它补齐三流与项目级 hooks(ADR-003 二期)

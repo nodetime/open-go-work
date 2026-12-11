@@ -36,6 +36,7 @@ from application.ports import (
     TurnRecorder,
 )
 from config import Settings
+from domain.model_router import subscription_model
 
 logger = logging.getLogger(__name__)
 
@@ -1117,7 +1118,8 @@ class ClaudeCliRunner:
         都是控制面绝对路径,节点上不存在:由节点按本机路径追加(Task 3);网关 env
         (ANTHROPIC_*)同理由节点按模型来源生成,真实密钥不出控制面(D15/D16)。
         模型来源 gateway:网关须在跑(节点经隧道回打它),--model 用网关别名;
-        subscription:用该机已登录的 CC 账号,网关别名对它无意义,不带 --model。
+        subscription:用该机已登录的 CC 账号,网关别名对它无意义;仅 CC 自带别名
+        (opus/sonnet/haiku)会带 --model,其余不带。
         连接器凭证(ZHIPU_API_KEY 等)不随行:密钥不下发到节点。
         """
         launcher = self._remote_launcher()
@@ -1132,6 +1134,9 @@ class ClaudeCliRunner:
             final_model = model or self._s.claude_model or None
             if final_model:
                 argv += ["--model", final_model]
+        elif sub_model := subscription_model(model):
+            # 订阅:只放行 CC 自带别名(opus/sonnet/haiku),网关别名一律丢弃
+            argv += ["--model", sub_model]
         if approval:
             a_argv, a_env = self._approval_args()
             argv += _drop_local_path_args(a_argv)
