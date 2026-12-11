@@ -3,6 +3,7 @@ import { Input } from "@/components/ui/input"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { MachineBadge } from "@/components/MachineBadge"
+import { ProjectTerminalButton } from "./ProjectTerminal"
 import { projectLock, REMOTE_UNSUPPORTED_TEXT } from "@/lib/machines"
 import { cn } from "@/lib/utils"
 import { Pencil, Plus, Trash2, X } from "lucide-react"
@@ -191,11 +192,12 @@ export function ProjectDetail({
               当前项目
             </span>
           )}
+          <ProjectTerminalButton project={project} className="ml-auto h-7 text-xs" />
           {!project.current && (
             <Button
               size="sm"
               variant="outline"
-              className="ml-auto h-7 text-xs"
+              className="h-7 text-xs"
               onClick={() => void d.setAsCurrent()}
             >
               设为当前
@@ -204,7 +206,7 @@ export function ProjectDetail({
           <Button
             size="sm"
             variant="outline"
-            className={cn("h-7 text-xs text-destructive hover:border-destructive/50", project.current ? "ml-auto" : "")}
+            className="h-7 text-xs text-destructive hover:border-destructive/50"
             title="删除项目(硬删,不可恢复)"
             onClick={() => void d.del()}
           >

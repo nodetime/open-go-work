@@ -169,7 +169,7 @@ export function FilePanelDesktop({ source, onClose, pendingOpen, pendingDiff }: 
         <>
           <Suspense fallback={<p className="p-3 text-[11px] text-muted-foreground">终端组件加载中…</p>}>
           <TerminalView
-            projectId={source.projectId}
+            target={{ kind: "project", id: source.projectId }}
             onExit={() => fp.setTab("files")}
           />
           </Suspense>

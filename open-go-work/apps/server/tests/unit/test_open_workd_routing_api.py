@@ -243,6 +243,67 @@ def test_should_open_pty_on_node_when_terminal_opened_on_remote_project(env: Env
     assert (opened["cwd"], opened["rows"], opened["cols"]) == (REMOTE_CWD, 30, 100)
 
 
+# ---------------------------------------------------------------- 机器级终端(不绑项目)
+@contextmanager
+def live_machine(
+    env: Env, *, work_dirs: list[str] | None = None
+) -> Iterator[tuple[int, FakeNodeRpc]]:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR] if work_dirs is None else work_dirs):
+        fake = FakeNodeRpc()
+        env.service.registry.request = fake  # type: ignore[method-assign]
+        yield node.node_id, fake
+
+
+def test_should_open_pty_in_first_work_dir_when_machine_terminal_opened(env: Env) -> None:
+    with live_machine(env) as (node_id, fake):
+        with env.client.websocket_connect(f"/ws/machine-terminal/{node_id}") as ws:
+            ws.send_json({"type": "auth", "key": "k", "rows": 30, "cols": 100})
+            assert ws.receive_json() == {"type": "replay", "data": ""}
+        opened = next(p for m, p in fake.calls if m == "pty.open")
+    assert (opened["cwd"], opened["rows"], opened["cols"]) == (WORK_DIR, 30, 100)
+
+
+def test_should_reject_machine_terminal_when_unauthorized(env: Env) -> None:
+    with (
+        live_machine(env) as (node_id, fake),
+        env.client.websocket_connect(f"/ws/machine-terminal/{node_id}") as ws,
+    ):
+        ws.send_json({"type": "auth", "key": "wrong", "rows": 24, "cols": 80})
+        assert ws.receive_json() == {"type": "error", "detail": "unauthorized"}
+    assert "pty.open" not in fake.methods()
+
+
+def test_should_send_machine_unavailable_when_machine_terminal_target_offline(env: Env) -> None:
+    node = env.enroll("n1")
+    with env.live(node, work_dirs=[WORK_DIR]):
+        pass
+    with env.client.websocket_connect(f"/ws/machine-terminal/{node.node_id}") as ws:
+        ws.send_json({"type": "auth", "key": "k", "rows": 24, "cols": 80})
+        frame = ws.receive_json()
+    assert frame["type"] == "error"
+    assert frame["detail"]["code"] == "machine_unavailable"
+
+
+def test_should_refuse_machine_terminal_for_server_and_unknown_machine(env: Env) -> None:
+    for target in ("server", "999"):
+        with env.client.websocket_connect(f"/ws/machine-terminal/{target}") as ws:
+            ws.send_json({"type": "auth", "key": "k", "rows": 24, "cols": 80})
+            assert ws.receive_json() == {"type": "error", "detail": "machine not found"}
+
+
+def test_should_report_no_work_dir_when_node_has_not_reported_any(env: Env) -> None:
+    with (
+        live_machine(env, work_dirs=[]) as (node_id, fake),
+        env.client.websocket_connect(f"/ws/machine-terminal/{node_id}") as ws,
+    ):
+        ws.send_json({"type": "auth", "key": "k", "rows": 24, "cols": 80})
+        frame = ws.receive_json()
+    assert frame["type"] == "error"
+    assert "work_dirs" in frame["detail"]
+    assert "pty.open" not in fake.methods()
+
+
 # ---------------------------------------------------------------- 入站:节点会话 -> ExecHub
 def test_should_route_session_output_and_exit_to_subscriber_when_node_sends_them(
     env: Env,

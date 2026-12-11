@@ -18,7 +18,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 import anyio
@@ -2409,17 +2409,10 @@ async def _term_out_pump(websocket: WebSocket, term, q) -> None:
         _term_ws.warning("terminal out pump exited", exc_info=True)
 
 
-@router.websocket("/ws/terminal/{project_id}")
-async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
-    """ADR-015 项目终端:浏览器 xterm ⇄ PTY 里的 bash(cwd=项目根)。
+async def _terminal_handshake(websocket: WebSocket) -> dict[str, Any] | None:
+    """终端 WS 公共握手:accept + 首条 auth 消息鉴权(key 不进 URL)。
 
-    - 鉴权同 P2 首条消息(auth 带 key,顺带带初始 rows/cols——连上先按
-      当前视口设窗再重放,vim/htop 才不会尺寸错);key 不进 URL。
-    - 首帧固定 replay(环形缓冲整段,可空),之后 output 增量;bash 退出
-      发 exit 帧后收口。同项目重复连接=附加同一 PTY(双端接力)。
-    - 懒起 + 闲置回收(10 分钟,无订阅且无前台进程才收)在 manager;
-      服务重启=终端丢,重连即新会话。
-    """
+    失败已发 error 帧并关闭,返回 None;成功返回 auth 帧(含初始 rows/cols)。"""
     await websocket.accept()
     try:
         raw = await asyncio.wait_for(
@@ -2437,6 +2430,52 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
     ):
         await websocket.send_json({"type": "error", "detail": "unauthorized"})
         await websocket.close(code=1008)
+        return None
+    return auth
+
+
+def _terminal_size(auth: dict[str, Any]) -> tuple[int, int]:
+    rows, cols = auth.get("rows"), auth.get("cols")
+    return (
+        rows if isinstance(rows, int) and _safe_size(rows, 24) else 24,
+        cols if isinstance(cols, int) and _safe_size(cols, 80) else 80,
+    )
+
+
+async def _serve_terminal(websocket: WebSocket, term: Any) -> None:
+    """订阅终端 -> 首帧 replay -> 入站/出站泵,任一端结束即收口。"""
+    q = term.subscribe()
+    try:
+        await websocket.send_json({"type": "replay", "data": term.replay()})
+        async with anyio.create_task_group() as tg:
+
+            async def _in() -> None:
+                await _term_in_pump(websocket, term)
+                tg.cancel_scope.cancel()
+
+            async def _out() -> None:
+                await _term_out_pump(websocket, term, q)
+                tg.cancel_scope.cancel()
+
+            tg.start_soon(_in)
+            tg.start_soon(_out)
+    finally:
+        term.unsubscribe(q)
+
+
+@router.websocket("/ws/terminal/{project_id}")
+async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
+    """ADR-015 项目终端:浏览器 xterm ⇄ PTY 里的 bash(cwd=项目根)。
+
+    - 鉴权同 P2 首条消息(auth 带 key,顺带带初始 rows/cols——连上先按
+      当前视口设窗再重放,vim/htop 才不会尺寸错);key 不进 URL。
+    - 首帧固定 replay(环形缓冲整段,可空),之后 output 增量;bash 退出
+      发 exit 帧后收口。同项目重复连接=附加同一 PTY(双端接力)。
+    - 懒起 + 闲置回收(10 分钟,无订阅且无前台进程才收)在 manager;
+      服务重启=终端丢,重连即新会话。
+    """
+    auth = await _terminal_handshake(websocket)
+    if auth is None:
         return
     projects = websocket.app.state.projects
     project = next((p for p in projects.list_all() if p.id == project_id), None)
@@ -2444,9 +2483,7 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
         await websocket.send_json({"type": "error", "detail": "project not found"})
         await websocket.close(code=1008)
         return
-    rows_r, cols_c = auth.get("rows"), auth.get("cols")
-    rows = rows_r if _safe_size(rows_r, 24) else 24
-    cols = cols_c if _safe_size(cols_c, 80) else 80
+    rows, cols = _terminal_size(auth)
     terminals = websocket.app.state.terminals
     try:
         check_usable(websocket.app.state, project, write=True)
@@ -2473,23 +2510,58 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
         await websocket.send_json({"type": "error", "detail": "归属机器无法打开终端"})
         await websocket.close(code=1011)
         return
-    q = term.subscribe()
+    await _serve_terminal(websocket, term)
+
+
+# 机器级终端的管理器键:项目 id 恒正(自增),取节点 id 的负数与之天然不冲突
+def _machine_term_key(node_id: int) -> int:
+    return -node_id
+
+
+@router.websocket("/ws/machine-terminal/{machine_id}")
+async def ws_machine_terminal(websocket: WebSocket, machine_id: str) -> None:
+    """机器级终端:不绑项目,直接在已纳管节点上开 shell(cwd=该机器第一个工作目录)。
+
+    协议与项目终端一致(auth 首帧 / replay / output / exit),复用同一 TerminalManager。
+    服务器本机(id=server)不开放:控制面宿主机 shell 等同于最高权限入口,
+    项目终端已覆盖其所需场景。"""
+    auth = await _terminal_handshake(websocket)
+    if auth is None:
+        return
+    open_workd = getattr(websocket.app.state, "open_workd", None)
+    if open_workd is None or not machine_id.isdigit():
+        await websocket.send_json({"type": "error", "detail": "machine not found"})
+        await websocket.close(code=1008)
+        return
+    node_id = int(machine_id)
     try:
-        await websocket.send_json({"type": "replay", "data": term.replay()})
-        async with anyio.create_task_group() as tg:
-
-            async def _in() -> None:
-                await _term_in_pump(websocket, term)
-                tg.cancel_scope.cancel()
-
-            async def _out() -> None:
-                await _term_out_pump(websocket, term, q)
-                tg.cancel_scope.cancel()
-
-            tg.start_soon(_in)
-            tg.start_soon(_out)
-    finally:
-        term.unsubscribe(q)
+        cwd = open_workd.machine_terminal_cwd(node_id)
+    except NodeNotFound:
+        await websocket.send_json({"type": "error", "detail": "machine not found"})
+        await websocket.close(code=1008)
+        return
+    except MachineUnavailable as exc:
+        await websocket.send_json({
+            "type": "error", "detail": machine_unavailable_http(exc).detail})
+        await websocket.close(code=1008)
+        return
+    except WorkDirsUnavailable as exc:
+        await websocket.send_json({"type": "error", "detail": f"机器尚未上报 work_dirs:{exc}"})
+        await websocket.close(code=1011)
+        return
+    rows, cols = _terminal_size(auth)
+    remote = open_workd.remote
+    try:
+        term = await websocket.app.state.terminals.acquire(
+            _machine_term_key(node_id), cwd, rows, cols,
+            factory=lambda target: remote.terminal(node_id, target))
+    except OpenWorkdError as exc:
+        logging.getLogger(__name__).info(
+            "机器终端打开失败 node=%s: %s", node_id, type(exc).__name__)
+        await websocket.send_json({"type": "error", "detail": "机器无法打开终端"})
+        await websocket.close(code=1011)
+        return
+    await _serve_terminal(websocket, term)
 
 
 def _delivery_items(deliveries) -> list[DeliveryItem]:

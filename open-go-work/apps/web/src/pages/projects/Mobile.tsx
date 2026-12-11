@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { ProjectTerminalButton } from "./ProjectTerminal"
 import { MachineBadge } from "@/components/MachineBadge"
 import { Input } from "@/components/ui/input"
 import type { Project } from "@/lib/projectsApi"
@@ -210,6 +211,7 @@ function ProjectDetailMobile({
           <h2 className="min-w-0 flex-1 break-all text-base font-semibold">{project.name}</h2>
         </div>
         <div className="flex gap-2">
+          <ProjectTerminalButton project={project} size="lg" className="flex-1" />
           {!project.current && (
             <Button
               size="lg"
@@ -223,7 +225,7 @@ function ProjectDetailMobile({
           <Button
             size="lg"
             variant="outline"
-            className={cn("text-destructive hover:border-destructive/50", !project.current && "flex-1")}
+            className="text-destructive hover:border-destructive/50"
             onClick={() => void d.del()}
           >
             <Trash2 className="size-4" strokeWidth={1.75} />

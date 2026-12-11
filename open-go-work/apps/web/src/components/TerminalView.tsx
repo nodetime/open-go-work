@@ -1,6 +1,6 @@
 /** ADR-015 项目终端视图:项目详情内全屏覆盖层。
 
- *  xterm.js ⇄ /ws/terminal/{projectId}(见 lib/terminalApi);
+ *  xterm.js ⇄ /ws/terminal/{projectId} 或 /ws/machine-terminal/{machineId}(见 lib/terminalApi);
  *  断线自动重连(重连重收 replay,画面不断档),bash exit 后 1s 自动回;
  *  移动端底部常用键条(Esc/Tab/Ctrl 组合/方向),可收起。
  */
@@ -10,6 +10,7 @@ import { FitAddon } from "@xterm/addon-fit"
 import "@xterm/xterm/css/xterm.css"
 import { ChevronDown, ChevronUp, TerminalSquare, X } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { terminalPath, terminalTitle, type TerminalTarget } from "@/lib/terminalTarget"
 import { createTerminalSocket, type TerminalSocket, type TermPhase } from "@/lib/terminalApi"
 
 const PHASE_TEXT: Record<TermPhase, string> = {
@@ -32,12 +33,17 @@ const KEY_BAR: { label: string; seq: string; title: string }[] = [
 ]
 
 export function TerminalView({
-  projectId,
+  target,
+  machineName,
   onExit,
 }: {
-  projectId: number
+  target: TerminalTarget
+  /** 机器级终端标题用;项目终端忽略 */
+  machineName?: string
   onExit: () => void
 }) {
+  // 目标按路径归一成字符串:对象每次渲染都是新引用,直接进依赖会反复重连
+  const targetKey = terminalPath(target)
   const hostRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const sockRef = useRef<TerminalSocket | null>(null)
@@ -71,7 +77,7 @@ export function TerminalView({
     termRef.current = term
 
     const sock = createTerminalSocket({
-      projectId,
+      target,
       rows: term.rows, // fit 同步可得,auth 即带真实尺寸
       cols: term.cols,
       onOutput: (data, kind) => {
@@ -105,7 +111,8 @@ export function TerminalView({
       termRef.current = null
       sockRef.current = null
     }
-  }, [projectId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- target 由 targetKey 唯一决定
+  }, [targetKey])
 
   // bash 退出:停一拍让用户看到 exit 状态,再自动回项目页
   useEffect(() => {
@@ -124,7 +131,7 @@ export function TerminalView({
       {/* 顶栏:项目终端 + 连接状态 + 关闭 */}
       <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
         <TerminalSquare className="size-4 text-[#A3C9A8]" />
-        <span className="text-xs font-medium text-[#D8E2DC]">项目 #{projectId} 终端</span>
+        <span className="text-xs font-medium text-[#D8E2DC]">{terminalTitle(target, machineName)}</span>
         {PHASE_TEXT[phase] && (
           <span className="text-[11px] text-amber-300/90">
             {PHASE_TEXT[phase]}

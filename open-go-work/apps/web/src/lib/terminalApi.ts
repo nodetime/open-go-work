@@ -1,4 +1,4 @@
-/** ADR-015 项目终端 WS 客户端(/ws/terminal/{projectId})。
+/** ADR-015 终端 WS 客户端(项目 /ws/terminal/{id};机器级 /ws/machine-terminal/{id})。
  *
  *  协议:首条 auth(key+初始 rows/cols) → 首帧 replay → output 增量;
  *  出站 input/resize/ping;bash 退出收 exit;鉴权/致命错收 error 后关。
@@ -8,11 +8,12 @@
  *  key 走 localStorage,不进 URL 不落日志。
  */
 import { getKey } from "@/lib/api"
+import { terminalPath, type TerminalTarget } from "@/lib/terminalTarget"
 
 export type TermPhase = "dialing" | "up" | "reconnecting" | "closed" | "error"
 
 export interface TerminalSocketOptions {
-  projectId: number
+  target: TerminalTarget
   rows: number // 初始视口尺寸:进 auth(连上即正确设窗,vim/htop 不闪)
   cols: number
   onOutput: (data: string, kind: "replay" | "output") => void
@@ -50,7 +51,7 @@ export function createTerminalSocket(opts: TerminalSocketOptions): TerminalSocke
     if (closedByUser) return
     opts.onPhase(failures === 0 ? "dialing" : "reconnecting")
     const proto = location.protocol === "https:" ? "wss:" : "ws:"
-    const socket = new WebSocket(`${proto}//${location.host}/ws/terminal/${opts.projectId}`)
+    const socket = new WebSocket(`${proto}//${location.host}${terminalPath(opts.target)}`)
     ws = socket
     socket.onopen = () => {
       socket.send(

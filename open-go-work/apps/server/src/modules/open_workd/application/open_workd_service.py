@@ -218,6 +218,20 @@ class OpenWorkdService:
             state = node.state if online else NodeState.stale.value
         return summary, state, online
 
+    def machine_terminal_cwd(self, node_id: int) -> str:
+        """机器级终端的起始目录:该机器第一个工作目录。
+
+        节点只允许在 work_dirs 之内开 PTY,所以起点必须落在白名单里。
+        不存在 -> NodeNotFound;不在线(含吊销)-> MachineUnavailable;
+        还没上报白名单 -> WorkDirsUnavailable。"""
+        summary, state, online = self.get_node_view(node_id)
+        if not online:
+            raise MachineUnavailable(summary.node.name, state, "机器当前不在线,无法打开终端")
+        work_dirs = summary.node.work_dirs
+        if not work_dirs:
+            raise WorkDirsUnavailable(f"node {node_id} has not reported work_dirs")
+        return work_dirs[0]
+
     def latest_assessment(self, node_id: int) -> AssessmentRecord | None:
         return self._store.latest_assessment(node_id)
 
