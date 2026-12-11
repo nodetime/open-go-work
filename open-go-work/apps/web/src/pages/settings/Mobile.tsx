@@ -27,6 +27,7 @@ import {
   signOut,
   useBuildInfo,
   useHubStatus,
+  useProjectTemplates,
   wechatCaption,
   type SettingsSkinProps,
 } from "./shared"
@@ -88,7 +89,7 @@ function HubMobile({ visible, status }: SettingsSkinProps) {
 }
 
 /** 二级页外壳(模型分区除外,它用自己的页头):返回入口 + 标题 + 说明,再一列现有卡片。 */
-function SectionMobile({ leaf, status, onChanged }: SettingsSkinProps & { leaf: SettingsSection }) {
+function SectionMobile({ leaf, status, onChanged, visible }: SettingsSkinProps & { leaf: SettingsSection }) {
   const meta = SETTINGS_SECTIONS.find((s) => s.key === leaf)!
   const running = status?.state === "running"
   return (
@@ -145,6 +146,8 @@ function SectionMobile({ leaf, status, onChanged }: SettingsSkinProps & { leaf: 
             <BuildCard />
           </>
         )}
+
+        {leaf === "templates" && <TemplatesCardMobile visible={visible} />}
 
         {leaf === "tenants" && <TenantsPage embedded />}
 
@@ -227,5 +230,50 @@ function BuildRow({
         {value ?? "…"}
       </span>
     </div>
+  )
+}
+
+/** 项目模板(移动版):正文编辑 + 保存;多模板时顶上一排胶囊切换。 */
+function TemplatesCardMobile({ visible }: { visible: boolean }) {
+  const t = useProjectTemplates(visible)
+  return (
+    <section className="rounded-lg border border-border bg-card p-4">
+      <div className="text-sm font-medium">项目模板</div>
+      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+        新建项目按模板播种;{"{name}"} 是项目名占位符,保存即生效。
+      </p>
+      {t.list.length > 1 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {t.list.map((x) => (
+            <button
+              key={x.id}
+              onClick={() => t.pick(x.id)}
+              className={
+                "rounded-full px-3 py-1 font-mono text-[11px] transition-colors " +
+                (x.id === t.current
+                  ? "bg-primary/10 text-primary"
+                  : "bg-muted text-muted-foreground")
+              }
+            >
+              {x.id}
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        className="mt-2 h-[50vh] w-full resize-y rounded-md border border-input bg-background p-3 font-mono text-[12px] leading-relaxed outline-none focus:border-primary/50"
+        spellCheck={false}
+        value={t.body}
+        onChange={(e) => t.setBody(e.target.value)}
+      />
+      <button
+        onClick={() => void t.save()}
+        disabled={t.busy || !t.current}
+        className="mt-2 h-10 w-full rounded-md bg-primary text-[14px] font-medium text-primary-foreground disabled:opacity-50"
+      >
+        保存模板
+      </button>
+      {t.msg && <p className="mt-1.5 text-xs text-muted-foreground">{t.msg}</p>}
+    </section>
   )
 }

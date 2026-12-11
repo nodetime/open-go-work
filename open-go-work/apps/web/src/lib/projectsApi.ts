@@ -164,3 +164,44 @@ export async function deleteObservability(
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
   return (await res.json()) as ObservabilityState
 }
+
+// ---- 项目模板(2026-12-11 文件化:控制面是真源,更新不动代码) ----
+export interface ProjectTemplate {
+  id: string
+  body: string
+}
+
+export interface TemplateSaveResult {
+  ok: boolean
+  id: string
+  has_placeholder: boolean
+  preview: string
+}
+
+export function fetchProjectTemplates(): Promise<{ templates: ProjectTemplate[] }> {
+  return getJson<{ templates: ProjectTemplate[] }>("/api/project-templates")
+}
+
+export async function saveProjectTemplate(
+  id: string,
+  body: string,
+): Promise<TemplateSaveResult> {
+  const res = await fetch(`/api/project-templates/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "X-Admin-Key": getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({ body }),
+  })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
+  return (await res.json()) as TemplateSaveResult
+}
+
+/** 刷新项目模板:三流目录补齐 + AGENTS.md 覆盖重推(远端机器须在线)。 */
+export async function reseedProjectTemplate(projectId: number): Promise<{
+  ok: boolean
+  template: string
+}> {
+  const res = await post(`/api/projects/${projectId}/reseed-template`)
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
+  return (await res.json()) as { ok: boolean; template: string }
+}

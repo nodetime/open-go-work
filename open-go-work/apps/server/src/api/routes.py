@@ -104,6 +104,9 @@ from api.schemas import (
     UsageResponse,
     UsageRow,
 )
+from api.schemas import (
+    BaseModel as _SchemaModel,
+)
 from api.state import state  # 类型化服务定位器(12-05)
 from application.file_access import ThreadedFileBrowser
 from application.plan_service import PlanService, plan_owner
@@ -1204,6 +1207,90 @@ async def project_delete(request: Request, project_id: int) -> dict:
     return {"ok": True, "deleted": {
         "project": project.name, "sessions": len(lines),
         "workspace_recycled_to": recycled_to, "remote_removed": remote_removed}}
+
+
+# ---- 项目模板(2026-12-11 文件化:控制面是真源,更新模板不动代码) -------
+@router.get("/api/project-templates")
+async def project_templates_list(request: Request) -> dict:
+    """模板清单(含正文):管理台编辑用。default 缺文件时自愈落出厂默认。"""
+    _admin(request)
+    assets = _assets(request)
+    return {"templates": [
+        {"id": tid, "body": assets.read_template(tid)} for tid in assets.list_templates()
+    ]}
+
+
+def _assets(request: Request):
+    """模板能力口(ProjectAssets 协议,装配层注入):api 层不碰 infrastructure。"""
+    assets = getattr(request.app.state, "project_assets", None)
+    if assets is None:
+        raise HTTPException(503, "项目资产能力未装配")
+    return assets
+
+
+class TemplateBody(_SchemaModel):
+    body: str
+
+
+@router.put("/api/project-templates/{template_id}")
+async def project_template_save(
+    request: Request, template_id: str, body: TemplateBody
+) -> dict:
+    """保存模板正文。{name} 是项目名占位符;含其它花括号不拦(replace 语义)。"""
+    _admin(request)
+    assets = _assets(request)
+    if not assets.valid_template_id(template_id):
+        raise HTTPException(400, "模板 id 只允许小写字母/数字/连字符")
+    if not body.body.strip():
+        raise HTTPException(422, "模板正文不能为空")
+    try:
+        assets.save_template(template_id, body.body)
+    except OSError as exc:
+        raise HTTPException(500, f"模板写入失败:{exc}") from exc
+    return {"ok": True, "id": template_id, "new": template_id != "default",
+            "has_placeholder": "{name}" in body.body,
+            "preview": assets.read_template(template_id).replace("{name}", "某项目")[:200]}
+
+
+@router.post("/api/projects/{project_id}/reseed-template")
+async def project_reseed_template(
+    request: Request, project_id: int, template_id: str = "default"
+) -> dict:
+    """刷新项目模板:三流目录补齐 + AGENTS.md 覆盖重推当前模板。
+
+    覆盖语义(用户点单「刷新模板所属的部分」):AGENTS.md 会被重写,
+    CC/用户改过的正文会丢——前端必须强确认。本地直写;远端经节点
+    fs.write overwrite,机器必须在线,失败即报。"""
+    _admin(request)
+    assets = _assets(request)
+    if not assets.valid_template_id(template_id):
+        raise HTTPException(400, "模板 id 不合法")
+    try:
+        assets.read_template(template_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"模板 {template_id} 不存在") from None
+    project = next(
+        (p for p in state(request).projects.list_all() if p.id == project_id), None)
+    if project is None:
+        raise HTTPException(404, f"项目 {project_id} 不存在")
+    name = project.name
+    if project.node_id is not None:
+        open_workd = getattr(request.app.state, "open_workd", None)
+        if open_workd is None:
+            raise HTTPException(503, "open-workd 能力未装配")
+        try:
+            await open_workd.reseed_project_layout(
+                project.node_id, project.cwd or "", name, template_id)
+        except NodeOffline as exc:
+            raise HTTPException(409, f"{exc} 刷新远端模板需要机器在线") from exc
+        except (WorkDirsUnavailable, CwdNotAllowed) as exc:
+            raise HTTPException(422, f"工作目录不在机器白名单内:{exc}") from exc
+        except Exception as exc:
+            raise HTTPException(502, f"刷新远端模板失败:{exc}") from exc
+    else:
+        assets.reseed_local(project.cwd or "", name, template_id)
+    return {"ok": True, "template": template_id, "agent_md": "overwritten",
+            "dirs": ["uploads", "deliver", "tmp", "repos"]}
 
 
 def _observability_state(request: Request, project, available: bool) -> dict:

@@ -3,6 +3,7 @@
  *  首页实时状态数据口、构建指纹数据口与页脚时间戳;两版 UI 只做渲染,禁止复制逻辑。 */
 import { useEffect, useState } from "react"
 import { fetchBuildInfo, logout, type BuildInfo, type StatusResponse } from "@/lib/api"
+import { fetchProjectTemplates, saveProjectTemplate } from "@/lib/projectsApi"
 import { fetchModels, type ModelsResponse } from "@/lib/modelsApi"
 import { accountHubStatus, modelHubStatus, type HubDot } from "@/lib/hubStatus"
 import type { ModelsTab, SettingsLeaf, SettingsRoute, SettingsSection } from "@/lib/navViews"
@@ -106,4 +107,60 @@ export function useBuildInfo(): BuildInfo | null {
     fetchBuildInfo().then(setInfo).catch(() => setInfo(null))
   }, [])
   return info
+}
+
+/** 项目模板编辑逻辑(2026-12-11 文件化):拉清单/选模板/保存。
+ *  {name} 是项目名占位符;保存即生效——之后的新建与刷新都用新模板。 */
+export function useProjectTemplates(visible: boolean) {
+  const [list, setList] = useState<{ id: string; body: string }[]>([])
+  const [current, setCurrent] = useState("")
+  const [body, setBody] = useState("")
+  const [msg, setMsg] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!visible || list.length) return
+    let alive = true
+    fetchProjectTemplates()
+      .then((r) => {
+        if (!alive) return
+        setList(r.templates)
+        const first = r.templates[0]
+        if (first) {
+          setCurrent(first.id)
+          setBody(first.body)
+        }
+      })
+      .catch(() => alive && setMsg("模板加载失败"))
+    return () => {
+      alive = false
+    }
+  }, [visible, list.length])
+
+  function pick(id: string) {
+    setCurrent(id)
+    setBody(list.find((t) => t.id === id)?.body ?? "")
+    setMsg("")
+  }
+
+  async function save() {
+    if (!current || busy) return
+    setBusy(true)
+    setMsg("保存中…")
+    try {
+      const r = await saveProjectTemplate(current, body)
+      setMsg(
+        r.has_placeholder
+          ? `已保存(${new Date().toLocaleTimeString()})`
+          : "已保存,但正文缺 {name} 占位符——项目名不会被代入",
+      )
+      setList((xs) => xs.map((t) => (t.id === current ? { ...t, body } : t)))
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "保存失败")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return { list, current, pick, body, setBody, msg, busy, save }
 }

@@ -395,6 +395,8 @@ async def lifespan(app: FastAPI):
     # 存量项目永远补不上 hooks 注入与新布局
     app.state.seed_layout = (
         project_assets.seed_layout if project_assets else None)
+    # 模板管理(ProjectAssets 协议):项目模板三端点与本地刷新走这里
+    app.state.project_assets = project_assets
 
     # 定时任务:库真源 + APScheduler 随服务起停;执行走同一 ClaudeRunner
     schedule_store = SqliteScheduleStore(

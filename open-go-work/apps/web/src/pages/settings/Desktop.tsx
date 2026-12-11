@@ -25,6 +25,7 @@ import {
   signOut,
   useBuildInfo,
   useHubStatus,
+  useProjectTemplates,
   wechatCaption,
   type SettingsSkinProps,
 } from "./shared"
@@ -90,7 +91,7 @@ function HubDesktop({ visible, status }: SettingsSkinProps) {
 }
 
 /** 二级页外壳(模型分区除外,它用自己的页头):面包屑 + 标题 + 说明,再一列现有卡片。 */
-function SectionDesktop({ leaf, status, onChanged }: SettingsSkinProps & { leaf: SettingsSection }) {
+function SectionDesktop({ leaf, status, onChanged, visible }: SettingsSkinProps & { leaf: SettingsSection }) {
   const meta = SETTINGS_SECTIONS.find((s) => s.key === leaf)!
   const running = status?.state === "running"
   return (
@@ -146,6 +147,8 @@ function SectionDesktop({ leaf, status, onChanged }: SettingsSkinProps & { leaf:
           </>
         )}
 
+        {leaf === "templates" && <TemplatesCard visible={visible} />}
+
         {leaf === "tenants" && <TenantsPage embedded />}
 
         {leaf === "mcp" && <McpCard />}
@@ -195,6 +198,50 @@ function BuildCard() {
       <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground/80">
         报障时附上 commit 值即可精确定位版本
       </p>
+    </section>
+  )
+}
+
+/** 项目模板(桌面版):列表切换 + 正文编辑 + 保存。 */
+function TemplatesCard({ visible }: { visible: boolean }) {
+  const t = useProjectTemplates(visible)
+  return (
+    <section className="rounded-lg border border-border bg-card p-4">
+      <div className="text-sm font-medium">项目模板</div>
+      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+        新建项目按模板播种 AGENTS.md 与三流目录;{"{name}"} 是项目名占位符。
+        保存即生效——之后的新建与「刷新模板」都用新正文,已有项目在项目详情页点刷新即对齐。
+      </p>
+      {t.list.length > 1 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {t.list.map((x) => (
+            <button
+              key={x.id}
+              onClick={() => t.pick(x.id)}
+              className={
+                "rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors " +
+                (x.id === t.current
+                  ? "bg-primary/10 text-primary"
+                  : "bg-muted text-muted-foreground hover:text-foreground")
+              }
+            >
+              {x.id}
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        className="mt-2 h-[46vh] w-full resize-y rounded-md border border-input bg-background p-3 font-mono text-[12px] leading-relaxed outline-none focus:border-primary/50"
+        spellCheck={false}
+        value={t.body}
+        onChange={(e) => t.setBody(e.target.value)}
+      />
+      <div className="mt-2 flex items-center gap-3">
+        <Button size="sm" onClick={() => void t.save()} disabled={t.busy || !t.current}>
+          保存模板
+        </Button>
+        {t.msg && <span className="text-xs text-muted-foreground">{t.msg}</span>}
+      </div>
     </section>
   )
 }

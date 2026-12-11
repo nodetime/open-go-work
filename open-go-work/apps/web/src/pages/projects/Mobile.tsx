@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input"
 import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { cn } from "@/lib/utils"
-import { ChevronLeft, Pencil, Plus, Trash2, X } from "lucide-react"
+import { ChevronLeft, FileClock, Pencil, Plus, Trash2, X } from "lucide-react"
 import {
   useGitImportForm,
   useNewProjectForm,
@@ -225,6 +225,16 @@ function ProjectDetailMobile({
           <Button
             size="lg"
             variant="outline"
+            className="flex-1"
+            title="按当前模板重写 AGENTS.md 并补齐三流目录"
+            onClick={() => void d.reseed()}
+          >
+            <FileClock className="size-4" strokeWidth={1.75} />
+            刷新模板
+          </Button>
+          <Button
+            size="lg"
+            variant="outline"
             className="text-destructive hover:border-destructive/50"
             onClick={() => void d.del()}
           >
@@ -232,7 +242,9 @@ function ProjectDetailMobile({
             删除
           </Button>
         </div>
-        {d.delMsg && <p className="break-all text-xs text-muted-foreground">{d.delMsg}</p>}
+        {(d.delMsg || d.seedMsg) && (
+          <p className="break-all text-xs text-muted-foreground">{d.delMsg || d.seedMsg}</p>
+        )}
         <dl className="space-y-2 border-t border-border/70 pt-2.5 text-[12px]">
           <div className="flex gap-2">
             <dt className="w-16 shrink-0 text-muted-foreground">工作区</dt>

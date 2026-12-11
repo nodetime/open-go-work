@@ -91,6 +91,7 @@ METHOD_FS_MKDIR: Final = "fs.mkdir"
 METHOD_FS_REMOVE: Final = "fs.remove"
 METHOD_FS_WRITE: Final = "fs.write"
 FS_WRITE_CREATE: Final = "create"  # O_EXCL:已存在即拒,播种不覆盖用户文件
+FS_WRITE_OVERWRITE: Final = "overwrite"  # 刷新模板:强制对齐当前模板
 AGENTS_FILE: Final = "AGENTS.md"
 _WINDOWS_DRIVE_PATH: Final = re.compile(r"^[A-Za-z]:[\\/]")
 METHOD_GOV_CONFIGURE: Final = "gov.configure"
@@ -526,8 +527,15 @@ class OpenWorkdService:
         await self._seed_remote_layout(node_id, normalized, name)
         return normalized
 
-    async def _seed_remote_layout(self, node_id: int, root: str, name: str) -> None:
-        """三流目录 + AGENTS.md;逐项尽力而为,AGENTS.md 已存在(EEXIST)属正常幂等。"""
+    async def _seed_remote_layout(
+        self, node_id: int, root: str, name: str, *,
+        overwrite: bool = False, template_id: str = "default",
+    ) -> None:
+        """三流目录 + AGENTS.md;逐项尽力而为,AGENTS.md 已存在(EEXIST)属正常幂等。
+
+        overwrite=True 是刷新语义(2026-12-11 模板文件化配套):AGENTS.md
+        强制对齐当前模板——调用方须先取得用户确认,CC/用户改过的正文会丢。
+        """
         path_mod: Any = ntpath if _WINDOWS_DRIVE_PATH.match(root) else posixpath
         for sub in LAYOUT_DIRS:
             target = path_mod.join(root, sub)
@@ -537,18 +545,35 @@ class OpenWorkdService:
             except Exception:
                 _service_log.warning(
                     "seed layout: mkdir %s failed on node %s", target, node_id, exc_info=True)
-        body = render_agents_md(name, path_mod.basename(root)).encode("utf-8")
+        body = render_agents_md(name, path_mod.basename(root), template_id).encode("utf-8")
+        mode = FS_WRITE_OVERWRITE if overwrite else FS_WRITE_CREATE
         try:
             await self.registry.request(
                 node_id, METHOD_FS_WRITE,
                 {"path": path_mod.join(root, AGENTS_FILE),
                  "data_base64": base64.b64encode(body).decode("ascii"),
-                 "mode": FS_WRITE_CREATE},
+                 "mode": mode},
                 MKDIR_TIMEOUT_SECONDS)
         except Exception:
+            if overwrite:
+                raise  # 刷新是用户显式动作:失败要报,不能静默
             _service_log.info(
                 "seed layout: AGENTS.md not written on node %s (exists or failed)",
                 node_id, exc_info=True)
+
+    async def reseed_project_layout(
+        self, node_id: int, cwd: str, name: str, template_id: str = "default"
+    ) -> str:
+        """刷新远端项目的模板:三流目录补齐 + AGENTS.md 覆盖重推当前模板。
+
+        与创建时播种的差异——失败必须报(用户显式动作),机器离线抛
+        NodeOffline;路径仍走白名单硬闸。返回规范化 cwd。"""
+        normalized = self.validate_project_placement(node_id, cwd)
+        if not self.registry.is_online(node_id):
+            raise NodeOffline(f"node {node_id} is offline")
+        await self._seed_remote_layout(
+            node_id, normalized, name, overwrite=True, template_id=template_id)
+        return normalized
 
     async def update_node(
         self,

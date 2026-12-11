@@ -15,7 +15,11 @@ from sqlalchemy import text
 
 from infrastructure.db import make_engine
 from modules.open_workd.application.open_workd_service import OpenWorkdService
-from modules.open_workd.domain.node import CwdNotAllowed, WorkDirsUnavailable
+from modules.open_workd.domain.node import (
+    CwdNotAllowed,
+    NodeOffline,
+    WorkDirsUnavailable,
+)
 from modules.open_workd.infrastructure.open_workd_store import SqliteOpenWorkdStore
 
 
@@ -137,3 +141,22 @@ async def test_windows节点_子目录用反斜杠拼(tmp_path: Path) -> None:
     await service.ensure_project_dir(3, r"C:\work\shop", name="s")
     mkdirs = [p["path"] for _, m, p in registry.requests if m == "fs.mkdir"]
     assert r"C:\work\shop\uploads" in mkdirs
+
+
+# ------------------------------------------------- 刷新模板(overwrite 语义)
+async def test_刷新模板_AGENTS覆盖写目录补齐(tmp_path: Path) -> None:
+    service, registry = make_service(tmp_path)
+    normalized = await service.reseed_project_layout(1, "/root/workspace/shop", "商店")
+    assert normalized == "/root/workspace/shop"
+    writes = [p for _, m, p in registry.requests if m == "fs.write"]
+    assert len(writes) == 1
+    assert writes[0]["mode"] == "overwrite"  # 刷新=强制对齐,区别于创建时的 create
+    assert writes[0]["path"] == "/root/workspace/shop/AGENTS.md"
+    mkdirs = [p["path"] for _, m, p in registry.requests if m == "fs.mkdir"]
+    assert f"/root/workspace/shop/{('deliver')}" in mkdirs
+
+
+async def test_刷新模板_离线拒绝(tmp_path: Path) -> None:
+    service, _registry = make_service(tmp_path, online=False)
+    with pytest.raises(NodeOffline):
+        await service.reseed_project_layout(1, "/root/workspace/shop", "s")

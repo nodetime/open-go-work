@@ -85,10 +85,10 @@ test("savedViewPath:存量 models/tenants 直接落各自二级页;其余同 sav
   assert.equal(savedViewPath("garbage"), "/projects")
 })
 
-test("SETTINGS_SECTIONS:六行顺序固定(租户打头)、网址与分区一一对应、每行有图标", () => {
+test("SETTINGS_SECTIONS:七行顺序固定(租户打头)、网址与分区一一对应、每行有图标", () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.key),
-    ["tenants", "models", "account", "runtime", "mcp", "storage"],
+    ["tenants", "models", "account", "runtime", "templates", "mcp", "storage"],
   )
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.path),
@@ -97,13 +97,14 @@ test("SETTINGS_SECTIONS:六行顺序固定(租户打头)、网址与分区一一
       "/settings/models",
       "/settings/account",
       "/settings/runtime",
+      "/settings/templates",
       "/settings/mcp",
       "/settings/storage",
     ],
   )
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.title),
-    ["租户", "模型", "账号与通道", "运行环境", "MCP", "存储与备份"],
+    ["租户", "模型", "账号与通道", "运行环境", "项目模板", "MCP", "存储与备份"],
   )
   for (const s of SETTINGS_SECTIONS) {
     // lucide 图标是 forwardRef 对象(不是函数):认 React 的 forward_ref 标记才算「有图标」

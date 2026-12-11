@@ -6,7 +6,7 @@ import { MachineBadge } from "@/components/MachineBadge"
 import { ProjectTerminalButton } from "./ProjectTerminal"
 import { projectLock, REMOTE_UNSUPPORTED_TEXT } from "@/lib/machines"
 import { cn } from "@/lib/utils"
-import { Pencil, Plus, Trash2, X } from "lucide-react"
+import { FileClock, Pencil, Plus, Trash2, X } from "lucide-react"
 import {
   useGitImportForm,
   useNewProjectForm,
@@ -193,6 +193,17 @@ export function ProjectDetail({
             </span>
           )}
           <ProjectTerminalButton project={project} className="ml-auto h-7 text-xs" />
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs"
+            title="按当前模板重写 AGENTS.md 并补齐三流目录"
+            onClick={() => void d.reseed()}
+          >
+            <FileClock className="size-3.5" strokeWidth={1.75} />
+            刷新模板
+          </Button>
+          {d.seedMsg && <span className="text-xs text-muted-foreground">{d.seedMsg}</span>}
           {!project.current && (
             <Button
               size="sm"

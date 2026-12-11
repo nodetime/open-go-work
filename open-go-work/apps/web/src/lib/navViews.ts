@@ -11,6 +11,7 @@ import {
   DatabaseBackup,
   Globe,
   IdCard,
+  LayoutTemplate,
   MessageSquareText,
   Package,
   Plug,
@@ -91,7 +92,14 @@ export function viewFromPath(pathname: string): View | null {
 
 /** 设置的六个分区;顺序即目录顺序(固定,见 SETTINGS_SECTIONS)。
  *  IA 八:租户打头——「管理与设置」的管理域,平台管理员视角。 */
-export type SettingsSection = "tenants" | "models" | "account" | "runtime" | "mcp" | "storage"
+export type SettingsSection =
+  | "tenants"
+  | "models"
+  | "account"
+  | "runtime"
+  | "templates"
+  | "mcp"
+  | "storage"
 
 /** 模型分区的两个标签页。键名沿用模型页既有 tab 标识:"models" = 目录。 */
 export type ModelsTab = "models" | "usage"
@@ -112,6 +120,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   { key: "models", title: "模型", blurb: "云端智能体用哪些模型,以及 token 用量", path: "/settings/models", icon: Cpu },
   { key: "account", title: "账号与通道", blurb: "微信通道、控制台登录、服务端凭证", path: "/settings/account", icon: IdCard },
   { key: "runtime", title: "运行环境", blurb: "Claude Code 版本、浏览器自动化、构建信息", path: "/settings/runtime", icon: Terminal },
+  { key: "templates", title: "项目模板", blurb: "新建项目播种的契约与布局,改完可刷新到已有项目", path: "/settings/templates", icon: LayoutTemplate },
   { key: "mcp", title: "MCP", blurb: "云端智能体 ↔ 平台的能力通道", path: "/settings/mcp", icon: Plug },
   { key: "storage", title: "存储与备份", blurb: "分享存储、技能资产备份", path: "/settings/storage", icon: DatabaseBackup },
 ]

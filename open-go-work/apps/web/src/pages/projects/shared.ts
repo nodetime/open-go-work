@@ -11,6 +11,7 @@ import {
   deleteObservability,
   deleteProject,
   fetchObservability,
+  reseedProjectTemplate,
   fetchPlanDir,
   savePlanDir,
   selectProject,
@@ -221,6 +222,23 @@ export function useProjectDetail(project: Project, onChanged: () => void) {
     }
   }
 
+  // 刷新模板:覆盖重推 AGENTS.md(强确认——CC/用户改过的正文会丢)
+  const [seedMsg, setSeedMsg] = useState("")
+  async function reseed() {
+    if (
+      !window.confirm(
+        `刷新项目模板「${project.name}」?\nAGENTS.md 会被当前模板覆盖重写(数字员工改过的内容会丢),三流目录补齐缺失项。远端项目需要机器在线。`)
+    )
+      return
+    setSeedMsg("刷新中…")
+    try {
+      await reseedProjectTemplate(project.id)
+      setSeedMsg(`已按模板重写(${new Date().toLocaleTimeString()})`)
+    } catch (e) {
+      setSeedMsg(e instanceof Error ? e.message : "刷新失败")
+    }
+  }
+
   /** 设为当前项目:切换 CC 会话归属。 */
   async function setAsCurrent() {
     await selectProject(project.id, project.sender)
@@ -264,6 +282,8 @@ export function useProjectDetail(project: Project, onChanged: () => void) {
     records,
     usage,
     delMsg,
+    seedMsg,
+    reseed,
     planDir,
     planFallback,
     planEditing,

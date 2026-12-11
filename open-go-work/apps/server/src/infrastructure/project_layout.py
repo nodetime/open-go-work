@@ -14,12 +14,19 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
 from domain.timeutil import now_utc, to_display
 
 LAYOUT_DIRS = ("uploads", "deliver", "tmp", "repos")
+
+# ---- 项目模板(2026-12-11 文件化:控制面是真源,更新模板不再动代码) ----
+# 模板目录随 data/ 走(备份/换机天然带上);出厂默认只在文件缺失时落一份。
+# 渲染用 replace 而非 str.format:模板是用户可编辑文本,含 { } 的代码示例
+# 不能炸渲染。
+NAME_PLACEHOLDER = "{name}"
 
 # Workflow 外化 hook(ADR-003 二期):PostToolUse(Workflow/Agent)→ 唤醒服务
 # watcher。单源模式:本体在平台目录(只读),各项目 .claude/hooks/ 放符号
@@ -52,12 +59,67 @@ _AGENTS_TEMPLATE = """# {name}
 (写给数字员工的规矩,按需补充)
 """
 
+# 模板 id 白名单:目录名成分(防路径穿越),新模板加这里
+_TEMPLATE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+DEFAULT_TEMPLATE_ID = "default"
 
-def render_agents_md(name: str, fallback: str = "") -> str:
-    """项目契约正文。项目名压成单行:多行名可向 AGENTS.md(CC 的指令上下文)
-    注入伪造段落,注入面必须封死。本地播种与远端播种共用,模板单源。"""
+
+def templates_root() -> Path:
+    """模板根:apps/server/data/templates/projects/。
+
+    OGW_TEMPLATES_ROOT 环境变量可覆盖(测试隔离/自定义位置)。"""
+    env = os.environ.get("OGW_TEMPLATES_ROOT")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parents[2] / "data" / "templates" / "projects"
+
+
+def valid_template_id(template_id: str) -> bool:
+    return bool(_TEMPLATE_ID_RE.match(template_id))
+
+
+def template_file(template_id: str) -> Path:
+    return templates_root() / template_id / "AGENTS.md"
+
+
+def read_template(template_id: str = DEFAULT_TEMPLATE_ID) -> str:
+    """读模板正文;default 缺文件时返回出厂默认(纯读不落盘——渲染路径
+    不能写仓库目录;落盘归 list/write 管理面)。"""
+    path = template_file(template_id)
+    if path.exists():
+        return path.read_text(encoding="utf-8")
+    if template_id == DEFAULT_TEMPLATE_ID:
+        return _AGENTS_TEMPLATE
+    raise FileNotFoundError(f"project template not found: {template_id}")
+
+
+def write_template(template_id: str, body: str) -> None:
+    path = template_file(template_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+
+
+def list_template_ids() -> list[str]:
+    """已有模板目录扫描,default 恒在(缺则自愈落默认)。"""
+    root = templates_root()
+    ids = sorted(
+        p.parent.name for p in root.glob("*/AGENTS.md") if valid_template_id(p.parent.name)
+    )
+    if DEFAULT_TEMPLATE_ID not in ids:
+        write_template(DEFAULT_TEMPLATE_ID, _AGENTS_TEMPLATE)
+        ids = sorted([*ids, DEFAULT_TEMPLATE_ID])
+    return ids
+
+
+def render_agents_md(
+    name: str, fallback: str = "", template_id: str = DEFAULT_TEMPLATE_ID
+) -> str:
+    """项目契约正文 = 模板文件 + 项目名替换。
+
+    项目名压成单行:多行名可向 AGENTS.md(CC 的指令上下文)注入伪造
+    段落,注入面必须封死。replace 语义:模板里的 { } 原样保留。"""
     safe_name = " ".join((name or fallback).split())
-    return _AGENTS_TEMPLATE.format(name=safe_name)
+    return read_template(template_id).replace(NAME_PLACEHOLDER, safe_name)
 
 
 def seed_project_layout(root: Path, name: str = "") -> None:
@@ -120,6 +182,31 @@ class ProjectAssetManager:
 
     def seed_layout(self, cwd: str, name: str) -> None:
         seed_project_layout(Path(cwd), name)
+
+    # ---- 模板管理(ProjectAssets 协议):api 层只认这里,不直碰模块函数 ----
+    def list_templates(self) -> list[str]:
+        return list_template_ids()
+
+    def read_template(self, template_id: str) -> str:
+        return read_template(template_id)
+
+    def save_template(self, template_id: str, body: str) -> None:
+        if not valid_template_id(template_id):
+            raise ValueError(f"非法模板 id:{template_id}")
+        write_template(template_id, body)
+
+    def valid_template_id(self, template_id: str) -> bool:
+        return valid_template_id(template_id)
+
+    def reseed_local(self, cwd: str, name: str, template_id: str) -> str:
+        """本地项目刷新:三流补齐 + AGENTS.md 按模板覆盖重写,返回正文。"""
+        root = Path(cwd)
+        root.mkdir(parents=True, exist_ok=True)
+        for d in LAYOUT_DIRS:
+            (root / d).mkdir(exist_ok=True)
+        body = render_agents_md(name, root.name, template_id)
+        (root / "AGENTS.md").write_text(body, encoding="utf-8")
+        return body
 
     def adopt_uploads(self, cwd: str, paths) -> tuple[str, ...]:
         """暂存区路径搬入项目 uploads/(秒级时间戳_原名,移动语义)。
