@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import type { IPty } from "node-pty";
 import type { z } from "zod";
 import {
@@ -24,6 +24,19 @@ const TERM_NAME = "xterm-256color";
 const POSIX_LOGIN_FLAG = "-l";
 const POSIX_FALLBACK_SHELL = "/bin/sh";
 const WINDOWS_FALLBACK_SHELL = "powershell.exe";
+// /bin/sh 在 Debian/Ubuntu 上是 dash:无 readline,TAB 补全/历史编辑全没有,
+// 终端体验直坠。守护进程(systemd)环境通常没有 $SHELL,不能只依赖它。
+const POSIX_SHELL_CANDIDATES = ["/bin/bash", "/usr/bin/bash"];
+
+/** 终端用哪个 shell:SHELL 环境变量(部署时可显式指定)> bash 探测 > sh 兜底。 */
+export function resolvePosixShell(
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (path: string) => boolean = existsSync,
+): string {
+  const configured = env.SHELL;
+  if (configured && exists(configured)) return configured;
+  return POSIX_SHELL_CANDIDATES.find(exists) ?? POSIX_FALLBACK_SHELL;
+}
 // node-pty reports a killing signal as a number; the wire format has only `code`, so use the shell convention.
 const SIGNAL_EXIT_BASE = 128;
 
@@ -68,7 +81,9 @@ export class PtyManager {
     // Loaded on demand: a missing native build must fail pty.open, not take the whole daemon down at startup.
     const nodePty = await import("node-pty");
     const windows = process.platform === "win32";
-    const shell = windows ? (process.env.ComSpec ?? WINDOWS_FALLBACK_SHELL) : (process.env.SHELL ?? POSIX_FALLBACK_SHELL);
+    const shell = windows
+      ? (process.env.ComSpec ?? WINDOWS_FALLBACK_SHELL)
+      : resolvePosixShell();
     let pty: IPty;
     try {
       pty = nodePty.spawn(shell, windows ? [] : [POSIX_LOGIN_FLAG], {
