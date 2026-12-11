@@ -1,9 +1,9 @@
-"""e020:open_workd 节点注册三表(open_workd_node / open_workd_enroll_token / open_workd_assessment)。
+"""e022:open_workd 节点注册三表(open_workd_node / open_workd_enroll_token / open_workd_assessment)。
 
 控制面接管远端 open-workd 节点:启动令牌(只存哈希)一次性换取节点身份,
 接管评估逐次留档。
 
-Revision ID: e020
+Revision ID: e022
 Revises: e019
 Create Date: 2026-12-10
 """
@@ -11,7 +11,10 @@ Create Date: 2026-12-10
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "e020"
+revision: str = "e022"
+# 云端主干已占用 e020_multitenant_base、e021_project_slug:本分支的迁移编号顺延到 e022 起。
+# 合并主干之前主干的这两个迁移还不在本分支里,父版本暂指 e019;合并时把它改成 "e021"
+# (只此一处),否则会出现两个 head。
 down_revision: str | None = "e019"
 branch_labels: str | None = None
 depends_on: str | None = None

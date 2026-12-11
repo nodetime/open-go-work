@@ -1,4 +1,4 @@
-"""e021:机器与项目模型——节点加标签/模型来源/工作目录白名单,项目加归属节点。
+"""e023:机器与项目模型——节点加标签/模型来源/工作目录白名单,项目加归属节点。
 
 - open_workd_node.label:local|remote,接入时由用户选,详情页可改
 - open_workd_node.model_source:gateway|subscription(D15)
@@ -6,16 +6,16 @@
   使控制面在节点离线时也能校验远端项目 cwd
 - project.node_id:归属节点,空 = 服务器(现有项目全部保持为空)
 
-Revision ID: e021
-Revises: e020
+Revision ID: e023
+Revises: e022
 Create Date: 2026-12-10
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "e021"
-down_revision: str | None = "e020"
+revision: str = "e023"
+down_revision: str | None = "e022"
 branch_labels: str | None = None
 depends_on: str | None = None
 
@@ -44,7 +44,7 @@ def upgrade() -> None:
         if "work_dirs_json" not in node_columns:
             batch.add_column(sa.Column("work_dirs_json", sa.Text(), nullable=True))
     project_columns = _columns("project")
-    # project 表不存在(只回放到 e020 的空库)时无可迁移,留给 create_all
+    # project 表不存在(只回放到 e022 的空库)时无可迁移,留给 create_all
     if project_columns and "node_id" not in project_columns:
         with op.batch_alter_table("project") as batch:
             batch.add_column(sa.Column("node_id", sa.Integer(), nullable=True))

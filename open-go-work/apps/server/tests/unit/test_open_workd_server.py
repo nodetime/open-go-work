@@ -970,7 +970,7 @@ def test_should_create_open_workd_tables_when_alembic_upgrades_to_e020(
     cfg = Config(str(SERVER_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(SERVER_ROOT / "migrations"))
     # 存量库由 create_all + stamp 到 e019 起步(基线迁移不可在已有表上重放),
-    # 这里从 e019 升到 head,只验 e020 本身
+    # 这里从 e019 升到 head,只验 e022 本身
     command.stamp(cfg, "e019")
     command.upgrade(cfg, "head")
     tables = set(sa.inspect(sa.create_engine(f"sqlite:///{db}")).get_table_names())

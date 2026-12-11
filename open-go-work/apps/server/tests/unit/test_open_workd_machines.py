@@ -1,4 +1,4 @@
-"""机器与项目模型:可用性规则、机器接口、项目绑定节点、迁移 e021。"""
+"""机器与项目模型:可用性规则、机器接口、项目绑定节点、迁移 e023。"""
 from __future__ import annotations
 
 import sqlite3
@@ -451,7 +451,7 @@ def test_should_return_409_when_binding_revoked_node(env: Env) -> None:
         env, "r1", node_id=node.node_id, cwd=f"{WORK_DIR}/r1").status_code == 409
 
 
-# ------------------------------------------------------------ 迁移 e021
+# ------------------------------------------------------------ 迁移 e023
 def alembic_cfg(db: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
     monkeypatch.setenv("OGW_DB_PATH", str(db))
     cfg = Config(str(SERVER_ROOT / "alembic.ini"))
@@ -489,7 +489,7 @@ def test_should_add_columns_and_keep_existing_rows_when_upgrading_to_e021(
     db = tmp_path / "m.sqlite"
     seed_e020_schema(db)
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e020")
+    command.stamp(cfg, "e022")
     command.upgrade(cfg, "head")
     conn = sqlite3.connect(db)
     node = conn.execute(
@@ -508,9 +508,9 @@ def test_should_drop_added_columns_when_downgrading_from_e021(
     db = tmp_path / "m.sqlite"
     seed_e020_schema(db)
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e020")
-    command.upgrade(cfg, "e021")
-    command.downgrade(cfg, "e020")
+    command.stamp(cfg, "e022")
+    command.upgrade(cfg, "e023")
+    command.downgrade(cfg, "e022")
     inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
     assert "node_id" not in {c["name"] for c in inspector.get_columns("project")}
     assert "label" not in {c["name"] for c in inspector.get_columns("open_workd_node")}
@@ -525,6 +525,6 @@ def test_should_downgrade_without_error_when_db_was_built_by_create_all(
     SqliteProjectStore(engine, work_root=tmp_path / "work")
     cfg = alembic_cfg(db, monkeypatch)
     command.stamp(cfg, "head")
-    command.downgrade(cfg, "e020")
+    command.downgrade(cfg, "e022")
     inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
     assert "node_id" not in {c["name"] for c in inspector.get_columns("project")}

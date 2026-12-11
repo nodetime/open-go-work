@@ -1,4 +1,4 @@
-"""一键接入的 HTTP 接口、ssh_target 的存储与迁移 e022、BundleStore。"""
+"""一键接入的 HTTP 接口、ssh_target 的存储与迁移 e024、BundleStore。"""
 
 from __future__ import annotations
 
@@ -260,7 +260,7 @@ def test_should_report_node_online_false_when_node_unknown_or_offline(rig: Rig) 
     assert rig.env.service.has_node_named("ghost") is False
 
 
-# --- 迁移 e022 ---
+# --- 迁移 e024 ---
 
 
 def test_should_add_ssh_target_column_and_keep_rows_when_upgrading_to_e022(
@@ -270,7 +270,7 @@ def test_should_add_ssh_target_column_and_keep_rows_when_upgrading_to_e022(
     db = tmp_path / "m.sqlite"
     seed_e020_schema(db)
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e020")
+    command.stamp(cfg, "e022")
     command.upgrade(cfg, "head")
     inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
     assert "ssh_target_json" in {c["name"] for c in inspector.get_columns("open_workd_node")}
@@ -289,7 +289,7 @@ def test_should_upgrade_without_error_when_db_was_built_by_create_all(
     SqliteOpenWorkdStore(engine)
     SqliteProjectStore(engine, work_root=tmp_path / "work")
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e021")
+    command.stamp(cfg, "e023")
     command.upgrade(cfg, "head")  # 列已由 create_all 建出,迁移必须是幂等的
 
 
@@ -300,9 +300,9 @@ def test_should_drop_column_when_downgrading_from_e022(
     db = tmp_path / "m.sqlite"
     seed_e020_schema(db)
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e020")
+    command.stamp(cfg, "e022")
     command.upgrade(cfg, "head")
-    command.downgrade(cfg, "e021")
+    command.downgrade(cfg, "e023")
     inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
     assert "ssh_target_json" not in {c["name"] for c in inspector.get_columns("open_workd_node")}
 

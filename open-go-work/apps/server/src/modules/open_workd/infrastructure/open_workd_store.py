@@ -43,13 +43,13 @@ class OpenWorkdNodeRow(Base):
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(default=None)
     created_at: Mapped[datetime]
     revoked_at: Mapped[datetime | None] = mapped_column(default=None)
-    # e021:机器标签(local|remote)、模型来源(gateway|subscription)、hello 上报的工作目录白名单
+    # e023:机器标签(local|remote)、模型来源(gateway|subscription)、hello 上报的工作目录白名单
     label: Mapped[str] = mapped_column(String(16), default="remote", server_default="remote")
     model_source: Mapped[str] = mapped_column(
         String(16), default="gateway", server_default="gateway"
     )
     work_dirs_json: Mapped[str | None] = mapped_column(Text, default=None)
-    # e022:一键接入用过的 SSH 连接信息(JSON,不含密码与私钥内容)
+    # e024:一键接入用过的 SSH 连接信息(JSON,不含密码与私钥内容)
     ssh_target_json: Mapped[str | None] = mapped_column(Text, default=None)
 
 

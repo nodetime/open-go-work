@@ -1,4 +1,4 @@
-"""机器标签:领域规则(纯函数)、接口、迁移 e023、吊销重装时标签跟着迁。"""
+"""机器标签:领域规则(纯函数)、接口、迁移 e025、吊销重装时标签跟着迁。"""
 
 # 复用 test_open_workd_machines 的 env 夹具(按名字导入),F811 是 pytest 夹具的固有写法
 # ruff: noqa: F811
@@ -209,7 +209,7 @@ def test_should_move_tags_to_the_new_node_when_node_is_replaced(env: Env) -> Non
     assert env.client.get(f"{MACHINES}/{old.node_id}", headers=ADMIN).json()["tags"] == []
 
 
-# ------------------------------------------------------------ 迁移 e023
+# ------------------------------------------------------------ 迁移 e025
 def test_should_create_tag_table_and_keep_rows_when_upgrading_to_e023(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -217,7 +217,7 @@ def test_should_create_tag_table_and_keep_rows_when_upgrading_to_e023(
     db = tmp_path / "m.sqlite"
     seed_e020_schema(db)
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e020")
+    command.stamp(cfg, "e022")
     command.upgrade(cfg, "head")
     inspector = sa.inspect(sa.create_engine(f"sqlite:///{db}"))
     assert {"machine_id", "tag"} <= {c["name"] for c in inspector.get_columns("machine_tag")}
@@ -233,7 +233,7 @@ def test_should_upgrade_without_error_when_table_already_built_by_create_all(
     db = tmp_path / "fresh.sqlite"
     SqliteOpenWorkdStore(make_engine(f"sqlite:///{db}"))  # create_all 已建出 machine_tag
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e022")
+    command.stamp(cfg, "e024")
     command.upgrade(cfg, "head")
 
 
@@ -244,7 +244,7 @@ def test_should_drop_tag_table_when_downgrading_from_e023(
     db = tmp_path / "m.sqlite"
     seed_e020_schema(db)
     cfg = alembic_cfg(db, monkeypatch)
-    command.stamp(cfg, "e020")
+    command.stamp(cfg, "e022")
     command.upgrade(cfg, "head")
-    command.downgrade(cfg, "e022")
+    command.downgrade(cfg, "e024")
     assert "machine_tag" not in sa.inspect(sa.create_engine(f"sqlite:///{db}")).get_table_names()

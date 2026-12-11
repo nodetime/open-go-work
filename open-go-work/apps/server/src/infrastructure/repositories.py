@@ -107,7 +107,7 @@ class ProjectRow(Base):
         String(64), default=None)
     observability_enabled: Mapped[int] = mapped_column(
         default=0, server_default="0")
-    # e021:归属节点,空 = 服务器。迁移里带 FK;ORM 不声明 FK,避免本表的
+    # e023:归属节点,空 = 服务器。迁移里带 FK;ORM 不声明 FK,避免本表的
     # create_all 依赖 open_workd 域表先入 metadata(同 current_session_id 的取舍)
     node_id: Mapped[int | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))

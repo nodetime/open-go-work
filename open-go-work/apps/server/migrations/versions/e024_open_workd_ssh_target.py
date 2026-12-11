@@ -1,18 +1,18 @@
-"""e022:节点记录一键接入用过的 SSH 连接信息。
+"""e024:节点记录一键接入用过的 SSH 连接信息。
 
 - open_workd_node.ssh_target_json:{host, port, user, auth, key_path} 的 JSON;
   只存「怎么连」,不存密码与私钥内容(私钥只记路径)。手动接入的节点为 NULL。
 
-Revision ID: e022
-Revises: e021
+Revision ID: e024
+Revises: e023
 Create Date: 2026-12-11
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "e022"
-down_revision: str | None = "e021"
+revision: str = "e024"
+down_revision: str | None = "e023"
 branch_labels: str | None = None
 depends_on: str | None = None
 

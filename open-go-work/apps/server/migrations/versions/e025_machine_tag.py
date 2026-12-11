@@ -1,18 +1,18 @@
-"""e023:机器标签表。
+"""e025:机器标签表。
 
 - machine_tag(machine_id, tag, position):machine_id 是 "server" 或节点编号(文本),
   服务器与节点同表;position 保存用户给的顺序。
 
-Revision ID: e023
-Revises: e022
+Revision ID: e025
+Revises: e024
 Create Date: 2026-12-11
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "e023"
-down_revision: str | None = "e022"
+revision: str = "e025"
+down_revision: str | None = "e024"
 branch_labels: str | None = None
 depends_on: str | None = None
 
