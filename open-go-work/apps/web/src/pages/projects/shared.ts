@@ -184,7 +184,7 @@ export function useProjectDetail(project: Project, onChanged: () => void) {
   async function del() {
     if (
       !window.confirm(
-        `删除项目「${project.name}」?\n将删除全部会话与消息记录;本地工作区移入回收站(data/trash,可找回);远端机器文件不动。`)
+        `删除项目「${project.name}」?\n将删除全部会话与消息记录;本地工作区移入回收站(data/trash,可找回);远端项目将连根删除机器上的工作目录(不可恢复,需机器在线)。`)
     )
       return
     setDelMsg("删除中…")

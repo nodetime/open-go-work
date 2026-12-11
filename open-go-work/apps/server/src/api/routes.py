@@ -134,6 +134,7 @@ from domain.timeutil import now_utc, to_display, to_display_iso
 from modules.open_workd import (
     CwdNotAllowed,
     NodeNotFound,
+    NodeOffline,
     NodeRevoked,
     OpenWorkdError,
     WorkDirsUnavailable,
@@ -1131,8 +1132,9 @@ async def project_delete(request: Request, project_id: int) -> dict:
     """硬删项目:逐会话收口(库行+事件+转录+池进程)→ 删项目行 → rmtree 工作区。
 
     两道防呆:任何 sender 的 current 项目拒删(通道命根,如微信主项目);
-    项目内有忙线拒删。工作区(uploads/deliver/repos/tmp 含 git 仓库)
-    整体删除,不可恢复——前端必须强确认。
+    项目内有忙线拒删。工作区处置(2026-12-11 用户拍板「霸道设计」):
+    本地项目挪回收站;远端项目先经节点 fs.remove 连根删除远端工作目录
+    ——节点必须在线且删除成功才动库,失败即拒(不留半删态)。前端必须强确认。
     """
     _admin(request)
     projects = state(request).projects
@@ -1150,6 +1152,20 @@ async def project_delete(request: Request, project_id: int) -> dict:
         sid = s.cc_session_id
         if sid and getattr(claude, "is_busy", None) and claude.is_busy(sid):
             raise HTTPException(409, "该项目有任务在跑,先停止再删除")
+    remote_removed = False
+    if project.node_id is not None:
+        # 霸道语义(2026-12-11):远端工作目录连根删——节点必须在线,
+        # fs.remove 成功才继续动库;失败即拒,不留「库删了目录还在」的半删态
+        open_workd = getattr(request.app.state, "open_workd", None)
+        if open_workd is None:
+            raise HTTPException(503, "open-workd 能力未装配,无法清理远端目录")
+        try:
+            await open_workd.remove_project_dir(project.node_id, project.cwd or "")
+            remote_removed = True
+        except NodeOffline as exc:
+            raise HTTPException(409, f"{exc} 删除远端项目需要机器在线以清理目录") from exc
+        except Exception as exc:
+            raise HTTPException(502, f"删除远端目录失败:{exc}") from exc
     delete_transcript = getattr(request.app.state, "delete_transcript", None)
     # 远端项目的转录在节点上:本机清理无从下手(也不能按 sid 误删本机同名文件)
     if project.node_id is not None:
@@ -1166,7 +1182,7 @@ async def project_delete(request: Request, project_id: int) -> dict:
     recycled_to = projects.purge(project_id, recycle=True)
     return {"ok": True, "deleted": {
         "project": project.name, "sessions": len(lines),
-        "workspace_recycled_to": recycled_to}}
+        "workspace_recycled_to": recycled_to, "remote_removed": remote_removed}}
 
 
 def _observability_state(request: Request, project, available: bool) -> dict:

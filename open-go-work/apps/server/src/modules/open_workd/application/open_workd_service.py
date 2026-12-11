@@ -83,6 +83,7 @@ TOKEN_PREFIX: Final = "owt_"
 ASSESS_TIMEOUT_SECONDS: Final = 30.0
 METHOD_NODE_ASSESS: Final = "node.assess"
 METHOD_FS_MKDIR: Final = "fs.mkdir"
+METHOD_FS_REMOVE: Final = "fs.remove"
 METHOD_GOV_CONFIGURE: Final = "gov.configure"
 METHOD_GOV_REVOKE: Final = "gov.revoke"
 CONFIGURE_TIMEOUT_SECONDS: Final = 10.0
@@ -539,6 +540,25 @@ class OpenWorkdService:
         if node is not None:
             self._store.set_state(node_id, state_after_assessment(node.state, verdict))
         return result.model_copy(update={"verdict": verdict})
+
+    async def remove_project_dir(self, node_id: int, cwd: str) -> None:
+        """删除远端项目时连根清理节点上的工作目录(霸道设计,2026-12-11)。
+
+        硬要求:节点在线;fs.remove recursive 删除(节点侧护栏仍在——
+        白名单内、拒绝删白名单根本身)。失败抛出,调用方整体拒绝删除。
+        """
+        if not cwd:
+            return
+        node = self._store.get_node(node_id)
+        if node is None:
+            raise NodeNotFound(f"node {node_id} not found")
+        if not self.registry.is_online(node_id):
+            raise NodeOffline(
+                f"机器 {node.name} 当前离线")
+        await self.registry.request(
+            node_id, METHOD_FS_REMOVE, {"path": cwd, "recursive": True},
+            MKDIR_TIMEOUT_SECONDS * 4,
+        )
 
     async def serve_connection(self, conn: NodeConnection) -> None:
         await self._sessions.serve(conn)

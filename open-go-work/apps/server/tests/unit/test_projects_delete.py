@@ -20,6 +20,7 @@ from infrastructure.repositories import (
     SqliteProjectStore,
     SqliteSessionStore,
 )
+from modules.open_workd.domain.node import NodeOffline
 
 
 class _Settings:
@@ -102,16 +103,71 @@ def test_删普通项目_级联清空且工作区挪回收站(tmp_path: Path):
     assert runner.closed == ["cc-a"]  # 池进程收口
 
 
-def test_删远端项目_不动文件不动转录(tmp_path: Path):
+class _FakeRegistry:
+    """远端删除用的假 registry:在线开关 + RPC 记账。"""
+
+    def __init__(self) -> None:
+        self.online = True
+        self.calls: list[tuple[int, str, dict]] = []
+
+    def is_online(self, node_id: int) -> bool:
+        return self.online
+
+    async def request(self, node_id: int, method: str, params: dict, timeout: float):
+        if not self.online:
+            raise NodeOffline(f"node {node_id} is offline")
+        self.calls.append((node_id, method, params))
+        return {"ok": True}
+
+
+def _with_remote_service(a: FastAPI, online: bool = True):
+    from datetime import UTC as _UTC
+    from datetime import datetime as _dt
+
+    from modules.open_workd.application.open_workd_service import OpenWorkdService
+    from modules.open_workd.infrastructure.open_workd_store import SqliteOpenWorkdStore
+    st = SqliteOpenWorkdStore(a.state.db_engine)
+    with a.state.db_engine.begin() as c:
+        c.execute(text(
+            "INSERT OR REPLACE INTO open_workd_node (id, name, public_key, state, created_at,"
+            " label, work_dirs_json) VALUES (7, 'n7', 'pk', 'ready', :now, 'remote', NULL)"),
+            {"now": _dt.now(_UTC)})
+    reg = _FakeRegistry()
+    reg.online = online
+    a.state.open_workd = OpenWorkdService(st, reg)
+    return reg
+
+
+def test_删远端项目_连根拔远端目录且不动本机转录(tmp_path: Path):
     a, eng, projects, work, _runner = make_env(tmp_path)
     _d, p2 = seed(eng, projects, work)
     with eng.begin() as c:
         c.execute(text("UPDATE project SET node_id=7, cwd='/remote/x' WHERE id=:i"), {"i": p2.id})
     a.state.delete_transcript = lambda sid: pytest.fail("远端项目不得清本机转录")
+    reg = _with_remote_service(a)
     with TestClient(a, headers={"x-admin-key": "k"}) as client:
         r = client.delete(f"/api/projects/{p2.id}")
         assert r.status_code == 200, r.text
-        assert r.json()["deleted"]["workspace_recycled_to"] is None
+        body = r.json()["deleted"]
+        assert body["workspace_recycled_to"] is None
+        assert body["remote_removed"] is True
+    # 霸道语义:节点上收到了递归删除,路径=项目 cwd
+    assert reg.calls == [(7, "fs.remove", {"path": "/remote/x", "recursive": True})]
+
+
+def test_删远端项目_节点离线整体拒绝(tmp_path: Path):
+    a, eng, projects, work, _runner = make_env(tmp_path)
+    _d, p2 = seed(eng, projects, work)
+    with eng.begin() as c:
+        c.execute(text("UPDATE project SET node_id=7, cwd='/remote/x' WHERE id=:i"), {"i": p2.id})
+    _reg = _with_remote_service(a, online=False)
+    with TestClient(a, headers={"x-admin-key": "k"}) as client:
+        r = client.delete(f"/api/projects/{p2.id}")
+        assert r.status_code == 409
+        assert "在线" in r.json()["detail"]
+    # 库不动(拒绝时无半删态)
+    with eng.begin() as c:
+        assert c.execute(text("SELECT COUNT(*) FROM project")).scalar() == 2
 
 
 def test_防呆三连_默认拒_当前项目拒_忙线拒(tmp_path: Path):

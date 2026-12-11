@@ -159,7 +159,7 @@ const enterFor = (t: Turn, i: number): boolean => {
   const delProject = async (p: { id: number; name: string; node_id?: number | null }) => {
     const remote = p.node_id != null
     const detail = remote
-      ? "将删除:该项目的全部会话与消息记录、技能包授权。\n远端机器上的文件不会被触碰。"
+      ? "将删除:该项目的全部会话与消息记录、技能包授权;\n并连根删除远端机器上的工作目录及其全部内容(含 git 仓库,不可恢复)。\n需要机器在线。"
       : "将删除:该项目的全部会话与消息记录、技能包授权;\n本地工作区目录移入回收站(data/trash,可找回)。"
     if (!window.confirm(`删除项目「${p.name}」?\n\n${detail}\n\n此操作不可撤销。`)) return
     try {
