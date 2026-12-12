@@ -205,8 +205,13 @@ def test_预筛_对线上最大转录_真人类行零漏报():
         pytest.skip("本机没有转录")
     checked = 0
     for p in fs:
+        before = p.stat().st_size
         truth = old.count_user_turns(p)
         got = new.count_user_turns(p)
+        if p.stat().st_size != before:
+            # 比对期间这个文件被写过(生产机上有会话在写):两次读到的不是同一份内容,
+            # 差异说明不了新旧实现是否等价,这个文件这次不作数
+            continue
         assert got == truth, p.name
         checked += got
     assert checked > 0

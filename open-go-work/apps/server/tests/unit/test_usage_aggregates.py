@@ -218,4 +218,14 @@ def test_线上转录_SQL聚合与Python参照逐字段相等(tmp_path):
     if not records:
         pytest.skip("转录里没有用量记录")
     end = str(datetime.now(UTC) + timedelta(hours=8))[:10]
+
+    # 两边比的必须是同一份快照。usage_overview 会先增量同步再聚合,而这台机器上转录
+    # 随时在写(在生产机上跑测试时,跑测试的会话自己就在写)——两次同步之间多出来的
+    # 记录会让 SQL 侧比参照多。那是用例的竞态,不是聚合的错(2026-12-12 实报:全量里
+    # 偶发失败、单跑必过;临时目录里追加一行即可稳定复现)。第一次同步已把全部记录
+    # 入库,这里按住第二次同步。usage_overview 自己的同步路径由合成数据用例覆盖。
+    def _already_synced(_roots):
+        return None
+
+    index.sync = _already_synced
     assert _actual(root, index, end) == _reference(records, end)
