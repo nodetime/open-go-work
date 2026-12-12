@@ -25,6 +25,8 @@ dependencies = [
     # open-workd 握手验签(ed25519);此前仅为传递依赖
     "cryptography>=50.0.1",
     "asyncssh[bcrypt]>=2.24.2",
+    "lark-oapi>=1.9.0,<2",
+    "dingtalk-stream>=0.24,<1",
 ]
 
 # 网关可选组:litellm 体积大,运行时探测(未装则网关 off,CC 降级直连)。

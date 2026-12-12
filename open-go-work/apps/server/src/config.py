@@ -91,6 +91,13 @@ class Settings(BaseSettings):
 
     # 可选:消息带图片/文件时切换的多模态模型(如 glm-5.3-flash);空=不路由
     vision_model: str = ""
+    # 语音识别(可选):OpenAI 兼容的 /audio/transcriptions。配置后飞书语音优先走它,
+    # 不配置则用飞书自带识别(免费版租户额度为 0,用不了)。例:
+    #   OGW_STT_BASE_URL=https://api.groq.com/openai/v1  OGW_STT_MODEL=whisper-large-v3
+    stt_base_url: str = ""
+    stt_api_key: str = ""
+    stt_model: str = "whisper-1"
+    stt_language: str = "zh"
 
     # 智谱官方 MCP 连接器(web-search-prime/web-reader)的 API key;
     # 仅注入 CC 子进程环境变量,插件 .mcp.json 以 ${ZHIPU_API_KEY} 引用——
