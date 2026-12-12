@@ -67,7 +67,7 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
       layout,
       db,
       streams,
-      assess: () => runDoctor({ probe, workDir: readConfig(layout).work_dir ?? process.cwd(), server: identity.serverUrl }),
+      assess: () => runDoctor({ probe, workDir: readConfig(layout).work_dir ?? process.cwd(), server: identity.serverUrl, claudeCommand: readConfig(layout).claude_command }),
       latestAssessment: () => {
         const stored = latestAssessment(db);
         const parsed = stored && AssessmentSchema.safeParse({ verdict: stored.verdict, checked_at: stored.checkedAt, items: stored.items });

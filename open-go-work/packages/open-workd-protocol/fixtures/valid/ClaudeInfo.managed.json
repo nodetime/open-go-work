@@ -1,0 +1,9 @@
+{
+  "found": true,
+  "command": "claude",
+  "bin": "/root/.open-workd/node/bin/claude",
+  "version": "2.1.341",
+  "install_kind": "managed",
+  "prefix": "/root/.open-workd/node",
+  "job": null
+}

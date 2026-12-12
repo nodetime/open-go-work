@@ -7,6 +7,7 @@ export interface DoctorOptions {
   probe: Probe;
   workDir: string;
   server?: string;
+  claudeCommand?: string;
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
 }
@@ -19,6 +20,7 @@ export async function runDoctor(options: DoctorOptions): Promise<Assessment> {
   const context: CheckContext = {
     probe: options.probe,
     workDir: options.workDir,
+    claudeCommand: options.claudeCommand ?? "claude",
     server: options.server,
     health: () => {
       healthRequest ??= fetchHealth(options.server ?? "", fetchImpl);

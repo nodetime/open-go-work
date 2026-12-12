@@ -11,6 +11,8 @@ export interface CheckOutcome {
 
 export interface CheckContext {
   probe: Probe;
+  /** 会话实际启动的命令(claude_command 配置,否则 PATH 上的 claude):版本要查的就是它。 */
+  claudeCommand: string;
   workDir: string;
   server?: string;
   /** One shared GET <server>/health feeds both control_plane and clock. */
@@ -253,7 +255,7 @@ export const CHECKS: CheckDefinition[] = [
   {
     id: "claude",
     level: "soft",
-    run: (context) => checkVersionedTool(context, "claude", MIN_CLAUDE, "安装 Claude Code >= 2.1:npm install -g @anthropic-ai/claude-code"),
+    run: (context) => checkVersionedTool(context, context.claudeCommand, MIN_CLAUDE, "安装 Claude Code >= 2.1:控制台机器页可一键安装,或 npm install -g @anthropic-ai/claude-code"),
   },
   {
     id: "git",

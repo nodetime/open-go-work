@@ -1,0 +1,9 @@
+{
+  "found": true,
+  "command": "claude",
+  "bin": "/usr/local/bin/claude",
+  "version": "2.1.346",
+  "install_kind": "npm_global",
+  "prefix": "/usr/local",
+  "job": null
+}

@@ -78,20 +78,53 @@ export async function fetchClaudeLatest(): Promise<string | null> {
   return (await res.json()).latest ?? null
 }
 
-export interface ClaudeUpgradeResult {
-  ok: boolean
-  before: string | null
-  after: string | null
-  log_tail: string
+export type ClaudeInstallKind = "none" | "managed" | "npm_global" | "native" | "unknown"
+
+export interface ClaudeUpgradeJob {
+  state: "running" | "done" | "failed"
+  started_at_ms: number
+  finished_at_ms: number | null
+  lines: string[]
+  lines_total: number
+  before_version: string | null
+  after_version: string | null
+  changed: boolean
+  error: string | null
+}
+
+/** 节点上的 Claude Code 实况。source=node 是节点实时查询;assessment 是节点离线/程序过旧时
+ *  回落的体检记录(只有版本);none 是两者都没有。 */
+export interface ClaudeInfo {
+  source: "node" | "assessment" | "none"
+  online: boolean
+  found: boolean | null
+  command: string
+  bin: string | null
+  version: string | null
+  install_kind: ClaudeInstallKind | null
+  prefix: string | null
+  job: ClaudeUpgradeJob | null
+}
+
+export function fetchClaudeInfo(machineId: string): Promise<ClaudeInfo> {
+  const res = fetch(`/api/open-workd/machines/${encodeURIComponent(machineId)}/claude`, {
+    headers: { "X-Admin-Key": getKey() },
+  })
+  return res.then(async (r) => {
+    if (r.status === 401) throw new NeedKeyError()
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `HTTP ${r.status}`)
+    return (await r.json()) as ClaudeInfo
+  })
 }
 
 export type ClaudeUpgradeEvent =
-  | { type: "start"; before: string | null }
+  | { type: "start"; before: string | null; found: boolean; install_kind: ClaudeInstallKind | null; bin: string | null }
   | { type: "log"; line: string }
-  | { type: "done"; before: string | null; after: string | null }
+  | { type: "done"; before: string | null; after: string | null; changed: boolean }
   | { type: "error"; message: string }
 
-/** 流式升级(ndjson 一行一事件):onEvent 实时收进度,返回终态事件。 */
+/** 发起节点上的安装/升级并跟随进度(ndjson 一行一事件),返回终态事件。
+ *  任务在节点后台跑:浏览器断开不打断;重复发起返回同一个任务。 */
 export async function upgradeClaudeStream(
   machineId: string,
   onEvent: (e: ClaudeUpgradeEvent) => void,

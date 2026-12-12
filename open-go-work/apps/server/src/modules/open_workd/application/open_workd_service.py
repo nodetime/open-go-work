@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import hashlib
 import json
 import logging
@@ -13,7 +12,7 @@ import posixpath
 import re
 import secrets
 import socket
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -99,47 +98,23 @@ _WINDOWS_DRIVE_PATH: Final = re.compile(r"^[A-Za-z]:[\\/]")
 METHOD_GOV_CONFIGURE: Final = "gov.configure"
 METHOD_GOV_REVOKE: Final = "gov.revoke"
 CONFIGURE_TIMEOUT_SECONDS: Final = 10.0
-MKDIR_TIMEOUT_SECONDS: Final = 3.0
+MKDIR_TIMEOUT_SECONDS: Final = 3.0  # 本地 FS 操作秒级;目录是增强,超时即放弃
 # 远端 CC 升级(2026-12-12):经 PTY npm install,慢网给足 10 分钟
-CC_UPGRADE_TIMEOUT_SECONDS: Final = 600.0
 _CLAUDE_VERSION_RE: Final = re.compile(r"\b(\d+\.\d+\.\d+)\b")
-
-
-class UpgradeInProgress(OpenWorkdError):
-    """该节点的 Claude Code 升级已在进行中(防重入)。"""
+METHOD_CLAUDE_INSPECT: Final = "claude.inspect"
+METHOD_CLAUDE_UPGRADE: Final = "claude.upgrade"
+# 节点处理 claude.inspect 要跑一次 `claude --version`,给 15s;节点失联按 RpcTimeout 处理
+CLAUDE_RPC_TIMEOUT_SECONDS: Final = 15.0
+CLAUDE_UPGRADE_POLL_SECONDS: Final = 1.0
+# 控制面只陪等这么久;超时后任务仍在节点上跑,机器页刷新可见结果
+CLAUDE_UPGRADE_MAX_SECONDS: Final = 600.0
+JSONRPC_METHOD_NOT_FOUND: Final = -32601
 
 
 class ClaudeUpgradeFailed(OpenWorkdError):
-    """远端升级未在期限内完成或节点侧报错。"""
+    """远端安装/升级 Claude Code 失败,或节点不支持该能力。"""
 
 
-_ANSI_RE: Final = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(?:\x07|\x1b\\\\)")
-
-
-def _strip_ansi(text: str) -> str:
-    return _ANSI_RE.sub("", text)
-
-
-def _clean_pty_lines(chunk: str, sent_cmd: str) -> list[str]:
-    """PTY 帧清洗成可读行:剥 ANSI/OSC,压 \r,去命令回显与 marker 行。"""
-    text = _strip_ansi(chunk).replace("\r", "")
-    out = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line == sent_cmd or line.startswith(sent_cmd.split(";")[0]):
-            continue  # 回显与空行
-        if "__CC_UPGRADE_DONE__" in line:
-            continue
-        out.append(line[:200])
-    return out
-
-
-def term_is_success(text: str) -> bool:
-    """marker 帧带退出码(echo __CC_UPGRADE_DONE__$?):0 才算成。"""
-    import re as _re
-
-    m = _re.search(r"__CC_UPGRADE_DONE__(\d+)", text)
-    return m is not None and m.group(1) == "0"  # 本地 FS 操作秒级;目录是增强,超时即放弃
 _service_log = logging.getLogger(__name__)
 REVOKE_TIMEOUT_SECONDS: Final = 10.0
 CLOSE_REVOKED: Final = 1008
@@ -196,8 +171,6 @@ class OpenWorkdService:
             hub=self.exec_hub,
         )
         self.remote = RemoteExec(self.registry, self.exec_hub, store)
-        # CC 升级防重入(节点 id 集合,纯内存)
-        self._claude_upgrading: set[int] = set()
 
     def issue_enroll_token(self, name: str) -> EnrollTokenResponse:
         """明文只在返回值里出现一次,库内只存 sha256。"""
@@ -453,15 +426,28 @@ class OpenWorkdService:
         items = json.loads(record.items_json)
         return next((i for i in items if i.get("id") == "claude"), None)
 
-    async def upgrade_claude_stream(self, node_id: int):
-        """远端升级节点的 Claude Code,进度流式 yield(2026-12-12 体验优化:
-        用户实报黑盒等待无进度)。
+    async def claude_info(self, node_id: int) -> dict[str, Any] | None:
+        """节点当下会启动的 Claude Code(claude.inspect):路径、版本、安装方式、最近任务。
 
-        事件形态(ndjson,一行一事件):
-          {"type":"start","before":...}          开始(升级前版本)
-          {"type":"log","line":"..."}            节点实时输出(已剥 ANSI/回显)
-          {"type":"done","before":..,"after":..} 完成(回读新版本)
-          {"type":"error","message":"..."}       失败(含日志尾部)
+        「会启动哪个 claude」由节点按本机规则解析(claude_command,否则守护进程 PATH),
+        控制面只转述。节点离线或程序过旧(不认识该方法)返回 None,调用方回落体检版本。
+        """
+        if not self.registry.is_online(node_id):
+            return None
+        try:
+            return await self.registry.request(
+                node_id, METHOD_CLAUDE_INSPECT, {}, CLAUDE_RPC_TIMEOUT_SECONDS)
+        except OpenWorkdError:
+            return None
+
+    async def upgrade_claude(self, node_id: int) -> AsyncIterator[dict[str, Any]]:
+        """让节点安装/升级 Claude Code,并把进度变成事件流(一行一事件):
+
+        start(升级前版本、节点上找到的是哪一个)→ log(节点输出,增量)→
+        done(前后版本、是否有变化)| error(原因)。
+
+        安装/升级在节点后台跑:这里只负责发起和跟随。控制面断开或超时都不打断
+        节点上的任务;重复发起返回同一个任务(节点侧幂等)。
         """
         node = self._store.get_node(node_id)
         if node is None:
@@ -470,80 +456,64 @@ class OpenWorkdService:
             raise NodeRevoked(f"node {node_id} is revoked")
         if not self.registry.is_online(node_id):
             raise NodeOffline(f"node {node_id} is offline")
-        if node_id in self._claude_upgrading:
-            raise UpgradeInProgress(f"node {node_id} upgrade already running")
-        before = self.claude_version(node_id)
-        self._claude_upgrading.add(node_id)
-        marker = "__CC_UPGRADE_DONE__"
-        cmd = (
-            "npm install -g @anthropic-ai/claude-code@latest --no-fund --no-audit "
-            "--loglevel=error 2>&1 | tail -2; "
-            f"claude --version 2>&1 | head -1; echo {marker}$?"
-        )
-        q = None
-        term = None
-        log: list[str] = []
         try:
-            yield {"type": "start", "before": before}
-            term = self.remote.terminal(node_id, node.work_dirs[0] if node.work_dirs else "/")
-            await term.start()
-            q = term.subscribe()
-            term.write(cmd + "\n")
-            deadline = asyncio.get_running_loop().time() + CC_UPGRADE_TIMEOUT_SECONDS
-            done_at = None
-            while asyncio.get_running_loop().time() < deadline:
-                try:
-                    chunk = await asyncio.wait_for(q.get(), timeout=1.0)
-                except TimeoutError:
-                    if not term.is_alive():
-                        break
-                    continue
-                if not chunk:  # PTY 流终止
-                    break
-                log.append(chunk)
-                for line in _clean_pty_lines(chunk, cmd):
-                    yield {"type": "log", "line": line}
-                if marker in chunk:
-                    done_at = chunk
-                    break
-            await asyncio.sleep(0.5)  # 收尾帧(版本行常与 marker 同帧或紧随)
-            while not q.empty():
-                chunk = q.get_nowait()
-                if chunk:
-                    log.append(chunk)
-                    for line in _clean_pty_lines(chunk, cmd):
-                        yield {"type": "log", "line": line}
-                    if done_at is None and marker in chunk:
-                        done_at = chunk
-        except Exception as exc:
-            yield {"type": "error", "message": f"升级失败:{exc}"}
-            return
-        finally:
-            if term is not None:
-                if q is not None:
-                    term.unsubscribe(q)
-                with contextlib.suppress(Exception):
-                    await term.terminate()
-            self._claude_upgrading.discard(node_id)
-        text = "".join(log)
-        if done_at is None and not term_is_success(text):
-            yield {"type": "error", "message": (
-                f"升级未在 {int(CC_UPGRADE_TIMEOUT_SECONDS)}s 内完成;"
-                f"节点日志尾部:{_strip_ansi(text[-300:])!r}")}
-            return
-        tail = text.split(marker)[0][-200:] if marker in text else text[-200:]
-        m = _CLAUDE_VERSION_RE.search(tail)
-        after = m.group(1) if m else None
-        yield {"type": "done", "before": before, "after": after}
-
-    async def upgrade_claude(self, node_id: int) -> dict:
-        """非流式版(兼容入口):收集流式事件,返回终态摘要。"""
-        result: dict = {"ok": False}
-        async for event in self.upgrade_claude_stream(node_id):
-            if event["type"] in ("done", "error"):
-                result = {**event, "ok": event["type"] == "done",
-                          "log_tail": event.get("message", "")[-400:]}
-        return result
+            info = await self.registry.request(
+                node_id, METHOD_CLAUDE_UPGRADE, {}, CLAUDE_RPC_TIMEOUT_SECONDS)
+        except RpcRemoteError as exc:
+            if exc.code == JSONRPC_METHOD_NOT_FOUND:
+                raise ClaudeUpgradeFailed(
+                    "该节点的 open-workd 版本过旧,不支持一键安装/升级;"
+                    "请先把节点程序升级到最新") from exc
+            raise ClaudeUpgradeFailed(f"节点没有接受安装/升级请求:{exc.message}") from exc
+        except RpcTimeout as exc:
+            raise ClaudeUpgradeFailed(f"节点没有应答安装/升级请求:{exc}") from exc
+        job = info.get("job") if isinstance(info, dict) else None
+        if not isinstance(job, dict):
+            raise ClaudeUpgradeFailed("节点没有返回安装/升级任务")
+        yield {
+            "type": "start", "before": job.get("before_version"),
+            "found": bool(info.get("found")), "install_kind": info.get("install_kind"),
+            "bin": info.get("bin"),
+        }
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + CLAUDE_UPGRADE_MAX_SECONDS
+        emitted = 0  # 已下发过的行数,对照节点的累计行数算增量
+        while True:
+            lines = job.get("lines") or []
+            total = int(job.get("lines_total", len(lines)))
+            # 节点只留尾部日志:按累计行数取最后 (total - emitted) 行,裁剪不影响
+            start = max(0, len(lines) - (total - emitted))
+            for line in lines[start:]:
+                yield {"type": "log", "line": str(line)}
+            emitted = max(emitted, total)
+            if job.get("state") != "running":
+                break
+            if loop.time() > deadline:
+                yield {"type": "error", "message": (
+                    f"节点上的安装/升级超过 {int(CLAUDE_UPGRADE_MAX_SECONDS)}s 仍在进行;"
+                    "任务没有中断,稍后刷新机器页查看结果")}
+                return
+            await asyncio.sleep(CLAUDE_UPGRADE_POLL_SECONDS)
+            try:
+                fresh = await self.registry.request(
+                    node_id, METHOD_CLAUDE_INSPECT, {}, CLAUDE_RPC_TIMEOUT_SECONDS)
+            except OpenWorkdError as exc:
+                yield {"type": "error",
+                       "message": f"与节点失去联系,任务可能仍在节点上继续:{exc}"}
+                return
+            fresh_job = (fresh or {}).get("job") if isinstance(fresh, dict) else None
+            if not isinstance(fresh_job, dict):
+                yield {"type": "error",
+                       "message": "节点在安装/升级过程中重启了,任务未完成;请重新发起"}
+                return
+            job = fresh_job
+        if job.get("state") == "done":
+            yield {
+                "type": "done", "before": job.get("before_version"),
+                "after": job.get("after_version"), "changed": bool(job.get("changed")),
+            }
+        else:
+            yield {"type": "error", "message": str(job.get("error") or "节点上的安装/升级失败")}
 
     def ensure_usable(self, node_id: int, *, write: bool) -> None:
         """远端执行入口的可用性闸门(17.3):可用放行;只读机器仅放行在线时的读操作。

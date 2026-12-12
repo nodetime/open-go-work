@@ -65,6 +65,64 @@ class Challenge(BaseModel):
     type: Literal['challenge']
 
 
+class InstallKind(StrEnum):
+    none = 'none'
+    managed = 'managed'
+    npm_global = 'npm_global'
+    native = 'native'
+    unknown = 'unknown'
+
+
+class ClaudeInspectParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+
+
+class FinishedAtMs(RootModel[int]):
+    root: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class State(StrEnum):
+    running = 'running'
+    done = 'done'
+    failed = 'failed'
+
+
+class ClaudeUpgradeJob(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    after_version: str | None
+    before_version: str | None
+    changed: bool
+    error: str | None
+    finished_at_ms: FinishedAtMs | None
+    lines: list[str]
+    lines_total: Annotated[int, Field(ge=0, le=9007199254740991)]
+    started_at_ms: Annotated[int, Field(ge=0, le=9007199254740991)]
+    state: State
+
+
+class ClaudeUpgradeParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+
+
+class ClaudeUpgradeResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    bin: str | None
+    command: str
+    found: bool
+    install_kind: InstallKind
+    job: ClaudeUpgradeJob | None
+    prefix: str | None
+    version: str | None
+
+
 class Label(StrEnum):
     local = 'local'
     remote = 'remote'
@@ -723,6 +781,32 @@ class TunnelRequestResult(BaseModel):
     )
     headers: dict[str, str]
     status: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+
+
+class ClaudeInfo(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    bin: str | None
+    command: str
+    found: bool
+    install_kind: InstallKind
+    job: ClaudeUpgradeJob | None
+    prefix: str | None
+    version: str | None
+
+
+class ClaudeInspectResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    bin: str | None
+    command: str
+    found: bool
+    install_kind: InstallKind
+    job: ClaudeUpgradeJob | None
+    prefix: str | None
+    version: str | None
 
 
 class NodeHeartbeatParams(BaseModel):

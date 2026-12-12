@@ -1,0 +1,9 @@
+{
+  "found": true,
+  "command": "claude",
+  "bin": "/usr/bin/claude",
+  "version": "2.1.346",
+  "install_kind": "apt",
+  "prefix": null,
+  "job": null
+}

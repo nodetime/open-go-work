@@ -17,7 +17,6 @@ from modules.open_workd.application.open_workd_service import (
     AssessFailed,
     ClaudeUpgradeFailed,
     OpenWorkdService,
-    UpgradeInProgress,
 )
 from modules.open_workd.domain.enroll_job import (
     BundleMissing,
@@ -415,13 +414,46 @@ async def claude_latest(request: Request) -> dict:
     return {"latest": version}
 
 
+@router.get("/api/open-workd/machines/{machine_id}/claude")
+async def machine_claude(request: Request, machine_id: str) -> dict:
+    """节点上的 Claude Code 实况:节点上找到的是哪一个(claude_command,否则守护进程 PATH)、
+    版本、安装方式、最近一次安装/升级任务。
+
+    source=node 来自节点实时查询;节点离线或程序过旧时回落到体检记录(source=assessment),
+    这时只有版本;两者都没有 source=none。"""
+    _admin(request)
+    if not machine_id.isdigit():
+        raise HTTPException(404, f"machine {machine_id} not found")
+    service = _service(request)
+    node_id = int(machine_id)
+    try:
+        service.get_node_view(node_id)
+    except NodeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    info = await service.claude_info(node_id)
+    online = service.registry.is_online(node_id)
+    if info is not None:
+        return {**info, "source": "node", "online": online}
+    version = service.claude_version(node_id)
+    ready = service.claude_ready(node_id)
+    if version is None and ready is None:
+        source, found = "none", None
+    else:
+        source, found = "assessment", bool(ready)
+    return {
+        "source": source, "online": online, "found": found, "command": "",
+        "bin": None, "version": version, "install_kind": None, "prefix": None, "job": None,
+    }
+
+
 @router.post("/api/open-workd/machines/{machine_id}/upgrade-claude")
 async def machine_upgrade_claude(request: Request, machine_id: str):
-    """远端升级节点的 Claude Code(2026-12-12 体验优化:ndjson 流式进度)。
+    """在节点上安装/升级 Claude Code,ndjson 流式回进度(一行一事件):
 
-    一行一事件:start(升级前版本)/ log(节点实时输出,已剥 ANSI)/
-    done(before→after)/ error(含原因)。业务态错误(离线/吊销/重入)
-    走流内 error 事件;不存在的机器仍是 HTTP 404。"""
+    start(升级前版本、节点上找到的是哪一个)→ log(节点输出,增量)→ done | error。
+
+    没装就装(平台目录,不改系统环境);已装按原路径原地升级;认不出安装方式则不动手并说明。
+    任务在节点后台跑,控制面断开不打断;重复发起返回同一个任务。"""
     _admin(request)
     if not machine_id.isdigit():
         raise HTTPException(404, f"machine {machine_id} not found")
@@ -432,12 +464,19 @@ async def machine_upgrade_claude(request: Request, machine_id: str):
     except NodeNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
 
+    def line(event: dict) -> str:
+        return json.dumps(event, ensure_ascii=False) + "\n"
+
     async def stream():
         try:
-            async for event in service.upgrade_claude_stream(node_id):
-                yield json.dumps(event, ensure_ascii=False) + "\n"
-        except (NodeRevoked, NodeOffline, UpgradeInProgress, ClaudeUpgradeFailed) as exc:
-            yield json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n"
+            async for event in service.upgrade_claude(node_id):
+                yield line(event)
+        except NodeRevoked as exc:
+            yield line({"type": "error", "message": f"机器已吊销:{exc}"})
+        except NodeOffline:
+            yield line({"type": "error", "message": "机器当前离线,安装/升级需要在线"})
+        except ClaudeUpgradeFailed as exc:
+            yield line({"type": "error", "message": str(exc)})
 
     return StreamingResponse(
         stream(), media_type="application/x-ndjson",

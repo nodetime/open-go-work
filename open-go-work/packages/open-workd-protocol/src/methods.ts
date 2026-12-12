@@ -235,6 +235,40 @@ export const TunnelCancelParamsSchema = z.strictObject({
   stream_id: z.string().min(1),
 });
 
+// ---- Claude Code 就地安装/升级(2026-12-12) ----
+// 「会启动哪个 claude」只有节点知道(claude_command ?? PATH),所以查找、安装、升级
+// 都在节点上做,控制面只读状态、展示进度。
+/** install_kind: none=未安装;managed=平台目录(~/.open-workd 下);npm_global=节点自带的 npm 全局安装;
+ *  native=官方原生安装器;unknown=找到但认不出安装方式(不自动升级,避免装出第二份)。 */
+export const ClaudeUpgradeJobSchema = z.strictObject({
+  state: z.enum(["running", "done", "failed"]),
+  started_at_ms: z.int().min(0),
+  finished_at_ms: z.int().min(0).nullable(),
+  /** 尾部日志(有上限);跟随方按 lines_total 算增量,不受裁剪影响。 */
+  lines: z.array(z.string()),
+  /** 累计产出过的行数,只增不减。 */
+  lines_total: z.int().min(0),
+  before_version: z.string().nullable(),
+  after_version: z.string().nullable(),
+  changed: z.boolean(),
+  error: z.string().nullable(),
+});
+
+export const ClaudeInfoSchema = z.strictObject({
+  found: z.boolean(),
+  command: z.string(),
+  bin: z.string().nullable(),
+  version: z.string().nullable(),
+  install_kind: z.enum(["none", "managed", "npm_global", "native", "unknown"]),
+  prefix: z.string().nullable(),
+  job: ClaudeUpgradeJobSchema.nullable(),
+});
+
+export const ClaudeInspectParamsSchema = emptyParams();
+export const ClaudeInspectResultSchema = ClaudeInfoSchema;
+export const ClaudeUpgradeParamsSchema = emptyParams();
+export const ClaudeUpgradeResultSchema = ClaudeInfoSchema;
+
 export const PacksManifestParamsSchema = emptyParams();
 export const PacksManifestResultSchema = z.strictObject({
   packs: z.array(z.strictObject({ name: z.string().min(1), sha256: sha256Hex() })),
@@ -281,6 +315,8 @@ export const METHODS = {
   "pty.output": { kind: "notification", direction: "up" },
   "pty.exit": { kind: "notification", direction: "up" },
   "git.run": { kind: "request", direction: "down" },
+  "claude.inspect": { kind: "request", direction: "down" },
+  "claude.upgrade": { kind: "request", direction: "down" },
   "tunnel.request": { kind: "request", direction: "up" },
   "tunnel.chunk": { kind: "notification", direction: "down" },
   "tunnel.end": { kind: "notification", direction: "down" },

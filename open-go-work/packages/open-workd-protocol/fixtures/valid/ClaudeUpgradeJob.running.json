@@ -1,0 +1,11 @@
+{
+  "state": "running",
+  "started_at_ms": 1797100000000,
+  "finished_at_ms": null,
+  "lines": ["npm install -g @anthropic-ai/claude-code@latest --prefix /usr/local"],
+  "lines_total": 1,
+  "before_version": "2.1.341",
+  "after_version": null,
+  "changed": false,
+  "error": null
+}

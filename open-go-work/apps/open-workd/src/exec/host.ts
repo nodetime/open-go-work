@@ -7,6 +7,8 @@ import {
   FsRenameParamsSchema,
   FsStatParamsSchema,
   FsWriteParamsSchema,
+  ClaudeInspectParamsSchema,
+  ClaudeUpgradeParamsSchema,
   GitRunParamsSchema,
   PtyCloseParamsSchema,
   PtyInputParamsSchema,
@@ -21,6 +23,7 @@ import { effectiveWorkDirs, readConfig } from "../link/node-config.ts";
 import { parseParams } from "../link/rpc-error.ts";
 import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";
+import { ClaudeInstaller } from "./claude-install.ts";
 import { FsOps } from "./fs-ops.ts";
 import { GitRunner } from "./git-run.ts";
 import { PathGuard } from "./path-guard.ts";
@@ -50,6 +53,7 @@ function typedNotification<T>(method: string, schema: ZodType<T>, run: (params: 
 export class ExecHost {
   readonly sessions: SessionManager;
   readonly ptys: PtyManager;
+  readonly claude: ClaudeInstaller;
   private sink: ExecSink | undefined;
   private readonly requests: Map<string, RequestHandler>;
   private readonly notifications: Map<string, NotificationHandler>;
@@ -60,6 +64,7 @@ export class ExecHost {
     const sink = () => this.sink;
     this.sessions = new SessionManager({ layout: options.layout, streams: options.streams, guard, sink, log: options.log });
     this.ptys = new PtyManager({ guard, sink, idleTimeoutMs: options.ptyIdleTimeoutMs, log: options.log });
+    this.claude = new ClaudeInstaller({ layout: options.layout, config: () => readConfig(options.layout), log: options.log });
     const fs = new FsOps(guard);
     const git = new GitRunner(guard);
     this.requests = new Map<string, RequestHandler>([
@@ -75,6 +80,8 @@ export class ExecHost {
       ["pty.open", typed("pty.open", PtyOpenParamsSchema, (p) => this.ptys.openPty(p))],
       ["pty.close", typed("pty.close", PtyCloseParamsSchema, (p) => this.ptys.close(p))],
       ["git.run", typed("git.run", GitRunParamsSchema, (p) => git.run(p))],
+      ["claude.inspect", typed("claude.inspect", ClaudeInspectParamsSchema, () => this.claude.inspect())],
+      ["claude.upgrade", typed("claude.upgrade", ClaudeUpgradeParamsSchema, () => this.claude.upgrade())],
     ]);
     this.notifications = new Map<string, NotificationHandler>([
       ["session.input", typedNotification("session.input", SessionInputParamsSchema, (p) => this.sessions.input(p))],

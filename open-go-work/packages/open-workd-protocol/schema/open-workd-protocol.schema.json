@@ -116,6 +116,267 @@
       ],
       "type": "object"
     },
+    "ClaudeInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "bin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "install_kind": {
+          "enum": [
+            "none",
+            "managed",
+            "npm_global",
+            "native",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaudeUpgradeJob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "found",
+        "command",
+        "bin",
+        "version",
+        "install_kind",
+        "prefix",
+        "job"
+      ],
+      "type": "object"
+    },
+    "ClaudeInspectParams": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "ClaudeInspectResult": {
+      "additionalProperties": false,
+      "properties": {
+        "bin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "install_kind": {
+          "enum": [
+            "none",
+            "managed",
+            "npm_global",
+            "native",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaudeUpgradeJob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "found",
+        "command",
+        "bin",
+        "version",
+        "install_kind",
+        "prefix",
+        "job"
+      ],
+      "type": "object"
+    },
+    "ClaudeUpgradeJob": {
+      "additionalProperties": false,
+      "properties": {
+        "after_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finished_at_ms": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lines_total": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "started_at_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "started_at_ms",
+        "finished_at_ms",
+        "lines",
+        "lines_total",
+        "before_version",
+        "after_version",
+        "changed",
+        "error"
+      ],
+      "type": "object"
+    },
+    "ClaudeUpgradeParams": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "ClaudeUpgradeResult": {
+      "additionalProperties": false,
+      "properties": {
+        "bin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "install_kind": {
+          "enum": [
+            "none",
+            "managed",
+            "npm_global",
+            "native",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaudeUpgradeJob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "found",
+        "command",
+        "bin",
+        "version",
+        "install_kind",
+        "prefix",
+        "job"
+      ],
+      "type": "object"
+    },
     "EnrollRequest": {
       "additionalProperties": false,
       "properties": {

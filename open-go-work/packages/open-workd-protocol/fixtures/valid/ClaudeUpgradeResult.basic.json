@@ -1,0 +1,19 @@
+{
+  "found": false,
+  "command": "claude",
+  "bin": null,
+  "version": null,
+  "install_kind": "none",
+  "prefix": null,
+  "job": {
+    "state": "done",
+    "started_at_ms": 1797100000000,
+    "finished_at_ms": 1797100012000,
+    "lines": ["added 1 package in 11s"],
+  "lines_total": 1,
+    "before_version": null,
+    "after_version": "2.1.346",
+    "changed": true,
+    "error": null
+  }
+}

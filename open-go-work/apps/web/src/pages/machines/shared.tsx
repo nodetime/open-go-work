@@ -30,8 +30,10 @@ import {
   fetchMachines,
   patchMachine,
   revokeMachine,
+  fetchClaudeInfo,
   fetchClaudeLatest,
   upgradeClaudeStream,
+  type ClaudeInfo,
 } from "@/lib/machinesApi"
 import { cn } from "@/lib/utils"
 import { GradeChip } from "./GradeChip"
@@ -519,7 +521,8 @@ export function MachineDetailPanel({
 }
 
 
-/** 远端 CC 升级行:当前版本 → npm 最新;一键经机器终端升级(2026-12-12)。 */
+/** 节点上 Claude Code 的一行:是哪一个、什么版本、装在哪,以及安装/升级入口。
+ *  查找与安装都在节点上做(规则与会话启动一致);这里只读状态、跟随进度。 */
 function ClaudeUpgradeRow({
   machine,
   onDone,
@@ -528,18 +531,29 @@ function ClaudeUpgradeRow({
   onDone: () => void
 }) {
   const [latest, setLatest] = useState<string | null>(null)
+  const [info, setInfo] = useState<ClaudeInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const [lines, setLines] = useState<string[]>([])
   const [msg, setMsg] = useState("")
   const [elapsed, setElapsed] = useState(0)
+
+  const load = useCallback(() => {
+    fetchClaudeInfo(machine.id)
+      .then(setInfo)
+      .catch(() => setInfo(null))
+  }, [machine.id])
+
   useEffect(() => {
-    if (machine.kind === "server") return
     let alive = true
     fetchClaudeLatest().then((v) => alive && setLatest(v)).catch(() => {})
     return () => {
       alive = false
     }
-  }, [machine.kind])
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load, machine.claude_version])
 
   // 升级中每秒报时:进度感的一半来自时间在走
   useEffect(() => {
@@ -548,69 +562,124 @@ function ClaudeUpgradeRow({
     return () => clearInterval(t)
   }, [busy])
 
-  async function run() {
-    if (busy) return
-    if (
-      !window.confirm(
-        `升级「${machine.name}」上的 Claude Code?\n` +
-          `经机器终端执行 npm install -g @anthropic-ai/claude-code@latest,` +
-          `约 1-3 分钟(慢网上限 10 分钟);运行中的会话不受影响,新会话用新版本。`)
-    )
-      return
+  /** 跟随一次安装/升级任务直到终态。 */
+  async function follow() {
     setBusy(true)
     setElapsed(0)
-    setLines([`→ 开始升级(当前 ${machine.claude_version ?? "未知"})…`])
     setMsg("")
     try {
       const last = await upgradeClaudeStream(machine.id, (e) => {
-        if (e.type === "log") {
-          setLines((xs) => [...xs.slice(-14), e.line])  // 滚动窗口:尾部 15 行
+        if (e.type === "start") {
+          setLines([`→ 开始(节点上${e.found ? `找到 ${e.bin}` : "尚未安装"})…`])
+        } else if (e.type === "log") {
+          setLines((xs) => [...xs.slice(-40), e.line])
         } else if (e.type === "done") {
-          setLines((xs) => [...xs, `✓ 完成:${e.before ?? "?"} → ${e.after ?? "(版本随体检刷新)"}`])
+          setLines((xs) => [
+            ...xs.slice(-40),
+            e.changed ? `✓ 完成:${e.before ?? "未安装"} → ${e.after}` : `✓ 已是最新(${e.after})`,
+          ])
         } else if (e.type === "error") {
-          setLines((xs) => [...xs, `✗ ${e.message}`])
+          setLines((xs) => [...xs.slice(-40), `✗ ${e.message}`])
         }
       })
       if (last.type === "done") {
-        setMsg(`已升级${last.after ? `到 ${last.after}` : "(版本号随下次体检刷新)"}`)
+        setMsg(last.changed ? `已升级到 ${last.after}` : `已是最新版本(${last.after})`)
         onDone()
       } else if (last.type === "error") {
         setMsg(last.message)
       }
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "升级失败")
+      setMsg(e instanceof Error ? e.message : "安装/升级失败")
     } finally {
       setBusy(false)
+      load()
     }
   }
 
-  const current = machine.claude_version ?? "未上报"
-  const outdated =
-    latest != null && machine.claude_version != null && machine.claude_version !== latest
+  // 刷新页面时任务还在节点上跑:接上它,别让用户以为没在动
+  useEffect(() => {
+    if (info?.job?.state === "running" && !busy) void follow()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在首次读到「进行中」时接上
+  }, [info?.job?.state, info?.job?.started_at_ms])
+
+  async function run() {
+    if (busy) return
+    const kind = info?.install_kind
+    const install = kind === "none"
+    const ok = window.confirm(
+      install
+        ? `在「${machine.name}」上安装 Claude Code?\n安装到平台目录(不改动系统环境),约 1-3 分钟。`
+        : `升级「${machine.name}」上的 Claude Code?\n原地升级 ${info?.bin ?? "节点上的 claude"}(沿用原路径),` +
+            "约 1-3 分钟;运行中的会话不受影响,新会话用新版本。",
+    )
+    if (ok) void follow()
+  }
+
+  const kind = info?.source === "node" ? info.install_kind : null
+  const where =
+    kind === "none"
+      ? "未安装"
+      : kind === "managed"
+        ? "平台托管"
+        : kind === "npm_global"
+          ? "节点已有 · npm 全局"
+          : kind === "native"
+            ? "官方安装器"
+            : kind === "unknown"
+              ? "认不出安装方式"
+              : info?.source === "assessment"
+                ? "体检记录"
+                : "未上报"
+  const running = busy || info?.job?.state === "running"
+  const version = info?.version ?? machine.claude_version ?? null
+  const outdated = latest != null && version != null && version !== latest
+  const upToDate = latest != null && version != null && version === latest
+  const canAct = info?.source === "node" && machine.online && kind !== "unknown"
+
   return (
     <div className="mt-2 text-[12px]">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="text-muted-foreground">Claude Code</span>
-        <span className="font-mono">{current}</span>
+        <span className={version ? "font-mono" : "text-muted-foreground"}>{version ?? where}</span>
+        {version && <span className="text-muted-foreground/70">· {where}</span>}
         {latest && outdated && (
           <span className="text-muted-foreground">
             → 最新 <span className="font-mono">{latest}</span>
           </span>
         )}
-        {machine.online && (
+        {canAct && !upToDate && !running && (
           <button
             onClick={() => void run()}
-            disabled={busy}
-            title="经机器终端升级节点上的 Claude Code"
-            className="flex h-6.5 items-center gap-1 rounded-md border border-border px-2 text-[11.5px] transition-colors hover:bg-muted disabled:opacity-50"
+            title={
+              kind === "none"
+                ? "节点上没有 Claude Code:安装到平台目录"
+                : "在节点上原地升级,沿用原路径"
+            }
+            className="flex h-6.5 items-center gap-1 rounded-md border border-border px-2 text-[11.5px] transition-colors hover:bg-muted"
           >
-            <ArrowUpCircle className={"size-3" + (busy ? " animate-pulse" : "")} strokeWidth={1.75} />
-            {busy ? `升级中 ${elapsed}s` : outdated ? "升级" : "升级到最新"}
+            <ArrowUpCircle className="size-3" strokeWidth={1.75} />
+            {kind === "none" ? "安装" : outdated ? "升级" : "安装/升级"}
           </button>
+        )}
+        {running && (
+          <span className="flex items-center gap-1 text-primary">
+            <ArrowUpCircle className="size-3 animate-pulse" strokeWidth={1.75} />
+            {busy ? `进行中 ${elapsed}s` : "节点上进行中…"}
+          </span>
+        )}
+        {kind === "unknown" && (
+          <span className="text-accent-foreground" title={info?.bin ?? ""}>
+            请在该机器上手动升级
+          </span>
         )}
         {msg && <span className="break-all text-muted-foreground">{msg}</span>}
       </div>
-      {(busy || lines.length > 0) && (
+      {info?.bin && kind !== "none" && (
+        <p className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground/70" title={info.bin}>
+          {info.bin}
+        </p>
+      )}
+      {(running || lines.length > 0) && (
         <pre className="mt-1.5 max-h-44 overflow-y-auto rounded-md bg-muted/60 px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed text-muted-foreground">
           {lines.join("\n")}
         </pre>
