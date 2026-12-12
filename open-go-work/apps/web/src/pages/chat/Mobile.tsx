@@ -679,17 +679,21 @@ const enterFor = (t: Turn, i: number): boolean => {
       </Sheet>
 
       {/* 全屏会话列表(替代桌面左树):项目分组 > 会话线,点按即切 */}
-      {sesOpen && (
-        <div className="anim-slide-left fixed inset-0 z-40 flex flex-col bg-background">
-          <div className="flex items-center gap-2 border-b border-border px-2 py-1.5">
-            <div className="min-w-0 flex-1 pl-1 text-[11px] font-medium text-muted-foreground">项目</div>
+      {/* 会话侧栏:左侧半屏抽屉(2026-12-12 学千问办公,原全屏覆盖层改造;
+          内容不动——项目折叠树 + 会话列表 + 最近 + 新建项目) */}
+      <Sheet open={sesOpen} onClose={() => setSesOpen(false)} label="项目与会话" side="left">
+          <div className="flex items-center gap-2 px-3 pb-1 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-[10px] font-bold text-primary-foreground shadow-sm">
+              OG
+            </span>
+            <div className="min-w-0 flex-1 text-[11px] font-medium text-muted-foreground">项目与会话</div>
             <button
               title="关闭"
               aria-label="关闭会话列表"
               onClick={() => setSesOpen(false)}
-              className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
+              className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:bg-muted active:text-foreground"
             >
-              <X className="size-5" strokeWidth={2} />
+              <X className="size-4.5" strokeWidth={2} />
             </button>
           </div>
           <div className="px-2 pt-2">
@@ -837,11 +841,10 @@ const enterFor = (t: Turn, i: number): boolean => {
               ))}
             </div>
           )}
-          <div className="border-t border-border px-3 py-2">
+          <div className="border-t border-border px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
             <NewProjectCard senders={senders} variant="sheet" />
           </div>
-        </div>
-      )}
+      </Sheet>
 
       {filesOpen && (
         <FilePanel
