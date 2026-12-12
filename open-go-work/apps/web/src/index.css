@@ -256,3 +256,15 @@ body {
     font-size: 16px !important;
   }
 }
+
+/* 输入框拖高手柄:触屏上整条薄条不吃触摸(两侧让给上滑手势,触顶加载不再被劫持),
+   只有中间那颗药丸吃;鼠标(桌面)照旧整条可拖。 */
+@media (pointer: coarse) {
+  .input-resize-strip {
+    pointer-events: none;
+    cursor: default;
+  }
+  .input-resize-strip .input-resize-pill {
+    pointer-events: auto;
+  }
+}

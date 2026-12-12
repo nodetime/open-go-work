@@ -10,6 +10,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   UIEvent as ReactUIEvent,
 } from "react"
+import { readRememberedHeight, RESIZE_BASE_KEY } from "@/lib/inputResize"
 import { getKey, NeedKeyError } from "@/lib/api"
 import { fetchModels, type ModelEntryItem } from "@/lib/modelsApi"
 import {
@@ -298,14 +299,14 @@ export function useChat({
   // 输入框随内容自动长高(上限内不滚);清空/发送后自然回落。
   // 手动基准高(拖把手设定,2026-12-04):内容少也保持、内容多继续长;
   // null = auto 现状。下限由拖动起点保证「最下就是现在这么高」。
-  const [inputBaseH, setInputBaseH] = useState<number | null>(() => {
-    const n = Number(localStorage.getItem("ogw_input_base_h"))
-    return Number.isFinite(n) && n > 0 ? n : null
-  })
+  const [inputBaseH, setInputBaseH] = useState<number | null>(
+    () => readRememberedHeight(localStorage.getItem(RESIZE_BASE_KEY)))
   useEffect(() => {
     const el = inputRef.current
     if (el) {
       el.style.height = "auto"
+      // 内容自然高:拖高手柄收矮的下限(拖到这里就恢复 auto)。挂载瞬间可能还没排版(量到 0),不记
+      if (el.scrollHeight > 0) el.dataset.naturalH = String(el.scrollHeight)
       const h = Math.max(el.scrollHeight, inputBaseH ?? 0)
       el.style.height = `${h}px`
       el.style.maxHeight = inputBaseH != null ? `${Math.max(inputBaseH, el.scrollHeight)}px` : ""

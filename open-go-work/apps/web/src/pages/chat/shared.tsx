@@ -16,6 +16,14 @@ import type { UsageContext } from "@/lib/usageApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { fetchFile } from "@/lib/filesApi"
 import type { Turn } from "@/lib/turns"
+import {
+  persistBaseHeight,
+  readRememberedHeight,
+  RESIZE_BASE_KEY,
+  RESIZE_DRAG_THRESHOLD,
+  resizedHeight,
+  toggledHeight,
+} from "@/lib/inputResize"
 import { cn } from "@/lib/utils"
 import { extractAttach, stripAttachInjection } from "@/lib/attach"
 import { extractQuotes, quoteIcon, quoteLabel, quoteSource, type FileQuote } from "@/lib/quote"
@@ -1212,9 +1220,14 @@ export function ResPanel({ data }: { data: SessionResources }) {
   )
 }
 
-/** 输入卡上缘拖高手柄(两版共用):上拖变高、下拖收矮(下限=拖动时的
- *  当前高度),双击复位 auto。基准高走 useChat.inputBaseH(localStorage
- *  记忆),内容多时照旧自动长高。 */
+/** 输入卡上缘拖高手柄(两版共用):上拖变高、下拖收矮,拖到底(回到内容自然高)恢复
+ *  自动;双击复位。基准高走 useChat.inputBaseH(localStorage 记忆),内容多时照旧自动长高。
+ *
+ *  触摸与滚动的分工(2026-12-12):通栏薄条横在拇指上滑的起步区——整条吃触摸,上滑手势会被
+ *  整个劫持(2026-12-11 实报:输入框被拖到 500px、消息区被挤没、触顶加载永不触发);整条不
+ *  吃触摸,手机上又拖不了输入框(2026-12-12 实报)。所以触屏上只有中间那颗药丸吃触摸
+ *  (index.css 按 pointer 分流),两侧让给手势;药丸上拖动=调高(位移过阈值才算拖),
+ *  轻点=展开/收起。鼠标照旧:整条可拖、双击复位。算术见 lib/inputResize.ts。 */
 export function InputResizeBar({
   textareaRef,
   baseH,
@@ -1224,36 +1237,77 @@ export function InputResizeBar({
   baseH: number | null
   onBase: (h: number | null) => void
 }) {
-  const start = useRef<{ y: number; h: number; min: number } | null>(null)
+  const start = useRef<{ y: number; h: number; min: number; id: number; moved: boolean } | null>(null)
+  const naturalH = () =>
+    Number(textareaRef.current?.dataset.naturalH ?? 0) || textareaRef.current?.offsetHeight || 96
+
+  const begin = (e: React.PointerEvent<HTMLElement>) => {
+    const current = baseH ?? textareaRef.current?.offsetHeight ?? 96
+    start.current = { y: e.clientY, h: current, min: Math.min(naturalH(), current), id: e.pointerId, moved: false }
+  }
+  const move = (e: React.PointerEvent<HTMLElement>) => {
+    const s = start.current
+    if (!s || s.id !== e.pointerId) return
+    const dy = s.y - e.clientY
+    if (!s.moved) {
+      if (Math.abs(dy) < RESIZE_DRAG_THRESHOLD) return
+      s.moved = true
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        /* 指针已抬起 */
+      }
+    }
+    onBase(resizedHeight(s, Math.round(dy), window.innerHeight))
+  }
+  const end = (e: React.PointerEvent<HTMLElement>) => {
+    const s = start.current
+    start.current = null
+    if (!s || s.id !== e.pointerId || s.moved) return
+    // 没拖动过 = 轻点。手机上没有可靠的「双击复位」,拖也不总是好使:轻点就是展开/收起
+    if (e.pointerType === "mouse") return
+    const remembered = readRememberedHeight(localStorage.getItem(RESIZE_BASE_KEY))
+    onBase(toggledHeight(baseH, naturalH(), window.innerHeight, remembered))
+  }
+  const cancel = () => {
+    start.current = null
+  }
+  const reset = () => {
+    persistBaseHeight(null)
+    onBase(null)
+  }
+
   return (
     <div
       role="separator"
       aria-orientation="horizontal"
-      title="拖动调输入框高度(双击复位)"
+      aria-label="输入框高度"
+      title="拖动调输入框高度(双击复位;手机上轻点药丸展开/收起)"
+      className="input-resize-strip absolute -top-1.5 left-0 right-0 z-10 h-3 cursor-row-resize"
       onPointerDown={(e) => {
-        // 指针类型门(2026-12-11 手机实报修复):触摸/触笔不吃把手——
-        // 通栏把手横在屏幕下半部,恰是拇指上滑起点区,触摸一旦 down 就被
-        // pointer capture 劫持整个手势:输入框被拖到 500px、消息区被挤
-        // 没、触顶加载永不触发。把手只认鼠标(桌面显式拖拽)。
-        if (e.pointerType !== "mouse") return
-        e.currentTarget.setPointerCapture(e.pointerId)
-        const el = textareaRef.current
-        start.current = { y: e.clientY, h: baseH ?? el?.offsetHeight ?? 96, min: el?.offsetHeight ?? 96 }
+        if (e.pointerType === "mouse") {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          begin(e)
+        }
       }}
-      onPointerMove={(e) => {
-        if (!start.current) return
-        const { y, h, min } = start.current
-        const nh = Math.min(Math.round(window.innerHeight * 0.6), Math.max(min, h + (y - e.clientY)))
-        onBase(nh)
-      }}
-      onPointerUp={() => (start.current = null)}
-      onDoubleClick={() => {
-        localStorage.removeItem("ogw_input_base_h")
-        onBase(null)
-      }}
-      className="absolute -top-1.5 left-0 right-0 z-10 h-3 cursor-row-resize touch-none"
+      onPointerMove={move}
+      onPointerUp={end}
+      onPointerCancel={cancel}
+      onDoubleClick={reset}
     >
-      <div className="mx-auto mt-0.5 h-1 w-10 rounded-full bg-border" />
+      {/* 药丸:触屏上唯一吃触摸的部分,命中区 48×24(视觉上只是一道细线) */}
+      <div
+        className="input-resize-pill touch-none mx-auto -mt-2 flex h-6 w-12 cursor-row-resize items-center justify-center"
+        onPointerDown={(e) => {
+          // 鼠标交给外层整条处理;触摸/触笔从这里起拖
+          if (e.pointerType !== "mouse") begin(e)
+        }}
+        onPointerMove={move}
+        onPointerUp={end}
+        onPointerCancel={cancel}
+      >
+        <span className="h-1 w-10 rounded-full bg-border" />
+      </div>
     </div>
   )
 }

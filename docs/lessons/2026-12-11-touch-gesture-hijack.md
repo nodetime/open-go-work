@@ -59,7 +59,8 @@ onPointerMove: baseH = min(innerHeight*0.6, h + Δy) → 实测 500px
 
 ## 5. 通用规约(写新 UI 时过一遍)
 
-- [ ] **直接操控类指针(touch/pen)不得命中精细拖拽控件**——pointerdown 处 `if (e.pointerType !== "mouse") return`,或命中区收窄到可视手柄本体(不 通栏)
+- [ ] **通栏薄条不得整条吃触摸**:把命中区收窄到可视手柄本体(不通栏),两侧用 `pointer-events` 分流让给手势。
+      ~~「pointerdown 处 `if (e.pointerType !== "mouse") return`」~~ 是下策——它靠砍掉功能换安定,见 §7
 - [ ] 通栏薄命中区(分隔条/边缘 resize 条/下拉把手)上移动端前必查:它落在拇指热区吗?
 - [ ] pointer capture 只用于鼠标语义的拖拽;触摸拖拽若确需,必须有明显的视觉手柄 + 足够命中面积
 - [ ] 用户可持久化的 UI 偏好,给显式复位入口(双击/长按/设置项)
@@ -67,7 +68,34 @@ onPointerMove: baseH = min(innerHeight*0.6, h + Δy) → 实测 500px
 
 ## 6. 关联
 
-- 修复:`apps/web/src/pages/chat/shared.tsx` `InputResizeBar` 指针类型门
-- 测试:`apps/web/tests/dom/inputResize.test.tsx`(触摸/触笔不劫持 + 鼠标回归保护)
+- 修复(第一版,已被 §7 取代):`apps/web/src/pages/chat/shared.tsx` `InputResizeBar` 指针类型门
+- 修复(定案):`InputResizeBar` 只留中间药丸吃触摸 + 轻点/拖动分流;算术在 `apps/web/src/lib/inputResize.ts`
+- 测试:`apps/web/tests/dom/inputResize.test.tsx`(整条不吃触摸、药丸可拖可点、鼠标回归)
+  + `apps/web/tests/inputResize.test.ts`(算术)
 - 复现脚本(一次性,留档):`apps/server/data/work/p1/tmp/ogw-verify/mobile_scroll_*.py`
 - 同日上线无关改动:消息流虚拟化(docs 见提交 5188cbb)
+
+## 7. 后续(2026-12-12):「只认鼠标」是治标,定案是空间分流
+
+用户实报:「主输入框之前可以手指拖动高度,现在失效了」——正是第 4 节那条指针类型门造成的。
+它确实治好了劫持,但代价是砍掉了手机上拖输入框的能力;还暴露出第二个老问题:
+拖高之后**没法收矮**(下限被定成拖动起点的高度,复位只支持双击,而手机没有双击),
+并且变回自动时本地存储里的旧高度不清掉,刷新后又会自己展开。
+
+**教训:手势冲突不要用「让一方彻底不认触摸」来了结。** 两个手势各有归属时,按空间分流:
+
+1. **收窄命中区到可视手柄本体**(48×24 的药丸),不通栏;
+2. 触屏上整条 `pointer-events: none`,只在手柄上恢复——两侧的触摸落到下面的滚动容器,
+   上滑加载照常(`@media (pointer: coarse)` 分流,鼠标保持整条可拖);
+3. **同一个小手柄上区分轻点与拖动**:位移过 6px 才算拖并才 capture;没拖动过就是轻点(展开/收起),
+   给手机一个不依赖精细拖动的入口;
+4. 拖动要双向:下拖能收矮,拖到内容自然高就恢复自动,并清掉记忆值。
+
+**验证手段的边界**(这次踩的):这套无头环境模拟不了触屏滚动——`dispatchTouchEvent` 序列、
+`synthesizeScrollGesture`(三种来源)、完整版 Chromium 新无头模式,一律不滚(鼠标滚轮能滚,
+说明元素本身可滚)。所以「旁边上滑不再被劫持」改用**结构验证**:`elementFromPoint` 问浏览器
+「这个坐标的触摸落到谁身上」——薄条上半落到消息滚动容器、下半落到输入框自身、药丸正中才是药丸。
+输入框本身的行为(轻点/拖高/拖矮)用 `dispatchTouchEvent` 实打可验。真机上的手感仍需人工确认。
+
+另:jsdom 不计算 CSS 命中(`pointer-events` 分流测不到),组件测试只锁组件自己的行为;
+分流那段靠 `index.css` + 无头浏览器量 `getComputedStyle().pointerEvents`。

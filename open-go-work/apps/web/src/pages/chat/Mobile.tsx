@@ -12,6 +12,7 @@ import type { WorkbenchSlot } from "./workbench"
 import { NewProjectCard } from "@/components/NewProjectCard"
 import { FilePanel } from "@/pages/FilePanel"
 import { ApprovalCard } from "@/components/ApprovalCard"
+import { persistBaseHeight } from "@/lib/inputResize"
 import { cn } from "@/lib/utils"
 import { useSessionResources } from "@/hooks/useSessionResources"
 import { cmdPrefix, type ChatView } from "@/hooks/useChat"
@@ -372,7 +373,7 @@ const enterFor = (t: Turn, i: number): boolean => {
             baseH={inputBaseH}
             onBase={(h) => {
               setInputBaseH(h)
-              if (h != null) localStorage.setItem("ogw_input_base_h", String(h))
+              persistBaseHeight(h)
             }}
           />
         <div className="flex items-end gap-1 pl-2 pr-1.5">
