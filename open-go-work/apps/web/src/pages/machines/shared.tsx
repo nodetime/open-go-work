@@ -2,7 +2,7 @@
  *  详情面板(评估/模型来源/改名/项目/吊销)。两版 UI 只做布局,禁止复制逻辑。 */
 import { onHubChange } from "@/hooks/useHubSocket"
 import { lazy, Suspense, useCallback, useEffect, useState } from "react"
-import { Loader2, RefreshCw, Server, TerminalSquare } from "lucide-react"
+import { ArrowUpCircle, Loader2, RefreshCw, Server, TerminalSquare } from "lucide-react"
 import { NeedKeyError } from "@/lib/api"
 import {
   KIND_LABEL,
@@ -30,6 +30,8 @@ import {
   fetchMachines,
   patchMachine,
   revokeMachine,
+  fetchClaudeLatest,
+  upgradeClaude,
 } from "@/lib/machinesApi"
 import { cn } from "@/lib/utils"
 import { GradeChip } from "./GradeChip"
@@ -355,6 +357,7 @@ export function MachineDetailPanel({
             />
           </Suspense>
         )}
+        {!isServer && <ClaudeUpgradeRow machine={m} onDone={() => void d.reload()} />}
         {m.reason && !isServer && <p className="mt-1.5 text-[12px] text-accent-foreground">{m.reason}</p>}
         {d.msg && <p className="mt-1.5 break-all text-[12px] text-muted-foreground">{d.msg}</p>}
       </section>
@@ -511,6 +514,77 @@ export function MachineDetailPanel({
           )}
         </section>
       )}
+    </div>
+  )
+}
+
+
+/** 远端 CC 升级行:当前版本 → npm 最新;一键经机器终端升级(2026-12-12)。 */
+function ClaudeUpgradeRow({
+  machine,
+  onDone,
+}: {
+  machine: Machine
+  onDone: () => void
+}) {
+  const [latest, setLatest] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState("")
+  useEffect(() => {
+    if (machine.kind === "server") return
+    let alive = true
+    fetchClaudeLatest().then((v) => alive && setLatest(v)).catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [machine.kind])
+
+  async function run() {
+    if (busy) return
+    if (
+      !window.confirm(
+        `升级「${machine.name}」上的 Claude Code?\n` +
+          `经机器终端执行 npm install -g @anthropic-ai/claude-code@latest,` +
+          `约 1-3 分钟(慢网上限 10 分钟);运行中的会话不受影响,新会话用新版本。`)
+    )
+      return
+    setBusy(true)
+    setMsg("升级中,节点上正在执行 npm install…")
+    try {
+      const r = await upgradeClaude(machine.id)
+      setMsg(r.after ? `已升级到 ${r.after}` : "升级完成(版本号随下次体检刷新)")
+      onDone()
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "升级失败")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const current = machine.claude_version ?? "未上报"
+  const outdated =
+    latest != null && machine.claude_version != null && machine.claude_version !== latest
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+      <span className="text-muted-foreground">Claude Code</span>
+      <span className="font-mono">{current}</span>
+      {latest && outdated && (
+        <span className="text-muted-foreground">
+          → 最新 <span className="font-mono">{latest}</span>
+        </span>
+      )}
+      {machine.online && (
+        <button
+          onClick={() => void run()}
+          disabled={busy}
+          title="经机器终端升级节点上的 Claude Code"
+          className="flex h-6.5 items-center gap-1 rounded-md border border-border px-2 text-[11.5px] transition-colors hover:bg-muted disabled:opacity-50"
+        >
+          <ArrowUpCircle className={"size-3" + (busy ? " animate-pulse" : "")} strokeWidth={1.75} />
+          {busy ? "升级中…" : outdated ? "升级" : "升级到最新"}
+        </button>
+      )}
+      {msg && <span className="break-all text-muted-foreground">{msg}</span>}
     </div>
   )
 }

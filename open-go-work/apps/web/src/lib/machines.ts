@@ -45,6 +45,8 @@ export interface Machine {
   reason: string
   /** 节点上报的工作目录白名单(服务器行为空数组):新建远端项目时自动拼路径 */
   work_dirs?: string[]
+  /** 节点 Claude Code 版本(体检解析;未体检/未装为 null) */
+  claude_version?: string | null
   /** 经一键接入创建的节点才有;手动接入为 null(旧接口缺省为 undefined) */
   ssh_target?: SshTarget | null
   /** 内存快照:离线或旧节点未上报为 null;旧接口缺省为 undefined */

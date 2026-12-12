@@ -68,3 +68,31 @@ export const cancelEnrollJob = (jobId: string) =>
 /** 整体替换用户标签(服务器与节点都能打;吊销的机器只读)。 */
 export const setMachineTags = (machineId: string, tags: string[]) =>
   call<MachineDetail>("PUT", `${BASE}/machines/${encodeURIComponent(machineId)}/tags`, { tags })
+
+
+// ---- 远端 CC 升级(2026-12-12:控制面一键升级节点 Claude Code) ----
+export async function fetchClaudeLatest(): Promise<string | null> {
+  const res = await fetch("/api/open-workd/claude-latest", { headers: { "X-Admin-Key": getKey() } })
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) return null
+  return (await res.json()).latest ?? null
+}
+
+export interface ClaudeUpgradeResult {
+  ok: boolean
+  before: string | null
+  after: string | null
+  log_tail: string
+}
+
+export async function upgradeClaude(machineId: string): Promise<ClaudeUpgradeResult> {
+  const res = await fetch(
+    `/api/open-workd/machines/${encodeURIComponent(machineId)}/upgrade-claude`,
+    { method: "POST", headers: { "X-Admin-Key": getKey() } },
+  )
+  if (res.status === 401) throw new NeedKeyError()
+  if (!res.ok) {
+    throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
+  }
+  return (await res.json()) as ClaudeUpgradeResult
+}

@@ -12,7 +12,12 @@ from starlette.websockets import WebSocketDisconnect
 from api.auth import require_admin
 from domain.timeutil import to_display_iso
 from modules.open_workd.application.enroll_job_service import EnrollJobService
-from modules.open_workd.application.open_workd_service import AssessFailed, OpenWorkdService
+from modules.open_workd.application.open_workd_service import (
+    AssessFailed,
+    ClaudeUpgradeFailed,
+    OpenWorkdService,
+    UpgradeInProgress,
+)
 from modules.open_workd.domain.enroll_job import (
     BundleMissing,
     EnrollJobSpec,
@@ -123,6 +128,8 @@ class MachineItem(BaseModel):
     reason: str
     # 节点上报的工作目录白名单(服务器行为空):表单预填路径/提示围栏用
     work_dirs: list[str] = Field(default_factory=list)
+    # 节点 Claude Code 版本(体检解析;未体检/未装为 None)
+    claude_version: str | None = None
     ssh_target: SshTargetView | None = None
     # 内存快照:离线或旧节点未上报时为 null(前端显示"未上报")
     memory: MemoryView | None = None
@@ -264,6 +271,7 @@ def _node_item(
     return _node_item_of(
         summary, state, online, count, service.claude_ready(node_id),
         memory=service.registry.memory_of(node_id),
+        claude_version=service.claude_version(node_id),
     )
 
 
@@ -271,6 +279,7 @@ def _node_item_of(
     summary: Any, state: str, online: bool, count: int,
     claude_ok: bool | None = None,
     memory: NodeMemory | None = None,
+    claude_version: str | None = None,
 ) -> MachineItem:
     node = summary.node
     availability = machine_availability(
@@ -292,6 +301,7 @@ def _node_item_of(
         availability=availability.status.value,
         reason=availability.reason,
         work_dirs=list(node.work_dirs or ()),
+        claude_version=claude_version,
         memory=_memory_view(memory),
         ssh_target=(
             None
@@ -357,6 +367,7 @@ async def machines_list(
             summary, state, online, len(grouped.get(summary.node.id, [])),
             service.claude_ready(summary.node.id),
             memory=service.registry.memory_of(summary.node.id),
+            claude_version=service.claude_version(summary.node.id),
         )
         for summary, state, online in service.list_nodes()
     )
@@ -374,6 +385,58 @@ def _detail(request: Request, service: OpenWorkdService, machine_id: str) -> Mac
     detail.tags = list(service.user_tags_of(machine_id))
     detail.system_tags = list(service.system_tags_of(machine_id))
     return detail
+
+
+# npm registry 最新版缓存(5 分钟):机器页展示「当前 → 最新」用
+_claude_latest_cache: dict[str, float | str] = {"at": 0.0, "version": ""}
+_CLAUDE_LATEST_TTL = 300.0
+
+
+@router.get("/api/open-workd/claude-latest")
+async def claude_latest(request: Request) -> dict:
+    """npm registry 上 Claude Code 的最新版本(控制面代理查询+短缓存)。"""
+    _admin(request)
+    import time as _time
+    import urllib.request as _ur
+
+    now = _time.monotonic()
+    if isinstance(_claude_latest_cache["version"], str) and _claude_latest_cache["version"] \
+            and now - float(_claude_latest_cache["at"]) < _CLAUDE_LATEST_TTL:
+        return {"latest": _claude_latest_cache["version"]}
+    try:
+        with _ur.urlopen(
+            "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", timeout=8
+        ) as resp:
+            version = json.loads(resp.read()).get("version", "")
+    except Exception:
+        return {"latest": _claude_latest_cache["version"] or None}
+    _claude_latest_cache.update(at=now, version=version)
+    return {"latest": version}
+
+
+@router.post("/api/open-workd/machines/{machine_id}/upgrade-claude")
+async def machine_upgrade_claude(request: Request, machine_id: str) -> dict:
+    """远端升级节点的 Claude Code:经机器级 PTY npm install -g @latest。
+
+    装进节点自管 Node 的 bin(不碰系统环境);运行中的 CC 会话不受影响。
+    同节点防重入;离线/吊销 409。耗时约 1-3 分钟(慢网上限 10 分钟)。"""
+    _admin(request)
+    if not machine_id.isdigit():
+        raise HTTPException(404, f"machine {machine_id} not found")
+    service = _service(request)
+    try:
+        result = await service.upgrade_claude(int(machine_id))
+    except NodeNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except NodeRevoked as exc:
+        raise HTTPException(409, f"机器已吊销:{exc}") from exc
+    except NodeOffline as exc:
+        raise HTTPException(409, f"机器当前离线,升级需要在线:{exc}") from exc
+    except UpgradeInProgress as exc:
+        raise HTTPException(409, "该机器的升级已在进行中,稍候再试") from exc
+    except ClaudeUpgradeFailed as exc:
+        raise HTTPException(502, f"升级失败:{exc}") from exc
+    return result
 
 
 @router.get("/api/open-workd/machines/{machine_id}", response_model=MachineDetail)
