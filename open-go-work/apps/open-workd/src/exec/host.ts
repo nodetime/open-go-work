@@ -23,7 +23,7 @@ import { effectiveWorkDirs, readConfig } from "../link/node-config.ts";
 import { parseParams } from "../link/rpc-error.ts";
 import type { NodeLayout } from "../paths.ts";
 import type { StreamLog } from "../streams/stream-log.ts";
-import { ClaudeInstaller } from "./claude-install.ts";
+import { ClaudeInstaller, type ClaudeDetection } from "./claude-install.ts";
 import { FsOps } from "./fs-ops.ts";
 import { GitRunner } from "./git-run.ts";
 import { PathGuard } from "./path-guard.ts";
@@ -35,6 +35,8 @@ export interface ExecHostOptions {
   layout: NodeLayout;
   streams: StreamLog;
   ptyIdleTimeoutMs?: number;
+  /** Claude Code 探测结果有变化时回调(装配层写进节点库)。 */
+  recordClaude?: (detection: ClaudeDetection) => void;
   log?: (message: string) => void;
 }
 
@@ -64,7 +66,12 @@ export class ExecHost {
     const sink = () => this.sink;
     this.sessions = new SessionManager({ layout: options.layout, streams: options.streams, guard, sink, log: options.log });
     this.ptys = new PtyManager({ guard, sink, idleTimeoutMs: options.ptyIdleTimeoutMs, log: options.log });
-    this.claude = new ClaudeInstaller({ layout: options.layout, config: () => readConfig(options.layout), log: options.log });
+    this.claude = new ClaudeInstaller({
+      layout: options.layout,
+      config: () => readConfig(options.layout),
+      record: options.recordClaude,
+      log: options.log,
+    });
     const fs = new FsOps(guard);
     const git = new GitRunner(guard);
     this.requests = new Map<string, RequestHandler>([

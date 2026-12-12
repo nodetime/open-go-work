@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { KV_CLAUDE_DETECTED } from "../exec/claude-install.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
 import { openDatabase } from "../store/db.ts";
 import { getKv, latestAssessment, listChannelCursors } from "../store/repos.ts";
@@ -52,6 +53,7 @@ export function runStatusCommand(args: string[], deps: SimpleCommandDeps = {}): 
       `server: ${getKv(db, KV_SERVER_URL) ?? ""}`,
       `assessment: ${assessment ? `${assessment.verdict} (${assessment.checkedAt})` : "none"}`,
     ];
+    lines.push(`claude: ${describeClaude(getKv(db, KV_CLAUDE_DETECTED))}`);
     const cursors = listChannelCursors(db);
     lines.push(cursors.length === 0 ? "channels: none" : "channels:");
     for (const cursor of cursors) lines.push(`  ${cursor.channel}: max_seq=${cursor.maxSeq} acked_seq=${cursor.ackedSeq}`);
@@ -98,4 +100,16 @@ export function runResetCommand(args: string[], deps: SimpleCommandDeps = {}): n
 
 function describePending(pending: PendingEnrollment): string {
   return `pending enrollment: server=${pending.server_url} name=${pending.name} public_key=${publicKeyFingerprint(pending.public_key)}`;
+}
+
+/** 节点库里记的 CC 探测结果(没有记录、记录损坏都说没探测过,不替它猜)。 */
+export function describeClaude(raw: string | undefined): string {
+  if (!raw) return "not detected";
+  try {
+    const d = JSON.parse(raw) as { found?: boolean; bin?: string | null; version?: string | null; install_kind?: string };
+    if (!d.found || !d.bin) return "not installed";
+    return `${d.bin} (${d.version ?? "?"}, ${d.install_kind})`;
+  } catch {
+    return "not detected";
+  }
 }

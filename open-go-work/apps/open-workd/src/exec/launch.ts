@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { ERROR_CODES, type MODEL_SOURCES } from "@ogw/open-workd-protocol";
 import { approveMcpConfigPath } from "../approval-bridge/config.ts";
 import { RpcError } from "../link/rpc-error.ts";
-import { DEFAULT_CLAUDE_COMMAND, type NodeConfig } from "../link/node-config.ts";
+import { launchCommand } from "./claude-install.ts";
+import { type NodeConfig } from "../link/node-config.ts";
 import { packDir } from "../packs/store.ts";
 import type { NodeLayout } from "../paths.ts";
 import { tunnelBaseUrl } from "../tunnel/state.ts";
@@ -118,5 +119,6 @@ export function buildLaunchSpec(input: LaunchInput): LaunchSpec {
   }
   const mcpConfig = approveMcpConfigPath(input.layout);
   if (existsSync(mcpConfig) && !args.includes(FLAG_MCP_CONFIG)) args.push(FLAG_MCP_CONFIG, mcpConfig);
-  return { command: input.config.claude_command ?? DEFAULT_CLAUDE_COMMAND, args, env };
+  // 和体检、安装/升级同一套解析:显式配置 → 机器 PATH 上原有的 → 平台自己装的那份
+  return { command: launchCommand(input.config, input.layout), args, env };
 }

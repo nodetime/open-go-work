@@ -6,12 +6,13 @@ import { runDoctor } from "../doctor/run.ts";
 import { writeApproveMcpConfig } from "../approval-bridge/config.ts";
 import { loadIdentity } from "../identity/keys.ts";
 import { ensureLayout, resolveHome } from "../paths.ts";
+import { KV_CLAUDE_DETECTED, launchCommand } from "../exec/claude-install.ts";
 import { ExecHost } from "../exec/host.ts";
 import { StreamLog } from "../streams/stream-log.ts";
 import { TunnelProxy } from "../tunnel/proxy.ts";
 import { clearTunnelPort, writeTunnelPort } from "../tunnel/state.ts";
 import { openDatabase } from "../store/db.ts";
-import { latestAssessment } from "../store/repos.ts";
+import { latestAssessment, setKv } from "../store/repos.ts";
 import { readConfig } from "./node-config.ts";
 import { ControlLink, EXIT_FAILURE, type ControlLinkTiming } from "./control-link.ts";
 
@@ -43,7 +44,19 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
   ensureLayout(layout);
   const db = openDatabase(layout.dbFile);
   const streams = new StreamLog(db, layout.streamsDir);
-  const exec = new ExecHost({ layout, streams, log });
+  const exec = new ExecHost({
+    layout, streams, log,
+    // 探测到的 CC 位置记进节点库:平台只需要知道它在哪,不谋求它装在哪
+    recordClaude: (detection) => {
+      try {
+        setKv(db, KV_CLAUDE_DETECTED, JSON.stringify(detection));
+      } catch (error) {
+        log(`claude detection not recorded: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    },
+  });
+  // 启动即探一次并落库(没装也记下来);失败不影响主流程
+  void exec.claude.inspect().catch(() => {});
   let tunnelStop: (() => Promise<void>) | undefined;
   try {
     const identity = loadIdentity(layout, db);
@@ -67,7 +80,12 @@ export async function runRunCommand(args: string[], deps: RunDeps = {}): Promise
       layout,
       db,
       streams,
-      assess: () => runDoctor({ probe, workDir: readConfig(layout).work_dir ?? process.cwd(), server: identity.serverUrl, claudeCommand: readConfig(layout).claude_command }),
+      assess: () => runDoctor({
+        probe,
+        workDir: readConfig(layout).work_dir ?? process.cwd(),
+        server: identity.serverUrl,
+        claudeCommand: launchCommand(readConfig(layout), layout),
+      }),
       latestAssessment: () => {
         const stored = latestAssessment(db);
         const parsed = stored && AssessmentSchema.safeParse({ verdict: stored.verdict, checked_at: stored.checkedAt, items: stored.items });
