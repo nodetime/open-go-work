@@ -7,17 +7,47 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import secrets
 from pathlib import Path
 
+from infrastructure.cred_probe_config import normalize_probe_config
 from infrastructure.oss_admin import managed_env_path
 
 _KNOWN = {"zhihu_zc0", "zhipu_key", "oss_ak", "oss_secret"}
 
 
+# 用户手动新建的凭证(简化版 Vault):名称 + 环境变量名 + 值 三位一体,环境变量名即身份。
+# 键形如 custom:<ENV_KEY>,显示名等元数据放在同文件的 _custom 段。
+_CUSTOM_META = "_custom"
+_CUSTOM_PREFIX = "custom:"
+_ENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+CUSTOM_LABEL_MAX = 30
+GENERATED_PREFIX = "CRED_"
+# 能劫持进程/解释器行为的变量名一律不收:将来凭证若注入子进程环境,这些名字是现成的提权通道
+_RESERVED_ENV = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TMPDIR", "IFS", "ENV",
+    "BASH_ENV", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "NODE_OPTIONS", "NODE_PATH",
+    "PERL5LIB", "RUBYLIB", "CLASSPATH", "JAVA_TOOL_OPTIONS",
+})
+_RESERVED_PREFIXES = ("LD_", "DYLD_", "LC_")
+
+
+def check_env_key(key: str) -> str:
+    """校验用户填写的环境变量名,返回原样;不合法抛 ValueError(消息可直接给用户看)。"""
+    if not _ENV_KEY.match(key):
+        raise ValueError("环境变量名只能是大写字母、数字、下划线,以字母开头,2~64 个字符")
+    if key in _RESERVED_ENV or key.startswith(_RESERVED_PREFIXES):
+        raise ValueError(f"{key} 是系统保留的环境变量名,请换一个")
+    return key
+
+
 def _valid_name(name: str) -> bool:
-    """已知静态键,或 langfuse:{项目id}:pk|sk 动态族(项目级观测密钥)。"""
+    """已知静态键、langfuse:{项目id}:pk|sk 动态族,或「已手动新建」的 custom:<slug>。"""
     if name in _KNOWN:
         return True
+    if name.startswith(_CUSTOM_PREFIX):
+        return name[len(_CUSTOM_PREFIX):] in _load().get(_CUSTOM_META, {})
     parts = name.split(":")
     return (len(parts) == 3 and parts[0] == "langfuse"
             and parts[1].isdigit() and parts[2] in ("pk", "sk"))
@@ -77,6 +107,12 @@ def write_credential(name: str, value: str) -> None:
         data[name] = value.strip()
     else:
         data.pop(name, None)
+    _save(data)
+    _sync_external(name, data.get(name, ""))
+
+
+def _save(data: dict) -> None:
+    """原子落盘,出生即 0600。"""
     _path().parent.mkdir(parents=True, exist_ok=True)
     tmp = _path().with_suffix(".tmp")
     # 12-05 审计修复:凭证文件写入从不 chmod,生产实测 0664——知乎登录态/
@@ -86,7 +122,110 @@ def write_credential(name: str, value: str) -> None:
         fh.write(json.dumps(data, ensure_ascii=False))
         os.chmod(tmp, 0o600)
     tmp.replace(_path())
-    _sync_external(name, data.get(name, ""))
+
+
+def _generate_env_key(label: str, taken: set[str]) -> str:
+    """系统生成环境变量名:CRED_ + 显示名里的英文数字部分(大写下划线);
+    纯中文等没有 ASCII 的退化为随机 6 位;重名自动加序号(_2、_3…),生成永不失败。"""
+    core = re.sub(r"[^A-Z0-9]+", "_", label.upper()).strip("_")[:40].strip("_")
+    suffix = core or secrets.token_hex(3).upper()
+    base = f"{GENERATED_PREFIX}{suffix}"
+    candidate, n = base, 2
+    while candidate in taken:
+        candidate = f"{base}_{n}"
+        n += 1
+    return candidate
+
+
+def list_custom() -> list[dict]:
+    """手动新建的凭证清单(仅名称与显示名,值要另读)。"""
+    meta = _load().get(_CUSTOM_META, {})
+    return [{"name": f"{_CUSTOM_PREFIX}{key}", "label": str(info.get("label", key)),
+             "env_key": key, "probe": info.get("probe")}
+            for key, info in meta.items()]
+
+
+def create_custom(
+    label: str, env_key: str | None, value: str, probe: dict | None = None,
+) -> str:
+    """手动新建凭证,返回键名 custom:<ENV_KEY>。
+
+    env_key 留空则系统生成(CRED_ 开头,重名自动加序号);自己填的必须合法且未被占用,
+    重名抛 FileExistsError。显示名 1~30 字符、值非空。"""
+    label, value = label.strip(), value.strip()
+    if not label or len(label) > CUSTOM_LABEL_MAX:
+        raise ValueError(f"名称需 1~{CUSTOM_LABEL_MAX} 个字符")
+    if not value:
+        raise ValueError("值不能为空")
+    if probe is not None:
+        probe = normalize_probe_config(probe)
+    data = _load()
+    meta = data.setdefault(_CUSTOM_META, {})
+    typed = (env_key or "").strip()
+    if typed:
+        key = check_env_key(typed)
+        if key in meta:
+            raise FileExistsError(f"环境变量名已被占用:{key}")
+    else:
+        key = _generate_env_key(label, set(meta))
+    meta[key] = {"label": label}
+    if probe is not None:
+        meta[key]["probe"] = probe  # 已在上面校验规整:失败在落盘前抛出,不留半截条目
+    data[f"{_CUSTOM_PREFIX}{key}"] = value
+    _save(data)
+    return f"{_CUSTOM_PREFIX}{key}"
+
+
+def resolve_env(env_key: str, default: str = "") -> str:
+    """统一取值入口:凭证中心(自定义凭证) > 进程环境变量 > 默认值。
+
+    凭证中心优先——它是管理员有意为之、可随时改且无需重启的配置;删除后自然回落到进程环境变量。
+    只认合法环境变量名,不会把内置键(zhipu_key 等)当环境变量解析。"""
+    if _ENV_KEY.match(env_key):
+        value = _load().get(f"{_CUSTOM_PREFIX}{env_key}", "")
+        if value:
+            return str(value)
+    return os.environ.get(env_key) or default
+
+
+def get_custom_probe(name: str) -> dict | None:
+    """自定义凭证的测活配置;没配置或不是自定义返回 None。"""
+    if not name.startswith(_CUSTOM_PREFIX):
+        return None
+    info = _load().get(_CUSTOM_META, {}).get(name[len(_CUSTOM_PREFIX):], {})
+    probe = info.get("probe")
+    return dict(probe) if probe else None
+
+
+def set_custom_probe(name: str, probe: dict | None) -> bool:
+    """设置/清除(None)测活配置。仅自定义凭证;内置凭证有专属探针,不接受覆盖。"""
+    if not name.startswith(_CUSTOM_PREFIX):
+        return False
+    slug = name[len(_CUSTOM_PREFIX):]
+    data = _load()
+    info = data.get(_CUSTOM_META, {}).get(slug)
+    if info is None:
+        return False
+    if probe is None:
+        info.pop("probe", None)
+    else:
+        info["probe"] = normalize_probe_config(probe)
+    _save(data)
+    return True
+
+
+def delete_custom(name: str) -> bool:
+    """删除手动新建的凭证(值+元数据)。内置凭证与不存在的返回 False:内置只能更换,不能删。"""
+    if not name.startswith(_CUSTOM_PREFIX):
+        return False
+    slug = name[len(_CUSTOM_PREFIX):]
+    data = _load()
+    if slug not in data.get(_CUSTOM_META, {}):
+        return False
+    data[_CUSTOM_META].pop(slug)
+    data.pop(name, None)
+    _save(data)
+    return True
 
 
 def _sync_external(name: str, value: str) -> None:

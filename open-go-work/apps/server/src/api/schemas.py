@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class MessageRecordItem(BaseModel):
@@ -876,3 +876,27 @@ class SystemDoctorOut(BaseModel):
 class SystemRestartIn(BaseModel):
     targets: list[str]  # "app" | "gateway"
     force: bool = False  # 有在途任务时仍重启(默认拒)
+
+
+class ProbeConfigIn(BaseModel):
+    """自定义凭证的测活配置(声明式):语义校验与 SSRF 防护在 cred_probe_config。"""
+
+    url: str = Field(min_length=1, max_length=500)
+    method: str = "GET"
+    auth: str = "bearer"
+    auth_name: str = Field(default="", max_length=40)
+
+
+class CredCreateIn(BaseModel):
+    """手动新建凭证:名称 + 环境变量名(可空,空则系统生成)+ 值,可附测活配置。"""
+
+    label: str = Field(min_length=1, max_length=30)
+    env_key: str = Field(default="", max_length=64)  # 空 = 系统生成
+    value: str = Field(min_length=1, max_length=4096)
+    probe: ProbeConfigIn | None = None
+
+
+class CredProbeIn(BaseModel):
+    """设置/清除测活配置:probe 为 null 即清除。"""
+
+    probe: ProbeConfigIn | None = None

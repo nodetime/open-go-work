@@ -14,6 +14,8 @@ from api.auth import require_admin as _admin  # 薄代理同源(api/routes._admi
 from api.schemas import (
     CCInstallIn,
     CCVersionStatus,
+    CredCreateIn,
+    CredProbeIn,
     CronCreateIn,
     CronJobItem,
     CronRunItem,
@@ -344,8 +346,51 @@ async def creds_status(request: Request) -> dict:
     for name, label in _CRED_LABELS.items():
         if name == "oss_secret":
             continue  # secret 跟随 AK 生命周期,不单列
-        out.append({"name": name, "label": label, "masked": cs.mask(cs.read_credential(name))})
+        out.append({"name": name, "label": label, "custom": False,
+                    "masked": cs.mask(cs.read_credential(name))})
+    for item in cs.list_custom():  # 用户手动新建的,排在内置之后
+        out.append({"name": item["name"], "label": item["label"], "custom": True,
+                    "env_key": item["env_key"], "probe": item["probe"],
+                    "masked": cs.mask(cs.read_credential(item["name"]))})
     return {"creds": out}
+
+
+@router.post("/api/creds")
+async def cred_create(request: Request, body: CredCreateIn) -> dict:
+    """手动新建凭证:名称 + 环境变量名(可空,空则系统生成 CRED_xxx)+ 值。值只进不出。"""
+    _admin(request)
+    try:
+        name = state(request).creds.create_custom(
+            body.label, body.env_key, body.value,
+            probe=body.probe.model_dump() if body.probe else None)
+    except FileExistsError as e:
+        raise HTTPException(409, str(e)) from e
+    except ValueError as e:  # 含 ProbeConfigError(ValueError 子类):消息可直接给用户看
+        raise HTTPException(422, str(e)) from e
+    return {"ok": True, "name": name, "msg": "已创建"}
+
+
+@router.put("/api/creds/{name}/probe")
+async def cred_set_probe(request: Request, name: str, body: CredProbeIn) -> dict:
+    """设置/清除自定义凭证的测活配置(probe=null 清除)。内置凭证有专属探针,不可改。"""
+    _admin(request)
+    try:
+        found = state(request).creds.set_custom_probe(
+            name, body.probe.model_dump() if body.probe else None)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    if not found:
+        raise HTTPException(404, "凭证不存在或不是自定义凭证")
+    return {"ok": True}
+
+
+@router.delete("/api/creds/{name}")
+async def cred_delete(request: Request, name: str) -> dict:
+    """删除手动新建的凭证。内置凭证(知乎/智谱/OSS)只能更换,不在此删除。"""
+    _admin(request)
+    if not state(request).creds.delete_custom(name):
+        raise HTTPException(404, "凭证不存在或不可删除(内置凭证只能更换)")
+    return {"ok": True}
 
 
 @router.post("/api/creds/{name}")
