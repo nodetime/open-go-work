@@ -29,6 +29,10 @@ class FakeRegistry:
     def is_online(self, node_id: int) -> bool:
         return self.online
 
+    def memory_of(self, node_id: int) -> None:
+        """节点内存快照:假节点不上报(机器列表会读)。"""
+        return None
+
     async def request(
         self, node_id: int, method: str, params: dict[str, Any], timeout: float
     ) -> Any:

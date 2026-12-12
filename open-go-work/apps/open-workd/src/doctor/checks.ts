@@ -176,6 +176,12 @@ async function checkDockerRootless(context: CheckContext): Promise<CheckOutcome>
   return failed("Docker 非 rootless 模式(rootful 权限面更大)", "建议改用 rootless Docker:dockerd-rootless-setuptool.sh install(参照 docs/2026-10-20-docker-rootless-ops.md)");
 }
 
+/** 完整版本号(主.次.补丁);输出里只有主.次时退回两段。比较仍按主.次,detail 记完整的——
+ *  控制面机器页展示的就是它(只记 "2.1" 的话,机器上看不到具体版本)。 */
+function fullVersion(text: string): string | undefined {
+  return /(\d+\.\d+\.\d+)/.exec(text)?.[1];
+}
+
 async function checkVersionedTool(
   context: CheckContext,
   cmd: string,
@@ -186,7 +192,7 @@ async function checkVersionedTool(
   const version = result.code === 0 ? parseVersion(result.stdout) : undefined;
   if (!version) return failed(`未找到 ${cmd}`, fix);
   if (!atLeast(version, minimum)) return failed(`${cmd} ${version.join(".")},需要 >= ${minimum.join(".")}`, fix);
-  return pass(`${cmd} ${version.join(".")}`);
+  return pass(`${cmd} ${fullVersion(result.stdout) ?? version.join(".")}`);
 }
 
 async function checkDisk(context: CheckContext): Promise<CheckOutcome> {

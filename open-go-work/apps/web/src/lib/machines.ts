@@ -201,12 +201,14 @@ export function formatRelative(iso: string | null, now: Date = new Date()): stri
   return `${Math.floor(sec / DAY)} 天前`
 }
 
-/** 机器行副标题:系统/架构 · 版本 · SSH 地址(仅一键接入的机器)。 */
+/** 机器行副标题:系统/架构 · 节点程序版本 · Claude Code 版本 · SSH 地址(仅一键接入的机器)。
+ *  CC 版本每台机器各自一份(服务器与各节点可以不同),机器页一眼能对出来。 */
 export function machineSubline(m: Machine): string {
   const target = m.ssh_target
   const parts = [
     m.os && m.arch ? `${m.os}/${m.arch}` : m.os,
     m.open_workd_version ? `v${m.open_workd_version}` : null,
+    m.claude_version ? `CC ${m.claude_version}` : null,
     target ? `${target.user}@${target.host}:${target.port}` : null,
   ]
   return parts.filter(Boolean).join(" · ")

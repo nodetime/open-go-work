@@ -9,8 +9,11 @@ import { fail, fakeProbe, ok, type FakeOptions } from "./doctor-fakes.ts";
 const GIB = 1024 ** 3;
 const NOW = Date.parse("2026-12-10T00:00:00Z");
 
-async function assess(options: FakeOptions = {}, extra: { server?: string } = {}) {
-  return runDoctor({ probe: fakeProbe(options), workDir: "/work", server: extra.server });
+async function assess(
+  options: FakeOptions = {},
+  extra: { server?: string; claudeCommand?: string } = {},
+) {
+  return runDoctor({ probe: fakeProbe(options), workDir: "/work", server: extra.server, claudeCommand: extra.claudeCommand });
 }
 
 function item(result: Awaited<ReturnType<typeof assess>>, id: string) {
@@ -159,6 +162,21 @@ test("should warn when claude is missing", async () => {
 test("should fail claude when version is below 2.1", async () => {
   const result = await assess({ exec: { claude: () => ok("2.0.9 (Claude Code)") } });
   assert.equal(item(result, "claude").ok, false);
+});
+
+test("should report the full claude version, patch included, in the check detail", async () => {
+  const result = await assess({ exec: { claude: () => ok("2.1.341 (Claude Code)") } });
+  assert.equal(item(result, "claude").detail, "claude 2.1.341");
+});
+
+test("should check the configured claude command, not whatever is first on PATH", async () => {
+  const custom = "/opt/cc/bin/claude";
+  const result = await assess(
+    { exec: { claude: () => fail("ENOENT", -1), [custom]: () => ok("2.1.346 (Claude Code)") } },
+    { claudeCommand: custom },
+  );
+  assert.equal(item(result, "claude").ok, true);
+  assert.equal(item(result, "claude").detail, `${custom} 2.1.346`);
 });
 
 test("should fail git when version is below 2.0", async () => {

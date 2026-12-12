@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -100,7 +101,8 @@ METHOD_GOV_REVOKE: Final = "gov.revoke"
 CONFIGURE_TIMEOUT_SECONDS: Final = 10.0
 MKDIR_TIMEOUT_SECONDS: Final = 3.0  # 本地 FS 操作秒级;目录是增强,超时即放弃
 # 远端 CC 升级(2026-12-12):经 PTY npm install,慢网给足 10 分钟
-_CLAUDE_VERSION_RE: Final = re.compile(r"\b(\d+\.\d+\.\d+)\b")
+# 体检 detail 形如 "claude 2.1.341";老节点只记到 "claude 2.1"(两段也认,升级后复检即补全)
+_CLAUDE_VERSION_RE: Final = re.compile(r"\b(\d+\.\d+(?:\.\d+)?)\b")
 METHOD_CLAUDE_INSPECT: Final = "claude.inspect"
 METHOD_CLAUDE_UPGRADE: Final = "claude.upgrade"
 # 节点处理 claude.inspect 要跑一次 `claude --version`,给 15s;节点失联按 RpcTimeout 处理
@@ -508,6 +510,10 @@ class OpenWorkdService:
                 return
             job = fresh_job
         if job.get("state") == "done":
+            # 复检一次:机器列表的 CC 版本读的是体检记录,不刷新就还是旧版本号。
+            # 尽力而为——复检失败不影响「已升级」的结论(实时版本走 claude.inspect)。
+            with contextlib.suppress(OpenWorkdError):
+                await self.assess_node(node_id)
             yield {
                 "type": "done", "before": job.get("before_version"),
                 "after": job.get("after_version"), "changed": bool(job.get("changed")),

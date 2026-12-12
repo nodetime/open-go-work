@@ -180,6 +180,14 @@ test("should_append_ssh_address_to_subline_when_machine_has_ssh_target", () => {
   assert.equal(machineSubline(withSsh), "linux/x64 · v0.1.0 · root@203.0.113.9:22")
 })
 
+test("should_show_each_machine_own_claude_code_version_in_subline", () => {
+  const node = machine({ os: "linux", arch: "x64", open_workd_version: "0.1.0", claude_version: "2.1.341" })
+  assert.equal(machineSubline(node), "linux/x64 · v0.1.0 · CC 2.1.341")
+  // 服务器行没有系统/节点程序版本:副标题就是它自己的 CC 版本
+  const server = machine({ os: null, arch: null, open_workd_version: null, claude_version: "2.1.346", ssh_target: null })
+  assert.equal(machineSubline(server), "CC 2.1.346")
+})
+
 test("should_keep_subline_unchanged_when_machine_has_no_ssh_target", () => {
   assert.equal(machineSubline(machine({ os: "linux", arch: "x64", open_workd_version: "0.1.0" })), "linux/x64 · v0.1.0")
   assert.equal(machineSubline(machine({ os: null, arch: null, open_workd_version: null, ssh_target: null })), "")

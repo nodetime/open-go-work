@@ -1,9 +1,11 @@
 """open-workd 域路由:启动令牌、注册、节点列表、机器视图、按需评估、节点长连接 WS。"""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from typing import Annotated, Any, Literal
+import time
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from fastapi.responses import StreamingResponse
@@ -244,7 +246,26 @@ def _projects_by_node(request: Request) -> dict[int | None, list[MachineProject]
     return grouped
 
 
-def _server_item(service: OpenWorkdService, count: int) -> MachineItem:
+# 服务器自身的 CC 版本:取一次要起一个 claude --version 进程,而机器列表会被轮询——缓存一分钟
+_server_cc_cache: dict[str, Any] = {"at": 0.0, "version": None}
+SERVER_CC_TTL_SECONDS: Final = 60.0
+
+
+async def _server_cc_version(request: Request) -> str | None:
+    cc = getattr(request.app.state, "cc_version", None)
+    if cc is None:
+        return None
+    now = time.monotonic()
+    if now - float(_server_cc_cache["at"]) < SERVER_CC_TTL_SECONDS:
+        return _server_cc_cache["version"]
+    status: dict[str, Any] = await asyncio.to_thread(cc.status)  # type: ignore[arg-type]
+    _server_cc_cache.update(at=now, version=status.get("current") or None)
+    return _server_cc_cache["version"]
+
+
+def _server_item(
+    service: OpenWorkdService, count: int, claude_version: str | None = None
+) -> MachineItem:
     availability = server_availability()
     return MachineItem(
         id=SERVER_MACHINE_ID,
@@ -261,6 +282,7 @@ def _server_item(service: OpenWorkdService, count: int) -> MachineItem:
         project_count=count,
         availability=availability.status.value,
         reason=availability.reason,
+        claude_version=claude_version,
     )
 
 
@@ -361,7 +383,9 @@ async def machines_list(
     _admin(request)
     service = _service(request)
     grouped = _projects_by_node(request)
-    items = [_server_item(service, len(grouped.get(None, [])))]
+    server = _server_item(
+        service, len(grouped.get(None, [])), await _server_cc_version(request))
+    items = [server]
     items.extend(
         _node_item_of(
             summary, state, online, len(grouped.get(summary.node.id, [])),
@@ -486,7 +510,10 @@ async def machine_upgrade_claude(request: Request, machine_id: str):
 @router.get("/api/open-workd/machines/{machine_id}", response_model=MachineDetail)
 async def machine_get(request: Request, machine_id: str) -> MachineDetail:
     _admin(request)
-    return _detail(request, _service(request), machine_id)
+    detail = _detail(request, _service(request), machine_id)
+    if detail.id == SERVER_MACHINE_ID:
+        detail.claude_version = await _server_cc_version(request)
+    return detail
 
 
 @router.patch("/api/open-workd/machines/{node_id}", response_model=MachineDetail)

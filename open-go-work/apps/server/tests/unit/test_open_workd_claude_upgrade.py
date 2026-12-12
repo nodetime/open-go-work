@@ -134,8 +134,8 @@ async def test_升级_从发起到完成_事件依次为start_log_done(
         "$ npm", "added 1 package", "完成:2.1.341 → 2.1.346"]
     assert events[-1] == {
         "type": "done", "before": "2.1.341", "after": "2.1.346", "changed": True}
-    # 发起一次、跟随两次:没有第二个 npm
-    assert registry.methods() == [UP, INS, INS]
+    # 发起一次、跟随两次(没有第二个 npm),完成后复检一次刷新体检里的版本
+    assert registry.methods() == [UP, INS, INS, "node.assess"]
 
 
 async def test_升级_节点上没装_start事件如实带出(tmp_path: Path, fast_poll) -> None:
@@ -256,3 +256,84 @@ def test_API_升级_业务态错误走流内error事件(tmp_path: Path) -> None:
     assert r.status_code == 200  # 流已开始:错误在流里,不换 HTTP 状态
     assert '"type": "error"' in r.text and "版本过旧" in r.text
     assert missing.status_code == 404
+
+
+# ---------------------------------------------------------------- 机器页显示的版本
+async def test_体检里的版本_三段两段都认(tmp_path: Path) -> None:
+    service, _registry, _app, engine = make_env(tmp_path)
+    rows = [
+        ([{"id": "claude", "level": "soft", "ok": True, "detail": "claude 2.1.341"}], "2.1.341"),
+        # 老节点只记到主.次:也给个能看的版本,而不是空白
+        ([{"id": "claude", "level": "soft", "ok": True, "detail": "claude 2.1"}], "2.1"),
+        ([{"id": "git", "level": "soft", "ok": True, "detail": "git 2.53"}], None),
+    ]
+    for i, (items, expected) in enumerate(rows):
+        with engine.begin() as c:
+            c.execute(text(
+                "INSERT INTO open_workd_assessment (node_id, checked_at, verdict, items_json)"
+                " VALUES (7, :t, 'ready', :items)"),
+                {"t": datetime(2026, 12, 12, 10, 0, 0 + i), "items": json.dumps(items)})
+        assert service.claude_version(7) == expected, items
+
+
+async def test_升级完成后_自动复检_机器列表的版本随之更新(tmp_path: Path, fast_poll) -> None:
+    service, registry, _app, _engine = make_env(tmp_path)
+    registry.on(UP, lambda _p: info(job=job("running")))
+    registry.on(INS, lambda _p: info(job=job(
+        "done", after_version="2.1.346", changed=True)))
+    registry.on("node.assess", lambda _p: {
+        "checked_at": "2026-12-12T10:20:35Z", "verdict": "ready",
+        "items": [{"id": "claude", "level": "soft", "ok": True, "detail": "claude 2.1.346"}],
+    })
+    events = await collect(service.upgrade_claude(7))
+    assert events[-1]["type"] == "done"
+    assert registry.methods()[-1] == "node.assess", "完成前复检一次,刷新体检里的版本"
+    assert service.claude_version(7) == "2.1.346"
+
+
+async def test_升级完成后_复检失败不影响已升级的结论(tmp_path: Path, fast_poll) -> None:
+    service, registry, _app, _engine = make_env(tmp_path)
+    registry.on(UP, lambda _p: info(job=job("running")))
+    registry.on(INS, lambda _p: info(job=job(
+        "done", after_version="2.1.346", changed=True)))
+
+    def assess_down(_p: dict) -> None:
+        raise RpcRemoteError(-32003, "concurrency full")
+
+    registry.on("node.assess", assess_down)
+    events = await collect(service.upgrade_claude(7))
+    assert events[-1] == {
+        "type": "done", "before": "2.1.341", "after": "2.1.346", "changed": True}
+
+
+class _FakeCC:
+    """服务器自身 CC 版本服务的替身:记调用次数(列表会轮询,必须缓存)。"""
+
+    def __init__(self, version: str) -> None:
+        self.version = version
+        self.calls = 0
+
+    def status(self) -> dict:
+        self.calls += 1
+        return {"current": self.version, "latest": "2.1.346", "busy": False, "last": None}
+
+
+def test_API_机器列表_服务器与节点各带自己的CC版本_服务器值有缓存(tmp_path: Path) -> None:
+    _service, _registry, app, engine = make_env(tmp_path)
+    cc = _FakeCC("2.1.346")
+    app.state.cc_version = cc
+    with engine.begin() as c:
+        c.execute(text(
+            "INSERT INTO open_workd_assessment (node_id, checked_at, verdict, items_json)"
+            " VALUES (7, '2026-12-12 10:20:35', 'ready', :items)"),
+            {"items": json.dumps([{"id": "claude", "level": "soft", "ok": True,
+                                   "detail": "claude 2.1.341"}])})
+    with TestClient(app) as client:
+        versions = [
+            (m["id"], m["claude_version"])
+            for m in client.get("/api/open-workd/machines", headers=ADMIN).json()
+        ]
+        detail = client.get("/api/open-workd/machines/server", headers=ADMIN).json()
+    assert versions == [("server", "2.1.346"), ("7", "2.1.341")]
+    assert detail["claude_version"] == "2.1.346"
+    assert cc.calls == 1, "列表 + 详情共读三次,只起一次 claude --version"
