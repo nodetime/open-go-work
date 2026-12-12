@@ -4,7 +4,6 @@ import type { Project } from "@/lib/projectsApi"
 import { fmtTokens } from "@/lib/usageApi"
 import { MachineBadge } from "@/components/MachineBadge"
 import { ProjectTerminalButton } from "./ProjectTerminal"
-import { projectLock, REMOTE_UNSUPPORTED_TEXT } from "@/lib/machines"
 import { cn } from "@/lib/utils"
 import { FileClock, Pencil, Plus, Trash2, X } from "lucide-react"
 import {
@@ -345,13 +344,9 @@ export function ProjectDetail({
             <dt className="text-muted-foreground">Token 消耗</dt>
             <dd
               className="tabular-nums"
-              title={projectLock(project.machine).remote ? undefined : d.usage ? `请求 ${d.usage.requests} 次\n输入 ${d.usage.input_tokens.toLocaleString()}\n输出 ${d.usage.output_tokens.toLocaleString()}\n缓存读 ${d.usage.cache_read.toLocaleString()}` : undefined}
+              title={d.usage ? `请求 ${d.usage.requests} 次\n输入 ${d.usage.input_tokens.toLocaleString()}\n输出 ${d.usage.output_tokens.toLocaleString()}\n缓存读 ${d.usage.cache_read.toLocaleString()}` : undefined}
             >
-              {projectLock(project.machine).remote
-                ? REMOTE_UNSUPPORTED_TEXT
-                : d.usage
-                  ? `${fmtTokens(d.usage.total)}(${d.usage.requests} 次)`
-                  : "—"}
+              {d.usage ? `${fmtTokens(d.usage.total)}(${d.usage.requests} 次)` : "—"}
             </dd>
           </div>
         </dl>

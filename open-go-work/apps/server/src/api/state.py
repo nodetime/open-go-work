@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from fastapi import Request
 
@@ -38,8 +38,14 @@ from application.vitals import VitalsService
 from config import Settings
 from domain.usage import UsageAggregates, UsageRecord
 
+
 # 可调用字段的签名契约(组装根挂 lambda 的真实形态)
-ReadHistory = Callable[[str, int], list[dict[str, Any]]]
+class ReadHistory(Protocol):
+    """读会话转录历史;root 指定转录根(远端项目读控制面上的转录副本),缺省读本机。"""
+
+    def __call__(
+        self, session_id: str, limit: int = ..., *, root: Path | None = None
+    ) -> list[dict[str, Any]]: ...
 ScanUsage = Callable[[], list[UsageRecord]]
 UsageOverview = Callable[[str], UsageAggregates]  # 参数 = 序列终点(本地日)
 LatestPlanFile = Callable[[str], str | None]

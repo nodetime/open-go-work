@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from domain.usage import UsageAggregates, UsageRecord, UsageTotal
@@ -31,16 +32,22 @@ def open_usage_index(db_path: Path) -> UsageIndex:
     return UsageIndex(Path(db_path))
 
 
-def scan_usage(projects_root: Path, index: UsageIndex) -> list[UsageRecord]:
+def _existing_roots(projects_root: Path | Sequence[Path]) -> list[Path]:
+    """单根或多根(本机转录 + 远端转录副本),只留存在的目录。"""
+    roots = [projects_root] if isinstance(projects_root, (str, Path)) else list(projects_root)
+    return [Path(r) for r in roots if Path(r).is_dir()]
+
+
+def scan_usage(projects_root: Path | Sequence[Path], index: UsageIndex) -> list[UsageRecord]:
     """全部用量记录(每条 message.id 一行,已去重)。
 
     必须在 to_thread 里调用(现状如此):首次调用要全量建索引(秒级),
     之后每次只同步新增内容(毫秒级)。projects_root 不是目录 → 空列表。
     """
-    root = Path(projects_root)
-    if not root.is_dir():
+    roots = _existing_roots(projects_root)
+    if not roots:
         return []
-    index.sync(root)
+    index.sync(roots)
     return [
         UsageRecord(
             session_id=r["session_id"], project_key=r["project_key"], model=r["model"],
@@ -124,7 +131,8 @@ def _total(n: int, i: int, o: int, cr: int, cc: int) -> UsageTotal:
 
 
 def usage_overview(
-    projects_root: Path, index: UsageIndex, *, end: str, tz: int = 8, days: int = 30,
+    projects_root: Path | Sequence[Path], index: UsageIndex, *, end: str, tz: int = 8,
+    days: int = 30,
 ) -> UsageAggregates:
     """用量页全量聚合(SQL 下推版 scan_usage):先增量同步,再七条 GROUP BY,
     日桶就地填成缺日补零的连续序列。
@@ -142,8 +150,9 @@ def usage_overview(
     model_day: dict[str, dict[str, tuple[int, int, int, int]]] = {}
     heat: dict[tuple[str, int], int] = {}
 
-    if Path(projects_root).is_dir():
-        index.sync(Path(projects_root))
+    roots = _existing_roots(projects_root)
+    if roots:
+        index.sync(roots)
         # 七条 GROUP BY 同一条连接依次跑(每条自建连接的开销比查询本身大)
         q_proj, q_proj_model, q_proj_day, q_sess, q_model, q_model_day, q_heat = (
             index.query_many([

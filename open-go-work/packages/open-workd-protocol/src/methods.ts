@@ -10,8 +10,11 @@ import {
   MODEL_SOURCES,
   NODE_STATES,
   PTY_ID_PATTERN,
+  SESSION_ID_PATTERN,
   SESSION_SIGNALS,
   SHA256_PATTERN,
+  TRANSCRIPT_LIST_MAX_FILES,
+  TRANSCRIPT_REL_PATTERN,
   TUNNEL_TARGETS,
 } from "./constants.ts";
 import { AssessmentSchema } from "./assessment.ts";
@@ -97,6 +100,8 @@ export const SessionOutputParamsSchema = z.strictObject({
 const channelName = () => z.string().regex(new RegExp(CHANNEL_PATTERN));
 const ptyId = () => z.string().regex(new RegExp(PTY_ID_PATTERN));
 const sha256Hex = () => z.string().regex(new RegExp(SHA256_PATTERN));
+const sessionId = () => z.string().regex(new RegExp(SESSION_ID_PATTERN));
+const transcriptRel = () => z.string().regex(new RegExp(TRANSCRIPT_REL_PATTERN));
 const stringMap = () => z.record(z.string(), z.string());
 // 路径一律是节点上的绝对路径;Windows 节点的盘符路径也合法,故这里只要求非空,绝对性由节点校验。
 const nodePath = () => z.string().min(1);
@@ -171,6 +176,40 @@ export const FsRemoveResultSchema = okResult();
 
 export const FsRenameParamsSchema = z.strictObject({ from: nodePath(), to: nodePath() });
 export const FsRenameResultSchema = okResult();
+
+// 会话转录(CC 写在节点 <配置目录>/projects/ 下,不在 work_dirs 里):只按 cwd + 会话 id 定位,
+// 路径由节点自己拼,cwd 仍须在 work_dirs 内。读是增量的(offset),写只有一种:核对大小后截断主转录。
+export const TranscriptFileSchema = z.strictObject({
+  rel: transcriptRel(),
+  size: z.int().min(0),
+  mtime_ms: z.int().min(0),
+});
+
+export const TranscriptListParamsSchema = z.strictObject({ cwd: nodePath(), session_id: sessionId() });
+export const TranscriptListResultSchema = z.strictObject({
+  files: z.array(TranscriptFileSchema).max(TRANSCRIPT_LIST_MAX_FILES),
+  truncated: z.boolean(),
+});
+
+export const TranscriptReadParamsSchema = z.strictObject({
+  cwd: nodePath(),
+  session_id: sessionId(),
+  rel: transcriptRel(),
+  offset: z.int().min(0),
+  length: z.int().min(1).max(FS_READ_MAX_BYTES),
+});
+export const TranscriptReadResultSchema = z.strictObject({
+  data_base64: z.string(),
+  total_size: z.int().min(0),
+});
+
+export const TranscriptTruncateParamsSchema = z.strictObject({
+  cwd: nodePath(),
+  session_id: sessionId(),
+  expected_size: z.int().min(0),
+  length: z.int().min(0),
+});
+export const TranscriptTruncateResultSchema = okResult();
 
 export const PtyOpenParamsSchema = z.strictObject({
   pty_id: ptyId(),
@@ -308,6 +347,9 @@ export const METHODS = {
   "fs.mkdir": { kind: "request", direction: "down" },
   "fs.remove": { kind: "request", direction: "down" },
   "fs.rename": { kind: "request", direction: "down" },
+  "transcript.list": { kind: "request", direction: "down" },
+  "transcript.read": { kind: "request", direction: "down" },
+  "transcript.truncate": { kind: "request", direction: "down" },
   "pty.open": { kind: "request", direction: "down" },
   "pty.input": { kind: "notification", direction: "down" },
   "pty.resize": { kind: "notification", direction: "down" },

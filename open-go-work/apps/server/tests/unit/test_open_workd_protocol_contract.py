@@ -132,6 +132,7 @@ def test_should_match_ts_when_comparing_error_codes() -> None:
         "assessmentNotPassed": protocol.ERROR_ASSESSMENT_NOT_PASSED,
         "dockerUnavailable": protocol.ERROR_DOCKER_UNAVAILABLE,
         "deployFailed": protocol.ERROR_DEPLOY_FAILED,
+        "transcriptChanged": protocol.ERROR_TRANSCRIPT_CHANGED,
     }
 
 

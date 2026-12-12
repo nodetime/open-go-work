@@ -77,7 +77,6 @@ PLAN_MODE_HINT = (
 
 # 远端项目附件上送:暂存区本机路径 -> 节点上的绝对路径(组装根经 fs.* 实现)
 RemoteUploads = Callable[[Project, Sequence[str]], Awaitable[tuple[str, ...]]]
-REMOTE_REWIND_UNSUPPORTED = "远端项目暂不支持回滚(对话转录在归属机器上)"
 
 class _SiteOps(Protocol):
     """站点服务端口(ADR-013 §0 契约;真身 application/site_service.py,
@@ -127,7 +126,9 @@ class ProcessMessage:
         site_base_url: str = "",  # 站点 URL 前缀(如 http://192.168.1.5);空则回环兜底
         machine_gate: Callable[[Project], None] | None = None,  # 归属机器可用性闸门
         remote_uploads: RemoteUploads | None = None,  # 远端项目附件上送(fs.*)
+        remote_transcripts=None,  # 远端转录副本(for_project -> sync_main/truncate),回退用
     ) -> None:
+        self._remote_transcripts = remote_transcripts
         self._machine_gate = machine_gate
         # 项目级串行(S1):多个 IM 端点共用一个项目、一条 CC 会话,同一工作区同一时刻只跑一个任务
         self._project_locks: dict[tuple[int | None, str], asyncio.Lock] = {}
@@ -273,6 +274,7 @@ class ProcessMessage:
             model=model, recorder=recorder,
             permission_mode=cc_arg(session.permission_mode),
             new_session_id=new_sid, msg_uuid=msg_uuid, node_id=project.node_id,
+            project_id=project.id,
         )
         if result.session_id:
             self._sessions.save_cc_session(
@@ -645,8 +647,6 @@ class ProcessMessage:
         """
         if self._turn_events is None or self._rewind_transcript is None:
             return "❌ 回滚未装配:组装根缺事件流/转录注入"
-        if project.node_id is not None:
-            return f"❌ {REMOTE_REWIND_UNSUPPORTED}"
         session = self._sessions.current_of(project.id)
         if session is None or not session.cc_session_id:
             return "这条线还没开过轮,没有可回滚的历史。"
@@ -678,8 +678,14 @@ class ProcessMessage:
         文本锚定:某轮 CC 启动失败会让事件轮号与转录错一位,不锚定
         会静默截错——不重合即拒,宁可不回滚也不回错。
         """
+        remote = None
         if project.node_id is not None:
-            return f"❌ {REMOTE_REWIND_UNSUPPORTED}"  # 转录在节点上,截断只能在本机做
+            # 转录在归属机器上:截断由节点执行(核对大小后截),须机器在线可写
+            if self._remote_transcripts is None:
+                return "❌ 回滚未装配:组装根缺远端转录副本注入"
+            if self._machine_gate is not None:
+                self._machine_gate(project)
+            remote = self._remote_transcripts.for_project(project, session.cc_session_id)
         expect = ""
         if self._turn_events is not None:
             expect = next(
@@ -694,7 +700,7 @@ class ProcessMessage:
             return await rewind_session(
                 self._claude, self._turn_events, Path(project.cwd),
                 session.cc_session_id, session.id, n,
-                transcript=self._rewind_transcript, expect_text=expect,
+                transcript=self._rewind_transcript, expect_text=expect, remote=remote,
             )
         except RewindError as e:
             return f"❌ 回滚失败:{e}"
@@ -865,7 +871,7 @@ class ProcessMessage:
         result = await self._run_with_heartbeat(
             msg, None, prompt, selection.packs, project.cwd,
             model=self._session_model(project), permission_mode="plan",
-            node_id=project.node_id,
+            node_id=project.node_id, project_id=project.id,
         )
         self._plans.create_pending(msg.sender, result.text, result.session_id, project.cwd)
         await self._reply_plan_text(
@@ -901,6 +907,7 @@ class ProcessMessage:
             # 拒之门外的(只放行文件编辑);微信通道无人点确认,全放行
             permission_mode="bypassPermissions",
             node_id=owner.node_id if owner is not None else None,
+            project_id=owner.id if owner is not None else None,
         )
         await self._reply_plan_text(msg, in_id, result.text, start_time=start)
         return "replied"
@@ -970,6 +977,7 @@ class ProcessMessage:
         msg_uuid: str | None = None,
         approval: bool = True,
         node_id: int | None = None,
+        project_id: int | None = None,
     ) -> ClaudeResult:
         """分片等待长任务:每个心跳间隔到点仍未完成,就推一条"还在干活"。
 
@@ -985,14 +993,14 @@ class ProcessMessage:
         if not cwd:
             return await self._run_unlocked(
                 msg, session_id, prompt, packs, cwd, model, permission_mode, recorder,
-                new_session_id, msg_uuid, approval, node_id)
+                new_session_id, msg_uuid, approval, node_id, project_id)
         lock = self._project_locks.setdefault((node_id, cwd), asyncio.Lock())
         if lock.locked():  # 别的端点正在用这个项目:明示排队,不让后到的消息静默卡住
             await self._reply_quietly(msg, PROJECT_BUSY_TEXT)
         async with lock:
             return await self._run_unlocked(
                 msg, session_id, prompt, packs, cwd, model, permission_mode, recorder,
-                new_session_id, msg_uuid, approval, node_id)
+                new_session_id, msg_uuid, approval, node_id, project_id)
 
     async def _run_unlocked(
         self,
@@ -1008,14 +1016,18 @@ class ProcessMessage:
         msg_uuid: str | None,
         approval: bool,
         node_id: int | None,
+        project_id: int | None = None,
     ) -> ClaudeResult:
         interval = self._policy.heartbeat_interval_sec
         # Workflow 外化(ADR-003):run 期间 watch CC 编排产物 → turn_event;
         # 工厂由 main 注入(防腐层属 infra,上层只认可调用);无产物/解析
         # 失败一律静默降级,不阻塞执行
-        # 远端项目的 CC 转录在节点上,本机轮询无从读起:不挂(暂不支持,静默降级)
-        wf_ctx = (self._workflow_watch(recorder, cwd or "", session_id, sharer=self._sharer)
-                  if self._workflow_watch and node_id is None else contextlib.nullcontext())
+        # 远端项目的产物在归属机器上:工厂按 node_id 切到「先同步转录副本再读」的实现;
+        # 首轮用平台派的 id(锚点先行),否则首轮的 workflow 看不到
+        wf_ctx = (self._workflow_watch(recorder, cwd or "", session_id or new_session_id,
+                                       sharer=self._sharer, node_id=node_id,
+                                       project_id=project_id)
+                  if self._workflow_watch else contextlib.nullcontext())
         async with wf_ctx:
             task = asyncio.create_task(
                 self._claude.run(

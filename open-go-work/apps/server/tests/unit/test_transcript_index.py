@@ -482,3 +482,23 @@ def test_num_与旧实现的容错逐项一致(v):
     except (TypeError, ValueError):
         old = 0
     assert _num(v) == old
+
+
+def test_should_keep_records_of_every_root_when_syncing_several_roots(tmp_path: Path) -> None:
+    """本机转录与远端副本是两个根:一次同步必须同时覆盖,任何一边都不能被当成「已删除」清掉。"""
+    local = tmp_path / "local"
+    mirror = tmp_path / "mirror"
+    write(local / "-srv-data-work-p1" / "a.jsonl", [assistant("m-local")])
+    write(mirror / "node3-work-p7" / "b.jsonl", [assistant("m-remote")])
+    index = UsageIndex(tmp_path / "idx.db")
+    index.sync([local, mirror])
+    index.sync([local, mirror])
+    by_project = {r["project_key"]: r["req_id"] for r in index.usage_records()}
+    assert by_project == {"p1": "m-local", "p7": "m-remote"}
+
+
+def test_should_accept_a_single_root_when_syncing(tmp_path: Path) -> None:
+    write(tmp_path / "-srv-work-p2" / "c.jsonl", [assistant("m-one")])
+    index = UsageIndex(tmp_path / "idx.db")
+    index.sync(tmp_path)
+    assert [r["req_id"] for r in index.usage_records()] == ["m-one"]

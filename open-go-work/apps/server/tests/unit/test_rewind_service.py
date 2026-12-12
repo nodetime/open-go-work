@@ -165,3 +165,55 @@ def test_文本定位_轮号错位也截对位置(tmp_path, monkeypatch):
     from infrastructure.transcript import count_user_turns
     assert count_user_turns(p) == 1  # 第 2 条之前 = 只剩第 1 条
     assert st.trimmed == 2
+
+
+class FakeRemote:
+    """远端回退的文件面替身:副本就是本地这份转录,截断按偏移作用到它上面。"""
+
+    def __init__(self, path, *, changed=False):
+        self.path, self.changed = path, changed
+        self.pulls, self.cuts = 0, []
+
+    async def sync_main(self):
+        self.pulls += 1
+        return self.path if self.path.exists() else None
+
+    async def truncate(self, *, expected_size, length):
+        self.cuts.append((expected_size, length))
+        if self.changed:
+            return False
+        self.path.write_bytes(self.path.read_bytes()[:length] or b"\n")
+        return True
+
+
+def test_should_cut_on_the_owning_machine_when_the_project_is_remote(tmp_path):
+    sid = "s-r1"
+    p = _mk_transcript(tmp_path, sid)
+    size = p.stat().st_size
+    offset = transcript_mod.cut_offset_before_nth_user(p, 2)
+    r, st, remote = FakeRunner(), FakeStore(max_turn=3), FakeRemote(p)
+    asyncio.run(rewind_session(
+        r, st, tmp_path, sid, 7, 2, transcript=transcript_mod, remote=remote))
+    assert r.closed == [sid]
+    assert remote.cuts == [(size, offset)]
+    assert count_user_turns(p) == 1
+    assert st.trimmed == 2
+
+
+def test_should_refuse_and_keep_events_when_the_remote_transcript_changed(tmp_path):
+    sid = "s-r2"
+    p = _mk_transcript(tmp_path, sid)
+    st, remote = FakeStore(max_turn=3), FakeRemote(p, changed=True)
+    with pytest.raises(RewindError):
+        asyncio.run(rewind_session(
+            FakeRunner(), st, tmp_path, sid, 7, 2, transcript=transcript_mod, remote=remote))
+    assert count_user_turns(p) == 3
+    assert not hasattr(st, "trimmed")
+
+
+def test_should_refuse_when_the_owning_machine_has_no_transcript(tmp_path):
+    remote = FakeRemote(tmp_path / "missing.jsonl")
+    with pytest.raises(RewindError):
+        asyncio.run(rewind_session(
+            FakeRunner(), FakeStore(max_turn=3), tmp_path, "s-r3", 7, 1,
+            transcript=transcript_mod, remote=remote))

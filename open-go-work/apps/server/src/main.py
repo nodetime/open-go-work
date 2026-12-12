@@ -31,6 +31,7 @@ from domain.reply_policy import ReplyPolicy
 from infrastructure import transcript
 from infrastructure.build_info import read_git_info
 from infrastructure.cc_version import NpmCCVersionManager
+from infrastructure.claude_code_journal import ClaudeCodeJournalAdapter
 from infrastructure.claude_runner import (
     BUILTIN_PACK_ROOT,
     PLATFORM_PACKS,
@@ -78,6 +79,7 @@ from modules.open_workd import (  # open-workd 域门面
     HostKeyStore,
     HttpxTunnelUpstream,
     OpenWorkdService,
+    RemoteTranscriptMirror,
     SqliteOpenWorkdStore,
     TunnelService,
     TunnelTargets,
@@ -229,6 +231,33 @@ async def lifespan(app: FastAPI):
         ),
     )
     open_workd: OpenWorkdService = app.state.open_workd
+    # 远端项目的 CC 转录副本:历史/回退/用量/workflow 在副本上复用本机实现(派生数据,删了可重拉)
+    remote_transcripts = RemoteTranscriptMirror(
+        open_workd.remote.transport, settings.db_path.parent / "remote_transcripts")
+    app.state.remote_transcripts = remote_transcripts
+
+    def _workflow_watch(recorder, project_cwd: str, cc_session_id: str | None, *,
+                        sharer=None, node_id: int | None = None,
+                        project_id: int | None = None):
+        """编排外化工厂(ADR-003):本机项目读本机产物;远端项目先同步归属机器上的产物再读,
+        收尾全量同步(子代理转录一并入副本,用量据此统计),报告经 fs.* 写回项目 deliver/。"""
+        if node_id is None or project_id is None or not cc_session_id:
+            return watching_workflow(recorder, project_cwd, cc_session_id, sharer=sharer)
+        remote = remote_transcripts.session(
+            node_id=node_id, project_id=project_id, cwd=project_cwd, session_id=cc_session_id)
+
+        async def refresh(final: bool) -> None:
+            if final:
+                await remote.sync_all()
+            else:
+                await remote.sync_workflow()
+
+        return watching_workflow(
+            recorder, project_cwd, cc_session_id, sharer=sharer,
+            adapter=ClaudeCodeJournalAdapter(projects_root=remote_transcripts.root),
+            refresh=refresh,
+            report_writer=open_workd.remote.browser(node_id, project_cwd).write_text)
+
     def _on_node_replaced(old_node_id: int, new_node_id: int) -> None:
         projects.reassign_node(old_node_id, new_node_id)
         open_workd.transfer_tags(old_node_id, new_node_id)
@@ -271,7 +300,8 @@ async def lifespan(app: FastAPI):
         claude=claude_runner,
         replier=replier,
         sharer=sharer,
-        workflow_watch=watching_workflow,  # ADR-003:编排外化工厂(防腐层注入)
+        workflow_watch=_workflow_watch,  # ADR-003:编排外化工厂(防腐层注入,按归属选实现)
+        remote_transcripts=remote_transcripts,  # 远端项目 /rewind:截断在归属机器上执行
         rewind_transcript=transcript,  # /rewind:定位/计数/截断三函数(app.state 同款代持)
         transcript_exists=_t_exists,  # ADR-007:平台派 id 的防撞预检
         file_sender=sender_router.send_file,  # 约定式交付推送:按会话渠道发(微信/飞书文件消息)
@@ -354,12 +384,12 @@ async def lifespan(app: FastAPI):
     # CC jsonl 转录:用量唯一真相(含降级直连)。2026-12-09 起走增量索引库
     # (独立文件,与主库同目录;派生数据,删了即重建),不再每次全量重读
     usage_index = open_usage_index(settings.db_path.parent / "transcript_index.db")
-    app.state.scan_usage = lambda: scan_usage(
-        Path.home() / ".claude" / "projects", usage_index)
+    # 两个根一次同步:本机转录 + 远端项目的转录副本(副本目录沿用 -work-pN 归属规则)
+    usage_roots = [Path.home() / ".claude" / "projects", remote_transcripts.root]
+    app.state.scan_usage = lambda: scan_usage(usage_roots, usage_index)
     # 用量页聚合(2026-12-09 二段):七条 GROUP BY 下推进索引库,记录不出库
     from infrastructure.usage import usage_overview
-    app.state.usage_overview = lambda end: usage_overview(
-        Path.home() / ".claude" / "projects", usage_index, end=end)
+    app.state.usage_overview = lambda end: usage_overview(usage_roots, usage_index, end=end)
     app.state.read_pack = lambda name: read_pack_detail(
         settings.pack_root, name)  # 插件详情:manifest+技能/指令/专家
     app.state.read_dir_commands = lambda cwd: read_dir_commands(
@@ -383,7 +413,7 @@ async def lifespan(app: FastAPI):
     from infrastructure import cc_changelog
     app.state.cc_changelog = cc_changelog  # CC 更新解读:抓取/抽取/网关解读三件套
     app.state.sharer = sharer  # workflow 战报分享链(ADR-003)
-    app.state.workflow_watch = watching_workflow  # 编排外化工厂(ADR-003)
+    app.state.workflow_watch = _workflow_watch  # 编排外化工厂(ADR-003,按归属选实现)
     app.state.workflow_nudge = workflow_nudge  # hook 唤醒入口(ADR-003 二期)
     # 幂等播种入口(ADR-002 D4 消息路径触发):web 链此前漏 seed——
     # 存量项目永远补不上 hooks 注入与新布局

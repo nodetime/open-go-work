@@ -1,5 +1,5 @@
 """控制面执行路由(接口层):远端项目的文件/git/终端/对话入口按归属机器路由,
-不可用 409 machine_unavailable,转录类 409 remote_unsupported。
+不可用 409 machine_unavailable;转录类经节点 transcript.* 同步到控制面副本后复用。
 
 节点用真实握手的测试 WS 连接保持在线(可用性判定走真实路径),节点侧 RPC 应答由
 替换 registry.request 的假节点给出(节点处理器由并行任务实现)。
@@ -31,8 +31,10 @@ from infrastructure.repositories import (
     SqliteSkillPackStore,
 )
 from infrastructure.schedule_store import SchedulerRunner, SqliteScheduleStore, engine_for
+from infrastructure.transcripts import read_history
 from modules.open_workd import (
     OpenWorkdService,
+    RemoteTranscriptMirror,
     RpcRemoteError,
     RpcTimeout,
     SqliteOpenWorkdStore,
@@ -63,6 +65,11 @@ class FakeNodeRpc:
         return [method for method, _ in self.calls]
 
 
+class _NoLedger:
+    def list_recent(self, **_: Any) -> list[Any]:
+        return []
+
+
 @pytest.fixture()
 def env(tmp_path: Path) -> Iterator[Env]:
     engine = make_engine(f"sqlite:///{tmp_path}/t.db")
@@ -80,6 +87,10 @@ def env(tmp_path: Path) -> Iterator[Env]:
     app.state.remote_gitops = lambda node_id: GitOps(
         runner=service.remote.git_runner(node_id))
     app.state.terminals = TerminalManager()
+    app.state.read_history = read_history
+    app.state.ledger = _NoLedger()  # 历史接口给 assistant 条目附 IM 回执;此处无出站流水
+    app.state.remote_transcripts = RemoteTranscriptMirror(
+        service.remote.transport, tmp_path / "mirror")
     with TestClient(app) as client:
         yield Env(client, service, engine, service._clock, FakeMonotonic())  # type: ignore[arg-type]
 
@@ -205,14 +216,70 @@ def test_should_return_409_machine_unavailable_when_chatting_on_offline_machine(
     assert response.json()["detail"]["code"] == "machine_unavailable"
 
 
-def test_should_return_409_remote_unsupported_when_reading_remote_history(env: Env) -> None:
-    pid, _ = offline_project(env)
+CC_SID = "3f2b8c1e-9a4d-4e7b-b1c2-5d6e7f8a9b0c"
+TRANSCRIPT = (
+    b'{"type":"user","message":{"role":"user","content":"hello"},"timestamp":"t1"}\n'
+    b'{"type":"assistant","message":{"content":[{"type":"text","text":"hi there"}]},'
+    b'"timestamp":"t2"}\n'
+)
+
+
+def _session_with_anchor(env: Env, pid: int) -> int:
     sessions = env.client.app.state.sessions  # type: ignore[attr-defined]
     session = sessions.ensure_current(pid, "t")
-    sessions.save_cc_session(session.id, "cc-1", "t")
-    response = env.client.get(f"/api/sessions/{session.id}/history", headers=ADMIN)
+    sessions.save_cc_session(session.id, CC_SID, "t")
+    return int(session.id)
+
+
+def _serve_transcript(fake: FakeNodeRpc) -> None:
+    fake.answers["transcript.list"] = {
+        "files": [{"rel": f"{CC_SID}.jsonl", "size": len(TRANSCRIPT), "mtime_ms": 0}],
+        "truncated": False,
+    }
+    fake.answers["transcript.read"] = lambda params: {
+        "data_base64": base64.b64encode(
+            TRANSCRIPT[params["offset"]:params["offset"] + params["length"]]).decode(),
+        "total_size": len(TRANSCRIPT),
+    }
+
+
+def test_should_read_history_from_the_owning_machine_when_it_is_online(env: Env) -> None:
+    with remote_project(env) as (pid, fake):
+        _serve_transcript(fake)
+        sid = _session_with_anchor(env, pid)
+        response = env.client.get(f"/api/sessions/{sid}/history", headers=ADMIN)
+    assert response.status_code == 200, response.text
+    assert [(m["role"], m["text"]) for m in response.json()] == [
+        ("user", "hello"), ("assistant", "hi there")]
+    assert fake.methods()[:2] == ["transcript.list", "transcript.read"]
+
+
+def test_should_serve_the_cached_copy_when_the_owning_machine_is_offline(env: Env) -> None:
+    pid, _ = offline_project(env)
+    sid = _session_with_anchor(env, pid)
+    response = env.client.get(f"/api/sessions/{sid}/history", headers=ADMIN)
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+
+
+def test_should_ask_to_upgrade_when_the_node_lacks_transcript_methods(env: Env) -> None:
+    with remote_project(env) as (pid, fake):
+        fake.answers["transcript.list"] = RpcRemoteError(-32601, "method not found")
+        sid = _session_with_anchor(env, pid)
+        response = env.client.get(f"/api/sessions/{sid}/history", headers=ADMIN)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "remote_unsupported"
+
+
+def test_should_return_409_machine_unavailable_when_rewinding_on_offline_machine(
+    env: Env,
+) -> None:
+    pid, _ = offline_project(env)
+    sid = _session_with_anchor(env, pid)
+    response = env.client.post(
+        f"/api/sessions/{sid}/rewind", json={"turn_no": 1}, headers=ADMIN)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "machine_unavailable"
 
 
 def test_should_return_409_remote_unsupported_when_setting_plan_dir_on_remote(env: Env) -> None:

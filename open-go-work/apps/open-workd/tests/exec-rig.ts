@@ -21,6 +21,8 @@ export interface ExecRig {
   work: string;
   /** A real directory next to it that is NOT whitelisted. */
   outside: string;
+  /** Stand-in for the node user's Claude Code config dir (CLAUDE_CONFIG_DIR / ~/.claude). */
+  claude: string;
   layout: NodeLayout;
   streams: StreamLog;
   host: ExecHost;
@@ -35,15 +37,17 @@ export async function withExecRig(body: (rig: ExecRig) => Promise<void>, config:
   const home = join(root, "home");
   const work = join(root, "work");
   const outside = join(root, "outside");
+  const claude = join(root, "claude");
   mkdirSync(work);
   mkdirSync(outside);
+  mkdirSync(claude);
   const layout = resolveHome({ OPEN_WORKD_HOME: home });
   ensureLayout(layout);
   mergeConfig(layout, { work_dirs: [work], claude_command: FAKE_CLAUDE, ...config });
   const db = openDatabase(layout.dbFile);
   const streams = new StreamLog(db, layout.streamsDir);
   streams.recover();
-  const host = new ExecHost({ layout, streams, ptyIdleTimeoutMs });
+  const host = new ExecHost({ layout, streams, ptyIdleTimeoutMs, claudeConfigDir: () => claude });
   const frames: SinkFrame[] = [];
   const waiters: { predicate: (frame: SinkFrame) => boolean; resolve: (frame: SinkFrame) => void }[] = [];
   const sink: ExecSink = {
@@ -57,6 +61,7 @@ export async function withExecRig(body: (rig: ExecRig) => Promise<void>, config:
     home,
     work,
     outside,
+    claude,
     layout,
     streams,
     host,

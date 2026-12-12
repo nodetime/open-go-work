@@ -4,6 +4,7 @@ from pathlib import Path
 
 from infrastructure.transcript import (
     count_user_turns,
+    cut_offset_before_nth_user,
     transcript_path,
     truncate_before_nth_user,
 )
@@ -70,3 +71,15 @@ def test_按文本定位真人类行(tmp_path):
         + _line({"type": "user", "message": {"content": "第二条"}}) + "\n",
         encoding="utf-8")
     assert find_user_by_text(f, "第二条") == 4
+
+
+def test_should_match_local_truncation_when_computing_the_cut_offset(tmp_path):
+    """远端回退只下发偏移:偏移处截断的结果必须与本地 truncate_before_nth_user 逐字节相同。"""
+    for n in (1, 2, 3, 4):
+        src = tmp_path / f"src{n}.jsonl"
+        _mk(src)
+        raw = src.read_bytes()
+        offset = cut_offset_before_nth_user(src, n)
+        truncate_before_nth_user(src, n)
+        expected = src.read_bytes()
+        assert (raw[:offset] or b"\n") == expected

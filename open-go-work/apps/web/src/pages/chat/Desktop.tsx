@@ -3,8 +3,7 @@
  *  项目详情态)。树组件同时存在于全局左栏的版本已回退(原 ProjectTree 组件
  *  保留供移动端抽屉复用路径)。逻辑全在 @/hooks/useChat,此处只渲染。 */
 import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
-import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/machines"
-import { toast } from "sonner"
+import { projectLock, sendButtonDisabled } from "@/lib/machines"
 import { Activity, ArrowUp, ChevronDown, FolderOpen, PanelRight, Plus, Square, SquareSlash, Zap } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
@@ -41,11 +40,6 @@ import {
   turnDayKey,
   CtxNum,
 } from "./shared"
-
-/** 远端项目不支持回退。模块级常量引用:保持气泡 memo 稳定 */
-const rejectRemoteRewind = async (): Promise<void> => {
-  toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`)
-}
 
 export function Desktop({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   const {
@@ -184,7 +178,7 @@ export function Desktop({ chat, workbench }: { chat: ChatView; workbench: Workbe
           projectId={project?.id}
           sessionId={sessionId ?? undefined}
           onPlanAction={planAction}
-          onRewind={lock.remote ? rejectRemoteRewind : rewindTo}
+          onRewind={rewindTo}
           onFollowUp={followUp}
           onEdit={refill}
           live={statusSlotFor(t, i, statusCtx)}

@@ -278,7 +278,7 @@ export interface ProjectMachineView {
   machine: MachineRef | null | undefined
 }
 
-/** 项目在界面上的归属锁:locked = 对话/终端/写文件/git 禁用;remote = 远端不支持项提示。 */
+/** 项目在界面上的归属锁:locked = 对话/终端/写文件/git 禁用;remote = 归属远端机器。 */
 export interface ProjectLock {
   locked: boolean
   remote: boolean
@@ -319,10 +319,6 @@ export function projectBadge(machine: MachineRef | null | undefined): ProjectBad
     machine.availability === "unassigned" ? "muted" : machine.availability === "readonly" ? "bad" : machine.online ? "ok" : "bad"
   return { label: machine.name, online: machine.online, tone }
 }
-
-/** 远端项目不支持的功能清单(UI 统一用这一句提示)。 */
-export const REMOTE_UNSUPPORTED_TEXT = "远端项目暂不支持"
-export const REMOTE_UNSUPPORTED_FEATURES = ["原始转录", "回退", "用量", "workflow 进度"] as const
 
 // ------------------------------------------------------------------ 错误解析
 

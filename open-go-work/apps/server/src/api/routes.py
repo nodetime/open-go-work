@@ -47,9 +47,12 @@ from api.exec_routing import (  # 项目执行归属路由(服务器 / 远端节
     browser_of,
     check_usable,
     ensure_usable,
+    is_remote,
     machine_unavailable_http,
     project_or_404,
     reject_remote,
+    remote_errors,
+    remote_unsupported_http,
 )
 from api.ownership import resolve_personal_ownership  # 新建/导入项目的归属解析
 from api.routers.git import router as _git_router  # git 域(12-05 拆分)
@@ -127,7 +130,7 @@ from application.ports import (
 )
 from application.rewind_service import RewindError, rewind_session
 from application.session_issuer import issue_for_turn
-from domain.execution import MachineUnavailable, placement_kwargs
+from domain.execution import MachineUnavailable, RemoteUnsupported, placement_kwargs
 from domain.item_class import item_class
 from domain.message import channel_of_sender
 from domain.message_router import MessageRouter, split_workflow
@@ -580,11 +583,12 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     # 注入(防腐层属 infra),缺失时 nullcontext 降级。构造在受理前、进出在
     # 后台轮内(P4:上下文随整轮走,不再挂在 HTTP 请求上)
     wf_watch = getattr(request.app.state, "workflow_watch", None)
-    # workflow 外化轮询的是本机 ~/.claude/projects 转录:远端项目暂不支持,静默不挂
-    wf_ctx = (wf_watch(recorder, project.cwd, session.cc_session_id,
-                       sharer=getattr(request.app.state, "sharer", None))
-              if wf_watch and recorder and project.node_id is None
-              else contextlib.nullcontext())
+    # 远端项目的产物在归属机器上:工厂按 node_id 切到「先同步转录副本再读」的实现。
+    # 首轮用平台派的 id(锚点先行),否则首轮的 workflow 看不到
+    wf_ctx = (wf_watch(recorder, project.cwd, session.cc_session_id or new_sid,
+                       sharer=getattr(request.app.state, "sharer", None),
+                       node_id=project.node_id, project_id=project.id)
+              if wf_watch and recorder else contextlib.nullcontext())
     # P5 提交落库:提交池之前写 queued——发送即返回后,这一行是「消息没被
     # 静默丢掉」的真源(重启由 startup 清扫标 interrupted,不重投)
     subs: MessageSubmissionStore | None = getattr(
@@ -2018,12 +2022,40 @@ async def session_history(
     if not cc:
         return []
     owner = _project_of_session(request, session)
-    if owner is not None:
-        # 转录在归属节点上;主路径 /turns(事件账本)不受影响,这里只是旧兜底
-        reject_remote(owner, "history", "远端项目暂不支持读取 CC 转录历史")
+    if owner is not None and is_remote(owner):
+        # 转录在归属机器上:先增量同步到控制面副本再读;机器不可达时读已有副本
+        mirror = _remote_transcripts(request, owner)
+        await _refresh_remote_history(request, owner, mirror.for_project(owner, cc))
+        hist = await asyncio.to_thread(
+            state(request).read_history, cc, limit, root=mirror.root)
+        return _attach_im_deliveries(request, hist, session_id)
     hist = await asyncio.to_thread(  # P1-2:转录定位+解析离循环
         state(request).read_history, cc, limit)
     return _attach_im_deliveries(request, hist, session_id)
+
+
+def _remote_transcripts(request: Request, project: Project) -> Any:
+    """远端转录副本(组装根注入);未装配时转录类能力对远端项目不可用。"""
+    mirror = getattr(request.app.state, "remote_transcripts", None)
+    if mirror is None:
+        reject_remote(project, "transcript", "远端转录副本未装配")
+    return mirror
+
+
+async def _refresh_remote_history(request: Request, project: Project, remote: Any) -> None:
+    """尽力同步:机器离线、超时或执行失败时沿用已有副本,只读视图不因此报错。
+
+    节点版本过旧(没有 transcript.* 方法)则明确告知升级,而不是静默给空历史。
+    """
+    try:
+        check_usable(request.app.state, project, write=False)
+        await remote.sync_main()
+    except RemoteUnsupported as exc:
+        raise remote_unsupported_http(exc) from exc
+    except (MachineUnavailable, OpenWorkdError) as exc:
+        logging.getLogger(__name__).info(
+            "remote history served from mirror: project=%s reason=%s",
+            project.id, type(exc).__name__)
 
 
 @router.get("/api/sessions/{session_id}/turns", response_model=TurnsResponse)
@@ -2262,17 +2294,23 @@ async def session_rewind(request: Request, session_id: int, body: RewindIn) -> d
     project = projects.get(session.project_id)
     if project is None:
         raise HTTPException(404, f"项目 {session.project_id} 不存在")
-    reject_remote(project, "rewind", "远端项目暂不支持回滚(对话转录在归属机器上)")
+    remote = None
+    if is_remote(project):
+        ensure_usable(request, project, write=True)  # 截断在归属机器上执行:须在线可写
+        remote = _remote_transcripts(request, project).for_project(
+            project, session.cc_session_id)
     transcript = getattr(request.app.state, "rewind_transcript", None)
     if transcript is None:
         raise HTTPException(500, "rewind 未装配:组装根缺 rewind_transcript 注入")
     try:
-        msg = await rewind_session(
-            state(request).claude, state(request).turn_events,
-            Path(project.cwd), session.cc_session_id, session.id, body.turn_no,
-            transcript=transcript,
-            expect_text=body.anchor_text,
-        )
+        with remote_errors(request, project):
+            msg = await rewind_session(
+                state(request).claude, state(request).turn_events,
+                Path(project.cwd), session.cc_session_id, session.id, body.turn_no,
+                transcript=transcript,
+                expect_text=body.anchor_text,
+                remote=remote,
+            )
     except RewindError as e:
         raise HTTPException(409, str(e)) from e
     return {"ok": True, "message": msg}

@@ -18,6 +18,9 @@ import {
   SessionInputParamsSchema,
   SessionSignalParamsSchema,
   SessionStartParamsSchema,
+  TranscriptListParamsSchema,
+  TranscriptReadParamsSchema,
+  TranscriptTruncateParamsSchema,
 } from "@ogw/open-workd-protocol";
 import { effectiveWorkDirs, readConfig } from "../link/node-config.ts";
 import { parseParams } from "../link/rpc-error.ts";
@@ -30,6 +33,7 @@ import { PathGuard } from "./path-guard.ts";
 import { PtyManager } from "./pty-manager.ts";
 import { SessionManager } from "./session-manager.ts";
 import type { ExecSink } from "./sink.ts";
+import { TranscriptOps } from "./transcript-ops.ts";
 
 export interface ExecHostOptions {
   layout: NodeLayout;
@@ -38,6 +42,8 @@ export interface ExecHostOptions {
   /** Claude Code 探测结果有变化时回调(装配层写进节点库)。 */
   recordClaude?: (detection: ClaudeDetection) => void;
   log?: (message: string) => void;
+  /** Claude Code config dir holding `projects/` transcripts; defaults to CLAUDE_CONFIG_DIR or ~/.claude. */
+  claudeConfigDir?: () => string;
 }
 
 type RequestHandler = (params: unknown) => unknown;
@@ -73,6 +79,7 @@ export class ExecHost {
       log: options.log,
     });
     const fs = new FsOps(guard);
+    const transcripts = new TranscriptOps(guard, options.claudeConfigDir);
     const git = new GitRunner(guard);
     this.requests = new Map<string, RequestHandler>([
       ["session.start", typed("session.start", SessionStartParamsSchema, (p) => this.sessions.start(p))],
@@ -84,6 +91,9 @@ export class ExecHost {
       ["fs.mkdir", typed("fs.mkdir", FsMkdirParamsSchema, (p) => fs.mkdir(p))],
       ["fs.remove", typed("fs.remove", FsRemoveParamsSchema, (p) => fs.remove(p))],
       ["fs.rename", typed("fs.rename", FsRenameParamsSchema, (p) => fs.rename(p))],
+      ["transcript.list", typed("transcript.list", TranscriptListParamsSchema, (p) => transcripts.list(p))],
+      ["transcript.read", typed("transcript.read", TranscriptReadParamsSchema, (p) => transcripts.read(p))],
+      ["transcript.truncate", typed("transcript.truncate", TranscriptTruncateParamsSchema, (p) => transcripts.truncate(p))],
       ["pty.open", typed("pty.open", PtyOpenParamsSchema, (p) => this.ptys.openPty(p))],
       ["pty.close", typed("pty.close", PtyCloseParamsSchema, (p) => this.ptys.close(p))],
       ["git.run", typed("git.run", GitRunParamsSchema, (p) => git.run(p))],

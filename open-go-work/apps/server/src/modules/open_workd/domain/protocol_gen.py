@@ -734,6 +734,88 @@ class SuccessResponse(BaseModel):
     result: Any
 
 
+class TranscriptFile(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    mtime_ms: Annotated[int, Field(ge=0, le=9007199254740991)]
+    rel: Annotated[
+        str,
+        Field(pattern='^[0-9a-fA-F-]{36}(\\.jsonl|(\\/[A-Za-z0-9_][A-Za-z0-9._-]*)+)$'),
+    ]
+    size: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class TranscriptListParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cwd: Annotated[str, Field(min_length=1)]
+    session_id: Annotated[
+        str,
+        Field(
+            pattern='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        ),
+    ]
+
+
+class TranscriptListResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    files: Annotated[list[TranscriptFile], Field(max_length=2000)]
+    truncated: bool
+
+
+class TranscriptReadParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cwd: Annotated[str, Field(min_length=1)]
+    length: Annotated[int, Field(ge=1, le=8388608)]
+    offset: Annotated[int, Field(ge=0, le=9007199254740991)]
+    rel: Annotated[
+        str,
+        Field(pattern='^[0-9a-fA-F-]{36}(\\.jsonl|(\\/[A-Za-z0-9_][A-Za-z0-9._-]*)+)$'),
+    ]
+    session_id: Annotated[
+        str,
+        Field(
+            pattern='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        ),
+    ]
+
+
+class TranscriptReadResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    data_base64: str
+    total_size: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class TranscriptTruncateParams(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    cwd: Annotated[str, Field(min_length=1)]
+    expected_size: Annotated[int, Field(ge=0, le=9007199254740991)]
+    length: Annotated[int, Field(ge=0, le=9007199254740991)]
+    session_id: Annotated[
+        str,
+        Field(
+            pattern='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        ),
+    ]
+
+
+class TranscriptTruncateResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ok: Literal[True]
+
+
 class TunnelCancelParams(BaseModel):
     model_config = ConfigDict(
         extra='forbid',

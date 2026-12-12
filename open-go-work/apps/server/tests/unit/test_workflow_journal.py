@@ -103,3 +103,13 @@ def test_result增量反查label_started在窗口外(tmp_path, monkeypatch):
     evs2, _ = ad.events(d, since=cur)  # 增量只有 result,started 已在窗口外
     assert evs2[0].label == "audit:chat-sync"  # 反查命中,不再是"agent 完成"
     assert evs2[0].agent_id == "a1"
+
+
+def test_should_locate_the_session_dir_under_a_given_root_when_reading_a_mirror(tmp_path):
+    """远端项目的产物在转录副本里:同样的目录形状,只是根不同。"""
+    from infrastructure.claude_code_journal import ClaudeCodeJournalAdapter
+
+    session_dir = tmp_path / "node1-work-p5" / "sid-9"
+    session_dir.mkdir(parents=True)
+    adapter = ClaudeCodeJournalAdapter(projects_root=tmp_path)
+    assert adapter.locate("/srv/work/app", "sid-9") == session_dir

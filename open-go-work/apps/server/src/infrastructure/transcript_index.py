@@ -24,6 +24,7 @@ import json
 import re
 import sqlite3
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -347,19 +348,24 @@ class UsageIndex:
 
     # ---- 写 ----
 
-    def sync(self, projects_root: Path) -> None:
-        """把目录下所有工作目录的转录同步进库(增量)。串行执行,可从任意线程调。"""
-        with self._lock:
-            self._sync_locked(projects_root)
+    def sync(self, projects_root: Path | Sequence[Path]) -> None:
+        """把根目录下所有工作目录的转录同步进库(增量)。串行执行,可从任意线程调。
 
-    def _sync_locked(self, projects_root: Path) -> None:
+        可传多个根(本机 ~/.claude/projects 与远端转录副本):必须一次同步全部,
+        否则没扫到的那个根的文件会被当成「已删除」清掉。
+        """
+        roots = [Path(projects_root)] if isinstance(projects_root, (str, Path)) else [
+            Path(r) for r in projects_root]
+        with self._lock:
+            self._sync_locked(roots)
+
+    def _sync_locked(self, roots: list[Path]) -> None:
         """sync 的实现(调用方须已持锁)。读进度 → 增量读文件 → 一次性写库。"""
-        root = Path(projects_root)
         progress = self._all_progress()
 
         # ② 逐文件增量读。只读文件、不碰库,可以先全部做完
         read: list[tuple[str, ReadResult]] = []
-        for p in self._transcripts(root):
+        for p in (f for root in roots for f in self._transcripts(root)):
             key = str(p)
             res = self.reader.read_new(p, since=progress.get(key))
             if res is not None:

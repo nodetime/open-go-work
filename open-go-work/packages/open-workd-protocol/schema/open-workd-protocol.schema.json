@@ -1778,6 +1778,165 @@
       ],
       "type": "object"
     },
+    "TranscriptFile": {
+      "additionalProperties": false,
+      "properties": {
+        "mtime_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rel": {
+          "pattern": "^[0-9a-fA-F-]{36}(\\.jsonl|(\\/[A-Za-z0-9_][A-Za-z0-9._-]*)+)$",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rel",
+        "size",
+        "mtime_ms"
+      ],
+      "type": "object"
+    },
+    "TranscriptListParams": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "TranscriptListResult": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/TranscriptFile"
+          },
+          "maxItems": 2000,
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "files",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "TranscriptReadParams": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "length": {
+          "maximum": 8388608,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rel": {
+          "pattern": "^[0-9a-fA-F-]{36}(\\.jsonl|(\\/[A-Za-z0-9_][A-Za-z0-9._-]*)+)$",
+          "type": "string"
+        },
+        "session_id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "session_id",
+        "rel",
+        "offset",
+        "length"
+      ],
+      "type": "object"
+    },
+    "TranscriptReadResult": {
+      "additionalProperties": false,
+      "properties": {
+        "data_base64": {
+          "type": "string"
+        },
+        "total_size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "data_base64",
+        "total_size"
+      ],
+      "type": "object"
+    },
+    "TranscriptTruncateParams": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "length": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_id": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "session_id",
+        "expected_size",
+        "length"
+      ],
+      "type": "object"
+    },
+    "TranscriptTruncateResult": {
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
     "TunnelCancelParams": {
       "additionalProperties": false,
       "properties": {

@@ -1,0 +1,7 @@
+{
+  "files": [
+    { "rel": "3f2b8c1e-9a4d-4e7b-b1c2-5d6e7f8a9b0c.jsonl", "size": 8192, "mtime_ms": 1765500000000 },
+    { "rel": "3f2b8c1e-9a4d-4e7b-b1c2-5d6e7f8a9b0c/subagents/workflows/wf_r1/journal.jsonl", "size": 512, "mtime_ms": 1765500001000 }
+  ],
+  "truncated": false
+}

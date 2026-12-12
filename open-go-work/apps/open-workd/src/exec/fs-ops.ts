@@ -49,7 +49,7 @@ function mapFsError(error: unknown, path: string): never {
   throw error;
 }
 
-function guarded<T>(path: string, action: () => T): T {
+export function guarded<T>(path: string, action: () => T): T {
   try {
     return action();
   } catch (error) {

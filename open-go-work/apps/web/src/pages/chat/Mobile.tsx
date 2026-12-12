@@ -3,8 +3,7 @@
  *  @/hooks/useChat,此处只渲染。触控目标≥40px、去 hover 语义(hover→
  *  点按)、长文本 truncate/break-all、密度收紧(延续 open-go-work 设计语言)。 */
 import { MachineBadge, MachineLockBanner } from "@/components/MachineBadge"
-import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/machines"
-import { toast } from "sonner"
+import { projectLock, sendButtonDisabled } from "@/lib/machines"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { Activity, ArrowUp, CheckCircle2, ChevronDown, FastForward, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Settings, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
@@ -42,11 +41,6 @@ import {
   turnDayKey,
   CtxNum,
 } from "./shared"
-
-/** 远端项目不支持回退。模块级常量引用:保持气泡 memo 稳定 */
-const rejectRemoteRewind = async (): Promise<void> => {
-  toast.error(`回退:${REMOTE_UNSUPPORTED_TEXT}`)
-}
 
 export function Mobile({ chat, workbench }: { chat: ChatView; workbench: WorkbenchSlot }) {
   // 会话列表开关:纯 UI 状态(全屏覆盖层),不进 shared 逻辑
@@ -234,7 +228,7 @@ const enterFor = (t: Turn, i: number): boolean => {
           projectId={project?.id}
           sessionId={sessionId ?? undefined}
           onPlanAction={planAction}
-          onRewind={lock.remote ? rejectRemoteRewind : rewindTo}
+          onRewind={rewindTo}
           onFollowUp={followUp}
           onEdit={refill}
           live={statusSlotFor(t, i, statusCtx)}

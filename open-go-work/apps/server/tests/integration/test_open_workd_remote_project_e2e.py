@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 import time
 from collections.abc import Iterator
@@ -28,6 +29,7 @@ from test_open_workd_e2e import (
 from websockets.sync.client import connect
 
 from api.routes import router
+from infrastructure import transcript as transcript_module
 from infrastructure.claude_runner import ClaudeCliRunner
 from infrastructure.gitops import GitError, GitOps
 from infrastructure.pty_terminal import TerminalManager
@@ -40,6 +42,8 @@ from infrastructure.repositories import (
     SqliteSkillPackStore,
     SqliteTurnEventStore,
 )
+from infrastructure.transcripts import read_history
+from modules.open_workd import RemoteTranscriptMirror
 
 pytestmark = node_required
 
@@ -65,6 +69,10 @@ def project_plane(
     state.turn_events = SqliteTurnEventStore(plane.engine)
     state.ledger = SqliteMessageLedger(plane.engine)
     state.transcript_exists = lambda cwd, sid: False
+    state.read_history = read_history
+    state.rewind_transcript = transcript_module
+    state.remote_transcripts = RemoteTranscriptMirror(
+        plane.service.remote.transport, tmp_path / "mirror")
     plane.start()
     try:
         yield plane
@@ -178,3 +186,52 @@ def test_should_record_edit_and_reply_when_chat_runs_on_enrolled_node(
         refused = api.post("/api/chat", json=chat)
         assert refused.status_code == 409
         assert refused.json()["detail"]["code"] == "machine_unavailable"
+
+
+CC_SID = "3f2b8c1e-9a4d-4e7b-b1c2-5d6e7f8a9b0c"
+
+
+def _cc_line(kind: str, text: str) -> str:
+    content: Any = text if kind == "user" else [{"type": "text", "text": text}]
+    return json.dumps({"type": kind, "message": {"role": kind, "content": content}}) + "\n"
+
+
+def test_should_read_history_and_rewind_on_the_node_when_the_transcript_lives_there(
+    project_plane: ControlPlane,
+    tmp_path: Path,
+) -> None:
+    """转录类能力走真实链路:节点 transcript.* -> 控制面副本 -> 历史解析 / 回退截断回写节点。"""
+    work = tmp_path / "node-work"
+    work.mkdir()
+    with httpx.Client(base_url=project_plane.base_url, headers={"X-Admin-Key": ADMIN_KEY}) as api:
+        node_id, env = enroll_worker(api, tmp_path, work)
+        with _node_process(env):
+            _wait_running(project_plane, node_id)
+            project = api.post(
+                "/api/projects",
+                params={
+                    "sender": "e2e", "slug": "demo", "name": "demo",
+                    "node_id": node_id, "cwd": str(work),
+                },
+            )
+            project.raise_for_status()
+            project_id = project.json()["project"]["id"]
+            sessions = project_plane.app.state.sessions
+            session = sessions.ensure_current(project_id, "e2e")
+            sessions.save_cc_session(session.id, CC_SID, "e2e")
+            # 节点进程的 HOME 是 tmp_path:CC 在那台机器上把转录写在这里
+            cc_dir = (tmp_path / ".claude" / "projects"
+                      / re.sub(r"[^A-Za-z0-9]", "-", str(work.resolve())))
+            cc_dir.mkdir(parents=True)
+            transcript = cc_dir / f"{CC_SID}.jsonl"
+            kept = _cc_line("user", "first") + _cc_line("assistant", "one")
+            transcript.write_text(kept + _cc_line("user", "second") + _cc_line("assistant", "two"))
+
+            history = api.get(f"/api/sessions/{session.id}/history")
+            history.raise_for_status()
+            assert [m["text"] for m in history.json()] == ["first", "one", "second", "two"]
+
+            rewound = api.post(f"/api/sessions/{session.id}/rewind", json={"turn_no": 2})
+            assert rewound.status_code == 200, rewound.text
+            assert transcript.read_text() == kept
+            assert list(cc_dir.glob(f"{CC_SID}.rewind-*.bak"))

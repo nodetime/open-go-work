@@ -44,6 +44,14 @@ export const CHANNEL_PATTERN = "^[A-Za-z0-9._-]{1,128}$";
 export const PTY_ID_PATTERN = "^[A-Za-z0-9._-]{1,64}$";
 export const SHA256_PATTERN = "^[0-9a-f]{64}$";
 
+// CC 会话 id(转录文件名主干)只收 UUID:节点据此在自己的转录目录里拼路径,控制面无从点名任意文件。
+export const SESSION_ID_PATTERN = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+// 会话转录区内的相对路径:主转录 <sid>.jsonl,或会话目录 <sid>/ 下的文件(子代理、workflow 产物)。
+// 每段以字母数字或下划线开头,`.` 与 `..` 段无从出现;前缀等于本次请求的 session_id 由节点核对。
+export const TRANSCRIPT_REL_PATTERN = "^[0-9a-fA-F-]{36}(\\.jsonl|(/[A-Za-z0-9_][A-Za-z0-9._-]*)+)$";
+// 单个会话转录区最多列出的文件数;超出时结果带 truncated,控制面据此知道列表不全。
+export const TRANSCRIPT_LIST_MAX_FILES = 2000;
+
 export const MODEL_SOURCES = ["gateway", "subscription"] as const;
 export const TUNNEL_TARGETS = ["gateway", "approvals"] as const;
 export const SESSION_SIGNALS = ["SIGINT", "SIGTERM", "SIGKILL"] as const;
@@ -80,6 +88,8 @@ export const ERROR_CODES = {
   assessmentNotPassed: -32007,
   dockerUnavailable: -32008,
   deployFailed: -32009,
+  // 截断前核对的转录大小与现状不符:核对之后又有写入,截断点已失效,控制面须重新同步后再决定。
+  transcriptChanged: -32010,
 } as const;
 
 // 仅测试用 doctor 伪造开关的线上标记:节点在 hello capabilities 中带 capability,

@@ -1,8 +1,6 @@
 /** 项目归属徽标与只读横幅(项目页头/树/详情共用):展示逻辑在 lib/machines 的纯函数。 */
 import { Lock } from "lucide-react"
 import {
-  REMOTE_UNSUPPORTED_FEATURES,
-  REMOTE_UNSUPPORTED_TEXT,
   projectBadge,
   projectLock,
   type MachineRef,
@@ -34,10 +32,10 @@ export function MachineBadge({ machine, className }: { machine: MachineRef | nul
   )
 }
 
-/** 不可用时的只读横幅(禁用对话/终端/写文件/git 的原因);远端可用项目只给不支持项说明。 */
+/** 不可用时的只读横幅(禁用对话/终端/写文件/git 的原因);远端可用项目只在有降级说明时提示。 */
 export function MachineLockBanner({ machine }: { machine: MachineRef | null | undefined }) {
   const lock = projectLock(machine)
-  if (!lock.remote) return null
+  if (!lock.remote || (!lock.locked && !lock.notice)) return null
   return (
     <div
       role="status"
@@ -48,10 +46,7 @@ export function MachineLockBanner({ machine }: { machine: MachineRef | null | un
     >
       {lock.locked && <Lock className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />}
       <span className="min-w-0 break-words">
-        {lock.locked
-          ? `${lock.reason}。对话、终端、文件写入与 git 操作已禁用。`
-          : lock.notice || `${REMOTE_UNSUPPORTED_FEATURES.join("、")}:${REMOTE_UNSUPPORTED_TEXT}`}
-        {lock.locked && ` ${REMOTE_UNSUPPORTED_FEATURES.join("、")}:${REMOTE_UNSUPPORTED_TEXT}`}
+        {lock.locked ? `${lock.reason}。对话、终端、文件写入与 git 操作已禁用。` : lock.notice}
       </span>
     </div>
   )

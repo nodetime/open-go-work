@@ -131,6 +131,30 @@ def truncate_before_nth_user(p: Path, n: int) -> int:
     return keep
 
 
+def cut_offset_before_nth_user(p: Path, n: int) -> int:
+    """第 n 个真人类 user 行的起始字节偏移,即 truncate_before_nth_user 保留的字节数。
+
+    远端回退用:转录在归属机器上,控制面在本地副本上算出偏移,截断由节点执行。
+    判定与 truncate_before_nth_user 同一套(预筛 + _is_human);第 n 行不存在返回文件大小
+    (全部保留)。偏移为 0 时节点同样留一个换行,与本地截空的结果一致。
+    """
+    seen, offset = 0, 0
+    with p.open("rb") as src:
+        for raw in src:
+            line = raw.decode("utf-8", "replace")
+            if line.strip() and _may_be_user(line):
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    d = {}
+                if _is_human(d):
+                    seen += 1
+                    if seen == n:
+                        return offset
+            offset += len(raw)
+    return offset
+
+
 def find_user_by_text(p: Path, anchor: str) -> int:
     """按文本定位真人类行序号(1 起);找不到 0;同文多条取最后一个。
 

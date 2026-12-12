@@ -36,10 +36,14 @@ class ClaudeCodeJournalAdapter:
     # 诊断标志(最近一次 events 是否遇到未知指纹;测试与排障用)
     last_fingerprint_warning = False
 
+    def __init__(self, projects_root: Path | None = None) -> None:
+        # None = 本机 ~/.claude/projects;远端项目传转录副本的根(同一目录形状)
+        self._projects_root = projects_root
+
     def locate(self, project_cwd: str, cc_session_id: str | None) -> Path | None:
         if not cc_session_id:
             return None
-        projects_root = Path.home() / ".claude" / "projects"
+        projects_root = self._projects_root or Path.home() / ".claude" / "projects"
         try:
             hits = sorted(projects_root.glob(f"*/{cc_session_id}"))
         except OSError:

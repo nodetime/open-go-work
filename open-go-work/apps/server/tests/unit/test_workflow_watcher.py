@@ -144,3 +144,60 @@ async def _baseline_ctx(w, ad):
     async with w:
         ad._events.append(WorkflowEvent("agent_started", "wf_new", "新agent", "新phase", "{}"))
         w.collect()
+
+
+def test_should_refresh_before_baseline_and_fully_at_exit_when_a_refresher_is_given(
+    tmp_path: Path,
+) -> None:
+    """远端项目:产物在归属机器上,每次读之前先同步副本;收尾全量同步(用量也靠它)。"""
+    calls: list[bool] = []
+
+    async def refresh(final: bool) -> None:
+        calls.append(final)
+
+    async def run() -> None:
+        async with watching_workflow(
+            _Rec(), str(tmp_path), "sid", adapter=_FakeAdapter([]), refresh=refresh):
+            pass
+
+    asyncio.run(run())
+    assert calls[0] is False
+    assert calls[-1] is True
+
+
+def test_should_keep_collecting_when_the_refresher_fails(tmp_path: Path) -> None:
+    started = WorkflowEvent("agent_started", "wf_9", "审查:A", "审查", "{}")
+    rec = _Rec()
+
+    async def refresh(final: bool) -> None:
+        raise ConnectionError("node offline")
+
+    async def run() -> None:
+        async with watching_workflow(
+            rec, str(tmp_path), "sid", adapter=_FakeAdapter([started]), refresh=refresh):
+            pass
+
+    asyncio.run(run())
+    assert rec.events == []  # 基线吞掉已有事件;同步失败只降级,不抛
+
+
+def test_should_hand_the_report_to_the_writer_when_the_project_is_remote(tmp_path: Path) -> None:
+    started = WorkflowEvent("agent_started", "wf_2", "审查:B", "审查", "{}")
+    result = WorkflowEvent("agent_result", "wf_2", "汇总", "", json.dumps({"result": {}}))
+    written: list[tuple[str, str]] = []
+
+    async def writer(rel: str, text: str) -> None:
+        written.append((rel, text))
+
+    adapter = _FakeAdapter([])
+    rec = _Rec()
+
+    async def run() -> None:
+        async with watching_workflow(
+            rec, str(tmp_path), "sid", adapter=adapter, report_writer=writer):
+            adapter._events = [started, result]
+
+    asyncio.run(run())
+    assert [rel for rel, _ in written] == ["deliver/workflow-wf_2-report.md"]
+    assert not (tmp_path / "deliver").exists()
+    assert any("deliver/workflow-wf_2-report.md" in e["text"] for e in rec.events)

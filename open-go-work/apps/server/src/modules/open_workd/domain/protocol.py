@@ -72,6 +72,13 @@ from modules.open_workd.domain.protocol_gen import (  # noqa: F401
     StreamResumeParams,
     StreamResumeResult,
     SuccessResponse,
+    TranscriptFile,
+    TranscriptListParams,
+    TranscriptListResult,
+    TranscriptReadParams,
+    TranscriptReadResult,
+    TranscriptTruncateParams,
+    TranscriptTruncateResult,
     TunnelCancelParams,
     TunnelChunkParams,
     TunnelEndParams,
@@ -130,6 +137,7 @@ ERROR_HARNESS_UNAVAILABLE: Final = -32006
 ERROR_ASSESSMENT_NOT_PASSED: Final = -32007
 ERROR_DOCKER_UNAVAILABLE: Final = -32008
 ERROR_DEPLOY_FAILED: Final = -32009
+ERROR_TRANSCRIPT_CHANGED: Final = -32010
 
 # 仅测试用的评估伪造开关的标记:节点在 hello capabilities 中带 DOCTOR_FAKE_CAPABILITY,
 # 在评估 items 中带 DOCTOR_FAKE_ITEM_ID(注册请求无 capabilities 字段,只能走 items)。

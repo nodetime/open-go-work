@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from application.ports import WorkflowAdapter, WorkflowEvent
@@ -25,7 +26,11 @@ from infrastructure.claude_code_journal import ClaudeCodeJournalAdapter
 
 logger = logging.getLogger(__name__)
 
+Refresh = Callable[[bool], Awaitable[None]]  # final -> 同步远端副本
+ReportWriter = Callable[[str, str], Awaitable[None]]  # (项目内相对路径, 内容) -> 写到归属机器
+
 POLL_SEC = 2.0
+DELIVER_DIR = "deliver"
 REPORT_FINDING_CAP = 400  # 报告里每条 finding 的字段截断(防巨 payload 撑爆 md)
 
 # 活跃注册表(ADR-003 二期):cc_session_id → 运行中的 watcher。
@@ -46,21 +51,30 @@ def nudge(cc_session_id: str | None) -> bool:
 
 
 def watching_workflow(recorder, project_cwd: str, cc_session_id: str | None,
-                      *, sharer=None, adapter: WorkflowAdapter | None = None):
-    """工厂:无 recorder / 无会话锚点时返回 no-op 上下文(零开销降级)。"""
+                      *, sharer=None, adapter: WorkflowAdapter | None = None,
+                      refresh: Refresh | None = None,
+                      report_writer: ReportWriter | None = None):
+    """工厂:无 recorder / 无会话锚点时返回 no-op 上下文(零开销降级)。
+
+    远端项目(产物在归属机器上)另传两项:refresh 在每次读产物前把副本同步到本地
+    (final=True 为收尾全量同步),report_writer 把报告写回归属机器的项目 deliver/。
+    """
     if recorder is None or not cc_session_id:
         return contextlib.nullcontext()
     return WorkflowWatcher(
         adapter or ClaudeCodeJournalAdapter(), recorder, project_cwd,
-        cc_session_id, sharer=sharer)
+        cc_session_id, sharer=sharer, refresh=refresh, report_writer=report_writer)
 
 
 class WorkflowWatcher:
     """轮询 adapter 增量事件 → recorder 落 turn_event;终态汇总交付。"""
 
     def __init__(self, adapter: WorkflowAdapter, recorder, project_cwd: str,
-                 cc_session_id: str, *, sharer=None) -> None:
+                 cc_session_id: str, *, sharer=None, refresh: Refresh | None = None,
+                 report_writer: ReportWriter | None = None) -> None:
         self._adapter = adapter
+        self._refresh = refresh
+        self._report_writer = report_writer
         self._recorder = recorder
         self._cwd = project_cwd
         self._cc_sid = cc_session_id
@@ -76,6 +90,7 @@ class WorkflowWatcher:
         # 基线游标:跳过历史 run 的事件(同会话先前的战役 journal 还在盘上,
         # 从 0 读会把历代 agent 全量堆进本轮——卡片 0/12 呼吸不灭的根因)。
         # 只取游标丢弃事件;本 run 的新事件都在基线之后,一条不漏。
+        await self._refresh_quietly(final=False)  # 远端:基线必须建在最新副本上
         try:
             session_dir = self._adapter.locate(self._cwd, self._cc_sid)
             if session_dir is not None:
@@ -94,13 +109,24 @@ class WorkflowWatcher:
             # 不接住会把宿主请求连带取消(实测教训)
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._task
+        await self._refresh_quietly(final=True)  # 远端:收尾全量同步(含子代理转录,用量据此计)
         self.collect()          # 末拍:run 结束后的尾部事件
         await self._finalize()  # 汇总交付(内部全兜底,不抛)
 
     async def _loop(self) -> None:
         while True:
             await asyncio.sleep(POLL_SEC)
+            await self._refresh_quietly(final=False)
             self.collect()
+
+    async def _refresh_quietly(self, *, final: bool) -> None:
+        """同步失败(节点离线、超时)只降级:按已有副本继续,与 collect 同一纪律。"""
+        if self._refresh is None:
+            return
+        try:
+            await self._refresh(final)
+        except Exception:
+            logger.warning("workflow 产物同步失败(降级,按已有副本继续)", exc_info=True)
 
     # ---- 事件搬运 ----
 
@@ -154,7 +180,7 @@ class WorkflowWatcher:
             if not self._results and not self._started:
                 return  # 本轮没有编排产物:常态,安静退出
             report = self._report_text()
-            rel = self._save_report(report)
+            rel = await self._deliver(report)
             link = await self._share(report)
             where = f"deliver/{rel}" + (f" · {link}" if link else "")
             self._recorder.append(
@@ -196,14 +222,24 @@ class WorkflowWatcher:
             lines.append("")
         return "\n".join(lines)
 
-    def _save_report(self, report: str) -> str:
+    def _report_name(self) -> str:
         src = self._results or self._started
         run_id = src[0].run_id if src else "run"
-        deliver = Path(self._cwd) / "deliver"
-        deliver.mkdir(parents=True, exist_ok=True)
-        rel = f"workflow-{run_id}-report.md"
-        (deliver / rel).write_text(report, encoding="utf-8")
+        return f"workflow-{run_id}-report.md"
+
+    async def _deliver(self, report: str) -> str:
+        """报告落项目 deliver/:本机直接写;远端经 report_writer 写到归属机器上的项目里。"""
+        rel = self._report_name()
+        if self._report_writer is not None:
+            await self._report_writer(f"{DELIVER_DIR}/{rel}", report)
+        else:
+            self._save_report(rel, report)
         return rel
+
+    def _save_report(self, rel: str, report: str) -> None:
+        deliver = Path(self._cwd) / DELIVER_DIR
+        deliver.mkdir(parents=True, exist_ok=True)
+        (deliver / rel).write_text(report, encoding="utf-8")
 
     async def _share(self, report: str) -> str | None:
         if self._sharer is None:
