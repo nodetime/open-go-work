@@ -200,3 +200,45 @@ def test_should_reject_a_listed_path_that_escapes_the_session_area(tmp_path: Pat
     asyncio.run(session.sync_all())
     assert not (tmp_path / "evil.jsonl").exists()
     assert not any((tmp_path / "mirror").rglob("evil.jsonl"))
+
+
+def test_should_refuse_a_session_id_that_is_not_a_uuid(tmp_path: Path) -> None:
+    mirror = RemoteTranscriptMirror(lambda node_id: FakeNode(), tmp_path / "mirror")
+    with pytest.raises(RemoteUnsupported):
+        mirror.session(node_id=1, project_id=5, cwd=CWD, session_id="../../escape")
+
+
+def test_should_delete_the_session_copy_when_the_session_is_forgotten(tmp_path: Path) -> None:
+    node = FakeNode()
+    node.files = {MAIN: b"m\n", AGENT: b"a\n"}
+    mirror = RemoteTranscriptMirror(lambda node_id: node, tmp_path / "mirror")
+    session = mirror.session(node_id=1, project_id=5, cwd=CWD, session_id=SID)
+    asyncio.run(session.sync_all())
+    other = session.area / "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl"
+    other.write_bytes(b"keep\n")
+    asyncio.run(mirror.forget_session(node_id=1, project_id=5, session_id=SID))
+    assert not session.main_path.exists()
+    assert not session.session_dir.exists()
+    assert other.read_bytes() == b"keep\n"
+
+
+def test_should_delete_the_whole_project_copy_when_the_project_is_forgotten(
+    tmp_path: Path,
+) -> None:
+    node = FakeNode()
+    node.files = {MAIN: b"m\n"}
+    mirror = RemoteTranscriptMirror(lambda node_id: node, tmp_path / "mirror")
+    session = mirror.session(node_id=1, project_id=5, cwd=CWD, session_id=SID)
+    asyncio.run(session.sync_main())
+    neighbour = tmp_path / "mirror" / "node1-work-p6"
+    neighbour.mkdir(parents=True)
+    asyncio.run(mirror.forget_project(node_id=1, project_id=5))
+    assert not session.area.exists()
+    assert neighbour.exists()
+
+
+def test_should_do_nothing_when_forgetting_a_copy_that_never_existed(tmp_path: Path) -> None:
+    mirror = RemoteTranscriptMirror(lambda node_id: FakeNode(), tmp_path / "mirror")
+    asyncio.run(mirror.forget_session(node_id=1, project_id=5, session_id=SID))
+    asyncio.run(mirror.forget_project(node_id=1, project_id=5))
+    assert not (tmp_path / "mirror").exists()

@@ -83,3 +83,25 @@ def test_should_match_local_truncation_when_computing_the_cut_offset(tmp_path):
         truncate_before_nth_user(src, n)
         expected = src.read_bytes()
         assert (raw[:offset] or b"\n") == expected
+
+
+def test_should_keep_both_originals_when_two_rewinds_land_in_the_same_second(tmp_path):
+    f = tmp_path / "t.jsonl"
+    _mk(f)
+    first = f.read_bytes()
+    truncate_before_nth_user(f, 3)
+    second = f.read_bytes()
+    truncate_before_nth_user(f, 2)
+    originals = sorted(b.read_bytes() for b in tmp_path.glob("t.rewind-*.bak"))
+    assert originals == sorted([first, second])
+
+
+def test_should_keep_the_newest_three_backups_by_time_when_names_mix_second_and_ms(tmp_path):
+    f = tmp_path / "t.jsonl"
+    _mk(f)
+    for stamp in ("1799999999", "1765500000", "1765500001"):  # 旧版按秒命名的备份
+        (tmp_path / f"t.rewind-{stamp}.bak").write_bytes(b"old")
+    truncate_before_nth_user(f, 2)
+    names = sorted(b.name for b in tmp_path.glob("t.rewind-*.bak"))
+    assert len(names) == 3
+    assert "t.rewind-1765500000.bak" not in names  # 数值上最旧的被淘汰

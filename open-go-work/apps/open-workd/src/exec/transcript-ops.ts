@@ -1,4 +1,4 @@
-import { closeSync, copyFileSync, existsSync, lstatSync, openSync, readdirSync, readSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, copyFileSync, lstatSync, openSync, readdirSync, readSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { z } from "zod";
@@ -27,12 +27,18 @@ const ARTIFACT_SUFFIXES = [".jsonl", ".json"];
 const NON_ALNUM = /[^A-Za-z0-9]/g;
 // Same rule as TRANSCRIPT_REL_PATTERN's segments: names that can't travel in the protocol are skipped.
 const SAFE_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+// <sid>/subagents/workflows/wf_<run>/agent-*.jsonl is four levels deep; anything far deeper isn't Claude Code's.
+const MAX_WALK_DEPTH = 8;
 const BACKUP_PREFIX = ".rewind-";
 const BACKUP_SUFFIX = ".bak";
 const BACKUPS_KEPT = 3;
-const MS_PER_SECOND = 1000;
 // The control plane's rewind writes one newline when nothing is kept; resume behaviour on a 0-byte file is unverified.
 const EMPTY_TRANSCRIPT = "\n";
+const NEWLINE = 0x0a;
+// The cwd sits on the first conversation row; summary/snapshot rows before it are small. Past this we refuse.
+const HEAD_CHUNK_BYTES = 64 * 1024;
+const HEAD_SCAN_MAX_BYTES = 4 * 1024 * 1024;
+const ABSENT = new Set(["ENOENT", "ENOTDIR"]);
 
 export function defaultClaudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
@@ -40,6 +46,10 @@ export function defaultClaudeConfigDir(env: NodeJS.ProcessEnv = process.env): st
 
 function invalid(message: string): RpcError {
   return new RpcError(JSONRPC_INVALID_PARAMS, message);
+}
+
+function changed(size: number, expected: number): RpcError {
+  return new RpcError(ERROR_CODES.transcriptChanged, `transcript is ${size} bytes, expected ${expected}`);
 }
 
 function isRegularFile(path: string): boolean {
@@ -58,11 +68,63 @@ function isRealDirectory(path: string): boolean {
   }
 }
 
+function cwdOf(line: string): string | undefined {
+  if (!line.includes('"cwd"')) return undefined;
+  try {
+    const row: unknown = JSON.parse(line);
+    if (typeof row === "object" && row !== null && "cwd" in row && typeof row.cwd === "string" && row.cwd) return row.cwd;
+  } catch {
+    // A torn or foreign line says nothing about the session; keep scanning.
+  }
+  return undefined;
+}
+
+/** The cwd Claude Code recorded for the session: the first complete row that carries one. */
+function recordedCwd(path: string): string | undefined {
+  const fd = openSync(path, "r");
+  try {
+    const chunk = Buffer.alloc(HEAD_CHUNK_BYTES);
+    let carry = Buffer.alloc(0);
+    for (let offset = 0; offset < HEAD_SCAN_MAX_BYTES; ) {
+      const read = readSync(fd, chunk, 0, HEAD_CHUNK_BYTES, offset);
+      if (read === 0) return undefined;
+      offset += read;
+      const data = Buffer.concat([carry, chunk.subarray(0, read)]);
+      let start = 0;
+      for (let end = data.indexOf(NEWLINE); end !== -1; end = data.indexOf(NEWLINE, start)) {
+        const cwd = cwdOf(data.subarray(start, end).toString("utf8"));
+        if (cwd !== undefined) return cwd;
+        start = end + 1;
+      }
+      // An unfinished last line may be a write still landing: it only counts once its newline arrives.
+      carry = data.subarray(start);
+    }
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function byteAt(path: string, position: number): number | undefined {
+  const fd = openSync(path, "r");
+  try {
+    const one = Buffer.alloc(1);
+    return readSync(fd, one, 0, 1, position) === 1 ? one[0] : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
- * Claude Code's own transcripts for one session: `<config>/projects/<dir>/<sid>.jsonl` plus the
- * `<sid>/` directory (subagent transcripts, workflow journals). They live outside the work dirs, so
- * PathGuard can't vouch for them; instead the control plane only names a cwd (which must be inside the
- * work dirs) and a session id (a UUID), and the node builds every path itself. Symlinks are never followed.
+ * Claude Code's own transcripts for one session: `<config>/projects/<dir>/<sid>.jsonl` plus the `<sid>/`
+ * directory (subagent transcripts, workflow journals). They live outside the work dirs, so PathGuard can't
+ * vouch for their paths; the control plane names a cwd (inside the work dirs) and a session id (a UUID),
+ * and the node builds every path itself.
+ *
+ * A session is served only if its own transcript records a cwd inside the work dirs. The dir name can't be
+ * trusted for that: the encoding is lossy (/a/b-c, /a/b/c and /a/b.c share one name), so a whitelisted path
+ * can collide with a session that ran outside the whitelist. From the project dir down (the project dir
+ * included) no symlink is followed; `<config>/projects` itself is the node owner's own configuration.
  */
 export class TranscriptOps {
   private readonly guard: PathGuard;
@@ -73,23 +135,43 @@ export class TranscriptOps {
     this.configDir = configDir;
   }
 
-  /** The session's project dir, or undefined when this node has no transcript for it. */
+  private ranInsideWorkDirs(main: string): boolean {
+    const cwd = recordedCwd(main);
+    if (cwd === undefined) return false;
+    try {
+      this.guard.resolveInside(cwd);
+      return true;
+    } catch (error) {
+      if (error instanceof RpcError) return false;
+      throw error;
+    }
+  }
+
+  private servable(dir: string, sessionId: string): boolean {
+    const main = join(dir, sessionId + MAIN_SUFFIX);
+    return isRealDirectory(dir) && isRegularFile(main) && this.ranInsideWorkDirs(main);
+  }
+
+  /** The session's project dir, or undefined when this node has no servable transcript for it. */
   private projectDir(cwd: string, sessionId: string): string | undefined {
     const real = this.guard.resolveInside(cwd);
     const root = join(this.configDir(), PROJECTS_DIRNAME);
-    const named = [...new Set([real, cwd].map((dir) => dir.replace(NON_ALNUM, "-")))];
-    for (const name of named) {
-      const dir = join(root, name);
-      if (existsSync(join(dir, sessionId + MAIN_SUFFIX)) || existsSync(join(dir, sessionId))) return dir;
-    }
-    // A Claude Code release that renames project dirs must not lose transcripts: session ids are UUIDs.
+    const named = [...new Set([real, cwd].map((dir) => join(root, dir.replace(NON_ALNUM, "-"))))];
+    const preferred = named.find((dir) => this.servable(dir, sessionId));
+    if (preferred !== undefined) return preferred;
+    // A Claude Code release that renames project dirs must not lose transcripts: look the session up by id,
+    // under the same proof of where it ran.
     let names: string[];
     try {
       names = readdirSync(root);
-    } catch {
-      return undefined;
+    } catch (error) {
+      if (ABSENT.has((error as NodeJS.ErrnoException).code ?? "")) return undefined;
+      throw error;
     }
-    return names.map((name) => join(root, name)).find((dir) => isRegularFile(join(dir, sessionId + MAIN_SUFFIX)));
+    return names
+      .map((name) => join(root, name))
+      .filter((dir) => !named.includes(dir) && isRegularFile(join(dir, sessionId + MAIN_SUFFIX)))
+      .find((dir) => this.servable(dir, sessionId));
   }
 
   private requireProjectDir(cwd: string, sessionId: string): string {
@@ -111,9 +193,9 @@ export class TranscriptOps {
       const stats = statSync(path);
       files.push({ rel, size: stats.size, mtime_ms: Math.floor(stats.mtimeMs) });
     };
-    const main = join(dir, params.session_id + MAIN_SUFFIX);
-    if (isRegularFile(main)) add(main, params.session_id + MAIN_SUFFIX);
-    const walk = (abs: string, rel: string): void => {
+    add(join(dir, params.session_id + MAIN_SUFFIX), params.session_id + MAIN_SUFFIX);
+    const walk = (abs: string, rel: string, depth: number): void => {
+      if (depth > MAX_WALK_DEPTH) return;
       let entries;
       try {
         entries = readdirSync(abs, { withFileTypes: true });
@@ -124,12 +206,12 @@ export class TranscriptOps {
         if (!SAFE_SEGMENT.test(entry.name)) continue;
         const childAbs = join(abs, entry.name);
         const childRel = `${rel}/${entry.name}`;
-        if (entry.isDirectory()) walk(childAbs, childRel);
+        if (entry.isDirectory()) walk(childAbs, childRel, depth + 1);
         else if (entry.isFile() && ARTIFACT_SUFFIXES.some((suffix) => entry.name.endsWith(suffix))) add(childAbs, childRel);
       }
     };
     const sessionDir = join(dir, params.session_id);
-    if (isRealDirectory(sessionDir)) walk(sessionDir, params.session_id);
+    if (isRealDirectory(sessionDir)) walk(sessionDir, params.session_id, 1);
     return { files, truncated };
   }
 
@@ -166,23 +248,33 @@ export class TranscriptOps {
     const dir = this.requireProjectDir(params.cwd, params.session_id);
     const path = join(dir, params.session_id + MAIN_SUFFIX);
     return guarded(path, () => {
-      if (!lstatSync(path).isFile()) throw invalid(`not a regular file: ${params.session_id}${MAIN_SUFFIX}`);
       const size = statSync(path).size;
-      if (size !== params.expected_size) {
-        throw new RpcError(ERROR_CODES.transcriptChanged, `transcript is ${size} bytes, expected ${params.expected_size}`);
-      }
+      if (size !== params.expected_size) throw changed(size, params.expected_size);
       if (params.length > size) throw invalid(`length ${params.length} is beyond the end (${size})`);
+      if (params.length > 0 && byteAt(path, params.length - 1) !== NEWLINE) {
+        throw invalid(`cut at ${params.length} is not on a line boundary`);
+      }
       this.backup(dir, params.session_id, path);
+      // Measure again after the copy: a write landing meanwhile would otherwise be cut away unseen.
+      const settled = statSync(path).size;
+      if (settled !== params.expected_size) throw changed(settled, params.expected_size);
       if (params.length === 0) writeFileSync(path, EMPTY_TRANSCRIPT);
       else truncateSync(path, params.length);
       return { ok: true };
     });
   }
 
-  /** Same naming and retention as the control plane's local rewind: `<sid>.rewind-<epoch s>.bak`, newest 3 kept. */
+  /** `<sid>.rewind-<epoch ms>.bak`, never overwriting one, newest 3 kept (older second-stamped ones sort first). */
   private backup(dir: string, sessionId: string, path: string): void {
     const prefix = sessionId + BACKUP_PREFIX;
-    copyFileSync(path, join(dir, `${prefix}${Math.floor(Date.now() / MS_PER_SECOND)}${BACKUP_SUFFIX}`));
+    for (let stamp = Date.now(); ; stamp += 1) {
+      try {
+        copyFileSync(path, join(dir, `${prefix}${stamp}${BACKUP_SUFFIX}`), fsConstants.COPYFILE_EXCL);
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
     const stampOf = (name: string): number => Number(name.slice(prefix.length, -BACKUP_SUFFIX.length));
     const backups = readdirSync(dir)
       .filter((name) => name.startsWith(prefix) && name.endsWith(BACKUP_SUFFIX) && Number.isFinite(stampOf(name)))

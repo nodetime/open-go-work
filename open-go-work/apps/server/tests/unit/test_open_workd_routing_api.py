@@ -449,3 +449,35 @@ async def test_should_record_failure_when_owner_machine_unavailable_at_fire(
         svc.shutdown()
     assert claude.kwargs == []
     assert store.runs_of(job["id"])[0].status == "failed"
+
+
+class _IdleRunner:
+    def is_busy(self, sid: str) -> bool:
+        return False
+
+    async def close_session(self, sid: str) -> None:
+        return None
+
+
+def test_should_delete_the_control_plane_copy_when_a_remote_session_is_deleted(env: Env) -> None:
+    env.client.app.state.claude = _IdleRunner()  # type: ignore[attr-defined]
+    with remote_project(env) as (pid, fake):
+        _serve_transcript(fake)
+        sid = _session_with_anchor(env, pid)
+        assert env.client.get(f"/api/sessions/{sid}/history", headers=ADMIN).status_code == 200
+        mirror = env.client.app.state.remote_transcripts  # type: ignore[attr-defined]
+        copies = list(mirror.root.rglob(f"{CC_SID}.jsonl"))
+        assert copies
+        response = env.client.delete(f"/api/sessions/{sid}", headers=ADMIN)
+    assert response.status_code == 200, response.text
+    assert not any(path.exists() for path in copies)
+
+
+def test_should_return_409_when_the_session_id_is_not_a_uuid(env: Env) -> None:
+    with remote_project(env) as (pid, _):
+        sessions = env.client.app.state.sessions  # type: ignore[attr-defined]
+        session = sessions.ensure_current(pid, "t")
+        sessions.save_cc_session(session.id, "../../escape", "t")
+        response = env.client.get(f"/api/sessions/{session.id}/history", headers=ADMIN)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "remote_unsupported"

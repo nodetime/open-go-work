@@ -1213,6 +1213,8 @@ async def project_delete(request: Request, project_id: int) -> dict:
                 with contextlib.suppress(Exception):
                     delete_transcript(sid)
     recycled_to = projects.purge(project_id, recycle=True)
+    if project.node_id is not None:
+        await _forget_remote_copies(request, project)  # 控制面上的副本区随项目删除
     return {"ok": True, "deleted": {
         "project": project.name, "sessions": len(lines),
         "workspace_recycled_to": recycled_to, "remote_removed": remote_removed}}
@@ -1995,6 +1997,7 @@ async def sessions_delete(request: Request, session_id: int) -> object:
         owner = _project_of_session(request, session)
         if owner is not None and owner.node_id is not None:
             delete_transcript = None  # 转录在节点上:本机不清理,也不按 sid 误删本机同名文件
+            await _forget_remote_copies(request, owner, sid)  # 控制面上的副本随会话删除
         if delete_transcript:
             with contextlib.suppress(Exception):
                 delete_transcript(sid)
@@ -2025,7 +2028,11 @@ async def session_history(
     if owner is not None and is_remote(owner):
         # 转录在归属机器上:先增量同步到控制面副本再读;机器不可达时读已有副本
         mirror = _remote_transcripts(request, owner)
-        await _refresh_remote_history(request, owner, mirror.for_project(owner, cc))
+        try:
+            remote = mirror.for_project(owner, cc)
+        except RemoteUnsupported as exc:
+            raise remote_unsupported_http(exc) from exc
+        await _refresh_remote_history(request, owner, remote)
         hist = await asyncio.to_thread(
             state(request).read_history, cc, limit, root=mirror.root)
         return _attach_im_deliveries(request, hist, session_id)
@@ -2040,6 +2047,27 @@ def _remote_transcripts(request: Request, project: Project) -> Any:
     if mirror is None:
         reject_remote(project, "transcript", "远端转录副本未装配")
     return mirror
+
+
+async def _forget_remote_copies(
+    request: Request, project: Project, cc_session_id: str | None = None
+) -> None:
+    """删会话 / 删项目时清控制面上的远端转录副本;节点上的原始转录属于那台机器,不动。
+
+    与本机删转录同一纪律:清理失败不回滚库(残留只占磁盘),但留日志。
+    """
+    mirror = getattr(request.app.state, "remote_transcripts", None)
+    if mirror is None or project.node_id is None:
+        return
+    try:
+        if cc_session_id is None:
+            await mirror.forget_project(node_id=project.node_id, project_id=project.id)
+        else:
+            await mirror.forget_session(
+                node_id=project.node_id, project_id=project.id, session_id=cc_session_id)
+    except OSError:
+        logging.getLogger(__name__).warning(
+            "remote transcript copy cleanup failed: project=%s", project.id, exc_info=True)
 
 
 async def _refresh_remote_history(request: Request, project: Project, remote: Any) -> None:
@@ -2297,8 +2325,9 @@ async def session_rewind(request: Request, session_id: int, body: RewindIn) -> d
     remote = None
     if is_remote(project):
         ensure_usable(request, project, write=True)  # 截断在归属机器上执行:须在线可写
-        remote = _remote_transcripts(request, project).for_project(
-            project, session.cc_session_id)
+        with remote_errors(request, project):
+            remote = _remote_transcripts(request, project).for_project(
+                project, session.cc_session_id)
     transcript = getattr(request.app.state, "rewind_transcript", None)
     if transcript is None:
         raise HTTPException(500, "rewind 未装配:组装根缺 rewind_transcript 注入")

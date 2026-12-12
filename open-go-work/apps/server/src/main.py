@@ -27,6 +27,7 @@ from application.process_message import APPROVE_WORDS, CANCEL_WORDS, ProcessMess
 from application.remote_uploads import RemoteUploader
 from application.schedule_service import ScheduleService
 from config import Settings
+from domain.execution import RemoteUnsupported
 from domain.reply_policy import ReplyPolicy
 from infrastructure import transcript
 from infrastructure.build_info import read_git_info
@@ -243,8 +244,12 @@ async def lifespan(app: FastAPI):
         收尾全量同步(子代理转录一并入副本,用量据此统计),报告经 fs.* 写回项目 deliver/。"""
         if node_id is None or project_id is None or not cc_session_id:
             return watching_workflow(recorder, project_cwd, cc_session_id, sharer=sharer)
-        remote = remote_transcripts.session(
-            node_id=node_id, project_id=project_id, cwd=project_cwd, session_id=cc_session_id)
+        try:
+            remote = remote_transcripts.session(
+                node_id=node_id, project_id=project_id, cwd=project_cwd,
+                session_id=cc_session_id)
+        except RemoteUnsupported:
+            return contextlib.nullcontext()  # 会话 id 不是 UUID:副本无从定位,不挂
 
         async def refresh(final: bool) -> None:
             if final:

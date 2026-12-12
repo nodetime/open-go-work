@@ -191,9 +191,12 @@ def test_should_record_edit_and_reply_when_chat_runs_on_enrolled_node(
 CC_SID = "3f2b8c1e-9a4d-4e7b-b1c2-5d6e7f8a9b0c"
 
 
-def _cc_line(kind: str, text: str) -> str:
+def _cc_line(cwd: Path, kind: str, text: str) -> str:
+    """CC 的会话行:每行都记着会话的 cwd,节点据此确认会话跑在 work_dirs 内才肯给。"""
     content: Any = text if kind == "user" else [{"type": "text", "text": text}]
-    return json.dumps({"type": kind, "message": {"role": kind, "content": content}}) + "\n"
+    return json.dumps({
+        "type": kind, "cwd": str(cwd), "message": {"role": kind, "content": content},
+    }) + "\n"
 
 
 def test_should_read_history_and_rewind_on_the_node_when_the_transcript_lives_there(
@@ -224,8 +227,9 @@ def test_should_read_history_and_rewind_on_the_node_when_the_transcript_lives_th
                       / re.sub(r"[^A-Za-z0-9]", "-", str(work.resolve())))
             cc_dir.mkdir(parents=True)
             transcript = cc_dir / f"{CC_SID}.jsonl"
-            kept = _cc_line("user", "first") + _cc_line("assistant", "one")
-            transcript.write_text(kept + _cc_line("user", "second") + _cc_line("assistant", "two"))
+            kept = _cc_line(work, "user", "first") + _cc_line(work, "assistant", "one")
+            transcript.write_text(
+                kept + _cc_line(work, "user", "second") + _cc_line(work, "assistant", "two"))
 
             history = api.get(f"/api/sessions/{session.id}/history")
             history.raise_for_status()

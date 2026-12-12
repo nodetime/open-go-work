@@ -17,6 +17,7 @@
 """
 import json
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -25,6 +26,8 @@ _HUMAN_SIG = re.compile(r'"role"\s*:\s*"user"\s*,\s*"content"\s*:\s*"')
 # 兜底:顶层 type 是 user(测试数据与带包装的行)
 _TYPE_USER_SIG = re.compile(r'"type"\s*:\s*"user"')
 _PREFILTER_WINDOW = 256
+_BACKUPS_KEPT = 3
+_NS_PER_MS = 1_000_000
 
 
 def transcript_path(cwd: Path, sid: str) -> Path:
@@ -99,11 +102,7 @@ def truncate_before_nth_user(p: Path, n: int) -> int:
     它是线上跑了很久的事实,CC 的 --resume 对「空文件」和「只有一个换行」是否同等
     对待没有验证过,改造不该顺手改变它。(实测 113/113 个转录都以换行结尾。)
     """
-    bak = p.with_name(f"{p.stem}.rewind-{int(time.time())}.bak")
-    bak.write_bytes(p.read_bytes())
-    old = sorted(p.parent.glob(f"{p.stem}.rewind-*.bak"))
-    for b in old[:-3]:
-        b.unlink(missing_ok=True)
+    _backup(p)
 
     tmp = p.with_name(f"{p.stem}.rewind-{int(time.time())}.tmp")
     seen, keep = 0, 0
@@ -153,6 +152,31 @@ def cut_offset_before_nth_user(p: Path, n: int) -> int:
                         return offset
             offset += len(raw)
     return offset
+
+
+def _backup(p: Path) -> None:
+    """整文件备份为 <stem>.rewind-<毫秒>.bak,只留最新 _BACKUPS_KEPT 份。
+
+    独占创建:同一秒(甚至同一毫秒)两次回退也各留原件,不会互相覆盖。
+    按时间戳数值排序淘汰:旧版按秒命名(10 位)的备份自然排在毫秒(13 位)之前。
+    """
+    stamp = time.time_ns() // _NS_PER_MS
+    while True:
+        bak = p.with_name(f"{p.stem}.rewind-{stamp}.bak")
+        try:
+            with p.open("rb") as src, bak.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+            break
+        except FileExistsError:
+            stamp += 1
+    olds = sorted(p.parent.glob(f"{p.stem}.rewind-*.bak"), key=_backup_stamp)
+    for b in olds[:-_BACKUPS_KEPT]:
+        b.unlink(missing_ok=True)
+
+
+def _backup_stamp(bak: Path) -> int:
+    stamp = bak.name.rsplit(".rewind-", 1)[-1].removesuffix(".bak")
+    return int(stamp) if stamp.isdigit() else 0
 
 
 def find_user_by_text(p: Path, anchor: str) -> int:

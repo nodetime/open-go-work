@@ -6,6 +6,9 @@
 
 副本目录按 `node<机器>-work-p<项目>` 命名,用量索引沿用 `-work-pN` 的项目归属规则,无需另建映射。
 唯一的写操作(回退截断)在节点上执行,节点核对大小防并发写入,成功后副本按同一长度截断。
+
+生命周期与本机转录一致:删会话、删项目时副本跟着删;节点上的原始转录属于那台机器,控制面不动。
+会话 id 只收 UUID:副本路径由它拼出,非法 id 直接拒绝,不让它决定写到哪里。
 """
 from __future__ import annotations
 
@@ -13,6 +16,8 @@ import asyncio
 import base64
 import logging
 import posixpath
+import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
@@ -41,6 +46,13 @@ WORKFLOW_SUFFIXES: Final = (".jsonl", ".json")
 EMPTY_TRANSCRIPT: Final = b"\n"
 FEATURE: Final = "transcript"
 NODE_TOO_OLD: Final = "归属机器上的 open-workd 版本过旧,不支持读取转录,升级后可用"
+INVALID_SESSION_ID: Final = "会话 id 不是合法的 UUID,无法定位远端转录"
+SESSION_ID: Final = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def is_session_id(value: str | None) -> bool:
+    return bool(value) and SESSION_ID.fullmatch(value or "") is not None
 
 
 class RemoteTranscriptMirror:
@@ -51,20 +63,48 @@ class RemoteTranscriptMirror:
         self.root = Path(root)
         self._locks: dict[tuple[int, int, str], asyncio.Lock] = {}
 
+    def area(self, node_id: int, project_id: int) -> Path:
+        return self.root / f"node{int(node_id)}-work-p{int(project_id)}"
+
     def session(
         self, *, node_id: int, project_id: int, cwd: str, session_id: str
     ) -> RemoteTranscriptSession:
+        if not is_session_id(session_id):
+            raise RemoteUnsupported(FEATURE, INVALID_SESSION_ID)
         key = (node_id, project_id, session_id)
         lock = self._locks.setdefault(key, asyncio.Lock())
-        area = self.root / f"node{node_id}-work-p{project_id}"
         return RemoteTranscriptSession(
-            self._transport_of(node_id), area, cwd, session_id, lock)
+            self._transport_of(node_id), self.area(node_id, project_id), cwd, session_id, lock)
 
     def for_project(self, project: Any, session_id: str) -> RemoteTranscriptSession:
         """按项目(需带 node_id / id / cwd)取会话副本。"""
         return self.session(
             node_id=project.node_id, project_id=project.id, cwd=project.cwd,
             session_id=session_id)
+
+    async def forget_session(self, *, node_id: int, project_id: int, session_id: str) -> None:
+        """删会话:副本(主转录 + 会话目录)随之删除。等在途同步结束再删,删完不会被它写回。"""
+        if not is_session_id(session_id):
+            return  # 非 UUID 的 id 从未建过副本
+        lock = self._locks.pop((node_id, project_id, session_id), None) or asyncio.Lock()
+        area = self.area(node_id, project_id)
+        async with lock:
+            await asyncio.to_thread(_remove_session_copy, area, session_id)
+
+    async def forget_project(self, *, node_id: int, project_id: int) -> None:
+        """删项目:整个副本区删除。"""
+        for key in [k for k in self._locks if k[:2] == (node_id, project_id)]:
+            self._locks.pop(key, None)
+        area = self.area(node_id, project_id)
+        if area.exists():
+            await asyncio.to_thread(shutil.rmtree, area)
+
+
+def _remove_session_copy(area: Path, session_id: str) -> None:
+    (area / f"{session_id}{MAIN_SUFFIX}").unlink(missing_ok=True)
+    session_dir = area / session_id
+    if session_dir.exists():
+        shutil.rmtree(session_dir)
 
 
 class RemoteTranscriptSession:
