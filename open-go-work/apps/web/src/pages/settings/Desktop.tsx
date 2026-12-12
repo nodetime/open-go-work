@@ -5,7 +5,6 @@
 import { Link } from "react-router-dom"
 import { ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
 import { OssCard } from "@/components/OssCard"
 import { CredsCard } from "@/components/CredsCard"
@@ -21,12 +20,10 @@ import {
   HUB_BLURB,
   buildTime,
   hubDotFor,
-  rebind,
   signOut,
   useBuildInfo,
   useHubStatus,
   useProjectTemplates,
-  wechatCaption,
   type SettingsSkinProps,
 } from "./shared"
 
@@ -91,9 +88,8 @@ function HubDesktop({ visible, status }: SettingsSkinProps) {
 }
 
 /** 二级页外壳(模型分区除外,它用自己的页头):面包屑 + 标题 + 说明,再一列现有卡片。 */
-function SectionDesktop({ leaf, status, onChanged, visible }: SettingsSkinProps & { leaf: SettingsSection }) {
+function SectionDesktop({ leaf, visible }: SettingsSkinProps & { leaf: SettingsSection }) {
   const meta = SETTINGS_SECTIONS.find((s) => s.key === leaf)!
-  const running = status?.state === "running"
   return (
     <div className="max-w-3xl">
       <Crumb />
@@ -105,20 +101,17 @@ function SectionDesktop({ leaf, status, onChanged, visible }: SettingsSkinProps 
         {leaf === "account" && (
           <>
             <section className="rounded-lg border border-border bg-card p-4">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-sm font-medium">微信通道</div>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{wechatCaption(running)}</p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">IM 通道</div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    微信、飞书、钉钉的接入与群策略已集中到「IM」页。
+                  </p>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => rebind(onChanged)} disabled={!status}>
-                  解绑重登
-                </Button>
+                <Link to="/im" className="text-xs text-primary underline-offset-2 hover:underline">
+                  前往 IM 页
+                </Link>
               </div>
-              {status && !running && (
-                <div className="mt-4 border-t border-dashed border-border pt-4">
-                  <BindCard state={status.state} onChange={onChanged} />
-                </div>
-              )}
             </section>
 
             <section className="rounded-lg border border-border bg-card p-4">

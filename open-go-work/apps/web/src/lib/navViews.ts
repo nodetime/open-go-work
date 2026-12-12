@@ -13,6 +13,7 @@ import {
   IdCard,
   LayoutTemplate,
   MessageSquareText,
+  MessagesSquare,
   Package,
   Plug,
   Server,
@@ -24,6 +25,7 @@ import {
 export type View =
   | "projects"
   | "messages"
+  | "im"
   | "packs"
   | "schedules"
   | "sites"
@@ -33,6 +35,7 @@ export type View =
 export const NAV: { key: View; label: string; icon: typeof Cpu }[] = [
   { key: "projects", label: "项目", icon: Workflow },
   { key: "messages", label: "消息", icon: MessageSquareText },
+  { key: "im", label: "IM", icon: MessagesSquare },
   { key: "packs", label: "插件", icon: Package },
   { key: "schedules", label: "自动", icon: Clock3 },
   { key: "sites", label: "站点", icon: Globe },
@@ -48,12 +51,13 @@ export const TAB_BAR: View[] = ["projects", "schedules", "packs"]
 /** 「更多」弹层。IA 七:「模型」撤出——它属于配置不是每天要去的地方,并入设置二级页。
  *  2026-12-07 起收「消息」并排首位:刚从底栏换下,是三者里最高频的。
  *  IA 八:租户撤出——管理域归口「管理与设置」,收进其二级页。 */
-export const MORE_VIEWS: View[] = ["messages", "sites", "machines", "settings"]
+export const MORE_VIEWS: View[] = ["messages", "im", "sites", "machines", "settings"]
 
 /** 视图 ↔ 英文路径:URL 首段即视图名,可直书可收藏。 */
 export const VIEW_PATHS: Record<View, string> = {
   projects: "/projects",
   messages: "/messages",
+  im: "/im",
   packs: "/packs",
   schedules: "/schedules",
   sites: "/sites",
@@ -118,7 +122,7 @@ export interface SettingsSectionMeta {
 export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   { key: "tenants", title: "租户", blurb: "租户、成员与套餐,平台管理员视角", path: "/settings/tenants", icon: Building2 },
   { key: "models", title: "模型", blurb: "云端智能体用哪些模型,以及 token 用量", path: "/settings/models", icon: Cpu },
-  { key: "account", title: "账号与通道", blurb: "微信通道、控制台登录、服务端凭证", path: "/settings/account", icon: IdCard },
+  { key: "account", title: "账号与通道", blurb: "控制台登录、服务端凭证(IM 通道见 IM 页)", path: "/settings/account", icon: IdCard },
   { key: "runtime", title: "运行环境", blurb: "Claude Code 版本、浏览器自动化、构建信息", path: "/settings/runtime", icon: Terminal },
   { key: "templates", title: "项目模板", blurb: "新建项目播种的契约与布局,改完可刷新到已有项目", path: "/settings/templates", icon: LayoutTemplate },
   { key: "mcp", title: "MCP", blurb: "云端智能体 ↔ 平台的能力通道", path: "/settings/mcp", icon: Plug },

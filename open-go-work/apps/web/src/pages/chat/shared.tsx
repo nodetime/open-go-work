@@ -1,6 +1,7 @@
 /** 对话页共用子组件(desktop/mobile 双版本同构部分):TurnBubble/
  *  PlanCard/StepsDisclosure 等消息流件 + 输入卡浮层件。结构差异大的
  *  布局(会话树/列表、header、输入卡组装)在各自版本文件里。 */
+import { imTaskText, type ImTask } from "@/lib/imTask"
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, Copy, Pencil, RotateCcw } from "lucide-react"
 import { fmtMB } from "@/hooks/useSessionResources"
@@ -768,10 +769,9 @@ export function statusSlotFor(
   )
 }
 
-/** 执行中指示行(两版共用):typing 点 + 计时 + 微信任务提示。 */
 /** 执行指示行:计时自持(2026-12-11 性能)——此前 busySec 挂在 useChat,
  *  每秒 setState 打穿 ProjectsPage 整树;现在只有这一小块自己重渲。 */
-export function ExecIndicator({ busy, imTask }: { busy: boolean; imTask: string }) {
+export function ExecIndicator({ busy, imTask }: { busy: boolean; imTask: ImTask | null }) {
   const [busySec, setBusySec] = useState(0)
   useEffect(() => {
     if (!busy) return
@@ -789,7 +789,7 @@ export function ExecIndicator({ busy, imTask }: { busy: boolean; imTask: string 
       <span className="shrink-0">执行中</span>
       <span className="shrink-0 tabular-nums">{busySec}s</span>
       {imTask ? (
-        <span className="min-w-0 truncate text-muted-foreground/60">(微信任务:{imTask})</span>
+        <span className="min-w-0 truncate text-muted-foreground/60">({imTaskText(imTask)})</span>
       ) : (
         <span className="min-w-0 truncate text-muted-foreground/60">(长任务可能需要几分钟)</span>
       )}
@@ -808,7 +808,7 @@ export function EmptyHero({ projectName, onSample }: {
       </div>
       <h2 className="mt-3 text-base font-semibold">云端智能体 · {projectName}</h2>
       <p className="mx-auto mt-1.5 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-        它能读写项目工作区、跑命令、改代码——你在微信或这里说的话,背后是同一个它。
+        它能读写项目工作区、跑命令、改代码——你在微信、飞书、钉钉或这里说的话,背后是同一个它。
       </p>
       <div className="mt-4 flex flex-wrap justify-center gap-2">
         {["/plan 重构登录页", "#copywriting 写个标题"].map((s) => (

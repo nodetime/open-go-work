@@ -19,6 +19,7 @@ import type { ComponentType } from "react"
 const lazyPage = <P,>(load: () => Promise<{ [K in string]: ComponentType<P> }>, name: string) =>
   lazy(() => load().then((m) => ({ default: m[name] as ComponentType<P> })))
 const MessagesPage = lazyPage(() => import("@/pages/MessagesPage"), "MessagesPage")
+const ImPage = lazyPage(() => import("@/pages/ImPage"), "ImPage")
 const PacksPage = lazyPage(() => import("@/pages/PacksPage"), "PacksPage")
 const SchedulesPage = lazyPage(() => import("@/pages/SchedulesPage"), "SchedulesPage")
 const SettingsPage = lazyPage(() => import("@/pages/SettingsPage"), "SettingsPage")
@@ -60,6 +61,7 @@ const MProjectsPage = memo(ProjectsPage)
 const MMessagesPage = memo(MessagesPage)
 const MPacksPage = memo(PacksPage)
 const MSchedulesPage = memo(SchedulesPage)
+const MImPage = memo(ImPage)
 const MSitesPage = memo(SitesPage)
 const MMachinesPage = memo(MachinesPage)
 const MSettingsPage = memo(SettingsPage)
@@ -89,6 +91,7 @@ const VIEW_KEY = "open-go-work.view"
 /** 六个 lazy 视图的 chunk 预取(与 lazyPage 的 import 同源,vite 复用同一 chunk) */
 function prefetchViews(): void {
   void import("@/pages/MessagesPage")
+  void import("@/pages/ImPage")
   void import("@/pages/PacksPage")
   void import("@/pages/SchedulesPage")
   void import("@/pages/SitesPage")
@@ -387,6 +390,9 @@ export default function App() {
                 route={settingsRoute}
                 active={view === "settings"}
               />
+            )}
+            {n.key === "im" && (
+              <MImPage status={status} onChanged={load} active={view === "im"} />
             )}
             {n.key === "schedules" && <MSchedulesPage />}
             {n.key === "sites" && <MSitesPage />}

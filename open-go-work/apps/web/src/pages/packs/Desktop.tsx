@@ -25,7 +25,7 @@ export function PacksDesktop({
             插件 <span className="text-sm font-normal text-muted-foreground">plugin</span>
           </h1>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
-            可插拔的能力套件,按项目开通,微信里用 #包名 唤醒
+            可插拔的能力套件,按项目开通,聊天里用 #包名 唤醒
           </p>
         </div>
         {projects.length > 0 && (

@@ -6,7 +6,6 @@
 import { Link } from "react-router-dom"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { BindCard } from "@/components/BindCard"
 import { CCVersionCard } from "@/components/CCVersionCard"
 import { OssCard } from "@/components/OssCard"
 import { CredsCard } from "@/components/CredsCard"
@@ -23,12 +22,10 @@ import {
   HUB_BLURB,
   buildTime,
   hubDotFor,
-  rebind,
   signOut,
   useBuildInfo,
   useHubStatus,
   useProjectTemplates,
-  wechatCaption,
   type SettingsSkinProps,
 } from "./shared"
 
@@ -89,9 +86,8 @@ function HubMobile({ visible, status }: SettingsSkinProps) {
 }
 
 /** 二级页外壳(模型分区除外,它用自己的页头):返回入口 + 标题 + 说明,再一列现有卡片。 */
-function SectionMobile({ leaf, status, onChanged, visible }: SettingsSkinProps & { leaf: SettingsSection }) {
+function SectionMobile({ leaf, visible }: SettingsSkinProps & { leaf: SettingsSection }) {
   const meta = SETTINGS_SECTIONS.find((s) => s.key === leaf)!
-  const running = status?.state === "running"
   return (
     <div>
       <BackLink />
@@ -104,23 +100,17 @@ function SectionMobile({ leaf, status, onChanged, visible }: SettingsSkinProps &
           <>
             {/* 微信通道:说明在上、按钮全宽在下;掉线时扫码区随其后 */}
             <section className="rounded-lg border border-border bg-card p-3.5">
-              <div className="text-sm font-medium">微信通道</div>
-              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                {wechatCaption(running)}
-              </p>
-              <Button
-                variant="outline"
-                className="mt-3 min-h-[40px] w-full"
-                onClick={() => rebind(onChanged)}
-                disabled={!status}
-              >
-                解绑重登
-              </Button>
-              {status && !running && (
-                <div className="mt-3.5 border-t border-dashed border-border pt-3.5">
-                  <BindCard state={status.state} onChange={onChanged} />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">IM 通道</div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    微信、飞书、钉钉的接入与群策略已集中到「IM」页。
+                  </p>
                 </div>
-              )}
+                <Link to="/im" className="text-xs text-primary underline-offset-2 hover:underline">
+                  前往 IM 页
+                </Link>
+              </div>
             </section>
 
             <section className="rounded-lg border border-border bg-card p-3.5">

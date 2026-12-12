@@ -19,17 +19,17 @@ import {
   legacyViewRedirect,
 } from "../src/lib/navViews.ts"
 
-test("IA 八:租户并入设置、机器页加入后 NAV 总数 7,设置更名「管理与设置」", () => {
+test("IA 八:租户并入设置、机器页加入后 NAV 总数 8(2026-12-12 加 IM),设置更名「管理与设置」", () => {
   assert.equal(NAV.some((n) => n.key === "models"), false)
   assert.equal(NAV.some((n) => n.key === "overview"), false)
   assert.equal(NAV.some((n) => n.key === "tenants"), false)
-  assert.equal(NAV.length, 7)
+  assert.equal(NAV.length, 8)
   assert.equal(NAV[0].key, "projects")
   assert.equal(NAV[1].key, "messages")
-  // 左栏底部一组固定顺序:插件 / 定时 / 站点 / 机器 / 设置
+  // 消息之后紧跟 IM(渠道与会话/群的归口),再是:插件 / 定时 / 站点 / 机器 / 设置
   assert.deepEqual(
     NAV.slice(2).map((n) => n.key),
-    ["packs", "schedules", "sites", "machines", "settings"],
+    ["im", "packs", "schedules", "sites", "machines", "settings"],
   )
   assert.equal(NAV.find((n) => n.key === "settings")!.label, "管理与设置")
 })
@@ -37,7 +37,7 @@ test("IA 八:租户并入设置、机器页加入后 NAV 总数 7,设置更名�
 test("移动端底栏 3 格 + 更多(2026-12-07 用户点名):项目/自动/插件,消息收进「更多」居首", () => {
   assert.deepEqual(TAB_BAR, ["projects", "schedules", "packs"])
   assert.equal(TAB_BAR.includes("overview"), false)
-  assert.deepEqual(MORE_VIEWS, ["messages", "sites", "machines", "settings"])
+  assert.deepEqual(MORE_VIEWS, ["messages", "im", "sites", "machines", "settings"])
 })
 
 test("底栏与「更多」互斥、并集恰为全部视图:换格子时没有视图会丢、也没有重复", () => {

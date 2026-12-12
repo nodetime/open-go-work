@@ -65,6 +65,7 @@ import {
   type Turn,
 } from "@/lib/turns"
 import { modelOptions, projectLock } from "@/lib/machines"
+import { pickImTask, type ImTask } from "@/lib/imTask"
 import { clipboardFiles } from "@/lib/clipboard"
 import { serializeQuotes, type FileQuote } from "@/lib/quote"
 
@@ -102,17 +103,17 @@ export function useChat({
   // AI 活着界面就要有执行指示与停止钮;微信任务在服务端跑,只能问
   // /api/im-busy(「微信发消息干活,网页装死没停止钮」是实报缺陷)
   const [imBusy, setImBusy] = useState(false)
-  const [imTask, setImTask] = useState("")
+  const [imTask, setImTask] = useState<ImTask | null>(null)
   useEffect(() => {
     let alive = true
     const tick = () =>
       fetch("/api/im-busy", { headers: { "X-Admin-Key": getKey() } })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { busy?: boolean; running?: { text?: string }[] } | null) => {
+        .then((d: { busy?: boolean; running?: { text?: string; channel?: string }[] } | null) => {
           if (!alive || !d) return
           imBusyRef.current = !!d.busy
           setImBusy(!!d.busy)
-          setImTask(d.running?.find((x) => x.text)?.text ?? "")
+          setImTask(pickImTask(d.running as ImTask[] | undefined))
         })
         .catch(() => {})
     tick()

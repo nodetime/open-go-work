@@ -102,7 +102,7 @@ export function ProjectsPage({
   if (projects.length === 0) {
     return (
       <div className="rounded-md border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">
-        还没有项目;先在微信给机器人发一条消息,或点左侧「新项目」新建。
+        还没有项目;先在微信、飞书或钉钉给机器人发一条消息,或点左侧「新项目」新建。
       </div>
     )
   }

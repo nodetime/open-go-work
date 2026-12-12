@@ -14,7 +14,7 @@ export function SchedulesMobile() {
         <div className="min-w-0">
           <h1 className="text-lg font-semibold">自动</h1>
           <p className="text-xs text-muted-foreground">
-            到点把指令交给云端智能体执行;失败自动推微信告警
+            到点把指令交给云端智能体执行;失败自动推送告警
           </p>
         </div>
         <button

@@ -29,7 +29,7 @@ export function ProjectsDesktop({ projects, selected, onSelect, onChanged }: Pro
         <div>
           <h1 className="text-xl font-semibold tracking-tight">项目</h1>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
-            每个项目一个独立工作区,微信里用 #项目名 直达
+            每个项目一个独立工作区,聊天里用 #项目名 直达
           </p>
         </div>
         <Button
