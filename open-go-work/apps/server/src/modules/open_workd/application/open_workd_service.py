@@ -113,6 +113,27 @@ class ClaudeUpgradeFailed(OpenWorkdError):
     """远端升级未在期限内完成或节点侧报错。"""
 
 
+_ANSI_RE: Final = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(?:\x07|\x1b\\\\)")
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
+def _clean_pty_lines(chunk: str, sent_cmd: str) -> list[str]:
+    """PTY 帧清洗成可读行:剥 ANSI/OSC,压 \r,去命令回显与 marker 行。"""
+    text = _strip_ansi(chunk).replace("\r", "")
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line == sent_cmd or line.startswith(sent_cmd.split(";")[0]):
+            continue  # 回显与空行
+        if "__CC_UPGRADE_DONE__" in line:
+            continue
+        out.append(line[:200])
+    return out
+
+
 def term_is_success(text: str) -> bool:
     """marker 帧带退出码(echo __CC_UPGRADE_DONE__$?):0 才算成。"""
     import re as _re
@@ -432,12 +453,15 @@ class OpenWorkdService:
         items = json.loads(record.items_json)
         return next((i for i in items if i.get("id") == "claude"), None)
 
-    async def upgrade_claude(self, node_id: int) -> dict:
-        """远端升级节点的 Claude Code(2026-12-12:控制面一键升级能力)。
+    async def upgrade_claude_stream(self, node_id: int):
+        """远端升级节点的 Claude Code,进度流式 yield(2026-12-12 体验优化:
+        用户实报黑盒等待无进度)。
 
-        经机器级 PTY 在节点上跑 npm install -g(装进节点自管 Node 的 bin,
-        不碰系统环境),完成后回读版本。同节点同时只允许一个升级在跑;
-        运行中的 CC 会话不受影响(已加载),新会话用新版本。
+        事件形态(ndjson,一行一事件):
+          {"type":"start","before":...}          开始(升级前版本)
+          {"type":"log","line":"..."}            节点实时输出(已剥 ANSI/回显)
+          {"type":"done","before":..,"after":..} 完成(回读新版本)
+          {"type":"error","message":"..."}       失败(含日志尾部)
         """
         node = self._store.get_node(node_id)
         if node is None:
@@ -460,6 +484,7 @@ class OpenWorkdService:
         term = None
         log: list[str] = []
         try:
+            yield {"type": "start", "before": before}
             term = self.remote.terminal(node_id, node.work_dirs[0] if node.work_dirs else "/")
             await term.start()
             q = term.subscribe()
@@ -476,6 +501,8 @@ class OpenWorkdService:
                 if not chunk:  # PTY 流终止
                     break
                 log.append(chunk)
+                for line in _clean_pty_lines(chunk, cmd):
+                    yield {"type": "log", "line": line}
                 if marker in chunk:
                     done_at = chunk
                     break
@@ -484,8 +511,13 @@ class OpenWorkdService:
                 chunk = q.get_nowait()
                 if chunk:
                     log.append(chunk)
+                    for line in _clean_pty_lines(chunk, cmd):
+                        yield {"type": "log", "line": line}
                     if done_at is None and marker in chunk:
                         done_at = chunk
+        except Exception as exc:
+            yield {"type": "error", "message": f"升级失败:{exc}"}
+            return
         finally:
             if term is not None:
                 if q is not None:
@@ -495,13 +527,23 @@ class OpenWorkdService:
             self._claude_upgrading.discard(node_id)
         text = "".join(log)
         if done_at is None and not term_is_success(text):
-            raise ClaudeUpgradeFailed(
-                f"升级未在 {int(CC_UPGRADE_TIMEOUT_SECONDS)}s 内完成;节点日志尾部:"
-                f"{text[-300:]!r}")
+            yield {"type": "error", "message": (
+                f"升级未在 {int(CC_UPGRADE_TIMEOUT_SECONDS)}s 内完成;"
+                f"节点日志尾部:{_strip_ansi(text[-300:])!r}")}
+            return
         tail = text.split(marker)[0][-200:] if marker in text else text[-200:]
         m = _CLAUDE_VERSION_RE.search(tail)
         after = m.group(1) if m else None
-        return {"ok": True, "before": before, "after": after, "log_tail": text[-400:]}
+        yield {"type": "done", "before": before, "after": after}
+
+    async def upgrade_claude(self, node_id: int) -> dict:
+        """非流式版(兼容入口):收集流式事件,返回终态摘要。"""
+        result: dict = {"ok": False}
+        async for event in self.upgrade_claude_stream(node_id):
+            if event["type"] in ("done", "error"):
+                result = {**event, "ok": event["type"] == "done",
+                          "log_tail": event.get("message", "")[-400:]}
+        return result
 
     def ensure_usable(self, node_id: int, *, write: bool) -> None:
         """远端执行入口的可用性闸门(17.3):可用放行;只读机器仅放行在线时的读操作。

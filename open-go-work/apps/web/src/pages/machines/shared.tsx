@@ -31,7 +31,7 @@ import {
   patchMachine,
   revokeMachine,
   fetchClaudeLatest,
-  upgradeClaude,
+  upgradeClaudeStream,
 } from "@/lib/machinesApi"
 import { cn } from "@/lib/utils"
 import { GradeChip } from "./GradeChip"
@@ -529,7 +529,9 @@ function ClaudeUpgradeRow({
 }) {
   const [latest, setLatest] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [lines, setLines] = useState<string[]>([])
   const [msg, setMsg] = useState("")
+  const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
     if (machine.kind === "server") return
     let alive = true
@@ -538,6 +540,13 @@ function ClaudeUpgradeRow({
       alive = false
     }
   }, [machine.kind])
+
+  // 升级中每秒报时:进度感的一半来自时间在走
+  useEffect(() => {
+    if (!busy) return
+    const t = setInterval(() => setElapsed((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [busy])
 
   async function run() {
     if (busy) return
@@ -549,11 +558,25 @@ function ClaudeUpgradeRow({
     )
       return
     setBusy(true)
-    setMsg("升级中,节点上正在执行 npm install…")
+    setElapsed(0)
+    setLines([`→ 开始升级(当前 ${machine.claude_version ?? "未知"})…`])
+    setMsg("")
     try {
-      const r = await upgradeClaude(machine.id)
-      setMsg(r.after ? `已升级到 ${r.after}` : "升级完成(版本号随下次体检刷新)")
-      onDone()
+      const last = await upgradeClaudeStream(machine.id, (e) => {
+        if (e.type === "log") {
+          setLines((xs) => [...xs.slice(-14), e.line])  // 滚动窗口:尾部 15 行
+        } else if (e.type === "done") {
+          setLines((xs) => [...xs, `✓ 完成:${e.before ?? "?"} → ${e.after ?? "(版本随体检刷新)"}`])
+        } else if (e.type === "error") {
+          setLines((xs) => [...xs, `✗ ${e.message}`])
+        }
+      })
+      if (last.type === "done") {
+        setMsg(`已升级${last.after ? `到 ${last.after}` : "(版本号随下次体检刷新)"}`)
+        onDone()
+      } else if (last.type === "error") {
+        setMsg(last.message)
+      }
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "升级失败")
     } finally {
@@ -565,26 +588,33 @@ function ClaudeUpgradeRow({
   const outdated =
     latest != null && machine.claude_version != null && machine.claude_version !== latest
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
-      <span className="text-muted-foreground">Claude Code</span>
-      <span className="font-mono">{current}</span>
-      {latest && outdated && (
-        <span className="text-muted-foreground">
-          → 最新 <span className="font-mono">{latest}</span>
-        </span>
+    <div className="mt-2 text-[12px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-muted-foreground">Claude Code</span>
+        <span className="font-mono">{current}</span>
+        {latest && outdated && (
+          <span className="text-muted-foreground">
+            → 最新 <span className="font-mono">{latest}</span>
+          </span>
+        )}
+        {machine.online && (
+          <button
+            onClick={() => void run()}
+            disabled={busy}
+            title="经机器终端升级节点上的 Claude Code"
+            className="flex h-6.5 items-center gap-1 rounded-md border border-border px-2 text-[11.5px] transition-colors hover:bg-muted disabled:opacity-50"
+          >
+            <ArrowUpCircle className={"size-3" + (busy ? " animate-pulse" : "")} strokeWidth={1.75} />
+            {busy ? `升级中 ${elapsed}s` : outdated ? "升级" : "升级到最新"}
+          </button>
+        )}
+        {msg && <span className="break-all text-muted-foreground">{msg}</span>}
+      </div>
+      {(busy || lines.length > 0) && (
+        <pre className="mt-1.5 max-h-44 overflow-y-auto rounded-md bg-muted/60 px-2.5 py-1.5 font-mono text-[10.5px] leading-relaxed text-muted-foreground">
+          {lines.join("\n")}
+        </pre>
       )}
-      {machine.online && (
-        <button
-          onClick={() => void run()}
-          disabled={busy}
-          title="经机器终端升级节点上的 Claude Code"
-          className="flex h-6.5 items-center gap-1 rounded-md border border-border px-2 text-[11.5px] transition-colors hover:bg-muted disabled:opacity-50"
-        >
-          <ArrowUpCircle className={"size-3" + (busy ? " animate-pulse" : "")} strokeWidth={1.75} />
-          {busy ? "升级中…" : outdated ? "升级" : "升级到最新"}
-        </button>
-      )}
-      {msg && <span className="break-all text-muted-foreground">{msg}</span>}
     </div>
   )
 }

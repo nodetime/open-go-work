@@ -85,7 +85,17 @@ export interface ClaudeUpgradeResult {
   log_tail: string
 }
 
-export async function upgradeClaude(machineId: string): Promise<ClaudeUpgradeResult> {
+export type ClaudeUpgradeEvent =
+  | { type: "start"; before: string | null }
+  | { type: "log"; line: string }
+  | { type: "done"; before: string | null; after: string | null }
+  | { type: "error"; message: string }
+
+/** 流式升级(ndjson 一行一事件):onEvent 实时收进度,返回终态事件。 */
+export async function upgradeClaudeStream(
+  machineId: string,
+  onEvent: (e: ClaudeUpgradeEvent) => void,
+): Promise<ClaudeUpgradeEvent> {
   const res = await fetch(
     `/api/open-workd/machines/${encodeURIComponent(machineId)}/upgrade-claude`,
     { method: "POST", headers: { "X-Admin-Key": getKey() } },
@@ -94,5 +104,27 @@ export async function upgradeClaude(machineId: string): Promise<ClaudeUpgradeRes
   if (!res.ok) {
     throw new Error((await res.json().catch(() => null))?.detail ?? `HTTP ${res.status}`)
   }
-  return (await res.json()) as ClaudeUpgradeResult
+  const reader = res.body?.getReader()
+  if (!reader) throw new Error("浏览器不支持流式读取")
+  const decoder = new TextDecoder()
+  let buf = ""
+  let last: ClaudeUpgradeEvent = { type: "error", message: "连接中断" }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    let nl: number
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim()
+      buf = buf.slice(nl + 1)
+      if (!line) continue
+      try {
+        last = JSON.parse(line) as ClaudeUpgradeEvent
+        onEvent(last)
+      } catch {
+        /* 半行/坏行丢弃 */
+      }
+    }
+  }
+  return last
 }

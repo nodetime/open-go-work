@@ -6,6 +6,7 @@ import logging
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.websockets import WebSocketDisconnect
 
@@ -415,28 +416,32 @@ async def claude_latest(request: Request) -> dict:
 
 
 @router.post("/api/open-workd/machines/{machine_id}/upgrade-claude")
-async def machine_upgrade_claude(request: Request, machine_id: str) -> dict:
-    """远端升级节点的 Claude Code:经机器级 PTY npm install -g @latest。
+async def machine_upgrade_claude(request: Request, machine_id: str):
+    """远端升级节点的 Claude Code(2026-12-12 体验优化:ndjson 流式进度)。
 
-    装进节点自管 Node 的 bin(不碰系统环境);运行中的 CC 会话不受影响。
-    同节点防重入;离线/吊销 409。耗时约 1-3 分钟(慢网上限 10 分钟)。"""
+    一行一事件:start(升级前版本)/ log(节点实时输出,已剥 ANSI)/
+    done(before→after)/ error(含原因)。业务态错误(离线/吊销/重入)
+    走流内 error 事件;不存在的机器仍是 HTTP 404。"""
     _admin(request)
     if not machine_id.isdigit():
         raise HTTPException(404, f"machine {machine_id} not found")
     service = _service(request)
+    node_id = int(machine_id)
     try:
-        result = await service.upgrade_claude(int(machine_id))
+        service.get_node_view(node_id)
     except NodeNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
-    except NodeRevoked as exc:
-        raise HTTPException(409, f"机器已吊销:{exc}") from exc
-    except NodeOffline as exc:
-        raise HTTPException(409, f"机器当前离线,升级需要在线:{exc}") from exc
-    except UpgradeInProgress as exc:
-        raise HTTPException(409, "该机器的升级已在进行中,稍候再试") from exc
-    except ClaudeUpgradeFailed as exc:
-        raise HTTPException(502, f"升级失败:{exc}") from exc
-    return result
+
+    async def stream():
+        try:
+            async for event in service.upgrade_claude_stream(node_id):
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+        except (NodeRevoked, NodeOffline, UpgradeInProgress, ClaudeUpgradeFailed) as exc:
+            yield json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(
+        stream(), media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/api/open-workd/machines/{machine_id}", response_model=MachineDetail)
