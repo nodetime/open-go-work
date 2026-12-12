@@ -7,7 +7,7 @@ import { projectLock, REMOTE_UNSUPPORTED_TEXT, sendButtonDisabled } from "@/lib/
 import { toast } from "sonner"
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Activity, ArrowUp, CheckCircle2, ChevronDown, FastForward, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
+import { Activity, ArrowUp, CheckCircle2, ChevronDown, FastForward, FolderCog, FolderOpen, Menu, PanelRight, Pencil, Plus, Settings, Square, SquareSlash, Trash2, X, Zap } from "lucide-react"
 import type { WorkbenchSlot } from "./workbench"
 import { NewProjectCard } from "@/components/NewProjectCard"
 import { FilePanel } from "@/pages/FilePanel"
@@ -519,9 +519,8 @@ const enterFor = (t: Turn, i: number): boolean => {
             onClick={() => setProjSheet(true)}
             className="flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-[11px] font-semibold text-primary-foreground shadow-sm transition-colors active:opacity-90"
           >
-            <span className="font-mono text-[10px] opacity-70">&lt;</span>
+            <Menu className="size-3.5 opacity-80" strokeWidth={2} />
             <span className="max-w-32 truncate">{project?.name ?? "…"}</span>
-            <ChevronDown className="size-3 opacity-70" strokeWidth={2} />
           </button>
           <MachineBadge machine={project?.machine} />
           <span className="min-w-0 truncate text-muted-foreground" title={project?.cwd ?? ""}>
@@ -556,12 +555,22 @@ const enterFor = (t: Turn, i: number): boolean => {
         </div>
       </div>
 
-      {/* 项目快切 sheet:底部上拉(贴移动习惯),当前项高亮,新建直达壳层弹卡 */}
-      <Sheet open={projSheet} onClose={() => setProjSheet(false)} label="切换项目"
-        className="rounded-t-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
-        <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-muted" />
-        <p className="px-4 pb-1 text-[10px] tracking-widest text-muted-foreground/70">切换项目</p>
-        <div className="max-h-[50dvh] overflow-y-auto px-2 pb-1">
+      {/* 项目快切:左侧半屏抽屉(2026-12-12 学千问办公——46vw 覆盖、主内容露一半、
+          右缘大圆角)。结构三段:平台摘要区 / 项目列表(主体滚动) / 底部动作区 */}
+      <Sheet open={projSheet} onClose={() => setProjSheet(false)} label="切换项目" side="left">
+        <div className="flex items-center gap-2.5 px-4 pb-3 pt-[max(1rem,env(safe-area-inset-top))]">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-[13px] font-bold text-primary-foreground shadow-sm">
+            OG
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[13px] font-semibold leading-tight">open-go-work</span>
+            <span className="block truncate text-[10.5px] leading-tight text-muted-foreground">
+              {project?.name ?? "…"} · {projects.length} 个项目
+            </span>
+          </span>
+        </div>
+        <p className="px-4 pb-1 text-[10px] tracking-widest text-muted-foreground/70">项目</p>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
           {projects.map((p) => (
             <button
               key={p.id}
@@ -570,37 +579,59 @@ const enterFor = (t: Turn, i: number): boolean => {
                 setProjSheet(false)
               }}
               className={cn(
-                "flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-[14px] transition-colors",
-                p.id === projectId ? "bg-primary/10 text-primary" : "active:bg-muted"
+                "flex min-h-11 w-full flex-col justify-center gap-0.5 rounded-lg px-3 py-1.5 text-left transition-colors",
+                p.id === projectId ? "bg-primary/10" : "active:bg-muted",
               )}
             >
-              <FolderOpen className="size-4 shrink-0" strokeWidth={1.75} />
-              <span className="min-w-0 flex-1 truncate text-left">{p.name}</span>
-              {p.machine && p.machine.kind !== "server" && <MachineBadge machine={p.machine} />}
-              {p.id === projectId && (
-                <span className="shrink-0 rounded-full border border-primary/30 px-1.5 py-px text-[10px]">当前</span>
+              <span className="flex w-full items-center gap-2">
+                <FolderOpen
+                  className={cn("size-4 shrink-0", p.id === projectId && "text-primary")}
+                  strokeWidth={1.75}
+                />
+                <span className={cn(
+                  "min-w-0 flex-1 truncate text-[13.5px]",
+                  p.id === projectId && "font-medium text-primary",
+                )}>{p.name}</span>
+                {p.id === projectId && (
+                  <span className="shrink-0 rounded-full border border-primary/30 px-1.5 py-px text-[9.5px] text-primary">当前</span>
+                )}
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void delProject(p)
+                  }}
+                  aria-label={`删除项目 ${p.name}`}
+                  className="shrink-0 rounded p-1.5 text-muted-foreground/60 active:bg-muted active:text-destructive"
+                >
+                  <Trash2 className="size-3.5" strokeWidth={1.75} />
+                </button>
+              </span>
+              {p.machine && p.machine.kind !== "server" && (
+                <span className="pl-6"><MachineBadge machine={p.machine} /></span>
               )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void delProject(p)
-                }}
-                aria-label={`删除项目 ${p.name}`}
-                className="shrink-0 rounded p-1.5 text-muted-foreground/60 active:bg-muted active:text-destructive"
-              >
-                <Trash2 className="size-4" strokeWidth={1.75} />
-              </button>
             </button>
           ))}
+        </div>
+        <div className="mt-auto space-y-1 border-t border-border px-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
           <button
             onClick={() => {
               setProjSheet(false)
               workbench.openNewProject()
             }}
-            className="mt-1 flex min-h-11 w-full items-center gap-2 border-t border-border px-3 text-[13px] text-muted-foreground active:text-foreground"
+            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-[13px] font-medium text-primary active:bg-primary/10"
           >
-            <Plus className="size-4 shrink-0 text-primary" strokeWidth={2.25} />
+            <Plus className="size-4 shrink-0" strokeWidth={2.25} />
             新建项目
+          </button>
+          <button
+            onClick={() => {
+              setProjSheet(false)
+              navigate("/settings")
+            }}
+            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-[13px] text-muted-foreground active:bg-muted active:text-foreground"
+          >
+            <Settings className="size-4 shrink-0" strokeWidth={1.75} />
+            管理与设置
           </button>
         </div>
       </Sheet>

@@ -12,6 +12,7 @@ export function Sheet({
   label,
   children,
   className,
+  side = "bottom",
 }: {
   open: boolean
   onClose: () => void
@@ -20,14 +21,18 @@ export function Sheet({
   children: ReactNode
   /** 内容区追加类(各处自己定宽高/内距) */
   className?: string
+  /** bottom=底部上拉(全站默认);left=左侧半屏抽屉(千问办公式:
+   *  44vw 覆盖 + 主内容露一半 + 右缘大圆角,遮罩放浅保共存感) */
+  side?: "bottom" | "left"
 }) {
+  const left = side === "left"
   return (
     <AnimatePresence>
       {open && (
         <>
           <motion.div
             aria-hidden
-            className="fixed inset-0 z-30 bg-black/40"
+            className={cn("fixed inset-0 z-30", left ? "bg-black/35" : "bg-black/40")}
             onClick={onClose}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -39,12 +44,14 @@ export function Sheet({
             aria-modal="true"
             aria-label={label}
             className={cn(
-              "fixed inset-x-0 bottom-0 z-40 rounded-t-xl border-t border-border bg-card shadow-2xl",
+              left
+                ? "fixed inset-y-0 left-0 z-40 flex w-[64vw] max-w-80 flex-col rounded-r-2xl border-r border-border bg-card shadow-2xl"
+                : "fixed inset-x-0 bottom-0 z-40 rounded-t-xl border-t border-border bg-card shadow-2xl",
               className,
             )}
-            initial={{ y: "100%" }}
-            animate={{ y: 0 }}
-            exit={{ y: "100%" }}
+            initial={left ? { x: "-100%" } : { y: "100%" }}
+            animate={left ? { x: 0 } : { y: 0 }}
+            exit={left ? { x: "-100%" } : { y: "100%" }}
             transition={{ type: "spring", stiffness: 400, damping: 38 }}
           >
             {children}
