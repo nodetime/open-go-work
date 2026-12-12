@@ -101,6 +101,7 @@ class AppState:
 
     # ---- 其余外围(Any 收紧路线:按域补 Protocol) ----
     bridge: Any
+    sender_router: Any  # 主动出站渠道路由(微信/飞书/钉钉),/api/send 系列用
     bridge_token: Any
     build_info: Any
     cc_changelog: Any

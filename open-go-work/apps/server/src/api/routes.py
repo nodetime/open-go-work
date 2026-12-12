@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import bisect
 import contextlib
 import difflib
 import io
@@ -14,11 +15,12 @@ import logging
 import posixpath
 import re
 import time
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from uuid import uuid4
 
 import anyio
@@ -127,6 +129,7 @@ from application.rewind_service import RewindError, rewind_session
 from application.session_issuer import issue_for_turn
 from domain.execution import MachineUnavailable, placement_kwargs
 from domain.item_class import item_class
+from domain.message import channel_of_sender
 from domain.message_router import MessageRouter, split_workflow
 from domain.model_router import effective_session_model, session_model_alias
 from domain.permission_mode import cc_arg, normalize
@@ -361,33 +364,46 @@ async def abort_tasks(request: Request) -> dict:
     return {"ok": True, "killed": n}
 
 
+def _push_channel(request: Request, to: str) -> str:
+    """主动推送的渠道:微信要求 bot 已启动;飞书/钉钉走渠道路由器(各自的连接态由它判断)。"""
+    channel = channel_of_sender(to)
+    if channel == "ilink":
+        if state(request).bridge.bot is None:
+            raise HTTPException(409, "bot 未启动")
+    elif getattr(request.app.state, "sender_router", None) is None:
+        raise HTTPException(503, "IM 渠道路由未装配")
+    return channel
+
+
 @router.post("/api/send", response_model=None)
 async def send(request: Request, to: str, text: str) -> object:
     _admin(request)
-    bridge = state(request).bridge
     ledger: MessageLedger = state(request).ledger
-    if bridge.bot is None:
-        raise HTTPException(409, "bot 未启动")
+    channel = _push_channel(request, to)
+    send_text = (
+        state(request).bridge.send_text if channel == "ilink"
+        else request.app.state.sender_router.send_text
+    )
     # 第二发送出口收编:推送也占流水行(sending)→ 发送 → 回执强关联 → 终态,
     # 与主回复同构;界面徽标因此可见,孤儿交付仅剩 ack 类轻量出站。
     out_id = ledger.record_outbound(
         in_reply_to=None, sender=to, text=text, status="sending"
     )
     try:
-        await asyncio.to_thread(bridge.send_text, to, text)
-        ledger.add_delivery(out_id, channel="ilink", status="sent",
+        await asyncio.to_thread(send_text, to, text)
+        ledger.add_delivery(out_id, channel=channel, status="sent",
                             detail=f"chars={len(text)}", source="api_push")
         ledger.finish_outbound(out_id, status="replied")
         return {"ok": True}
     except asyncio.CancelledError:
         # 关停取消穿透 except Exception(BaseException 系):不接住会留
         # 永久 sending 行;终态化后必须继续传播,否则破坏优雅关停
-        ledger.add_delivery(out_id, channel="ilink", status="failed",
+        ledger.add_delivery(out_id, channel=channel, status="failed",
                             detail="请求被取消(服务关停)", source="api_push")
         ledger.finish_outbound(out_id, status="failed")
         raise
     except Exception as e:
-        ledger.add_delivery(out_id, channel="ilink", status="failed",
+        ledger.add_delivery(out_id, channel=channel, status="failed",
                             detail=f"{str(e)[:180]}", source="api_push")
         ledger.finish_outbound(out_id, status="failed")
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
@@ -402,10 +418,8 @@ async def send_file(request: Request, to: str, path: str,
     走与 /api/send 同构的出站流水(sending → sent/failed)。
     """
     _admin(request)
-    bridge = state(request).bridge
     ledger: MessageLedger = state(request).ledger
-    if bridge.bot is None:
-        raise HTTPException(409, "bot 未启动")
+    channel = _push_channel(request, to)
     projects: ProjectStore = state(request).projects
     f = Path(path).resolve()
     allowed = any(
@@ -421,20 +435,23 @@ async def send_file(request: Request, to: str, path: str,
         in_reply_to=None, sender=to, text=f"📎 文件:{f.name}", status="sending"
     )
     try:
-        await asyncio.to_thread(bridge.send_file, to, f, caption or None)
-        ledger.add_delivery(out_id, channel="ilink", status="sent",
+        if channel == "ilink":
+            await asyncio.to_thread(state(request).bridge.send_file, to, f, caption or None)
+        else:  # 飞书/钉钉文件消息没有说明文字字段:caption 仅微信生效
+            await asyncio.to_thread(request.app.state.sender_router.send_file, to, f)
+        ledger.add_delivery(out_id, channel=channel, status="sent",
                             detail=f"file={f.name}", source="api_push")
         ledger.finish_outbound(out_id, status="replied")
         return JSONResponse({"ok": True, "file": f.name})
     except asyncio.CancelledError:
         # 12-05 审计修复:与 /api/send 同构出口漏改——CancelledError 是
         # BaseException 系,穿透 except Exception 后流水行永久卡 sending
-        ledger.add_delivery(out_id, channel="ilink", status="failed",
+        ledger.add_delivery(out_id, channel=channel, status="failed",
                             detail="请求被取消(服务关停)", source="api_push")
         ledger.finish_outbound(out_id, status="failed")
         raise
     except Exception as e:
-        ledger.add_delivery(out_id, channel="ilink", status="failed",
+        ledger.add_delivery(out_id, channel=channel, status="failed",
                             detail=f"{str(e)[:180]}", source="api_push")
         ledger.finish_outbound(out_id, status="failed")
         return JSONResponse({"ok": False, "msg": str(e)}, status_code=502)
@@ -455,9 +472,7 @@ async def chat(request: Request, body: ChatIn) -> ChatOut:
     if not body.text.strip():
         raise HTTPException(422, "消息不能为空")
     projects: ProjectStore = state(request).projects
-    project = next(
-        (p for p in projects.list_all() if p.id == body.project_id), None
-    )
+    project = projects.get(body.project_id)
     if project is None:
         raise HTTPException(404, f"项目 {body.project_id} 不存在")
     ensure_usable(request, project, write=True)  # 派新任务:归属机器须可用(17.3)
@@ -722,9 +737,7 @@ async def plans_create(request: Request, body: PlanCreateIn) -> PlanItem:
     if not text.removeprefix("/plan").strip():  # 只剥前缀:lstrip 是字符集语义,"nap" 会被误剥空
         raise HTTPException(422, "任务描述不能为空")
     projects: ProjectStore = state(request).projects
-    project = next(
-        (p for p in projects.list_all() if p.id == body.project_id), None
-    )
+    project = projects.get(body.project_id)
     if project is None:
         raise HTTPException(404, f"项目 {body.project_id} 不存在")
     ensure_usable(request, project, write=True)
@@ -1103,9 +1116,7 @@ async def file_delete(request: Request, project_id: int, path: str) -> dict:
 async def project_latest_plan(request: Request, project_id: int) -> dict:
     """项目计划目录最新的 md(方案卡「打开计划文件」链接的数据口)。"""
     _admin(request)
-    project = next(
-        (p for p in state(request).projects.list_all() if p.id == project_id),
-        None)
+    project = state(request).projects.get(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     reject_remote(project, "latest_plan", "远端项目暂不支持计划文件定位")
@@ -1119,9 +1130,7 @@ async def project_latest_plan(request: Request, project_id: int) -> dict:
 async def project_plan_dir_get(request: Request, project_id: int) -> dict:
     """项目级 CC 计划目录(plansDirectory);空=未设,用全局 fallback。"""
     _admin(request)
-    project = next(
-        (p for p in state(request).projects.list_all() if p.id == project_id),
-        None)
+    project = state(request).projects.get(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     reject_remote(project, "plan_dir", "远端项目暂不支持计划目录设置")
@@ -1138,9 +1147,7 @@ async def project_plan_dir_put(
 ) -> dict:
     """写项目 .claude/settings.json 的 plansDirectory;空串=清除回退全局。"""
     _admin(request)
-    project = next(
-        (p for p in state(request).projects.list_all() if p.id == project_id),
-        None)
+    project = state(request).projects.get(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     reject_remote(project, "plan_dir", "远端项目暂不支持计划目录设置")
@@ -1155,18 +1162,16 @@ async def project_plan_dir_put(
 async def project_delete(request: Request, project_id: int) -> dict:
     """硬删项目:逐会话收口(库行+事件+转录+池进程)→ 删项目行 → rmtree 工作区。
 
-    两道防呆:任何 sender 的 current 项目拒删(通道命根,如微信主项目);
+    两道防呆:任何 sender 的 current 项目拒删(通道命根,如各 IM 当前在用的项目);
     项目内有忙线拒删。工作区处置(2026-12-11 用户拍板「霸道设计」):
     本地项目挪回收站;远端项目先经节点 fs.remove 连根删除远端工作目录
     ——节点必须在线且删除成功才动库,失败即拒(不留半删态)。前端必须强确认。
     """
     _admin(request)
     projects = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    project = projects.get(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
-    if project.name == "默认":
-        raise HTTPException(400, "「默认」项目是微信通道种子,不开放删除")
     if projects.senders_using(project_id):
         raise HTTPException(409, "项目使用中(某通道的当前项目),不能删除")
     sessions: SessionStore = state(request).sessions
@@ -1269,8 +1274,7 @@ async def project_reseed_template(
         assets.read_template(template_id)
     except FileNotFoundError:
         raise HTTPException(404, f"模板 {template_id} 不存在") from None
-    project = next(
-        (p for p in state(request).projects.list_all() if p.id == project_id), None)
+    project = state(request).projects.get(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     name = project.name
@@ -1448,6 +1452,23 @@ async def session_activity(request: Request) -> dict[str, list[str]]:
     return _session_activity(state(request))
 
 
+PROJECT_SNAPSHOT_TTL_SEC = 2.0  # 新建/删除项目后最多这么久才反映到附件白名单,可接受
+
+
+def _projects_snapshot(
+    request: Request, now: Callable[[], float] = time.monotonic
+) -> list[Project]:
+    """附件预览用的项目表短缓存:聊天里一屏几十张图会并发几十个请求,每个都全表读+建对象很浪费。"""
+    app_state = request.app.state
+    cached = getattr(app_state, "projects_snapshot", None)
+    current = now()
+    if cached is not None and current - cached[0] < PROJECT_SNAPSHOT_TTL_SEC:
+        return cast(list[Project], cached[1])
+    snapshot = app_state.projects.list_all()
+    app_state.projects_snapshot = (current, snapshot)
+    return cast(list[Project], snapshot)
+
+
 @router.get("/api/asset")
 async def asset_preview(request: Request, path: str = Query(...)) -> Response:
     """附件预览三态(ADR-009):本地→字节直回(零 OSS 流量);本地无→OSS
@@ -1459,7 +1480,7 @@ async def asset_preview(request: Request, path: str = Query(...)) -> Response:
     if not p.is_absolute():
         raise HTTPException(404, "附件路径须为绝对路径")
     settings = state(request).settings
-    all_projects = state(request).projects.list_all()
+    all_projects = _projects_snapshot(request)  # 每张图一次请求:不能每次全表扫描
     # 远端项目的文件在节点上:本机按同名路径直回会读到控制面的无关文件;OSS 镜像也不覆盖
     for pr in all_projects:
         if pr.node_id is not None and posixpath.normpath(path).startswith(
@@ -1722,7 +1743,7 @@ async def project_commands(request: Request, project_id: int) -> list[CommandIte
     + 挂载包技能(kind=skill,# 点名用)。项目级技能/连接器自动随行,不在此列。"""
     _admin(request)
     projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    project = projects.get(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     # 原生精选(Orca 式静态字典):全部经 stream-json stdin 实测可用——
@@ -1895,7 +1916,7 @@ async def sessions_create(request: Request, project_id: int, title: str = "") ->
     """新建对话线:只建不切,当前指针不动(不打断进行中的对话)。"""
     _admin(request)
     projects: ProjectStore = state(request).projects
-    if not any(p.id == project_id for p in projects.list_all()):
+    if not projects.get(project_id) is not None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     sessions: SessionStore = state(request).sessions
     return _session_item(sessions.create(project_id, title.strip()[:64]), None)
@@ -1979,8 +2000,7 @@ async def sessions_delete(request: Request, session_id: int) -> object:
 def _project_of_session(request: Request, session) -> Project | None:
     if session is None:
         return None
-    return next(
-        (p for p in state(request).projects.list_all() if p.id == session.project_id), None)
+    return state(request).projects.get(session.project_id)
 
 
 @router.get("/api/sessions/{session_id}/history")
@@ -2239,9 +2259,7 @@ async def session_rewind(request: Request, session_id: int, body: RewindIn) -> d
     if not session.cc_session_id:
         raise HTTPException(409, "该会话尚无 CC 锚点,无可回滚")
     projects: ProjectStore = state(request).projects
-    project = next(
-        (p for p in projects.list_all() if p.id == session.project_id), None
-    )
+    project = projects.get(session.project_id)
     if project is None:
         raise HTTPException(404, f"项目 {session.project_id} 不存在")
     reject_remote(project, "rewind", "远端项目暂不支持回滚(对话转录在归属机器上)")
@@ -2608,7 +2626,7 @@ async def ws_terminal(websocket: WebSocket, project_id: int) -> None:
     if auth is None:
         return
     projects = websocket.app.state.projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    project = projects.get(project_id)
     if project is None:
         await websocket.send_json({"type": "error", "detail": "project not found"})
         await websocket.close(code=1008)
@@ -3103,6 +3121,22 @@ def _age_sec(group: list, now_naive: datetime) -> float:
     return (now_naive - last_at).total_seconds() if last_at else float("inf")
 
 
+DELIVERY_ALIGN_WINDOW_SEC = 180
+
+
+def _nearest_mark(
+    marks: list[tuple[float, Any]], times: list[float], t: float, window: float
+) -> Any | None:
+    """marks 按时间升序、times 为其时间列。取与 t 最近且在窗口内的一笔的载荷,没有则 None。
+    O(log n):比逐条全量比对在长会话(数千条回复 x 数百条流水)下快两个数量级。"""
+    pos = bisect.bisect_left(times, t)
+    candidates = [i for i in (pos - 1, pos) if 0 <= i < len(marks)]
+    inside = [
+        (abs(marks[i][0] - t), marks[i][1]) for i in candidates if abs(marks[i][0] - t) <= window
+    ]
+    return min(inside, key=lambda x: x[0])[1] if inside else None
+
+
 def _attach_im_deliveries(
     request: Request, hist: list[dict], session_id: int
 ) -> list[dict]:
@@ -3131,7 +3165,9 @@ def _attach_im_deliveries(
         except ValueError:
             return 0.0
 
-    marks = [(_epoch(r.created_at), ds.get(r.record_id or 0, [])) for r in outs]
+    marks = sorted(
+        ((_epoch(r.created_at), ds.get(r.record_id or 0, [])) for r in outs), key=lambda m: m[0])
+    times = [m[0] for m in marks]  # 升序时间轴:每条回复二分找最近一笔,不再逐条全量比对
     for h in hist:
         if h.get("role") != "assistant":
             continue
@@ -3140,20 +3176,15 @@ def _attach_im_deliveries(
             continue
         # legacy 专属路径(刀三收敛):窗口内取时刻最近一条,修复
         # 一次回复对齐到 2 条 deliveries 的重叠
-        near = []
-        best = min(
-            ((abs(ts - t), m) for ts, m in marks if abs(ts - t) <= 180),
-            key=lambda x: x[0], default=None,
-        )
-        if best is not None:
-            near = [best]
+        best = _nearest_mark(marks, times, t, DELIVERY_ALIGN_WINDOW_SEC)
+        near = [best] if best is not None else []
         h["deliveries"] = [
             {
                 "channel": d.channel,
                 "status": d.status,
                 "delivered_at": to_display(d.delivered_at, "%H:%M:%S"),
             }
-            for _d, m in near
+            for m in near
             for d in m
         ]
     return hist
@@ -3178,15 +3209,24 @@ async def projects_list(request: Request, sender: str | None = None) -> list[Pro
         return MachineRef(**asdict(ref)) if ref is not None else None
 
     items: list[ProjectItem] = []
-    for s in dict.fromkeys(p.sender for p in all_projects):
-        current = store.ensure_default(s)
-        for p in (x for x in all_projects if x.sender == s):
+    pack_counts = packs_store.pack_counts([p.id for p in all_projects])  # 批量:避免逐项目 N+1
+    with_session = sessions.projects_with_current_session([p.id for p in all_projects])
+    pointers = store.current_pointers()  # 一次取全:GET 列表不逐 sender 查库,也不写库
+    in_use = set(pointers.values())  # 任一端点正指向的项目:所有者级项目(sender 为空)也据此标记
+    by_sender: dict[str, list[Project]] = {}
+    for p in all_projects:
+        by_sender.setdefault(p.sender, []).append(p)
+    for s, group in by_sender.items():
+        pointed = pointers.get(s)
+        # 与 ensure_default 同口径:指针有效用指针,否则组内第一个
+        current_id = pointed if any(x.id == pointed for x in group) else group[0].id
+        for p in group:
             items.append(
                 ProjectItem(
                     id=p.id, sender=p.sender, name=p.name, cwd=p.cwd,
-                    executor=p.executor, current=p.id == current.id,
-                    pack_count=len(packs_store.packs_of(p.id)),
-                    has_session=sessions.current_of(p.id) is not None,
+                    executor=p.executor, current=p.id == current_id or p.id in in_use,
+                    pack_count=pack_counts.get(p.id, 0),
+                    has_session=p.id in with_session,
                     node_id=p.node_id,
                     machine=machine_of(p.node_id),
                 )

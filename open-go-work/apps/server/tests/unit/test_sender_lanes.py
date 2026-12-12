@@ -165,3 +165,24 @@ async def test_snapshot_在途与排队_空闲不报():
     release.set()
     await asyncio.sleep(0.05)
     assert lanes.snapshot() == []  # 全部收口
+
+
+async def test_snapshot_带来源渠道_飞书与微信各报各的():
+    """执行指示要写清是哪个渠道的任务:飞书会话键 feishu:<chat_id>,其余是微信。"""
+    release = asyncio.Event()
+
+    async def emit(_msg):
+        await release.wait()
+
+    async def ack(_msg, _text):
+        return None
+
+    lanes = SenderLanes(emit=emit, ack=ack, busy_text="忙")
+    lanes.submit(InboundMessage(sender="wx_user", text="微信任务", context_token="t"))
+    lanes.submit(InboundMessage(
+        sender="feishu:oc_1", text="飞书任务", context_token="om_1", channel="feishu"))
+    await asyncio.sleep(0.05)
+    by_text = {r["text"]: r["channel"] for r in lanes.snapshot()}
+    assert by_text == {"微信任务": "ilink", "飞书任务": "feishu"}
+    release.set()
+    await asyncio.sleep(0.05)

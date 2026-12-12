@@ -2,7 +2,7 @@
 
 - 普通项目:会话/事件/流水级联清,本地工作区挪 data/trash(不 rm)
 - 远端项目:库行清、转录清理跳过、无本地目录动作(recycled=None)
-- 「默认」项目拒 400;current 项目拒 409;忙线拒 409;不存在 404
+- 正被通道当 current 的项目(含「默认」)拒 409;current 项目拒 409;忙线拒 409;不存在 404
 """
 from __future__ import annotations
 
@@ -175,7 +175,8 @@ def test_防呆三连_默认拒_当前项目拒_忙线拒(tmp_path: Path):
     d, p2 = seed(eng, projects, work)
     p3 = projects.create("wx1", "beta", slug="beta")
     with TestClient(a, headers={"x-admin-key": "k"}) as client:
-        assert client.delete(f"/api/projects/{d.id}").status_code == 400  # 默认=通道种子
+        # 默认也是普通项目,被通道占用才拒
+        assert client.delete(f"/api/projects/{d.id}").status_code == 409
         assert client.delete("/api/projects/9999").status_code == 404
         # p3 设为 current → 拒
         with eng.begin() as c:

@@ -97,6 +97,8 @@ class _SiteOps(Protocol):
     def list(self, project_id: int) -> list[Any]: ...
 
 
+PROJECT_BUSY_TEXT = "这个项目正在处理另一条消息,已排队,完成后接着处理你这条。"
+
 class ProcessMessage:
     def __init__(
         self,
@@ -127,6 +129,8 @@ class ProcessMessage:
         remote_uploads: RemoteUploads | None = None,  # 远端项目附件上送(fs.*)
     ) -> None:
         self._machine_gate = machine_gate
+        # 项目级串行(S1):多个 IM 端点共用一个项目、一条 CC 会话,同一工作区同一时刻只跑一个任务
+        self._project_locks: dict[tuple[int | None, str], asyncio.Lock] = {}
         self._remote_uploads = remote_uploads
         self._policy = policy
         self._claude = claude
@@ -328,7 +332,7 @@ class ProcessMessage:
     async def _push_deliver_files(
         self, msg: InboundMessage, project, text: str, started_at: datetime
     ) -> None:
-        """本轮 deliver/ 新增且正文提及的文件 → 微信文件消息(至多 3 个)。"""
+        """本轮 deliver/ 新增且正文提及的文件 → 当前会话渠道的文件消息(至多 3 个)。"""
         if project.node_id is not None:
             return  # deliver/ 在节点上,微信文件通道读本机文件:远端项目暂不推送
         deliver = Path(project.cwd) / "deliver"
@@ -978,6 +982,33 @@ class ProcessMessage:
         bypassPermissions 下权限类零打扰,仅交互类(AskUserQuestion 等)
         递网页审批卡——普通对话也能被提问,不打断全放行爽快流。
         """
+        if not cwd:
+            return await self._run_unlocked(
+                msg, session_id, prompt, packs, cwd, model, permission_mode, recorder,
+                new_session_id, msg_uuid, approval, node_id)
+        lock = self._project_locks.setdefault((node_id, cwd), asyncio.Lock())
+        if lock.locked():  # 别的端点正在用这个项目:明示排队,不让后到的消息静默卡住
+            await self._reply_quietly(msg, PROJECT_BUSY_TEXT)
+        async with lock:
+            return await self._run_unlocked(
+                msg, session_id, prompt, packs, cwd, model, permission_mode, recorder,
+                new_session_id, msg_uuid, approval, node_id)
+
+    async def _run_unlocked(
+        self,
+        msg: InboundMessage,
+        session_id: str | None,
+        prompt: str,
+        packs: tuple[str, ...],
+        cwd: str | None,
+        model: str | None,
+        permission_mode: str | None,
+        recorder,
+        new_session_id: str | None,
+        msg_uuid: str | None,
+        approval: bool,
+        node_id: int | None,
+    ) -> ClaudeResult:
         interval = self._policy.heartbeat_interval_sec
         # Workflow 外化(ADR-003):run 期间 watch CC 编排产物 → turn_event;
         # 工厂由 main 注入(防腐层属 infra,上层只认可调用);无产物/解析

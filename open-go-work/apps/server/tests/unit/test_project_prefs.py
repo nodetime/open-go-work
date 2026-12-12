@@ -73,6 +73,7 @@ def test_api_项目计划目录_读写():
             id, name, cwd = 1, "t", d
         app.state.projects = type("S", (), {
             "list_all": staticmethod(lambda: [P]),
+            "get": staticmethod(lambda pid: P if pid == P.id else None),
         })()
         c = TestClient(app, headers={"x-admin-key": "k"})
         r = c.put("/api/projects/1/plan-dir", json={"plan_dir": "docs/plans"})

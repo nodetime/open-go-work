@@ -63,7 +63,7 @@ def test_should_repair_and_upgrade_when_db_was_stamped_with_old_numbering(
             "SELECT name, slug, tenant_id FROM project")).one()
         head = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
     assert row[0] == "默认" and row[1].startswith("p-") and row[2] is not None
-    assert head == "e026"
+    assert head == "e030"
 
 
 def test_should_leave_db_alone_when_project_table_already_has_slug(

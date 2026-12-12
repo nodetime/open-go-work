@@ -17,7 +17,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-from domain.message import InboundMessage
+from domain.message import InboundMessage, channel_of_sender
 
 Emit = Callable[[InboundMessage], Awaitable[None]]
 Ack = Callable[[InboundMessage, str], Awaitable[None]]
@@ -90,6 +90,7 @@ class SenderLanes:
                 continue  # 空闲 lane 不报
             out.append({
                 "sender": sender,
+                "channel": channel_of_sender(sender),  # 执行指示据此写「飞书任务/微信任务」
                 "text": self._current.get(sender, ""),
                 "running": start is not None,
                 "queued": q.qsize(),

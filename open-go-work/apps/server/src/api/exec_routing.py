@@ -52,7 +52,7 @@ def is_remote(project: Project) -> bool:
 
 def project_or_404(request: Request, project_id: int) -> Project:
     projects: ProjectStore = state(request).projects
-    project = next((p for p in projects.list_all() if p.id == project_id), None)
+    project = projects.get(project_id)
     if project is None:
         raise HTTPException(404, f"项目 {project_id} 不存在")
     return project

@@ -419,4 +419,4 @@ def test_e020_真实e019项目表结构带数据_升到head不炸(tmp_path, monk
         assert rows[1][1] == "side" and rows[0][1].startswith("p-")  # e021 回填的英文名
         assert all(r[2] is not None and r[3] is not None for r in rows)  # e020 回填的归属
         assert all(r[4] is None for r in rows)  # e023 新增列,存量为服务器项目
-        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "e026"
+        assert c.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "e030"

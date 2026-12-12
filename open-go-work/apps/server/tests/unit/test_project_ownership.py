@@ -33,3 +33,24 @@ def test_should_fall_back_to_superadmin_personal_tenant_when_no_session() -> Non
 
 def test_should_return_none_pair_when_tenant_store_missing() -> None:
     assert resolve_personal_ownership(_request(None)) == (None, None)
+
+
+def test_should_assign_owner_only_to_unowned_projects_of_sender(tmp_path) -> None:
+    """飞书会话首次建出的「默认」项目补上绑定者归属;已有归属的不被覆盖。"""
+    import sqlalchemy as sa
+
+    from infrastructure.db import make_engine
+    from infrastructure.repositories import SqliteProjectStore
+
+    engine = make_engine(f"sqlite:///{tmp_path}/o.db")
+    store = SqliteProjectStore(engine, work_root=tmp_path / "w")
+    store.ensure_default("feishu:oc_1")
+    store.create("feishu:oc_2", "已归属", slug="owned", tenant_id=7, owner_user_id=70)
+    assert store.assign_unowned("feishu:oc_1", 3, 9) == 1
+    assert store.assign_unowned("feishu:oc_1", 3, 9) == 0  # 幂等:已有归属不再改
+    assert store.assign_unowned("feishu:oc_2", 3, 9) == 0  # 他人的归属不抢
+    with engine.connect() as c:
+        query = sa.text("SELECT name, tenant_id, owner_user_id FROM project")
+        rows = {r[0]: (r[1], r[2]) for r in c.execute(query)}
+    assert rows["默认"] == (3, 9)
+    assert rows["已归属"] == (7, 70)

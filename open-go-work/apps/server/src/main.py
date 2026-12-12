@@ -15,13 +15,13 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from api.auth import admin_gate  # 鉴权原语(挂载门用)
+from api.routers import im as im_router  # IM 页数据面(/api/im/*)
 from api.routers import tenant as tenant_router  # 租户域(P0 多租户基座)
 from api.routes import router
 from application.aggregator import MessageAggregator
 from application.cc_version_service import CCVersionService
 from application.file_access import ThreadedFileBrowser
 from application.lanes import SenderLanes
-from application.ledgered_replier import LedgeredReplier
 from application.plan_service import PlanService
 from application.process_message import APPROVE_WORDS, CANCEL_WORDS, ProcessMessage
 from application.remote_uploads import RemoteUploader
@@ -39,7 +39,7 @@ from infrastructure.claude_runner import (
 from infrastructure.db import make_engine
 from infrastructure.files import SafeFileBrowser
 from infrastructure.gitops import GitError, GitOps, repo_name_of
-from infrastructure.ilink_bridge import Bridge, IlinkReplier
+from infrastructure.ilink_bridge import Bridge
 from infrastructure.model_gateway import LitellmGateway
 from infrastructure.model_probe import HttpProber
 from infrastructure.oss_admin import OssAdmin
@@ -151,6 +151,7 @@ async def lifespan(app: FastAPI):
         engine,
         work_root=Path(settings.db_path).parent / "work",
     )
+    projects.backfill_endpoints()  # e029 之前的飞书/钉钉会话补登记所有者,才能与新会话共用项目池
     sessions = SqliteSessionStore(engine)
     models = SqliteModelStore(engine)
     skill_packs = SqliteSkillPackStore(engine)
@@ -162,38 +163,34 @@ async def lifespan(app: FastAPI):
                     attach_mirror=attach_mirror)
     # 启动补告的推送部分:必须在 bridge 定义之后——stale_in 非空时
     # 先行引用未定义的 bridge 会 UnboundLocalError,进程起不来。
-    if stale_in and bridge.bot is not None:
+    if stale_in:
         async def _notify_interrupted() -> None:
             await asyncio.sleep(15)
             for m in stale_in:
                 with contextlib.suppress(Exception):
                     await asyncio.to_thread(
-                        bridge.send_text, m.sender,
+                        sender_router.send_text, m.sender,
                         f"⚠ {to_display(m.created_at, '%H:%M')} 那条消息的处理"
                         "被服务重启打断了,没有丢;需要的话请重发一次。")
         asyncio.get_running_loop().create_task(_notify_interrupted())
         logging.getLogger(__name__).info(
             "启动补告 %d 条被重启打断的入站消息", len(stale_in))
-    replier = LedgeredReplier(IlinkReplier(bridge), ledger)  # 发送出口自动落交付回执
+    from im_wiring import build_im
+
+    _im = build_im(
+        settings=settings, engine=engine, bridge=bridge, projects=projects, ledger=ledger)
+    feishu_service, dingtalk_service = _im.feishu_service, _im.dingtalk_service
+    sender_router, replier = _im.sender_router, _im.replier
+    _loop = asyncio.get_running_loop()
     gateway = LitellmGateway(settings, models)
     # ADR-007 平台派 id:转录预检注入(进程派生器/消息编排共用)——
     # 必须在下方两处使用之前定义,先行引用会 UnboundLocalError 起不来
     from infrastructure.transcript import transcript_path
     _t_exists = lambda cwd, sid: Path(transcript_path(cwd, sid)).exists()  # noqa: E731
 
-    class _WxAlerter:  # 失败告警发给绑定机主(首个联系人)
-        def __init__(self, b, cs) -> None:
-            self._b, self._cs = b, cs
+    from application.alerter import ImAlerter
 
-        async def alert(self, text: str) -> None:
-            if self._b.bot is None:
-                return
-            cs_all = self._cs.list_all()
-            if not cs_all:
-                return
-            to = getattr(cs_all[0], "sender", None) or getattr(cs_all[0], "wxid", None)
-            if to:
-                await asyncio.to_thread(self._b.send_text, to, text)
+    _alerter = ImAlerter(bridge, contacts, projects, sender_router)
 
     # 项目级站点(ADR-013):平台级端口仲裁 + systemd user 托管,声明自治在
     # 各项目 sites/site.db。构造须先于 process_message(/站点 指令依赖注入)。
@@ -208,7 +205,7 @@ async def lifespan(app: FastAPI):
         site_stores=SqliteSiteStore.for_project,
         registry=SqlitePortRegistry(engine),
         runner=SystemdSiteRunner(),
-        alerter=_WxAlerter(bridge, contacts),
+        alerter=_alerter,
     )
     open_workd_store = SqliteOpenWorkdStore(engine)
     app.state.open_workd = OpenWorkdService(
@@ -277,7 +274,7 @@ async def lifespan(app: FastAPI):
         workflow_watch=watching_workflow,  # ADR-003:编排外化工厂(防腐层注入)
         rewind_transcript=transcript,  # /rewind:定位/计数/截断三函数(app.state 同款代持)
         transcript_exists=_t_exists,  # ADR-007:平台派 id 的防撞预检
-        file_sender=lambda to, path: bridge.send_file(to, path),  # 约定式交付推送(微信文件消息)
+        file_sender=sender_router.send_file,  # 约定式交付推送:按会话渠道发(微信/飞书文件消息)
         ledger=ledger,
         projects=projects,
         sessions=sessions,
@@ -296,6 +293,7 @@ async def lifespan(app: FastAPI):
     )
     app.state.settings = settings
     app.state.bridge = bridge
+    app.state.sender_router = sender_router
     app.state.ledger = ledger
     app.state.projects = projects
     # ADR-015 项目终端:懒起 + 闲置 10 分钟回收;关停时全数收口(先于调度器)
@@ -402,7 +400,7 @@ async def lifespan(app: FastAPI):
     scripts = SubprocessScriptRunner(settings.scripts_root)
     schedule = ScheduleService(
         schedule_store, SchedulerRunner(),
-        claude=claude_runner, alerter=_WxAlerter(bridge, contacts),
+        claude=claude_runner, alerter=_alerter,
         scripts=scripts,
         models=models, env_default_model=settings.claude_model,
         projects=projects, machine_gate=_machine_gate,
@@ -474,6 +472,11 @@ async def lifespan(app: FastAPI):
     # 状态口:/api/models 与 /api/gateway/* 的 GatewayStatus.state 字段。
     await gateway.start()
     bridge.boot()
+    app.state.feishu = feishu_service
+    app.state.dingtalk = dingtalk_service
+    # 有绑定则拉起长连接(不阻塞启动)
+    app.state.feishu_boot = asyncio.create_task(feishu_service.start_if_bound())
+    app.state.dingtalk_boot = asyncio.create_task(dingtalk_service.start_if_bound())
     app.state.site_service.start_probe_timer()  # ADR-013:站点探活 60s 循环
     schedule.start()  # 定时任务随服务常驻
     # CC 长驻池(ADR-004 D4):后台清扫空闲会话;开关关时 no-op
@@ -538,6 +541,8 @@ async def lifespan(app: FastAPI):
             t_.cancel()
         if bg:
             await asyncio.gather(*bg, return_exceptions=True)
+        await feishu_service.shutdown()  # 飞书长连接:先断,免得收尾期还有新消息进来
+        await dingtalk_service.shutdown()  # 钉钉 Stream 同理
         await terminals.shutdown()  # 项目终端:按会话杀干净,再放调度器与网关走
         schedule.shutdown()  # 调度器先于网关收尾
         await gateway.stop()
@@ -568,6 +573,13 @@ app.include_router(router)
 app.include_router(mcp_router)  # MCP 域路由(/api/mcp)
 app.include_router(site_router)  # site 域路由(/api/projects/*/sites、/api/port-registry)
 app.include_router(open_workd_router)  # open-workd 域路由(/api/open-workd/*)
+from modules.feishu import feishu_router  # noqa: E402  # 飞书 IM 域路由(/api/feishu/*)
+
+app.include_router(feishu_router)
+from modules.dingtalk import dingtalk_router  # noqa: E402  # 钉钉 IM 域路由(/api/dingtalk/*)
+
+app.include_router(dingtalk_router)
+app.include_router(im_router.router)
 app.include_router(tenant_router.router)  # 租户域(/api/auth/*、/api/orgs/*、/api/plans)
 
 
