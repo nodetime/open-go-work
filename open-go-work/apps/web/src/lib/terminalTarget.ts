@@ -14,3 +14,28 @@ export function terminalTitle(target: TerminalTarget, machineName?: string): str
   if (target.kind === "project") return `项目 #${target.id} 终端`
   return machineName ? `${machineName} 终端` : `机器 #${target.id} 终端`
 }
+
+/** 终端独立成页的路由:/terminal/machine/<id>、/terminal/project/<id>(新标签页打开,不占当前页)。 */
+export function terminalUrl(target: TerminalTarget): string {
+  return target.kind === "project"
+    ? `/terminal/project/${target.id}`
+    : `/terminal/machine/${encodeURIComponent(target.id)}`
+}
+
+export function terminalTargetFromPath(pathname: string): TerminalTarget | null {
+  const m = /^\/terminal\/(machine|project)\/([^/]+)$/.exec(pathname)
+  if (!m) return null
+  let id: string
+  try {
+    id = decodeURIComponent(m[2])
+  } catch {
+    return null
+  }
+  if (m[1] === "project") return /^\d+$/.test(id) ? { kind: "project", id: Number(id) } : null
+  return id ? { kind: "machine", id } : null
+}
+
+/** 终端页关不掉(不是脚本/链接打开的标签页)时的退路。 */
+export function terminalOrigin(target: TerminalTarget): string {
+  return target.kind === "machine" ? "/machines" : "/projects"
+}

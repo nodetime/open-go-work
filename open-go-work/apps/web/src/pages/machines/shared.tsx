@@ -1,7 +1,7 @@
 /** 机器页共享层(desktop/mobile 同源,只分皮):数据 hooks、接入对话框入口、
  *  详情面板(评估/模型来源/改名/项目/吊销)。两版 UI 只做布局,禁止复制逻辑。 */
 import { onHubChange } from "@/hooks/useHubSocket"
-import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { ArrowUpCircle, Loader2, RefreshCw, Server, TerminalSquare } from "lucide-react"
 import { NeedKeyError } from "@/lib/api"
 import {
@@ -35,6 +35,7 @@ import {
   upgradeClaudeStream,
   type ClaudeInfo,
 } from "@/lib/machinesApi"
+import { terminalUrl } from "@/lib/terminalTarget"
 import { cn } from "@/lib/utils"
 import { GradeChip } from "./GradeChip"
 import { TagEditor } from "./TagChips"
@@ -252,9 +253,6 @@ export function machineBadges(m: Machine): { state: Badge; verdict: Badge | null
 
 const SERVER_READONLY_NOTE = "项目在控制面进程内执行,无需接入、评估与吊销。此处只读。"
 
-const TerminalView = lazy(() =>
-  import("@/components/TerminalView").then((mod) => ({ default: mod.TerminalView })),
-)
 
 export function MachineDetailPanel({
   machineId,
@@ -268,7 +266,6 @@ export function MachineDetailPanel({
   const d = useMachineDetail(machineId, onChanged)
   const [nameDraft, setNameDraft] = useState("")
   const [renaming, setRenaming] = useState(false)
-  const [terminalOpen, setTerminalOpen] = useState(false)
   const [confirmRevoke, setConfirmRevoke] = useState(false)
 
   useEffect(() => {
@@ -340,24 +337,20 @@ export function MachineDetailPanel({
         </p>
         <MemoryMeter m={m} />
         {!isServer && !revoked && (
-          <button
-            disabled={!m.online}
-            onClick={() => setTerminalOpen(true)}
-            title={m.online ? "在该机器上打开终端(起始目录为其第一个工作目录)" : "机器离线,无法打开终端"}
-            className="mt-2.5 flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs transition-colors hover:bg-muted disabled:opacity-50"
+          <a
+            href={terminalUrl({ kind: "machine", id: m.id })}
+            target="_blank"
+            rel="noopener"
+            aria-disabled={!m.online}
+            title={m.online ? "在新标签页打开该机器的终端(起始目录为其第一个工作目录)" : "机器离线,无法打开终端"}
+            className={cn(
+              "mt-2.5 inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs transition-colors hover:bg-muted",
+              !m.online && "pointer-events-none opacity-50",
+            )}
           >
             <TerminalSquare className="size-3" />
             打开终端
-          </button>
-        )}
-        {terminalOpen && (
-          <Suspense fallback={null}>
-            <TerminalView
-              target={{ kind: "machine", id: m.id }}
-              machineName={m.name}
-              onExit={() => setTerminalOpen(false)}
-            />
-          </Suspense>
+          </a>
         )}
         {!isServer && <ClaudeUpgradeRow machine={m} onDone={() => void d.reload()} />}
         {m.reason && !isServer && <p className="mt-1.5 text-[12px] text-accent-foreground">{m.reason}</p>}

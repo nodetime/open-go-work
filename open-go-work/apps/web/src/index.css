@@ -247,3 +247,12 @@ body {
   height: 0;
   width: 0;
 }
+
+/* 触屏终端:iOS 上字号小于 16px 的输入框一聚焦就会被系统自动放大整页(画面错位、像白屏)。
+   xterm 的输入口字号跟着终端字号走(13-14px),这里只在触屏设备上把它抬到 16px;
+   输入口本身不可见,只影响系统是否缩放,不影响终端排版。 */
+@media (pointer: coarse) {
+  .xterm .xterm-helper-textarea {
+    font-size: 16px !important;
+  }
+}

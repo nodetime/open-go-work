@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { KeyGate } from "@/components/KeyGate"
+import { RootErrorBoundary } from "@/components/RootErrorBoundary"
+import { lazyRetry } from "@/lib/lazy"
+import { terminalTargetFromPath } from "@/lib/terminalTarget"
 import { Sheet } from "@/components/Sheet"
 import { CommandPalette } from "@/components/CommandPalette"
 import { SessionPane } from "@/components/SessionPane"
@@ -14,10 +17,11 @@ import { onHubChange, useHubSocket } from "@/hooks/useHubSocket"
 import { ProjectsPage } from "@/pages/ProjectsPage"
 // 低频视图按需加载(2026-12-11 首屏瘦身):首访才拉 chunk,保活/memo 机制
 // 不变;recharts(用量图表)随设置页出主 chunk,聊天首屏不再背它
-import { Suspense, lazy } from "react"
+import { Suspense } from "react"
 import type { ComponentType } from "react"
+// 分包加载失败自愈(发版后旧页面的旧分包 404 → 刷新一次):见 lib/lazy.ts
 const lazyPage = <P,>(load: () => Promise<{ [K in string]: ComponentType<P> }>, name: string) =>
-  lazy(() => load().then((m) => ({ default: m[name] as ComponentType<P> })))
+  lazyRetry(() => load().then((m) => ({ default: m[name] as ComponentType<P> })))
 const MessagesPage = lazyPage(() => import("@/pages/MessagesPage"), "MessagesPage")
 const ImPage = lazyPage(() => import("@/pages/ImPage"), "ImPage")
 const PacksPage = lazyPage(() => import("@/pages/PacksPage"), "PacksPage")
@@ -25,6 +29,10 @@ const SchedulesPage = lazyPage(() => import("@/pages/SchedulesPage"), "Schedules
 const SettingsPage = lazyPage(() => import("@/pages/SettingsPage"), "SettingsPage")
 const SitesPage = lazyPage(() => import("@/pages/SitesPage"), "SitesPage")
 const MachinesPage = lazyPage(() => import("@/pages/machines"), "MachinesPage")
+// 终端独立页面:在 App 最外层分流,不进应用外壳
+const TerminalPage = lazyRetry(() => import("@/pages/TerminalPage"))
+const TerminalPageFallback = lazyRetry(() =>
+  import("@/pages/TerminalPage").then((m) => ({ default: m.TerminalPageFallback })))
 import {
   fetchMessages,
   fetchStatus,
@@ -121,7 +129,21 @@ function chatLegacyRedirect(pathname: string): string | null {
   return "/projects" + pathname.slice("/chat".length)
 }
 
+/** 路由分流:/terminal/… 是不带外壳的独立终端页(新标签页打开),其余都进工作台。 */
 export default function App() {
+  const location = useLocation()
+  const target = terminalTargetFromPath(location.pathname)
+  if (target) {
+    return (
+      <Suspense fallback={<TerminalPageFallback />}>
+        <TerminalPage target={target} />
+      </Suspense>
+    )
+  }
+  return <Workbench />
+}
+
+function Workbench() {
   const location = useLocation()
   const navigate = useNavigate()
   // 视图不再是 state:URL 首段派生,刷新/分享/前进后退天然一致;
@@ -355,6 +377,7 @@ export default function App() {
         {/* 保活渲染:访问过的视图常驻(仅首访挂载),当前视图 block、其余 hidden;
             Suspense 兜 lazy 首访(空闲预取后通常命中缓存;极端弱网的兜底
             是居中加载态,不再是白屏) */}
+        <RootErrorBoundary compact>
         <Suspense
           fallback={
             <div className="flex min-h-40 items-center justify-center gap-1.5 text-xs text-muted-foreground/60">
@@ -400,6 +423,7 @@ export default function App() {
           </div>
         ))}
         </Suspense>
+        </RootErrorBoundary>
       </main>
 
       {/* 新建项目弹卡(一级动作 tab 与树底入口共用;senders 从项目列表派生) */}
